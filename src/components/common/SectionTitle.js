@@ -4,9 +4,6 @@ import MemoryIcon from "@mui/icons-material/Memory";
 import LeakAddIcon from "@mui/icons-material/LeakAdd";
 import StorageIcon from "@mui/icons-material/Storage";
 import SdCardIcon from "@mui/icons-material/SdCard";
-import CameraAltIcon from "@mui/icons-material/CameraAlt";
-import InputIcon from "@mui/icons-material/Input";
-import WifiIcon from "@mui/icons-material/Wifi";
 import LibraryMusicIcon from "@mui/icons-material/LibraryMusic";
 import MovieIcon from "@mui/icons-material/Movie";
 
@@ -17,11 +14,8 @@ export const SECTIONS = {
   storage: { title: "Storage", icon: StorageIcon },
   littlefs: { title: "System", icon: StorageIcon },
   sd: { title: "Media", icon: SdCardIcon },
-  camera: { title: "Camera", icon: CameraAltIcon },
-  pin: { title: "Pin", icon: InputIcon },
-  websocket: { title: "WebSocket", icon: WifiIcon },
-  music: { title: "Music Player", icon: LibraryMusicIcon },
-  movie: { title: "Movies", icon: MovieIcon },
+  music: { title: "Music", icon: LibraryMusicIcon },
+  movie: { title: "Videos", icon: MovieIcon },
 };
 
 /**

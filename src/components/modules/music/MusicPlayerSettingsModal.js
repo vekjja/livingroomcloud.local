@@ -66,7 +66,7 @@ export default function MusicPlayerSettingsModal({
           }}
         >
           <LibraryMusicIcon color="primary" />
-          Music Player Settings
+          Music
         </span>
       }
       actions={
@@ -127,7 +127,7 @@ export default function MusicPlayerSettingsModal({
                 </InputLabel>
                 <DeleteButton
                   onClick={handleDelete}
-                  tooltip="Delete Music Player Module"
+                  tooltip="Delete Music"
                   confirmMessage="Are you sure you want to delete this music player module?"
                 />
               </Box>

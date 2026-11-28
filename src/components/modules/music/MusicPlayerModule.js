@@ -28,6 +28,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import MusicPlayerSettingsModal from "./MusicPlayerSettingsModal";
 import { buildWebSocketUrl } from "../../../utils/api";
+import { libraryLabel, listLibraryFiles } from "../../../utils/libraryFiles";
 import {
   canUseMse,
   createPcmPlayer,
@@ -102,11 +103,11 @@ export default function MusicPlayerModule({
     const q = (searchQuery || "").trim().toLowerCase();
     if (!q) return musicFiles;
     return (musicFiles || []).filter((f) =>
-      String(f?.name || "")
+      libraryLabel(f, config?.musicDir || "/music")
         .toLowerCase()
         .includes(q)
     );
-  }, [musicFiles, searchQuery]);
+  }, [musicFiles, searchQuery, config?.musicDir]);
 
   const hasSearchFilter = Boolean((searchQuery || "").trim());
 
@@ -252,21 +253,11 @@ export default function MusicPlayerModule({
     setLoading(true);
     try {
       const musicDir = config?.musicDir || "/music";
-
-      // Use WebSocket to list files (like FileBrowser does)
-      const response = await sendWsCommand({
-        cmd: "list_files",
-        fs: "sd", // media library
-        path: musicDir,
-      });
-
-      // Filter for audio files only
-      const audioFiles = (response.files || []).filter(
-        (file) =>
-          !file.isDirectory &&
-          AUDIO_EXTENSIONS.some((ext) => file.name.toLowerCase().endsWith(ext))
+      const audioFiles = await listLibraryFiles(
+        sendWsCommand,
+        musicDir,
+        AUDIO_EXTENSIONS
       );
-
       setMusicFiles(audioFiles);
       console.log("🎵 Loaded music files");
     } catch (error) {
@@ -404,7 +395,7 @@ export default function MusicPlayerModule({
     setIsPaused(false);
 
     const musicDir = config?.musicDir || "/music";
-    const filePath = `${musicDir}/${file.name}`;
+    const filePath = file.path || `${musicDir}/${file.name}`;
     const mime = mimeForName(file.name);
     const useMse = canUseMse(mime);
     modeRef.current = useMse ? "mse" : "pcm";
@@ -1004,7 +995,7 @@ export default function MusicPlayerModule({
         <InfoCard
           embedded
           fluid
-          title={config?.name || SECTIONS.music.title}
+          title={SECTIONS.music.title}
           icon={SECTIONS.music.icon}
           headerActions={
             <Box
@@ -1478,7 +1469,7 @@ export default function MusicPlayerModule({
                       }}
                     >
                       <ListItemText
-                        primary={file.name}
+                        primary={libraryLabel(file, config?.musicDir || "/music")}
                         secondary={formatFileSize(file.size)}
                         sx={{
                           overflow: "hidden",

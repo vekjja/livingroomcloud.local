@@ -29,18 +29,15 @@ import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import InfoCard from "../common/InfoCard";
 import InfoRow from "../common/InfoRow";
 import MaskedValueField from "../common/MaskedValueField";
-import { getRSSIChipColor, isValidRssi } from "../../utils/rssi";
-
 /**
  * WifiConfigInfoCard Component
  *
  * @param {Object} props - Component props
  * @param {Object} props.config - Device configuration
- * @param {Object} props.deviceInfo - Device information
  * @param {Function} props.onSave - Callback to save configuration
  * @returns {JSX.Element} The rendered WiFi config card
  */
-export default function WifiConfigInfoCard({ config, deviceInfo, onSave }) {
+export default function WifiConfigInfoCard({ config, onSave }) {
   const [isEditing, setIsEditing] = useState(false);
   const [tempWifiMode, setTempWifiMode] = useState("client");
   const [tempClientSsid, setTempClientSsid] = useState("");
@@ -164,22 +161,6 @@ export default function WifiConfigInfoCard({ config, deviceInfo, onSave }) {
           />
         </Grid>
 
-        {(config?.wifi?.mode === "client" || config?.wifi?.mode === "apsta") &&
-          isValidRssi(deviceInfo.rssi) && (
-            <Grid item xs={12} md={6}>
-              <InfoRow
-                label="Signal Strength:"
-                value={
-                  <Chip
-                    label={`${deviceInfo.rssi} dBm`}
-                    color={getRSSIChipColor(deviceInfo.rssi)}
-                    sx={{ fontWeight: 600, mt: 0.5 }}
-                    size="small"
-                  />
-                }
-              />
-            </Grid>
-          )}
       </Grid>
     </>
   );

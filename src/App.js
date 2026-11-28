@@ -11,7 +11,6 @@ import { createTheme, ThemeProvider } from "@mui/material/styles";
 import Container from "@mui/material/Container";
 import LinearProgress from "@mui/material/LinearProgress";
 import { getApiUrl, buildWebSocketUrl } from "./utils/api";
-import { getRSSIThemeColor } from "./utils/rssi";
 import { getAuthToken, clearAuthToken } from "./utils/auth";
 import { createSocketSession } from "./utils/socketSession";
 import {
@@ -159,6 +158,19 @@ const theme = createTheme({
   },
 });
 
+function mediaPlaying(music, video) {
+  return (
+    (music.isPlaying && !music.isPaused) || (video.isPlaying && !video.isPaused)
+  );
+}
+
+function mediaPaused(music, video) {
+  if (mediaPlaying(music, video)) return false;
+  return (
+    (music.isPlaying && music.isPaused) || (video.isPlaying && video.isPaused)
+  );
+}
+
 function App() {
   const [config, setConfig] = useState(null);
   const [localConfig, setLocalConfig] = useState(null);
@@ -181,11 +193,14 @@ function App() {
   const controlConnected = controlStatus === "connected";
   const [cloudDeviceConfig, setCloudDeviceConfig] = useState(null);
   const [cloudDeviceInfo, setCloudDeviceInfo] = useState(null);
-  const [cloudRssi, setCloudRssi] = useState(null);
   const [cloudLogs, setCloudLogs] = useState("");
   const [cloudLogsError, setCloudLogsError] = useState("");
   // Music player state for banner color
   const [musicPlaybackState, setMusicPlaybackState] = useState({
+    isPlaying: false,
+    isPaused: false,
+  });
+  const [videoPlaybackState, setVideoPlaybackState] = useState({
     isPlaying: false,
     isPaused: false,
   });
@@ -380,14 +395,6 @@ function App() {
         setCloudDeviceInfo(msg.info);
         if (isDeviceIpv4(msg.info.ip)) rememberAddress(msg.info.ip);
       }
-      if (msg?.cmd === "get_rssi") {
-        if (typeof msg?.rssi === "number") {
-          setCloudRssi(msg.rssi);
-        } else {
-          setCloudRssi(null);
-        }
-      }
-
       if (msg?.cmd && pendingCommandsRef.current.has(msg.cmd)) {
         const pending = pendingCommandsRef.current.get(msg.cmd);
         clearTimeout(pending.timeout);
@@ -509,7 +516,7 @@ function App() {
             }
           }
         }
-        return JSON.stringify({ cmd: "get_rssi" });
+        return JSON.stringify({ cmd: "ping" });
       },
       onSocket: (ws) => {
         ws.sendCommand = (cmd, timeoutMs = 10000) => {
@@ -555,7 +562,6 @@ function App() {
           status === "auth";
         if (down) {
           controlWsRef.current = null;
-          setCloudRssi(null);
         }
         setControlStatus(status);
       },
@@ -690,27 +696,6 @@ function App() {
     }
   }, []);
 
-  /**
-   * Get RSSI color based on signal strength
-   * @param {number} rssi - The RSSI value in dBm
-   * @returns {string} Theme color string
-   */
-  const getRSSIColor = (rssi) => getRSSIThemeColor(rssi);
-
-  /**
-   * Get appropriate RSSI icon name based on signal strength
-   * @param {number|null|undefined} rssi - The RSSI value in dBm
-   * @returns {string|null} Icon name or null for default
-   */
-  const getRSSIIcon = (rssi) => {
-    if (rssi === null || rssi === undefined) return null;
-    if (rssi >= -50) return "SignalCellular4Bar";
-    if (rssi >= -60) return "SignalCellular3Bar";
-    if (rssi >= -70) return "SignalCellular2Bar";
-    if (rssi >= -80) return "SignalCellular1Bar";
-    return "SignalCellular0Bar";
-  };
-
   const effectiveConfig = cloudDeviceConfig || localConfig;
 
   return (
@@ -749,13 +734,15 @@ function App() {
           fontFamily: theme.typography.headerFontFamily,
           backgroundColor: !controlConnected
             ? "error.main"
-            : musicPlaybackState.isPlaying && musicPlaybackState.isPaused
+            : mediaPaused(musicPlaybackState, videoPlaybackState)
             ? "musicPlayer.paused"
-            : musicPlaybackState.isPlaying
+            : mediaPlaying(musicPlaybackState, videoPlaybackState)
             ? "musicPlayer.playing"
             : "secondary.light",
           color:
-            musicPlaybackState.isPlaying || !controlConnected
+            mediaPlaying(musicPlaybackState, videoPlaybackState) ||
+            mediaPaused(musicPlaybackState, videoPlaybackState) ||
+            !controlConnected
               ? "white"
               : "primary.main",
           fontSize: "3em",
@@ -784,9 +771,6 @@ function App() {
           saveConfig={updateLocalConfig}
           saveConfigToDevice={saveConfigFromButton}
           onRefreshConfig={refreshConfigFromDevice}
-          getRSSIColor={getRSSIColor}
-          getRSSIIcon={getRSSIIcon}
-          controlRssi={cloudRssi}
           logsText={cloudLogs}
           logsError={cloudLogsError}
           onRequestLogs={() => {
@@ -830,6 +814,7 @@ function App() {
             deviceInfo={cloudDeviceInfo}
             controlWs={controlWsRef.current}
             onMusicPlaybackChange={setMusicPlaybackState}
+            onVideoPlaybackChange={setVideoPlaybackState}
           />
         </Suspense>
       </Container>

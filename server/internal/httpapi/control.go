@@ -13,16 +13,18 @@ import (
 )
 
 type controlMsg struct {
-	Cmd       string          `json:"cmd"`
-	Config    json.RawMessage `json:"config"`
-	FS        string          `json:"fs"`
-	Path      string          `json:"path"`
-	Name      string          `json:"name"`
-	OldPath   string          `json:"oldPath"`
-	NewName   string          `json:"newName"`
-	Offset    int64           `json:"offset"`
-	MaxBytes  int64           `json:"maxBytes"`
-	TailBytes int64           `json:"tailBytes"`
+	Cmd        string          `json:"cmd"`
+	Config     json.RawMessage `json:"config"`
+	FS         string          `json:"fs"`
+	Path       string          `json:"path"`
+	Name       string          `json:"name"`
+	OldPath    string          `json:"oldPath"`
+	NewName    string          `json:"newName"`
+	Offset     int64           `json:"offset"`
+	MaxBytes   int64           `json:"maxBytes"`
+	TailBytes  int64           `json:"tailBytes"`
+	Recursive  bool            `json:"recursive"`
+	Extensions []string        `json:"extensions"`
 }
 
 func (s *Server) control(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +146,13 @@ func (s *Server) wsStorage(ctx context.Context, sock *socket, fsName string) err
 }
 
 func (s *Server) wsList(ctx context.Context, sock *socket, msg controlMsg) error {
-	files, err := s.Files.List(msg.FS, msg.Path)
+	var files []fsys.Entry
+	var err error
+	if msg.Recursive {
+		files, err = s.Files.ListRecursive(msg.FS, msg.Path, msg.Extensions)
+	} else {
+		files, err = s.Files.List(msg.FS, msg.Path)
+	}
 	if err != nil {
 		slog.Warn("list files", "fs", msg.FS, "path", msg.Path, "err", fsys.Code(err))
 		return sock.Text(ctx, map[string]any{"cmd": "list_files", "ok": false, "error": fsys.Code(err)})

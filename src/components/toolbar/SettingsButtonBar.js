@@ -16,8 +16,6 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import RSSIButton from "./rssi/RSSIButton";
-import CameraButton from "../modules/camera/CameraButton";
 import DeviceSettingsButton from "../deviceSettings/DeviceSettingsButton";
 import LogsButton from "./logs/LogsButton";
 import FileBrowserButton from "./files/FileBrowserButton";
@@ -28,16 +26,10 @@ const STORAGE_KEY = "settingsButtonOrder.v1";
 const ENABLED_KEY = "settingsButtonEnabled.v1";
 
 // Button IDs that cannot be removed from the bar
-const NON_REMOVABLE_IDS = new Set([
-  // RSSI is a core status signal; keep it visible by default.
-  "rssi",
-  "deviceSettings",
-  "addModule",
-]);
+const NON_REMOVABLE_IDS = new Set(["deviceSettings", "addModule"]);
 
 // Default button order priority for initial setup
 const DEFAULT_ORDER_PRIORITY = [
-  "rssi",
   "deviceSettings",
   "addModule",
   "files",
@@ -47,8 +39,6 @@ const DEFAULT_ORDER_PRIORITY = [
 // Button label mapping for display
 const BUTTON_LABELS = {
   deviceSettings: "Device Settings",
-  rssi: "RSSI",
-  camera: "Camera",
   logs: "Logs",
   files: "File Browser",
   addModule: "Add Module",
@@ -100,16 +90,8 @@ function insertAfter(list, id, afterId) {
 function ensureNonRemovablesInPreferredPositions(list) {
   let next = Array.isArray(list) ? [...list] : [];
 
-  // RSSI at the front when available
-  if (!next.includes("rssi")) {
-    next = ["rssi", ...next];
-  }
-
-  // Settings after RSSI when possible
   if (!next.includes("deviceSettings")) {
-    next = next.includes("rssi")
-      ? insertAfter(next, "deviceSettings", "rssi")
-      : ["deviceSettings", ...next];
+    next = ["deviceSettings", ...next];
   }
 
   // Add after Settings when possible
@@ -213,10 +195,6 @@ function SortableBarItem({ id, children }) {
  * @param {boolean} props.deviceOnline - Device connectivity status
  * @param {Function} props.saveConfig - Function to update local config
  * @param {Function} props.saveConfigToDevice - Function to save config to device
- * @param {Function} props.getRSSIColor - Function to get RSSI color
- * @param {Function} props.getRSSIIcon - Function to get RSSI icon name
- * @param {boolean} props.cameraEnabled - Camera enabled status
- * @param {Function} props.getCameraColor - Function to get camera button color
  */
 export default function SettingsButtonBar({
   config,
@@ -225,9 +203,6 @@ export default function SettingsButtonBar({
   saveConfig,
   saveConfigToDevice,
   onRefreshConfig,
-  getRSSIColor,
-  getRSSIIcon,
-  controlRssi = null,
   logsText = "",
   logsError = "",
   onRequestLogs = null,
@@ -251,9 +226,6 @@ export default function SettingsButtonBar({
 
   const availableButtons = useMemo(() => {
     const items = [];
-    const wifiMode = config?.wifi?.mode || "client";
-    // RSSI button is available when config exists and not in access point mode
-    const rssiAvailable = Boolean(config) && wifiMode !== "accessPoint";
     const logsCapable = deviceOnline;
 
     items.push({
@@ -269,40 +241,6 @@ export default function SettingsButtonBar({
         />
       ),
     });
-
-    if (rssiAvailable) {
-      items.push({
-        id: "rssi",
-        render: () => (
-          <RSSIButton
-            config={config}
-            deviceOnline={deviceOnline}
-            offlineTitle={offlineTitle}
-            saveConfig={saveConfig}
-            saveConfigToDevice={saveConfigToDevice}
-            getRSSIColor={getRSSIColor}
-            getRSSIIcon={getRSSIIcon}
-            controlRssi={controlRssi}
-          />
-        ),
-      });
-    }
-
-    // Show camera button if camera is installed and there's at least one camera module
-    const hasCameraModule = config?.modules?.some((m) => m.type === "camera");
-    if (config && config?.camera?.installed !== false && hasCameraModule) {
-      items.push({
-        id: "camera",
-        render: () => (
-          <CameraButton
-            config={config}
-            deviceOnline={deviceOnline}
-            offlineTitle={offlineTitle}
-            saveConfigToDevice={saveConfigToDevice}
-          />
-        ),
-      });
-    }
 
     const logsOnDashboard = (config?.modules || []).some(
       (mod) => mod.type === "logs"
@@ -361,9 +299,6 @@ export default function SettingsButtonBar({
     saveConfig,
     saveConfigToDevice,
     onRefreshConfig,
-    getRSSIColor,
-    getRSSIIcon,
-    controlRssi,
     logsText,
     logsError,
     onRequestLogs,

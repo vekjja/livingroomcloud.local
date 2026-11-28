@@ -5,6 +5,7 @@ package fsys
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -248,6 +249,95 @@ func (r *Roots) List(fsName, virtual string) ([]Entry, error) {
 		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 	})
 	return out, nil
+}
+
+// ListRecursive returns matching files under virtual, including subfolders.
+// Names that start with "." are skipped. An empty extension list returns every file.
+func (r *Roots) ListRecursive(fsName, virtual string, exts []string) ([]Entry, error) {
+	virtual, err := cleanVirtual(virtual)
+	if err != nil {
+		return nil, err
+	}
+	full, err := r.Resolve(fsName, virtual)
+	if err != nil {
+		return nil, err
+	}
+	st, err := os.Stat(full)
+	if errors.Is(err, os.ErrNotExist) {
+		return []Entry{}, nil
+	}
+	if err != nil || !st.IsDir() {
+		return nil, code("invalid_path")
+	}
+	base := virtual
+	if lib, rest, ok := r.locate(virtual); ok {
+		if rest == "/" {
+			base = "/" + lib.Name
+		} else {
+			base = path.Join("/"+lib.Name, strings.TrimPrefix(rest, "/"))
+		}
+	}
+	want := make([]string, 0, len(exts))
+	for _, ext := range exts {
+		ext = strings.ToLower(strings.TrimSpace(ext))
+		if ext == "" {
+			continue
+		}
+		if !strings.HasPrefix(ext, ".") {
+			ext = "." + ext
+		}
+		want = append(want, ext)
+	}
+	var out []Entry
+	err = filepath.WalkDir(full, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || p == full {
+			return nil
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, ".") {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() || d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if len(want) > 0 && !hasExt(name, want) {
+			return nil
+		}
+		rel, err := filepath.Rel(full, p)
+		if err != nil {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		out = append(out, Entry{
+			Name: name,
+			Path: path.Join(base, filepath.ToSlash(rel)),
+			Size: info.Size(),
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, code("file_open_failed")
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return strings.ToLower(out[i].Path) < strings.ToLower(out[j].Path)
+	})
+	return out, nil
+}
+
+func hasExt(name string, exts []string) bool {
+	lower := strings.ToLower(name)
+	for _, ext := range exts {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Roots) listLibraries() []Entry {

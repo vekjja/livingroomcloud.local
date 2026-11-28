@@ -102,11 +102,7 @@ export default function DeviceSettingsInfoTab({
       />
 
       {/* WiFi Configuration */}
-      <WifiConfigInfoCard
-        config={config}
-        deviceInfo={deviceInfo}
-        onSave={saveConfigToDevice}
-      />
+      <WifiConfigInfoCard config={config} onSave={saveConfigToDevice} />
 
       {/* Authentication */}
       <AuthInfoCard config={config} onSave={saveConfigToDevice} />

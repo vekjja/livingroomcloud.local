@@ -28,7 +28,7 @@ export default function MoviePlayerSettingsModal({
 
   const handleSave = () => {
     if (!movieData.movieDir || movieData.movieDir.trim() === "") {
-      alert("Please enter a movie directory path");
+      alert("Please enter a video directory path");
       return;
     }
     let movieDir = movieData.movieDir.trim();
@@ -51,7 +51,7 @@ export default function MoviePlayerSettingsModal({
           }}
         >
           <MovieIcon color="primary" />
-          Movie Player Settings
+          Videos
         </span>
       }
       actions={
@@ -67,7 +67,7 @@ export default function MoviePlayerSettingsModal({
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <TextField
-          label="Movie Directory"
+          label="Video directory"
           value={movieData.movieDir || ""}
           onChange={(e) => handleChange("movieDir", e.target.value)}
           fullWidth
@@ -82,7 +82,7 @@ export default function MoviePlayerSettingsModal({
           }}
         >
           <InputLabel sx={{ fontSize: "0.875rem", color: "text.secondary" }}>
-            Supported Movie Formats
+            Supported video formats
           </InputLabel>
           <Box sx={{ marginTop: 1 }}>
             <span style={{ fontSize: "0.875rem", color: "text.secondary" }}>
@@ -97,7 +97,7 @@ export default function MoviePlayerSettingsModal({
             <Divider sx={{ marginTop: 2, marginBottom: 1 }} />
             <FormControl fullWidth>
               <Box sx={{ display: "flex", justifyContent: "center" }}>
-                <DeleteButton onClick={onDelete} tooltip="Delete Movie Player" />
+                <DeleteButton onClick={onDelete} tooltip="Delete Videos" />
               </Box>
             </FormControl>
           </>

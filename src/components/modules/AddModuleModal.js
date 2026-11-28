@@ -10,16 +10,11 @@ import {
   Typography,
 } from "@mui/material";
 import SettingsModal from "../common/SettingsModal";
-import PinIcon from "@mui/icons-material/Input";
-import WebSocketIcon from "@mui/icons-material/Wifi";
 import LibraryMusicIcon from "@mui/icons-material/LibraryMusic";
 import MovieIcon from "@mui/icons-material/Movie";
 import { SECTIONS } from "../common/SectionTitle";
 import AddIcon from "@mui/icons-material/Add";
 import SettingsIcon from "@mui/icons-material/Settings";
-import PinSettingsModal from "./pin/PinSettingsModal";
-import WebSocketSettingsModal from "./websocket/WebSocketSettingsModal";
-import CameraSettingsModal from "./camera/CameraSettingsModal";
 import MusicPlayerSettingsModal from "./music/MusicPlayerSettingsModal";
 import MoviePlayerSettingsModal from "./movie/MoviePlayerSettingsModal";
 
@@ -32,33 +27,8 @@ export default function AddModuleModal({
   missingSettingsButtons = [],
   onAddSettingsButton,
 }) {
-  const [pinModalOpen, setPinModalOpen] = useState(false);
-  const [webSocketModalOpen, setWebSocketModalOpen] = useState(false);
-  const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [musicPlayerModalOpen, setMusicPlayerModalOpen] = useState(false);
   const [movieModalOpen, setMovieModalOpen] = useState(false);
-
-  const [pinData, setPinData] = useState({
-    name: "",
-    pinNumber: "",
-    mode: "out",
-    inverted: false,
-    remoteURL: "",
-    dutyMin: 0,
-    dutyMax: 255,
-  });
-
-  const [webSocketData, setWebSocketData] = useState({
-    name: "",
-    url: "",
-    payload: "text",
-    fontSize: 14,
-    enableSending: true,
-  });
-
-  const [cameraData, setCameraData] = useState({
-    name: "",
-  });
 
   const [musicPlayerData, setMusicPlayerData] = useState({
     musicDir: "/music",
@@ -68,55 +38,12 @@ export default function AddModuleModal({
     movieDir: "/movies",
   });
 
-  const handleOpenPinModal = () => {
-    setPinData({
-      name: "",
-      pinNumber: "",
-      mode: "out",
-      inverted: false,
-      remoteURL: "",
-      dutyMin: 0,
-      dutyMax: 255,
-    });
-    setPinModalOpen(true);
-  };
-
-  const handleOpenWebSocketModal = () => {
-    setWebSocketData({
-      name: "",
-      url: "",
-      payload: "text",
-      fontSize: 14,
-      enableSending: true,
-    });
-    setWebSocketModalOpen(true);
-  };
-
-  const handleOpenCameraModal = () => {
-    setCameraData({
-      name: "",
-    });
-    setCameraModalOpen(true);
-  };
-
   const handleOpenMusicPlayerModal = () => {
     setMusicPlayerData({
       name: "",
       musicDir: "/music",
     });
     setMusicPlayerModalOpen(true);
-  };
-
-  const handleClosePinModal = () => {
-    setPinModalOpen(false);
-  };
-
-  const handleCloseWebSocketModal = () => {
-    setWebSocketModalOpen(false);
-  };
-
-  const handleCloseCameraModal = () => {
-    setCameraModalOpen(false);
   };
 
   const handleCloseMusicPlayerModal = () => {
@@ -150,98 +77,8 @@ export default function AddModuleModal({
     return maxKey + 1;
   };
 
-  const handlePinDataChange = (changes) => {
-    setPinData((prev) => ({ ...prev, ...changes }));
-  };
-
-  const handleWebSocketDataChange = (changes) => {
-    setWebSocketData((prev) => ({ ...prev, ...changes }));
-  };
-
-  const handleCameraDataChange = (newData) => {
-    setCameraData(newData);
-  };
-
   const handleMusicPlayerDataChange = (changes) => {
     setMusicPlayerData((prev) => ({ ...prev, ...changes }));
-  };
-
-  const handleSavePin = () => {
-    // Validate required fields
-    if (!pinData.pinNumber || pinData.pinNumber === "") {
-      alert("Please enter a pin number");
-      return;
-    }
-
-    const pinNumber = parseInt(pinData.pinNumber, 10);
-    if (isNaN(pinNumber) || pinNumber < 0) {
-      alert("Please enter a valid pin number");
-      return;
-    }
-
-    const existingModules = config.modules || [];
-    const newPin = {
-      type: "pin",
-      number: pinNumber,
-      state: "low",
-      name: pinData.name || `GPIO${pinData.pinNumber}`,
-      mode: pinData.mode,
-      inverted: pinData.inverted,
-      remoteURL: pinData.remoteURL,
-      dutyMin: pinData.dutyMin,
-      dutyMax: pinData.dutyMax,
-      key: generateUniqueKey(existingModules),
-    };
-
-    const updatedModules = [...existingModules, newPin];
-    const configToSave = { modules: updatedModules };
-    saveConfig(configToSave); // Update local config
-    saveConfigToDevice(configToSave); // Save to device
-    handleClosePinModal();
-    onClose(); // Close the main Add Module modal
-  };
-
-  const handleSaveWebSocket = () => {
-    // Validate required fields
-    if (!webSocketData.url || webSocketData.url.trim() === "") {
-      alert("Please enter a WebSocket URL");
-      return;
-    }
-
-    const existingModules = config.modules || [];
-    const newWebSocket = {
-      type: "webSocket",
-      url: webSocketData.url.trim(),
-      name: webSocketData.name || "Unnamed",
-      payload: webSocketData.payload,
-      fontSize: webSocketData.fontSize,
-      enableSending: webSocketData.enableSending,
-      connectionState: "disconnected",
-      key: generateUniqueKey(existingModules),
-    };
-
-    const updatedModules = [...existingModules, newWebSocket];
-    const configToSave = { modules: updatedModules };
-    saveConfig(configToSave); // Update local config
-    saveConfigToDevice(configToSave); // Save to device
-    handleCloseWebSocketModal();
-    onClose(); // Close the main Add Module modal
-  };
-
-  const handleSaveCamera = () => {
-    const existingModules = config.modules || [];
-    const newCamera = {
-      type: "camera",
-      name: cameraData.name || "Camera",
-      key: generateUniqueKey(existingModules),
-    };
-
-    const updatedModules = [...existingModules, newCamera];
-    const configToSave = { modules: updatedModules };
-    saveConfig(configToSave);
-    saveConfigToDevice(configToSave);
-    handleCloseCameraModal();
-    onClose();
   };
 
   const handleSaveMusicPlayer = () => {
@@ -255,7 +92,7 @@ export default function AddModuleModal({
     if (existingModules.some((mod) => mod.type === "musicPlayer")) return;
     const newMusicPlayer = {
       type: "musicPlayer",
-      name: musicPlayerData.name || "Music Player",
+      name: "Music",
       musicDir: musicPlayerData.musicDir.trim().startsWith("/")
         ? musicPlayerData.musicDir.trim()
         : "/" + musicPlayerData.musicDir.trim(),
@@ -272,7 +109,7 @@ export default function AddModuleModal({
 
   const handleSaveMovie = () => {
     if (!movieData.movieDir || movieData.movieDir.trim() === "") {
-      alert("Please enter a movie directory path");
+      alert("Please enter a video directory path");
       return;
     }
 
@@ -280,7 +117,7 @@ export default function AddModuleModal({
     if (existingModules.some((mod) => mod.type === "moviePlayer")) return;
     const newMovie = {
       type: "moviePlayer",
-      name: movieData.name || "Movies",
+      name: "Videos",
       movieDir: movieData.movieDir.trim().startsWith("/")
         ? movieData.movieDir.trim()
         : "/" + movieData.movieDir.trim(),
@@ -325,7 +162,6 @@ export default function AddModuleModal({
   const hasModule = (type) =>
     (config?.modules || []).some((mod) => mod.type === type);
 
-  const CameraIcon = SECTIONS.camera.icon;
   const MemoryIcon = SECTIONS.memory.icon;
   const NetworkIcon = SECTIONS.network.icon;
   const StorageIcon = SECTIONS.storage.icon;
@@ -357,37 +193,6 @@ export default function AddModuleModal({
       >
         <List>
           <ListItem disablePadding>
-            <ListItemButton onClick={handleOpenPinModal}>
-              <ListItemIcon>
-                <PinIcon />
-              </ListItemIcon>
-              <ListItemText primary="Pin" secondary="Control GPIO pins" />
-            </ListItemButton>
-          </ListItem>
-          <ListItem disablePadding>
-            <ListItemButton onClick={handleOpenWebSocketModal}>
-              <ListItemIcon>
-                <WebSocketIcon />
-              </ListItemIcon>
-              <ListItemText
-                primary="WebSocket"
-                secondary="Connect to WebSocket streams"
-              />
-            </ListItemButton>
-          </ListItem>
-          <ListItem disablePadding>
-            <ListItemButton onClick={handleOpenCameraModal}>
-              <ListItemIcon>
-                <CameraIcon />
-              </ListItemIcon>
-              <ListItemText
-                primary={SECTIONS.camera.title}
-                secondary="Add camera module"
-              />
-            </ListItemButton>
-          </ListItem>
-
-          <ListItem disablePadding>
             <ListItemButton
               onClick={handleOpenMusicPlayerModal}
               disabled={hasModule("musicPlayer")}
@@ -396,7 +201,7 @@ export default function AddModuleModal({
                 <LibraryMusicIcon />
               </ListItemIcon>
               <ListItemText
-                primary="Music Player"
+                primary="Music"
                 secondary="Play music from the media library"
               />
             </ListItemButton>
@@ -411,8 +216,8 @@ export default function AddModuleModal({
                 <MovieIcon />
               </ListItemIcon>
               <ListItemText
-                primary="Movies"
-                secondary="Play movies from the media library"
+                primary="Videos"
+                secondary="Play videos from the media library"
               />
             </ListItemButton>
           </ListItem>
@@ -505,32 +310,6 @@ export default function AddModuleModal({
           the browser cache resets that layout.
         </Typography>
       </SettingsModal>
-
-      <PinSettingsModal
-        open={pinModalOpen}
-        onClose={handleClosePinModal}
-        onSave={handleSavePin}
-        pinData={pinData}
-        onPinDataChange={handlePinDataChange}
-      />
-
-      <WebSocketSettingsModal
-        open={webSocketModalOpen}
-        onClose={handleCloseWebSocketModal}
-        onSave={handleSaveWebSocket}
-        websocketData={webSocketData}
-        onWebSocketDataChange={handleWebSocketDataChange}
-      />
-
-      <CameraSettingsModal
-        onCameraDataChange={handleCameraDataChange}
-        saveConfigToDevice={saveConfigToDevice}
-        onClose={handleCloseCameraModal}
-        onSave={handleSaveCamera}
-        cameraData={cameraData}
-        open={cameraModalOpen}
-        config={config}
-      />
 
       <MusicPlayerSettingsModal
         open={musicPlayerModalOpen}

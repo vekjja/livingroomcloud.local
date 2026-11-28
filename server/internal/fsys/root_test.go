@@ -69,3 +69,35 @@ func TestListAndMutate(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestListRecursiveIncludesNestedAudio(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "Music")
+	nested := filepath.Join(root, "Album")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "top.mp3"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "nested.mp3"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "note.txt"), []byte("c"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".hidden"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".hidden", "secret.mp3"), []byte("d"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := &Roots{Libraries: []Library{{Name: "Music", Path: root, Aliases: []string{"music"}}}}
+	files, err := r.ListRecursive("sd", "/music", []string{".mp3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || files[0].Path != "/Music/Album/nested.mp3" || files[1].Path != "/Music/top.mp3" {
+		t.Fatalf("files = %#v", files)
+	}
+}

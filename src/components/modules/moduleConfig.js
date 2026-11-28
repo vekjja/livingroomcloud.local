@@ -59,9 +59,7 @@ export function moduleCardWidth(module) {
   const width = Number(module.width);
   if (module.size === "custom" && width > 0) return Math.round(width);
   if (module.size && MODULE_SIZES[module.size]) return MODULE_SIZES[module.size].width;
-  if (module.type === "pin") return 260;
-  if (module.type === "webSocket") return 300;
-  if (module.type === "camera" || module.type === "musicPlayer") return 440;
+  if (module.type === "musicPlayer") return 440;
   if (module.type === "moviePlayer") return 520;
   if (module.type === "systemInfo") return 360;
   if (module.type === "logs") return 720;
@@ -149,21 +147,6 @@ export function frameSxForModule(moduleConfig) {
     return fixedFrame(moduleCardWidth(moduleConfig) || 440, height);
   }
 
-  // A new camera opens at the visible dashboard height. A custom size, including
-  // one taller than the screen, is left as the user resized it.
-  if (moduleConfig.type === "camera" && !customHeight) {
-    const height = viewableCardHeight();
-    if (moduleConfig.wide) {
-      return {
-        ...fluidFrame(),
-        height,
-        minHeight: height,
-        maxHeight: height,
-      };
-    }
-    return fixedFrame(moduleCardWidth(moduleConfig) || 440, height);
-  }
-
   if (moduleConfig.type === "moviePlayer" && !customHeight) {
     const height = viewableCardHeight();
     if (moduleConfig.wide) {
@@ -224,7 +207,7 @@ export function frameSxForModule(moduleConfig) {
  * - playback: music outline only, fill stays the default
  * - connectionStatus: socket cards. Connected is the default look; anything
  *   else is the dim secondary outline and darker fill
- * - active: pin on/off. Passed only when the caller sets it
+ * - active: on/off. Passed only when the caller sets it
  * - online === false: error outline, fill stays the default
  */
 export function chromeForModule({

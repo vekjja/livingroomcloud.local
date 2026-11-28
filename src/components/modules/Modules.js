@@ -11,9 +11,6 @@ import {
   SortableContext,
 } from "@dnd-kit/sortable";
 import { useSortable } from "@dnd-kit/sortable";
-import PinModule from "./pin/PinModule";
-import WebSocketModule from "./websocket/WebSocketModule";
-import CameraModule from "./camera/CameraModule";
 import MusicPlayerModule from "./music/MusicPlayerModule";
 import MoviePlayerModule from "./movie/MoviePlayerModule";
 import SystemInfoModule from "./systemInfo/SystemInfoModule";
@@ -54,7 +51,6 @@ function estimateHeight(module) {
   if (module.type === "systemInfo") {
     height = module.info === "storage" ? 760 : 460;
   } else if (
-    module.type === "camera" ||
     module.type === "musicPlayer" ||
     module.type === "moviePlayer"
   ) {
@@ -206,6 +202,7 @@ export default function Modules({
   deviceInfo = null,
   controlWs,
   onMusicPlaybackChange,
+  onVideoPlaybackChange,
 }) {
   const [modules, setModules] = useState([]);
   const boardRef = useRef(null);
@@ -242,43 +239,17 @@ export default function Modules({
 
       // Handle new unified modules format
       if (config.modules && Array.isArray(config.modules)) {
-        modulesArray = config.modules.map((mod, idx) => ({
-          ...mod,
-          key: typeof mod.key === "number" ? mod.key : idx,
-        }));
-      } else {
-        // Convert old separate format to new unified format
-        const pins = config.pins || [];
-        const webSockets = config.webSockets || [];
-
-        // Convert pins
-        if (Array.isArray(pins)) {
-          pins.forEach((pin, idx) => {
-            modulesArray.push({
-              ...pin,
-              type: "pin",
-              key: pin.key ?? pin.number ?? `pin-${idx}-${Date.now()}`,
-            });
-          });
-        } else if (typeof pins === "object") {
-          Object.entries(pins).forEach(([pinNum, pinData], idx) => {
-            modulesArray.push({
-              ...pinData,
-              type: "pin",
-              number: parseInt(pinNum, 10),
-              key: pinData.key ?? pinNum ?? `pin-${idx}-${Date.now()}`,
-            });
-          });
-        }
-
-        // Convert webSockets
-        webSockets.forEach((webSocket, idx) => {
-          modulesArray.push({
-            ...webSocket,
-            type: "webSocket",
-            key: webSocket.key ?? webSocket.id ?? `ws-${idx}-${Date.now()}`,
-          });
-        });
+        modulesArray = config.modules
+          .filter(
+            (mod) =>
+              mod.type !== "pin" &&
+              mod.type !== "webSocket" &&
+              mod.type !== "camera"
+          )
+          .map((mod, idx) => ({
+            ...mod,
+            key: typeof mod.key === "number" ? mod.key : idx,
+          }));
       }
 
       setModules(modulesArray);
@@ -522,41 +493,7 @@ export default function Modules({
 
   const renderModule = (module) => {
     let child = null;
-    if (module.type === "pin") {
-      child = (
-        <PinModule
-          pinNum={module.number}
-          initialProps={module}
-          config={config}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-          controlWs={controlWs}
-          deviceOnline={deviceOnline}
-        />
-      );
-    } else if (module.type === "webSocket") {
-      child = (
-        <WebSocketModule
-          index={module.key}
-          initialProps={module}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-          deviceOnline={deviceOnline}
-        />
-      );
-    } else if (module.type === "camera") {
-      child = (
-        <CameraModule
-          config={module}
-          globalConfig={config}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-          deviceOnline={deviceOnline}
-          saveConfigToDevice={saveConfigToDevice}
-          controlWs={controlWs}
-        />
-      );
-    } else if (module.type === "musicPlayer") {
+    if (module.type === "musicPlayer") {
       child = (
         <MusicPlayerModule
           config={module}
@@ -578,6 +515,7 @@ export default function Modules({
           onDelete={deleteModule}
           deviceOnline={deviceOnline}
           controlWs={controlWs}
+          onVideoPlaybackChange={onVideoPlaybackChange}
         />
       );
     } else if (module.type === "systemInfo") {
