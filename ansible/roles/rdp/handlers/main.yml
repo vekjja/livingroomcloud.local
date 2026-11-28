@@ -1,0 +1,5 @@
+- name: Restart xrdp
+  become: true
+  ansible.builtin.systemd:
+    name: xrdp
+    state: restarted

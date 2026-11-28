@@ -1,0 +1,12 @@
+- name: Install xrdp
+  become: true
+  ansible.builtin.apt:
+    name:
+      - xrdp
+      - xorgxrdp
+      - dbus-x11
+    state: present
+    update_cache: true
+
+- name: Configure the xrdp session
+  ansible.builtin.include_tasks: configure.yml

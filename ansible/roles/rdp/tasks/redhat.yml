@@ -1,0 +1,10 @@
+- name: Install xrdp
+  become: true
+  ansible.builtin.package:
+    name:
+      - xrdp
+      - xorgxrdp
+    state: present
+
+- name: Configure the xrdp session
+  ansible.builtin.include_tasks: configure.yml
