@@ -1,0 +1,27 @@
+- name: Install kubectl
+  ansible.builtin.package:
+    name: kubernetes-client
+    state: present
+  become: true
+  when: kubectl | default(false)
+
+- name: Install kubectx
+  ansible.builtin.package:
+    name: kubectx
+    state: present
+  become: true
+  when: kubectl | default(false)
+
+- name: Install k9s
+  become: true
+  ansible.builtin.unarchive:
+    src: "https://github.com/derailed/k9s/releases/download/v{{ k9s_version }}/k9s_Linux_{{ k9s_arch }}.tar.gz"
+    dest: /usr/local/bin
+    remote_src: true
+    include:
+      - k9s
+    mode: "0755"
+  vars:
+    k9s_version: "0.51.0"
+    k9s_arch: "{{ 'arm64' if ansible_facts['architecture'] in ['aarch64', 'arm64'] else 'amd64' }}"
+  when: k9s | default(false) or ('k9s' in (packages | default([])))

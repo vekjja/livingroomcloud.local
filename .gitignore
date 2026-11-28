@@ -3,6 +3,9 @@
 .DS_Store
 *.pem
 
+# ansible
+ansible/.ansible/vault_password
+
 # node dependencies
 /node_modules
 

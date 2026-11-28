@@ -1,0 +1,6 @@
+# Inventory File for Ansible
+
+[local]
+
+[remote]
+livingroomcloud

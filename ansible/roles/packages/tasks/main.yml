@@ -1,0 +1,30 @@
+- name: Install Common Packages
+  ansible.builtin.package:
+    name: "{{ unix_packages }}"
+    update_cache: true
+    state: present
+  become: true
+  when:
+    - unix_packages is defined
+    - ansible_facts['os_family'] in ['Debian', 'RedHat']
+
+- name: Install Selected Packages
+  vars:
+    selected_packages: "{{ ((packages | default([])) | reject('equalto', 'k9s') | list) if ansible_facts['os_family'] == 'Debian' else (packages | default([])) }}"
+  ansible.builtin.package:
+    name: "{{ selected_packages }}"
+    update_cache: true
+    state: present
+  become: true
+  when:
+    - packages is defined
+    - selected_packages | length > 0
+    - ansible_facts['os_family'] in ['Debian', 'RedHat']
+
+- name: Include Debian Tasks
+  ansible.builtin.include_tasks: debian.yml
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Include RedHat Tasks
+  ansible.builtin.include_tasks: redhat.yml
+  when: ansible_facts['os_family'] == 'RedHat'

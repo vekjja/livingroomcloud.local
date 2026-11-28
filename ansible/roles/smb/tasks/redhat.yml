@@ -1,0 +1,16 @@
+- name: Install Samba Server Packages
+  become: true
+  ansible.builtin.package:
+    name:
+      - samba
+      - samba-common
+    state: present
+
+- name: Set Samba service names
+  ansible.builtin.set_fact:
+    smb_services:
+      - smb
+      - nmb
+
+- name: Configure Samba
+  ansible.builtin.include_tasks: configure.yml

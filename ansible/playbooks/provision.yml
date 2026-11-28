@@ -1,0 +1,21 @@
+- name: Provisions Remote Machines
+  hosts: remote
+  gather_facts: true
+
+  vars_files:
+    - group_vars/vault.yml
+
+  roles:
+
+    - { role: packages, tags: ['packages', 'config'] }
+    - { role: shell, tags: ['shell', 'config'] }
+    - { role: files, tags: ['files', 'config'] }
+
+    - { role: smb, tags: ['smb', 'filesystem'] }
+
+    - { role: ufw, tags: ['ufw', 'network'] }
+    - { role: wakeonlan, tags: ['wakeonlan', 'network'] }
+
+    - { role: nerd-fonts, tags: ['nerd-fonts'] }
+    - { role: golang, tags: ['go'] }
+    - { role: k3s, tags: ['k3s'] }
