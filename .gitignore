@@ -11,6 +11,9 @@
 # production
 /build
 
+# local release copied to the host by pnpm deploy
+/ansible/.dist
+
 # misc
 .DS_Store
 

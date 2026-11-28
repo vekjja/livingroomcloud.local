@@ -1,0 +1,96 @@
+- name: Resolve living room paths
+  ansible.builtin.set_fact:
+    livingroom_dashboard_path: "{{ livingroomcloud.dashboard_dir | regex_replace('^~', '/home/' + livingroomcloud.user) }}"
+    livingroom_server_path: "{{ livingroomcloud.server_dir | regex_replace('^~', '/home/' + livingroomcloud.user) }}"
+    livingroom_data_path: "{{ livingroomcloud.data_dir | regex_replace('^~', '/home/' + livingroomcloud.user) }}"
+    livingroom_music_path: "{{ livingroomcloud.music | regex_replace('^~', '/home/' + livingroomcloud.user) }}"
+    livingroom_videos_path: "{{ livingroomcloud.videos | regex_replace('^~', '/home/' + livingroomcloud.user) }}"
+    livingroom_log_path: "{{ livingroomcloud.log | regex_replace('^~', '/home/' + livingroomcloud.user) }}"
+    livingroom_repo: "{{ playbook_dir }}/../.."
+    livingroom_goarch: "{{ livingroom_goarch_map[ansible_facts['architecture']] | default('arm64') }}"
+    livingroom_goarm: "{{ {'armv7l': '7', 'armv6l': '6'}[ansible_facts['architecture']] | default('') }}"
+
+- name: Create the local release directory
+  delegate_to: localhost
+  become: false
+  ansible.builtin.file:
+    path: "{{ livingroom_repo }}/ansible/.dist"
+    state: directory
+    mode: "0755"
+
+- name: Build the dashboard locally
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    cmd: pnpm build
+    chdir: "{{ livingroom_repo }}"
+  changed_when: true
+
+- name: Build the server locally
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    cmd: go build -o {{ livingroom_repo }}/ansible/.dist/livingroom ./cmd/livingroom
+    chdir: "{{ livingroom_repo }}/server"
+  environment: "{{ {'CGO_ENABLED': '0', 'GOOS': 'linux', 'GOARCH': livingroom_goarch} | combine({'GOARM': livingroom_goarm} if livingroom_goarm else {}) }}"
+  changed_when: true
+
+- name: Publish the hostname used by livingroomcloud.local
+  become: true
+  ansible.builtin.hostname:
+    name: "{{ livingroomcloud.hostname }}"
+  when: livingroomcloud.hostname | length > 0
+
+- name: Create living room directories
+  become: true
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ livingroomcloud.user }}"
+    group: "{{ livingroomcloud.user }}"
+    mode: "0755"
+  loop:
+    - "{{ livingroom_data_path }}"
+    - "{{ livingroom_dashboard_path }}"
+    - "{{ livingroom_server_path }}"
+
+- name: Install the dashboard
+  become: true
+  ansible.builtin.copy:
+    src: "{{ livingroom_repo }}/build/"
+    dest: "{{ livingroom_dashboard_path }}/"
+    owner: "{{ livingroomcloud.user }}"
+    group: "{{ livingroomcloud.user }}"
+
+- name: Install the server
+  become: true
+  ansible.builtin.copy:
+    src: "{{ livingroom_repo }}/ansible/.dist/livingroom"
+    dest: "{{ livingroom_server_path }}/livingroom"
+    owner: "{{ livingroomcloud.user }}"
+    group: "{{ livingroomcloud.user }}"
+    mode: "0755"
+
+- name: Install the server config
+  become: true
+  ansible.builtin.template:
+    src: livingroomcloud.config.j2
+    dest: "{{ livingroom_server_path }}/livingroomcloud.config"
+    owner: "{{ livingroomcloud.user }}"
+    group: "{{ livingroomcloud.user }}"
+    mode: "0644"
+
+- name: Install the systemd unit
+  become: true
+  ansible.builtin.template:
+    src: livingroom.service.j2
+    dest: /etc/systemd/system/livingroom.service
+    mode: "0644"
+
+- name: Start Living Room Cloud
+  become: true
+  ansible.builtin.systemd:
+    name: livingroom
+    enabled: true
+    state: restarted
+    daemon_reload: true

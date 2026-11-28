@@ -1,3 +1,4 @@
+# Living Room Cloud release. "~" is this user's home.
 packages:
   - golang-go
   - qbittorrent
@@ -13,6 +14,7 @@ firewall_rules:
   - { port: '22', proto: 'tcp', comment: 'SSH' }
   - { port: '80', proto: 'tcp', comment: 'HTTP' }
   - { port: '443', proto: 'tcp', comment: 'HTTPS' }
+  - { port: '5353', proto: 'udp', comment: 'mDNS' }
   - { port: '3000', proto: 'tcp', comment: 'Next.js' }
   - { port: '8080', proto: 'tcp', comment: 'Development Proxy' }
 
@@ -20,6 +22,17 @@ firewall_rules:
   # - { port: '137', proto: 'udp', comment: 'SMB NetBIOS name' }
   # - { port: '139', proto: 'tcp', comment: 'SMB NetBIOS session' }
   # - { port: '138', proto: 'udp', comment: 'SMB NetBIOS datagram' }
+
+livingroomcloud:
+  user: livingroomcloud
+  dashboard_dir: "~/.livingroom/dashboard"
+  server_dir: "~/.livingroom/server"
+  data_dir: "~/.livingroom"
+  log: "~/.livingroom/livingroom.log"
+  listen: ":80"
+  hostname: livingroomcloud
+  music: "~/Music"
+  videos: "~/Videos"
 
 smb_shares:
   - name: videos

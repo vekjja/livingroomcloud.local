@@ -16,4 +16,4 @@
     - { role: ufw, tags: ['ufw', 'network'] }
     # - { role: wakeonlan, tags: ['wakeonlan', 'network'] }
 
-    - { role: nerd-fonts, tags: ['nerd-fonts'] }
+    - { role: livingroomcloud, tags: ['livingroomcloud', 'deploy'] }
