@@ -1,5 +1,16 @@
-# Living Room Cloud release. "~" is this user's home.
+livingroomcloud:
+  hostname: livingroomcloud
+  arch: arm64
+  listen: ":80"
+  music: "~/Music"
+  videos: "~/Videos"
+  data_dir: "~/.livingroom"
+  server_dir: "~/.livingroom/server"
+  log: "~/.livingroom/livingroom.log"
+  dashboard_dir: "~/.livingroom/dashboard"
+
 packages:
+  - ffmpeg
   - golang-go
   - qbittorrent
 
@@ -22,17 +33,6 @@ firewall_rules:
   # - { port: '137', proto: 'udp', comment: 'SMB NetBIOS name' }
   # - { port: '139', proto: 'tcp', comment: 'SMB NetBIOS session' }
   # - { port: '138', proto: 'udp', comment: 'SMB NetBIOS datagram' }
-
-livingroomcloud:
-  user: livingroomcloud
-  dashboard_dir: "~/.livingroom/dashboard"
-  server_dir: "~/.livingroom/server"
-  data_dir: "~/.livingroom"
-  log: "~/.livingroom/livingroom.log"
-  listen: ":80"
-  hostname: livingroomcloud
-  music: "~/Music"
-  videos: "~/Videos"
 
 smb_shares:
   - name: videos
