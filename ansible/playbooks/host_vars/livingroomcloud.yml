@@ -1,7 +1,5 @@
 packages:
   - golang-go
-  # - k9s
-  - kubectx
   - qbittorrent
 
 files:
@@ -17,21 +15,18 @@ firewall_rules:
   - { port: '443', proto: 'tcp', comment: 'HTTPS' }
   - { port: '3000', proto: 'tcp', comment: 'Next.js' }
   - { port: '8080', proto: 'tcp', comment: 'Development Proxy' }
+
   # - { port: '445', proto: 'tcp', comment: 'SMB over TCP' }
   # - { port: '137', proto: 'udp', comment: 'SMB NetBIOS name' }
   # - { port: '139', proto: 'tcp', comment: 'SMB NetBIOS session' }
   # - { port: '138', proto: 'udp', comment: 'SMB NetBIOS datagram' }
 
 smb_shares:
-  - name: movies
-    path: /usr/share/movies
+  - name: videos
+    path: /home/livingroomcloud/Videos
     comment: Movies Share
 
   - name: music
-    path: /usr/share/music
+    path: /home/livingroomcloud/Music
     comment: Music Share
-
-  - name: series
-    path: /usr/share/series
-    comment: Series Share
 

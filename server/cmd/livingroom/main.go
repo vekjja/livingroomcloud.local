@@ -1,0 +1,98 @@
+// Living Room Cloud serves the dashboard and its API on this machine.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"livingroom.cloud/server/internal/config"
+	"livingroom.cloud/server/internal/httpapi"
+)
+
+func main() {
+	addrFlag := flag.String("addr", "", "listen address, overrides the config file")
+	configFlag := flag.String("config", "", "server config file (default ./livingroomcloud.config, then ~/.livingroomcloud.config)")
+	flag.Parse()
+
+	configPath, err := config.Resolve(*configFlag)
+	if err != nil {
+		slog.Error("startup failed", "err", err)
+		os.Exit(1)
+	}
+	var host config.Host
+	if configPath != "" {
+		host, err = config.Read(configPath)
+		if err != nil {
+			slog.Error("startup failed", "err", err)
+			os.Exit(1)
+		}
+	}
+	layout := httpapi.ApplyHost(httpapi.DefaultLayout(), host)
+	addr := httpapi.ListenAddr(*addrFlag, host.Listen)
+
+	srv, err := httpapi.New(layout)
+	if err != nil {
+		slog.Error("startup failed", "err", err)
+		os.Exit(1)
+	}
+
+	httpServer := &http.Server{
+		Addr:              addr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("listening", "addr", addr, "config", configPath)
+		fmt.Printf("Living Room Cloud  http://localhost%s\n", portSuffix(addr))
+		if configPath != "" {
+			fmt.Printf("  config             %s\n", configPath)
+		} else {
+			fmt.Printf("  config             not found\n")
+			for _, candidate := range config.SearchPaths() {
+				fmt.Printf("                       %s\n", candidate)
+			}
+		}
+		fmt.Printf("  music              %s\n", layout.Music.Path)
+		fmt.Printf("  movies             %s\n", layout.Movies.Path)
+		fmt.Printf("  log                %s\n", srv.LogFile)
+		if layout.Dashboard != "" {
+			fmt.Printf("  dashboard          %s\n", layout.Dashboard)
+		} else {
+			fmt.Printf("  dashboard          not built\n")
+		}
+		errCh <- httpServer.ListenAndServe()
+	}()
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	select {
+	case err := <-errCh:
+		if err != nil && err != http.ErrServerClosed {
+			slog.Error("server stopped", "err", err)
+			os.Exit(1)
+		}
+	case <-sig:
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(ctx)
+	}
+}
+
+func portSuffix(addr string) string {
+	if len(addr) > 0 && addr[0] == ':' {
+		return addr
+	}
+	if addr == "" {
+		return ":8080"
+	}
+	return addr
+}

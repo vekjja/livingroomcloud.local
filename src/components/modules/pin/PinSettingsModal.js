@@ -101,8 +101,8 @@ export default function PinSettingsModal({
         onChange={(e) => onPinDataChange({ remoteURL: e.target.value })}
         variant="outlined"
         fullWidth
-        placeholder="http://192.168.1.100 or esp32.local"
-        helperText="Leave empty to use local ESP32. Include protocol (http://) for remote devices."
+        placeholder="http://192.168.1.100 or livingroom.local"
+        helperText="Leave empty to use this host. Include a protocol (http://) to target another machine."
         sx={{ marginBottom: 2 }}
         data-no-dnd="true"
       />

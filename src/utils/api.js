@@ -21,6 +21,10 @@ const isPrivateIp = (hostname) => {
 // The dashboard dev server also listens on 3000. Opening it by this
 // computer's LAN address is not the device, so API and sockets stay pointed
 // at the device host.
+const apiPort = () =>
+  process.env.REACT_APP_API_PORT ||
+  (process.env.NODE_ENV === "development" ? "8080" : "80");
+
 const isDevServerOrigin = () => {
   if (typeof window === "undefined") return false;
   return (
@@ -34,11 +38,11 @@ const isDeviceHostedOrigin = () => {
   const isLocalhost =
     hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
   const isCloudHost =
-    hostname === "espwifi.io" || hostname.endsWith(".espwifi.io");
+    hostname === "livingroom.cloud" || hostname.endsWith(".livingroom.cloud");
 
   // If you're viewing the UI from the device itself (mDNS `.local` or direct LAN IP),
   // always prefer same-origin. This avoids breakage when the device hostname changes
-  // (e.g. espwifi.local -> spark.local) and avoids relying on baked env vars.
+  // (e.g. livingroom.local -> spark.local) and avoids relying on baked env vars.
   return (
     !isLocalhost &&
     !isCloudHost &&
@@ -55,15 +59,15 @@ export const getApiUrl = () => {
   // When served from the device, always use same-origin (relative URLs).
   if (isDeviceHostedOrigin()) return "";
 
-  // Allow explicit API override even in production (e.g. app on espwifi.io,
-  // API on espwifi.local).
+  // Allow explicit API override even in production (e.g. app on livingroom.cloud,
+  // API on livingroom.local).
   const forcedHost = process.env.REACT_APP_API_HOST;
   if (forcedHost) {
-    const forcedPort = process.env.REACT_APP_API_PORT || 80;
+    const forcedPort = apiPort();
     const forcedProtocol = normalizeProtocol(
       process.env.REACT_APP_API_PROTOCOL ||
         // If we're explicitly pointing at a device host, default to HTTP
-        // even when the dashboard is served over HTTPS (espwifi.io).
+        // even when the dashboard is served over HTTPS (livingroom.cloud).
         "http:"
     );
     // If the page is HTTPS but the forced API protocol is HTTP, browsers will
@@ -78,9 +82,9 @@ export const getApiUrl = () => {
   // Default production behavior: use relative URLs (same-origin)
   if (process.env.NODE_ENV === "production") return "";
 
-  // Use environment variables if set, otherwise default to localhost:80
+  // Local development talks to the Go server. Production uses the page origin.
   const hostname = process.env.REACT_APP_API_HOST || "localhost";
-  const port = process.env.REACT_APP_API_PORT || 3000;
+  const port = apiPort();
   return `http://${hostname}:${port}`;
 };
 
@@ -116,7 +120,7 @@ export const getWebSocketUrl = (mdnsHostname = null) => {
 
   // If an API host is explicitly forced, prefer it over any passed hostname.
   // This keeps WS behavior consistent with HTTP requests when the dashboard is
-  // served from a different origin (e.g. espwifi.io).
+  // served from a different origin (e.g. livingroom.cloud).
   const forcedHost = process.env.REACT_APP_API_HOST;
 
   // Same rationale as getApiUrl(): on HTTPS pages, do not attempt ws:// to a
@@ -128,8 +132,7 @@ export const getWebSocketUrl = (mdnsHostname = null) => {
       normalizeProtocol(process.env.REACT_APP_WS_PROTOCOL || "ws:") === "ws:"
     );
 
-  // Use provided hostname as-is (do NOT force ".local"; firmware may not run mDNS
-  // and callers may already pass a full hostname like "espwifi.local").
+  // Use the hostname as given. Callers may already pass a full name.
   // Otherwise use environment variables, falling back to the current page host.
   const hostname =
     (canUseForcedHost ? forcedHost : null) || mdnsHostname || null;
@@ -140,7 +143,7 @@ export const getWebSocketUrl = (mdnsHostname = null) => {
     return `${protocol}//${window.location.host}`;
   }
 
-  const port = process.env.REACT_APP_API_PORT || 80;
+  const port = apiPort();
   return `${protocol}//${hostname}:${port}`;
 };
 
@@ -180,7 +183,7 @@ export const buildWebSocketUrl = (path, mdnsHostname = null) => {
   let url = `${wsUrl}${path}`;
 
   // WebSocket API doesn't allow setting custom headers.
-  // Pass auth token via query param so firmware can validate connections.
+  // The WebSocket API cannot set headers, so the token travels in the query string.
   const token = getAuthToken();
 
   // Only add token parameter if we have a valid token

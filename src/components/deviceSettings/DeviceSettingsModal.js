@@ -105,7 +105,7 @@ export default function DeviceSettingsModal({
     });
 
     handleCloseModal();
-    // Wait longer for device to restart (ESP32 typically takes 2-4 seconds)
+    // Give the host a moment to come back after a restart.
     setTimeout(() => {
       window.location.reload();
     }, 5000);

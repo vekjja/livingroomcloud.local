@@ -1,5 +1,5 @@
-const MODULES_KEY = "espwifi.browserModules";
-const LAYOUT_KEY = "espwifi.moduleLayout";
+const MODULES_KEY = "livingroom.browserModules";
+const LAYOUT_KEY = "livingroom.moduleLayout";
 
 function readJson(key) {
   try {

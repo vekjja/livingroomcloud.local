@@ -4,8 +4,6 @@
  *
  * This component displays and allows editing of all device settings using
  * modular, reusable card components.
- *
- * @see https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/network/esp_wifi.html
  */
 
 import React from "react";

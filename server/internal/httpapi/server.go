@@ -1,0 +1,249 @@
+// Package httpapi is the dashboard's HTTP and WebSocket API.
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"livingroom.cloud/server/internal/auth"
+	"livingroom.cloud/server/internal/config"
+	"livingroom.cloud/server/internal/fsys"
+	"livingroom.cloud/server/internal/system"
+)
+
+func init() {
+	_ = mime.AddExtensionType(".mkv", "video/x-matroska")
+	_ = mime.AddExtensionType(".m4a", "audio/mp4")
+	_ = mime.AddExtensionType(".flac", "audio/flac")
+	_ = mime.AddExtensionType(".aac", "audio/aac")
+	_ = mime.AddExtensionType(".opus", "audio/ogg")
+	_ = mime.AddExtensionType(".webm", "video/webm")
+}
+
+// Server is the local Living Room Cloud process.
+type Server struct {
+	Config    *config.Store
+	Auth      *auth.Service
+	Files     *fsys.Roots
+	Host      *system.Host
+	LogFile   string
+	Dashboard string
+}
+
+// New prepares storage, config, and logging from layout.
+func New(layout Layout) (*Server, error) {
+	dataAbs, err := filepath.Abs(layout.Data)
+	if err != nil {
+		return nil, err
+	}
+	roots := &fsys.Roots{LFS: dataAbs, Libraries: absLibraries(layout.libraries())}
+	if err := roots.Prepare(); err != nil {
+		return nil, err
+	}
+	store, err := config.Open(filepath.Join(dataAbs, "config.json"), layout.musicVirtual(), layout.movieVirtual())
+	if err != nil {
+		return nil, err
+	}
+	logFile := layout.Log
+	if logFile == "" {
+		logFile = filepath.Join(dataAbs, "livingroom.log")
+	}
+	if abs, err := filepath.Abs(logFile); err == nil {
+		logFile = abs
+	}
+	if err := openLog(logFile); err != nil {
+		return nil, err
+	}
+	dash := layout.Dashboard
+	if dash != "" {
+		if abs, err := filepath.Abs(dash); err == nil {
+			dash = abs
+		}
+	}
+	s := &Server{
+		Config:    store,
+		Files:     roots,
+		Host:      &system.Host{},
+		LogFile:   logFile,
+		Dashboard: dash,
+	}
+	s.Auth = auth.New(store.Auth)
+	slog.Info("living room cloud ready", "data", dataAbs, "dashboard", dash, "libraries", roots.Paths())
+	return s, nil
+}
+
+func absLibraries(libs []fsys.Library) []fsys.Library {
+	out := make([]fsys.Library, len(libs))
+	for i, lib := range libs {
+		if abs, err := filepath.Abs(lib.Path); err == nil {
+			lib.Path = abs
+		}
+		out[i] = lib
+	}
+	return out
+}
+
+// Handler is the public HTTP handler, including CORS.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("POST /api/auth/login", s.login)
+	mux.HandleFunc("GET /api/info", s.authed(s.info))
+	mux.HandleFunc("GET /api/storage", s.authed(s.storage))
+	mux.HandleFunc("GET /api/files", s.authed(s.listFiles))
+	mux.HandleFunc("POST /api/files/mkdir", s.authed(s.mkdir))
+	mux.HandleFunc("POST /api/files/rename", s.authed(s.rename))
+	mux.HandleFunc("POST /api/files/delete", s.authed(s.delete))
+	mux.HandleFunc("GET /api/stream", s.authed(s.stream))
+	mux.HandleFunc("POST /api/restart", s.authed(s.restart))
+	mux.HandleFunc("POST /api/gpio", s.authed(s.gpio))
+	mux.HandleFunc("GET /sd/", s.authed(s.serveDisk("sd", "/sd")))
+	mux.HandleFunc("GET /lfs/", s.authed(s.serveDisk("lfs", "/lfs")))
+	mux.HandleFunc("GET /ws/control", s.control)
+	mux.HandleFunc("GET /ws/media", s.media)
+	if s.Dashboard != "" {
+		mux.Handle("GET /", s.dashboard())
+	}
+	return s.withCORS(s.recover(mux))
+}
+
+func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "name": "Living Room Cloud"})
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid credentials"})
+		return
+	}
+	token, ok := s.Auth.Login(body.Username, body.Password)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": token})
+}
+
+func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.snapshot())
+}
+
+func (s *Server) restart(w http.ResponseWriter, _ *http.Request) {
+	slog.Info("restart requested; this process keeps running")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) gpio(w http.ResponseWriter, r *http.Request) {
+	// Host GPIO is not wired in local development. Accept the call so a pin
+	// card can update its own state without a transport error.
+	io.Copy(io.Discard, io.LimitReader(r.Body, 1<<20))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) snapshot() system.Snapshot {
+	return s.Host.Collect(s.Files.LFS, s.Files.Paths())
+}
+
+func (s *Server) allowed(r *http.Request) bool {
+	enabled, _, _ := s.Config.Auth()
+	if !enabled {
+		return true
+	}
+	return s.Auth.Valid(tokenFrom(r))
+}
+
+func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.allowed(r) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) recover(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				slog.Error("request panic", "err", rec, "path", r.URL.Path)
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" && allowOrigin(origin) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func allowOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	switch host {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	if host == "livingroom.cloud" || strings.HasSuffix(host, ".livingroom.cloud") || strings.HasSuffix(host, ".local") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast())
+}
+
+func tokenFrom(r *http.Request) string {
+	header := r.Header.Get("Authorization")
+	if len(header) >= 7 && strings.EqualFold(header[:7], "bearer ") {
+		return strings.TrimSpace(header[7:])
+	}
+	return r.URL.Query().Get("token")
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func openLog(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, f), &slog.HandlerOptions{Level: slog.LevelInfo})))
+	return nil
+}

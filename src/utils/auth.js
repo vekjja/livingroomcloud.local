@@ -4,7 +4,7 @@
 
 import { safeGetItem, safeRemoveItem, safeSetItem } from "./storage";
 
-const TOKEN_KEY = "espwifi_auth_token";
+const TOKEN_KEY = "livingroom_auth_token";
 
 /**
  * Get the stored authentication token

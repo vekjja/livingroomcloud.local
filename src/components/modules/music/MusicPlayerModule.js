@@ -236,7 +236,7 @@ export default function MusicPlayerModule({
     return await controlWs.sendCommand(cmd, 10000);
   };
 
-  // Load music files from SD card using WebSocket
+  // Load music files from the media library.
   const loadMusicFiles = async () => {
     if (
       !deviceOnline ||
@@ -256,7 +256,7 @@ export default function MusicPlayerModule({
       // Use WebSocket to list files (like FileBrowser does)
       const response = await sendWsCommand({
         cmd: "list_files",
-        fs: "sd", // SD card file system
+        fs: "sd", // media library
         path: musicDir,
       });
 

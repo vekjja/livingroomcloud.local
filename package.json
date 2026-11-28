@@ -1,11 +1,12 @@
 {
-  "name": "dashboard",
+  "name": "living-room-cloud",
   "version": "0.1.0",
   "private": true,
   "homepage": "/",
   "scripts": {
+    "build": "react-scripts build",
     "start": "BROWSER=none react-scripts start",
-    "build": "BUILD_PATH='./data' react-scripts build",
+    "server": "cd server && go run ./cmd/livingroom",
     "provision": "cd ./ansible && ansible-playbook playbooks/provision.yml"
   },
   "dependencies": {

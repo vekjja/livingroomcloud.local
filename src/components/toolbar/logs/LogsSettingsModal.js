@@ -205,16 +205,16 @@ export default function LogsSettingsModal({
       // - SD:  /sd/<logFilePath>
       // - LFS: /lfs/<logFilePath>
       //
-      // The log file path can be configured in firmware via config.log.file or
-      // config.log.filePath; default is "/espwifi.log".
+      // The log file path comes from config.log.file or
+      // config.log.filePath; default is "/livingroom.log".
       let logFilePath =
-        config?.log?.file || config?.log?.filePath || "/espwifi.log";
+        config?.log?.file || config?.log?.filePath || "/livingroom.log";
       if (
         typeof logFilePath !== "string" ||
         logFilePath.trim() === "" ||
         logFilePath.trim().toUpperCase() === "NONE"
       ) {
-        logFilePath = "/espwifi.log";
+        logFilePath = "/livingroom.log";
       }
       if (!logFilePath.startsWith("/")) {
         logFilePath = `/${logFilePath}`;

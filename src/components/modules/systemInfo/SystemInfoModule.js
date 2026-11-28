@@ -103,7 +103,7 @@ function NetworkBody({ deviceInfo, config }) {
         inline
         valueSize={networkValueSize}
         label="Device Name:"
-        value={config?.deviceName || "espWiFi"}
+        value={config?.deviceName || "Living Room Cloud"}
       />
       <InfoRow
         inline
@@ -190,7 +190,7 @@ function StorageBody({ deviceInfo }) {
       {hasLfs && (
         <Volume
           minBlock
-          label="LittleFS"
+          label="System"
           total={deviceInfo.lfs_total}
           used={deviceInfo.lfs_used}
           fields={["used", "free", "total"]}
@@ -199,7 +199,7 @@ function StorageBody({ deviceInfo }) {
       {hasSd && (
         <Volume
           minBlock={!hasLfs}
-          label="SD Card"
+          label="Media"
           total={deviceInfo.sd_total}
           used={deviceInfo.sd_used}
           fields={["used", "free", "total"]}

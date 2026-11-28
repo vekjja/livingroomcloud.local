@@ -72,7 +72,7 @@ export default function MoviePlayerSettingsModal({
           onChange={(e) => handleChange("movieDir", e.target.value)}
           fullWidth
           placeholder="/movies"
-          helperText="Path to the movie folder on the SD card (e.g., /movies)"
+          helperText="Path to the movie folder in the media library (for example, /movies)"
         />
         <Box
           sx={{

@@ -135,7 +135,7 @@ export default function Module({
   }, [sizeScale]);
 
   // Memory and network grow to their content. Storage's floor is one volume
-  // so the card can scroll between LittleFS and the SD card.
+  // so the card can scroll between system storage and the media library.
   useLayoutEffect(() => {
     const card = cardRef.current;
     if (!card) return undefined;

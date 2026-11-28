@@ -30,7 +30,7 @@ export function openMovieFile(url, path) {
         waiters.shift();
         const reason =
           msg.error === "unknown_cmd"
-            ? "Update the device firmware to play movies."
+            ? "The server cannot read that movie."
             : msg.error || "media read failed";
         waiter.reject(new Error(reason));
         return;

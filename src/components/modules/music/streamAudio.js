@@ -585,7 +585,7 @@ export function unlockContext(ctx, gain) {
     }
     gain.connect(ctx.destination);
   }
-  if (ctx.__espwifiKeeper) return;
+  if (ctx.__audioKeeper) return;
   try {
     const rate = ctx.sampleRate || 44100;
     const buffer = ctx.createBuffer(1, rate, rate);
@@ -596,7 +596,7 @@ export function unlockContext(ctx, gain) {
     src.loop = true;
     src.connect(ctx.destination);
     src.start();
-    ctx.__espwifiKeeper = src;
+    ctx.__audioKeeper = src;
   } catch {
     // ignore
   }

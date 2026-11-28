@@ -49,19 +49,19 @@ export default function MemoryInfoCard({ deviceInfo, loading = false }) {
           <Grid container spacing={2}>
             <Grid item xs={12} sm={4}>
               <InfoRow
-                label="Used Heap:"
+                label="Used:"
                 value={bytesToHumanReadable(used_heap)}
               />
             </Grid>
             <Grid item xs={12} sm={4}>
               <InfoRow
-                label="Free Heap:"
+                label="Free:"
                 value={bytesToHumanReadable(free_heap)}
               />
             </Grid>
             <Grid item xs={12} sm={4}>
               <InfoRow
-                label="Total Heap:"
+                label="Total:"
                 value={bytesToHumanReadable(total_heap)}
               />
             </Grid>

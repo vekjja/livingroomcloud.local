@@ -64,7 +64,7 @@ export default function PinModule({
       newPinState.duty = duty;
     }
 
-    // For immediate pin state changes (like toggling), send to ESP32 via WebSocket
+    // Pin toggles go to the server over the control socket.
     // For configuration changes (like settings), only update local config
     if (
       config &&

@@ -17,6 +17,15 @@
 # local device config; may contain API keys
 /public/config.json
 
+# local server state
+/server/data/config.json
+/server/data/*.log
+/server/data/*.tmp
+/server/media/music/*
+!/server/media/music/.gitkeep
+/server/media/movies/*
+!/server/media/movies/.gitkeep
+
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

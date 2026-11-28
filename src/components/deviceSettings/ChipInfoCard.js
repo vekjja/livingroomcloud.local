@@ -2,7 +2,7 @@
  * @file ChipInfoCard.js
  * @brief Chip information display card
  *
- * Displays chip model + ESP-IDF SDK version from /api/info.
+ * Displays the host model, server version, and runtime.
  */
 
 import React from "react";
@@ -13,16 +13,16 @@ import InfoRow from "../common/InfoRow";
 
 export default function ChipInfoCard({ deviceInfo }) {
   return (
-    <InfoCard title="Chip" icon={MemoryIcon}>
+    <InfoCard title="Host" icon={MemoryIcon}>
       <Grid container spacing={2}>
         <Grid item xs={12} sm={4}>
-          <InfoRow label="Chip:" value={deviceInfo?.chip || "N/A"} />
+          <InfoRow label="Host:" value={deviceInfo?.chip || "N/A"} />
         </Grid>
         <Grid item xs={12} sm={4}>
-          <InfoRow label="espWiFi:" value={deviceInfo?.fw_version || "N/A"} />
+          <InfoRow label="Version:" value={deviceInfo?.fw_version || "N/A"} />
         </Grid>
         <Grid item xs={12} sm={4}>
-          <InfoRow label="ESP-IDF:" value={deviceInfo?.sdk_version || "N/A"} />
+          <InfoRow label="Runtime:" value={deviceInfo?.sdk_version || "N/A"} />
         </Grid>
       </Grid>
     </InfoCard>

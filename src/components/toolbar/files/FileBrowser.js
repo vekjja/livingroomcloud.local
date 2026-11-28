@@ -44,9 +44,9 @@ const fileTransferError = (code) => {
     case "protected":
       return "That file is protected";
     case "sd_not_mounted":
-      return "SD card is not mounted";
+      return "Media library is not available";
     case "lfs_not_mounted":
-      return "Filesystem is not mounted";
+      return "System storage is not available";
     case "file_open_failed":
       return "Could not open the file";
     case "write_failed":
@@ -62,7 +62,7 @@ const fileTransferError = (code) => {
     case "no_active_download":
       return "Download was interrupted";
     case "unknown_cmd":
-      return "Device firmware needs to be redeployed";
+      return "The server does not support that command";
     default:
       return code || "Transfer failed";
   }
@@ -966,15 +966,15 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
               <ToggleButton value="sd">
                 <StorageIcon sx={{ mr: 0.5 }} />
                 <Box sx={{ display: { xs: "none", sm: "inline" } }}>
-                  SD Card
+                  Media
                 </Box>
-                <Box sx={{ display: { xs: "inline", sm: "none" } }}>SD</Box>
+                <Box sx={{ display: { xs: "inline", sm: "none" } }}>Lib</Box>
               </ToggleButton>
             )}
             <ToggleButton value="lfs">
               <StorageIcon sx={{ mr: 0.5 }} />
-              <Box sx={{ display: { xs: "none", sm: "inline" } }}>Device</Box>
-              <Box sx={{ display: { xs: "inline", sm: "none" } }}>Int</Box>
+              <Box sx={{ display: { xs: "none", sm: "inline" } }}>System</Box>
+              <Box sx={{ display: { xs: "inline", sm: "none" } }}>Sys</Box>
             </ToggleButton>
           </ToggleButtonGroup>
 
@@ -1119,7 +1119,7 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
                   letterSpacing: 0.5,
                 }}
               >
-                {fileSystem === "sd" ? "SD Card" : "Device"} Storage
+                {fileSystem === "sd" ? "Media" : "System"} Storage
               </Typography>
               <Typography
                 variant="caption"

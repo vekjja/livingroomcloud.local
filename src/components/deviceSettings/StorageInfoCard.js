@@ -1,6 +1,6 @@
 /**
  * @file StorageInfoCard.js
- * @brief Storage information card for LittleFS and SD card
+ * @brief Storage information card for system disk and the media library
  * 
  * Displays storage usage with color-coded progress bars
  */
@@ -70,7 +70,7 @@ export default function StorageInfoCard({ deviceInfo, loading = false }) {
           <SectionTitle {...SECTIONS.storage} sx={{ mb: 2 }} />
 
           <Grid container spacing={2} sx={{ mt: 0.5 }}>
-            {/* LittleFS Storage */}
+            {/* System storage */}
             {hasLfsInfo && (
               <Grid item xs={12}>
                 <Box
@@ -145,7 +145,7 @@ export default function StorageInfoCard({ deviceInfo, loading = false }) {
               </Grid>
             )}
 
-            {/* SD Card Storage */}
+            {/* Media Storage */}
             {hasSdInfo && (
               <Grid item xs={12}>
                 <Box

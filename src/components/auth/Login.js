@@ -49,7 +49,7 @@ const Login = ({ onLoginSuccess }) => {
       open={true}
       onClose={() => {}} // Prevent closing - user must login
       disableEscapeKeyDown={true} // Prevent ESC key from closing
-      title="espWiFi Login"
+      title="Living Room Cloud"
       maxWidth="sm"
       actions={
         <Button

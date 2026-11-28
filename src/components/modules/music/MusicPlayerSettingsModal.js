@@ -88,7 +88,7 @@ export default function MusicPlayerSettingsModal({
           onChange={(e) => handleChange("musicDir", e.target.value)}
           fullWidth
           placeholder="/music"
-          helperText="Path to the music folder on the SD card (e.g., /music)"
+          helperText="Path to the music folder in the media library (for example, /music)"
         />
 
         {/* Information */}

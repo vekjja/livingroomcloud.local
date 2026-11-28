@@ -20,12 +20,9 @@ import {
   withBrowserModules,
 } from "./components/modules/moduleLayout";
 
-// espwifi.local resolves over mDNS. The IPv4 answer is immediate, but the
-// IPv6 query sits until it times out (~5s). Chrome's WebSocket uses that
-// full lookup, so a short connect timeout aborts every attempt before the
-// socket can open. Once the device tells us its address, later attempts
-// skip the name.
-const DEVICE_ADDRESS_KEY = "espwifi.deviceAddress";
+// A .local name can stall on its IPv6 lookup. Once the server reports its
+// address, later connections use that and can fail fast.
+const DEVICE_ADDRESS_KEY = "livingroom.deviceAddress";
 const NAME_CONNECT_TIMEOUT_MS = 8000;
 const ADDRESS_CONNECT_TIMEOUT_MS = 2000;
 
@@ -200,6 +197,12 @@ function App() {
   useEffect(() => {
     musicPlaybackStateRef.current = musicPlaybackState;
   }, [musicPlaybackState]);
+
+  useEffect(() => {
+    const name =
+      localConfig?.deviceName || config?.deviceName || "Living Room Cloud";
+    document.title = name;
+  }, [localConfig, config]);
 
   const apiURL = getApiUrl();
   const headerRef = useRef(null);
@@ -769,7 +772,7 @@ function App() {
           transition: "background-color 0.3s ease",
         }}
       >
-        {localConfig?.["deviceName"] || config?.["deviceName"] || "espWiFi"}
+        {localConfig?.["deviceName"] || config?.["deviceName"] || "Living Room Cloud"}
       </Container>
 
       {/* Settings Button Bar */}
