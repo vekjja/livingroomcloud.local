@@ -21,10 +21,4 @@
     - selected_packages | length > 0
     - ansible_facts['os_family'] in ['Debian', 'RedHat']
 
-- name: Include Debian Tasks
-  ansible.builtin.include_tasks: debian.yml
-  when: ansible_facts['os_family'] == 'Debian'
 
-- name: Include RedHat Tasks
-  ansible.builtin.include_tasks: redhat.yml
-  when: ansible_facts['os_family'] == 'RedHat'

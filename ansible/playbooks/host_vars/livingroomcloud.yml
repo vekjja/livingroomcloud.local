@@ -15,6 +15,7 @@ firewall_rules:
   - { port: '22', proto: 'tcp', comment: 'SSH' }
   - { port: '80', proto: 'tcp', comment: 'HTTP' }
   - { port: '443', proto: 'tcp', comment: 'HTTPS' }
+  - { port: '3000', proto: 'tcp', comment: 'Next.js' }
   - { port: '8080', proto: 'tcp', comment: 'Development Proxy' }
   # - { port: '445', proto: 'tcp', comment: 'SMB over TCP' }
   # - { port: '137', proto: 'udp', comment: 'SMB NetBIOS name' }
