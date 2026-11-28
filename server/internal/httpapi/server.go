@@ -28,6 +28,10 @@ func init() {
 	_ = mime.AddExtensionType(".aac", "audio/aac")
 	_ = mime.AddExtensionType(".opus", "audio/ogg")
 	_ = mime.AddExtensionType(".webm", "video/webm")
+	_ = mime.AddExtensionType(".mp4", "video/mp4")
+	_ = mime.AddExtensionType(".m4v", "video/mp4")
+	_ = mime.AddExtensionType(".mov", "video/quicktime")
+	_ = mime.AddExtensionType(".mp3", "audio/mpeg")
 }
 
 // Server is the local Living Room Cloud process.

@@ -31,6 +31,7 @@ import { buildWebSocketUrl } from "../../../utils/api";
 import { libraryLabel, listLibraryFiles } from "../../../utils/libraryFiles";
 import { openMovieFile } from "./movieStream";
 import { createMoviePlayback } from "./moviePlayback";
+import { canUseWebCodecs, createNativePlayback, movieHttpUrl } from "./nativePlayback";
 
 const MOVIE_EXTENSIONS = [".mp4", ".m4v", ".mov", ".mkv", ".webm"];
 
@@ -86,7 +87,9 @@ export default function MoviePlayerModule({
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
 
+  const [native] = useState(() => !canUseWebCodecs());
   const canvasRef = useRef(null);
+  const videoRef = useRef(null);
   const stageRef = useRef(null);
   const playerRef = useRef(null);
   const seqRef = useRef(0);
@@ -109,9 +112,10 @@ export default function MoviePlayerModule({
   }, [config?.videoDir, config?.movieDir]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
-    const player = createMoviePlayback(canvas, {
+    const surface = native ? videoRef.current : canvasRef.current;
+    if (!surface) return undefined;
+    const create = native ? createNativePlayback : createMoviePlayback;
+    const player = create(surface, {
       onTime: (time, total) => {
         if (seekingRef.current) return;
         const second = Math.floor(time);
@@ -144,10 +148,11 @@ export default function MoviePlayerModule({
     playerRef.current = player;
     player.setVolume(volume);
     return () => {
-      player.stop();
+      if (player.dispose) player.dispose();
+      else player.stop();
       playerRef.current = null;
     };
-  }, []);
+  }, [native]);
 
   useEffect(() => {
     if (!deviceOnline) {
@@ -210,16 +215,15 @@ export default function MoviePlayerModule({
     durationRef.current = 0;
     shownSecondRef.current = -1;
     try {
-      const mediaWsUrl = buildWebSocketUrl(
-        "/ws/media",
-        globalConfig?.hostname || globalConfig?.deviceName || null
-      );
-      if (!mediaWsUrl) throw new Error("Media socket is unavailable.");
-      const handle = openMovieFile(
-        mediaWsUrl,
-        file.path || joinPath(videoRoot(config), file.name)
-      );
-      await player.load(handle);
+      const host = globalConfig?.hostname || globalConfig?.deviceName || null;
+      const path = file.path || joinPath(videoRoot(config), file.name);
+      if (native) {
+        await player.load(movieHttpUrl(path, host));
+      } else {
+        const mediaWsUrl = buildWebSocketUrl("/ws/media", host);
+        if (!mediaWsUrl) throw new Error("Media socket is unavailable.");
+        await player.load(openMovieFile(mediaWsUrl, path));
+      }
       if (seq !== seqRef.current) return;
       await player.play();
       if (seq !== seqRef.current) return;
@@ -250,7 +254,13 @@ export default function MoviePlayerModule({
       setIsPaused(true);
     } else {
       setIsPaused(false);
-      player.play().then(() => setIsPlaying(true));
+      player
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch((err) => {
+          setError(err?.message || "Playback failed");
+          setIsPaused(true);
+        });
     }
   };
 
@@ -400,10 +410,19 @@ export default function MoviePlayerModule({
               cursor: "pointer",
             }}
           >
-            <canvas
-              ref={canvasRef}
-              style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
-            />
+            {native ? (
+              <video
+                ref={videoRef}
+                playsInline
+                preload="metadata"
+                style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+              />
+            ) : (
+              <canvas
+                ref={canvasRef}
+                style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+              />
+            )}
             {(opening || error || (!current && !opening)) && (
               <Box
                 sx={{

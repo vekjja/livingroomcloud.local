@@ -1,5 +1,4 @@
 const MODULES_KEY = "livingroom.browserModules";
-const LAYOUT_KEY = "livingroom.moduleLayout";
 
 function readJson(key) {
   try {
@@ -18,15 +17,10 @@ function writeJson(key, value) {
   }
 }
 
-function applyLegacyLayout(modules) {
-  const store = readJson(LAYOUT_KEY);
-  if (!store) return modules;
-  return (modules || []).map((module) => {
-    const saved = store[String(module?.key)];
-    if (!saved) return module;
-    return { ...module, ...saved };
-  });
-}
+const DEFAULT_MODULES = [
+  { type: "musicPlayer", name: "Music", musicDir: "/Music", key: 1 },
+  { type: "moviePlayer", name: "Videos", videoDir: "/Videos", key: 2 },
+];
 
 export function readBrowserModules() {
   const stored = readJson(MODULES_KEY);
@@ -37,20 +31,18 @@ export function rememberBrowserModules(modules) {
   writeJson(MODULES_KEY, { modules: Array.isArray(modules) ? modules : [] });
 }
 
-// First visit keeps whatever the device already had, including an older
-// layout saved only in this browser. After that, the browser copy wins.
-export function adoptBrowserModules(deviceModules) {
+// A browser with nothing saved starts with Music and Videos. After that, the
+// browser copy wins.
+export function adoptBrowserModules() {
   const stored = readBrowserModules();
   if (stored) return stored;
-  const seeded = applyLegacyLayout(
-    Array.isArray(deviceModules) ? deviceModules : []
-  );
+  const seeded = DEFAULT_MODULES.map((module) => ({ ...module }));
   rememberBrowserModules(seeded);
   return seeded;
 }
 
 export function withBrowserModules(config) {
-  const modules = adoptBrowserModules(config?.modules);
+  const modules = adoptBrowserModules();
   if (!config || config.modules === modules) return config;
   return { ...config, modules };
 }

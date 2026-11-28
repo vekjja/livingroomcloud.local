@@ -143,11 +143,8 @@ func (s *Store) defaults() map[string]any {
 			},
 		},
 		"modules": []any{
-			map[string]any{"type": "systemInfo", "info": "network", "name": "Network", "key": 1},
-			map[string]any{"type": "systemInfo", "info": "memory", "name": "Memory", "key": 2},
-			map[string]any{"type": "systemInfo", "info": "storage", "name": "Storage", "key": 3},
-			map[string]any{"type": "musicPlayer", "name": "Music", "musicDir": music, "key": 4},
-			map[string]any{"type": "moviePlayer", "name": "Videos", "videoDir": movies, "movieDir": movies, "key": 5},
+			map[string]any{"type": "musicPlayer", "name": "Music", "musicDir": music, "key": 1},
+			map[string]any{"type": "moviePlayer", "name": "Videos", "videoDir": movies, "movieDir": movies, "key": 2},
 		},
 	}
 }
