@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"livingroom.cloud/server/internal/config"
@@ -30,6 +32,25 @@ func TestApplyHostOverridesPaths(t *testing.T) {
 	}
 	if got.Dashboard != "/library/Dashboard" || got.Data != "/library/data" || got.Log != "/library/livingroom.log" {
 		t.Fatalf("layout = %#v", got)
+	}
+}
+
+func TestMovieLibrarySkipsEmptyVideos(t *testing.T) {
+	dir := t.TempDir()
+	videos := filepath.Join(dir, "Videos")
+	movies := filepath.Join(dir, "Movies")
+	if err := os.Mkdir(videos, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(movies, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(movies, "clip.mp4"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := ApplyHost(Layout{}, config.Host{Videos: videos, Movies: movies})
+	if got.Movies.Path != movies || got.Movies.Name != "Movies" {
+		t.Fatalf("movies = %#v", got.Movies)
 	}
 }
 

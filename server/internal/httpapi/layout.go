@@ -47,11 +47,7 @@ func ApplyHost(layout Layout, host config.Host) Layout {
 	if host.Music != "" {
 		layout.Music = libraryAt(host.Music, []string{"music"})
 	}
-	movies := host.Videos
-	if movies == "" {
-		movies = host.Movies
-	}
-	if movies != "" {
+	if movies := movieLibraryPath(host); movies != "" {
 		layout.Movies = libraryAt(movies, []string{"movies", "videos", "movie"})
 	}
 	if host.Dashboard != "" {
@@ -64,6 +60,37 @@ func ApplyHost(layout Layout, host config.Host) Layout {
 		layout.Log = host.Log
 	}
 	return layout
+}
+
+// movieLibraryPath picks the movie folder. videos is the usual choice, but an
+// empty videos directory must not hide a movies directory that has files.
+func movieLibraryPath(host config.Host) string {
+	videos := strings.TrimSpace(host.Videos)
+	movies := strings.TrimSpace(host.Movies)
+	switch {
+	case videos != "" && movies != "":
+		if dirHasEntries(videos) || !dirHasEntries(movies) {
+			return videos
+		}
+		return movies
+	case videos != "":
+		return videos
+	default:
+		return movies
+	}
+}
+
+func dirHasEntries(path string) bool {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), ".") {
+			return true
+		}
+	}
+	return false
 }
 
 func libraryAt(path string, aliases []string) fsys.Library {
