@@ -1,9 +1,7 @@
-rdp: true
-
 packages:
   - golang-go
-  - kubectx
   # - k9s
+  - kubectx
   - qbittorrent
 
 files:
@@ -14,33 +12,11 @@ files:
     - { src: 'themes/oh-my-posh/kev.omp.json', dest: '~/.kev.omp.json' }
 
 firewall_rules:
-  - { port: '51820', proto: 'udp', comment: 'WireGuard VPN' }
   - { port: '22', proto: 'tcp', comment: 'SSH' }
-  - { port: '3389', proto: 'tcp', comment: 'RDP' }
   - { port: '445', proto: 'tcp', comment: 'SMB over TCP' }
-  - { port: '6443', proto: 'tcp', comment: 'Kubernetes API' }
   - { port: '137', proto: 'udp', comment: 'SMB NetBIOS name' }
   - { port: '139', proto: 'tcp', comment: 'SMB NetBIOS session' }
   - { port: '138', proto: 'udp', comment: 'SMB NetBIOS datagram' }
-
-k3s: # Lightweight Kubernetes: https://github.com/k3s-io/k3s/releases/
-  kubeconfig:
-    context: livingroomcloud
-    server: "{{ ansible_facts['default_ipv4']['address'] }}"
-    remote: ~/.kube/k3sconfig
-    local: "{{ lookup('env', 'HOME') }}/.kube/livingroomcloud"
-  args:
-    - "--tls-san {{ ansible_facts['default_ipv4']['address'] }}"
-    - --tls-san livingroom.cloud
-    - --disable=traefik
-    - --disable=servicelb
-    - --prefer-bundled-bin
-    - --write-kubeconfig-mode 644
-    - --write-kubeconfig ~/.kube/k3sconfig
-
-k3s_tuning:
-  enabled: true
-  inotify_max_user_instances: 32768
 
 smb_shares:
   - name: movies

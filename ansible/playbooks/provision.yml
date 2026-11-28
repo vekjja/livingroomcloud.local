@@ -14,8 +14,6 @@
     # - { role: smb, tags: ['smb', 'filesystem'] }
 
     - { role: ufw, tags: ['ufw', 'network'] }
-    - { role: rdp, tags: ['rdp', 'network'] }
-    - { role: wakeonlan, tags: ['wakeonlan', 'network'] }
+    # - { role: wakeonlan, tags: ['wakeonlan', 'network'] }
 
     - { role: nerd-fonts, tags: ['nerd-fonts'] }
-    - { role: k3s, tags: ['k3s'] }
