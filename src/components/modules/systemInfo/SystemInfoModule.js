@@ -163,12 +163,9 @@ function Volume({
 }
 
 function StorageBody({ deviceInfo }) {
-  const hasLfs =
-    deviceInfo?.lfs_total !== undefined && deviceInfo?.lfs_used !== undefined;
-  const hasSd =
-    deviceInfo?.sd_total !== undefined && deviceInfo?.sd_used !== undefined;
-  if (!hasLfs && !hasSd) {
-    return <EmptyNote>No storage information available</EmptyNote>;
+  const disks = Array.isArray(deviceInfo?.disks) ? deviceInfo.disks : [];
+  if (disks.length === 0) {
+    return <EmptyNote>No disks available</EmptyNote>;
   }
   return (
     <Box
@@ -187,24 +184,16 @@ function StorageBody({ deviceInfo }) {
         gap: "calc(12px * var(--module-scale, 1))",
       }}
     >
-      {hasLfs && (
+      {disks.map((disk, index) => (
         <Volume
-          minBlock
-          label="System"
-          total={deviceInfo.lfs_total}
-          used={deviceInfo.lfs_used}
+          key={disk.id || disk.mount || disk.name}
+          minBlock={index === 0}
+          label={disk.name || disk.mount || "Disk"}
+          total={disk.total}
+          used={disk.used}
           fields={["used", "free", "total"]}
         />
-      )}
-      {hasSd && (
-        <Volume
-          minBlock={!hasLfs}
-          label="Media"
-          total={deviceInfo.sd_total}
-          used={deviceInfo.sd_used}
-          fields={["used", "free", "total"]}
-        />
-      )}
+      ))}
     </Box>
   );
 }

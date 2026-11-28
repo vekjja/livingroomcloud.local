@@ -50,7 +50,7 @@ func New(layout Layout) (*Server, error) {
 	if err := roots.Prepare(); err != nil {
 		return nil, err
 	}
-	store, err := config.Open(filepath.Join(dataAbs, "config.json"), layout.musicVirtual(), layout.movieVirtual())
+	store, err := config.Open(filepath.Join(dataAbs, "config.json"), layout.musicVirtual(), layout.videoVirtual())
 	if err != nil {
 		return nil, err
 	}

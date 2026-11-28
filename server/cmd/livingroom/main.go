@@ -62,7 +62,7 @@ func main() {
 			}
 		}
 		fmt.Printf("  music              %s\n", layout.Music.Path)
-		fmt.Printf("  movies             %s\n", layout.Movies.Path)
+		fmt.Printf("  videos             %s\n", layout.Videos.Path)
 		fmt.Printf("  log                %s\n", srv.LogFile)
 		if layout.Dashboard != "" {
 			fmt.Printf("  dashboard          %s\n", layout.Dashboard)

@@ -35,7 +35,7 @@ export default function AddModuleModal({
   });
 
   const [movieData, setMovieData] = useState({
-    movieDir: "/movies",
+    videoDir: "/Videos",
   });
 
   const handleOpenMusicPlayerModal = () => {
@@ -53,7 +53,7 @@ export default function AddModuleModal({
   const handleOpenMovieModal = () => {
     setMovieData({
       name: "",
-      movieDir: "/movies",
+      videoDir: "/Videos",
     });
     setMovieModalOpen(true);
   };
@@ -108,19 +108,19 @@ export default function AddModuleModal({
   };
 
   const handleSaveMovie = () => {
-    if (!movieData.movieDir || movieData.movieDir.trim() === "") {
+    const raw = movieData.videoDir || movieData.movieDir || "";
+    if (!raw.trim()) {
       alert("Please enter a video directory path");
       return;
     }
 
     const existingModules = config.modules || [];
     if (existingModules.some((mod) => mod.type === "moviePlayer")) return;
+    const videoDir = raw.trim().startsWith("/") ? raw.trim() : "/" + raw.trim();
     const newMovie = {
       type: "moviePlayer",
       name: "Videos",
-      movieDir: movieData.movieDir.trim().startsWith("/")
-        ? movieData.movieDir.trim()
-        : "/" + movieData.movieDir.trim(),
+      videoDir,
       key: generateUniqueKey(existingModules),
     };
 
@@ -267,7 +267,7 @@ export default function AddModuleModal({
               </ListItemIcon>
               <ListItemText
                 primary={SECTIONS.storage.title}
-                secondary="System disk and media library"
+                secondary="Disks on this computer"
               />
             </ListItemButton>
           </ListItem>

@@ -27,13 +27,14 @@ export default function MoviePlayerSettingsModal({
   };
 
   const handleSave = () => {
-    if (!movieData.movieDir || movieData.movieDir.trim() === "") {
+    const raw = movieData.videoDir || movieData.movieDir || "";
+    if (!raw.trim()) {
       alert("Please enter a video directory path");
       return;
     }
-    let movieDir = movieData.movieDir.trim();
-    if (!movieDir.startsWith("/")) movieDir = "/" + movieDir;
-    onSave({ ...movieData, movieDir });
+    let videoDir = raw.trim();
+    if (!videoDir.startsWith("/")) videoDir = "/" + videoDir;
+    onSave({ ...movieData, videoDir });
   };
 
   return (
@@ -68,11 +69,11 @@ export default function MoviePlayerSettingsModal({
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <TextField
           label="Video directory"
-          value={movieData.movieDir || ""}
-          onChange={(e) => handleChange("movieDir", e.target.value)}
+          value={movieData.videoDir || movieData.movieDir || ""}
+          onChange={(e) => handleChange("videoDir", e.target.value)}
           fullWidth
-          placeholder="/movies"
-          helperText="Path to the movie folder in the media library (for example, /movies)"
+          placeholder="/Videos"
+          helperText="Path to the video folder in the media library (for example, /Videos)"
         />
         <Box
           sx={{

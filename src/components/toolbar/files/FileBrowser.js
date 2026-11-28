@@ -12,8 +12,6 @@ import {
   Alert,
   CircularProgress,
   LinearProgress,
-  ToggleButton,
-  ToggleButtonGroup,
   Chip,
   List,
   ListItem,
@@ -27,7 +25,6 @@ import {
   Link,
 } from "@mui/material";
 import { getFetchOptions, buildApiUrl, buildWebSocketUrl } from "../../../utils/api";
-import StorageIcon from "@mui/icons-material/Storage";
 import UploadIcon from "@mui/icons-material/Upload";
 import DownloadIcon from "@mui/icons-material/Download";
 import FolderIcon from "@mui/icons-material/Folder";
@@ -95,14 +92,10 @@ const formatBytes = (bytes) => {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
 };
 
-const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) => {
+const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
   const theme = useTheme();
   const DeleteIcon = getDeleteIcon(theme);
   const EditIcon = getEditIcon(theme);
-
-  const sdAvailable =
-    config?.sd?.initialized === true ||
-    (typeof deviceInfo?.sd_total === "number" && deviceInfo.sd_total > 0);
 
   // Check if we should use WebSocket (when controlWs is available and open)
   const useWebSocket = controlWs && controlWs.readyState === WebSocket.OPEN;
@@ -117,7 +110,8 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
     folderName: "",
   });
   const [currentPath, setCurrentPath] = useState("/");
-  const [fileSystem, setFileSystem] = useState("lfs");
+  const [fileSystem, setFileSystem] = useState("disk");
+  const [volumes, setVolumes] = useState([]);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
@@ -147,7 +141,6 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
   const mediaXferRef = useRef(null);
   const listSeqRef = useRef(0);
   const openedRef = useRef(false);
-  const promotedSdRef = useRef(false);
 
   // Helper to send WebSocket command and wait for response
   const sendWsCommand = useCallback(
@@ -538,7 +531,7 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
 
   // Fetch storage information
   const fetchStorageInfo = useCallback(
-    async (fs = fileSystem) => {
+    async (fs = fileSystem, path = currentPath) => {
       setStorageInfo((prev) => ({ ...prev, loading: true }));
 
       try {
@@ -547,6 +540,7 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
           const response = await sendWsCommand({
             cmd: "get_storage",
             fs: fs,
+            path,
           });
           setStorageInfo({
             total: response.total || 0,
@@ -558,7 +552,7 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
           // Use HTTP
           const mdnsHostname = config?.hostname || config?.deviceName;
           const storageUrl = buildApiUrl(
-            `/api/storage?fs=${encodeURIComponent(fs)}`,
+            `/api/storage?fs=${encodeURIComponent(fs)}&path=${encodeURIComponent(path)}`,
             mdnsHostname
           );
           const response = await fetchWithRetry(storageUrl);
@@ -575,7 +569,7 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
         setStorageInfo((prev) => ({ ...prev, loading: false }));
       }
     },
-    [fileSystem, fetchWithRetry, useWebSocket, sendWsCommand, config]
+    [fileSystem, currentPath, fetchWithRetry, useWebSocket, sendWsCommand, config]
   );
 
   // Fetch files with retry and better error handling
@@ -594,10 +588,13 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
             path: path,
           });
           if (seq !== listSeqRef.current) return;
-          setFiles(response.files || []);
+          const listed = response.files || [];
+          if (path === "/") setVolumes(listed.filter((file) => file.isDirectory));
+          setFiles(listed);
           setCurrentPath(path);
           setFileSystem(fs);
-          fetchStorageInfo(fs);
+          fetchStorageInfo(fs, path);
+          return listed;
         } else {
           // Use HTTP
           const mdnsHostname = config?.hostname || config?.deviceName;
@@ -609,10 +606,13 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
 
           const data = await response.json();
           if (seq !== listSeqRef.current) return;
-          setFiles(data.files || []);
+          const listed = data.files || [];
+          if (path === "/") setVolumes(listed.filter((file) => file.isDirectory));
+          setFiles(listed);
           setCurrentPath(path);
           setFileSystem(fs);
-          fetchStorageInfo(fs);
+          fetchStorageInfo(fs, path);
+          return listed;
         }
       } catch (err) {
         if (seq !== listSeqRef.current) return;
@@ -640,21 +640,14 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
     [fetchStorageInfo, fetchWithRetry, useWebSocket, sendWsCommand, config]
   );
 
-  // Handle file system change
-  const handleFileSystemChange = (event, newFileSystem) => {
-    if (newFileSystem !== null) {
-      setFileSystem(newFileSystem);
-      setCurrentPath("/");
-      fetchFiles("/", newFileSystem);
-    }
-  };
-
   // Handle file click
   const handleFileClick = (file) => {
     if (file.isDirectory) {
-      const newPath = currentPath.endsWith("/")
-        ? currentPath + file.name
-        : currentPath + "/" + file.name;
+      const newPath =
+        file.path ||
+        (currentPath.endsWith("/")
+          ? currentPath + file.name
+          : currentPath + "/" + file.name);
       fetchFiles(newPath, fileSystem);
     } else {
       openFileWithAuth(file);
@@ -845,17 +838,24 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
   };
 
   // Navigate to parent directory
+  const volumeFor = (path) =>
+    volumes.find(
+      (volume) => path === volume.path || path.startsWith(`${volume.path}/`)
+    );
+
   const handleParentDirectory = () => {
-    if (currentPath !== "/") {
-      const parentPath =
-        currentPath.substring(0, currentPath.lastIndexOf("/")) || "/";
-      fetchFiles(parentPath, fileSystem);
+    if (currentPath === "/") return;
+    const volume = volumeFor(currentPath);
+    if (!volume || currentPath === volume.path) {
+      fetchFiles("/", fileSystem);
+      return;
     }
+    const parentPath = currentPath.substring(0, currentPath.lastIndexOf("/")) || "/";
+    fetchFiles(parentPath.length < volume.path.length ? volume.path : parentPath, fileSystem);
   };
 
   // Generate breadcrumbs
   const generateBreadcrumbs = () => {
-    const pathParts = currentPath.split("/").filter((part) => part !== "");
     const breadcrumbs = [
       <Link
         key="root"
@@ -865,26 +865,42 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
         underline="none"
       >
         <HomeIcon fontSize="small" />
-        Root
+        Disks
       </Link>,
     ];
-
-    let currentBreadcrumbPath = "";
-    pathParts.forEach((part, index) => {
-      currentBreadcrumbPath += "/" + part;
-      const pathToNavigate = currentBreadcrumbPath;
-      breadcrumbs.push(
-        <Link
-          key={index}
-          component="button"
-          onClick={() => fetchFiles(pathToNavigate, fileSystem)}
-          underline="none"
-        >
-          {part}
-        </Link>
-      );
-    });
-
+    const volume = volumeFor(currentPath);
+    if (!volume) return breadcrumbs;
+    breadcrumbs.push(
+      <Link
+        key="volume"
+        component="button"
+        onClick={() => fetchFiles(volume.path, fileSystem)}
+        underline="none"
+      >
+        {volume.name || volume.path}
+      </Link>
+    );
+    const relative = currentPath.startsWith(volume.path)
+      ? currentPath.slice(volume.path.length)
+      : "";
+    let walked = volume.path;
+    relative
+      .split("/")
+      .filter(Boolean)
+      .forEach((part) => {
+        walked += (walked.endsWith("/") ? "" : "/") + part;
+        const pathToNavigate = walked;
+        breadcrumbs.push(
+          <Link
+            key={pathToNavigate}
+            component="button"
+            onClick={() => fetchFiles(pathToNavigate, fileSystem)}
+            underline="none"
+          >
+            {part}
+          </Link>
+        );
+      });
     return breadcrumbs;
   };
 
@@ -893,26 +909,16 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
   useEffect(() => {
     if (!deviceOnline) {
       openedRef.current = false;
-      promotedSdRef.current = false;
       return;
     }
     if (!config) return;
-    if (!openedRef.current) {
-      openedRef.current = true;
-      if (sdAvailable) promotedSdRef.current = true;
-      fetchFiles("/", sdAvailable ? "sd" : "lfs");
-      return;
-    }
-    if (
-      sdAvailable &&
-      !promotedSdRef.current &&
-      currentPath === "/" &&
-      fileSystem === "lfs"
-    ) {
-      promotedSdRef.current = true;
-      fetchFiles("/", "sd");
-    }
-  }, [deviceOnline, config, sdAvailable, fetchFiles, currentPath, fileSystem]);
+    if (openedRef.current) return;
+    openedRef.current = true;
+    fetchFiles("/", "disk").then((listed) => {
+      const home = (listed || []).find((file) => file.home && file.path);
+      if (home) fetchFiles(home.path, "disk");
+    });
+  }, [deviceOnline, config, fetchFiles]);
 
   // Show offline message but don't block the component
   const showOfflineWarning = !deviceOnline && files.length === 0;
@@ -947,42 +953,11 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
             flexWrap: { sm: "wrap" },
           }}
         >
-          <ToggleButtonGroup
-            value={fileSystem}
-            exclusive
-            onChange={handleFileSystemChange}
-            size="small"
-            disabled={loading || isUploading || isDownloading}
-            sx={{
-              width: { xs: "100%", sm: "auto" },
-              "& .MuiToggleButton-root": {
-                minWidth: { xs: 0, sm: "100px" },
-                height: "32px",
-                flex: 1,
-              },
-            }}
-          >
-            {sdAvailable && (
-              <ToggleButton value="sd">
-                <StorageIcon sx={{ mr: 0.5 }} />
-                <Box sx={{ display: { xs: "none", sm: "inline" } }}>
-                  Media
-                </Box>
-                <Box sx={{ display: { xs: "inline", sm: "none" } }}>Lib</Box>
-              </ToggleButton>
-            )}
-            <ToggleButton value="lfs">
-              <StorageIcon sx={{ mr: 0.5 }} />
-              <Box sx={{ display: { xs: "none", sm: "inline" } }}>System</Box>
-              <Box sx={{ display: { xs: "inline", sm: "none" } }}>Sys</Box>
-            </ToggleButton>
-          </ToggleButtonGroup>
-
           <Button
             variant="contained"
             component="label"
             startIcon={<UploadIcon />}
-            disabled={loading || isUploading || isDownloading}
+            disabled={loading || isUploading || isDownloading || currentPath === "/"}
             size="small"
             sx={{
               width: { xs: "100%", sm: "auto" },
@@ -1004,7 +979,7 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
             variant="outlined"
             startIcon={<FolderIcon />}
             onClick={() => setNewFolderDialog({ open: true, folderName: "" })}
-            disabled={loading || isUploading || isDownloading}
+            disabled={loading || isUploading || isDownloading || currentPath === "/"}
             size="small"
             sx={{
               width: { xs: "100%", sm: "auto" },
@@ -1119,7 +1094,7 @@ const FileBrowserComponent = ({ config, deviceInfo, deviceOnline, controlWs }) =
                   letterSpacing: 0.5,
                 }}
               >
-                {fileSystem === "sd" ? "Media" : "System"} Storage
+                {(volumeFor(currentPath)?.name || volumes.find((volume) => volume.home)?.name || "Disk") + " storage"}
               </Typography>
               <Typography
                 variant="caption"

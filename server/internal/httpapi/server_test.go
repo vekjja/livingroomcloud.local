@@ -28,7 +28,7 @@ func testServer(t *testing.T) (*Server, string) {
 			Path:    filepath.Join(dir, "media", "Music"),
 			Aliases: []string{"music"},
 		},
-		Movies: fsys.Library{
+		Videos: fsys.Library{
 			Name:    "Videos",
 			Path:    filepath.Join(dir, "media", "Videos"),
 			Aliases: []string{"movies", "videos"},

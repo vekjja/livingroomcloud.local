@@ -14,7 +14,7 @@ func TestApplyHostOverridesPaths(t *testing.T) {
 		Data:      "/data",
 		Dashboard: "/dash",
 		Music:     fsys.Library{Name: "Music", Path: "/old/Music", Aliases: []string{"music"}},
-		Movies:    fsys.Library{Name: "Movies", Path: "/old/Movies", Aliases: []string{"movies"}},
+		Videos:    fsys.Library{Name: "Videos", Path: "/old/Videos", Aliases: []string{"videos"}},
 	}
 	got := ApplyHost(base, config.Host{
 		Music:     "/library/Music",
@@ -27,8 +27,8 @@ func TestApplyHostOverridesPaths(t *testing.T) {
 	if got.Music.Path != "/library/Music" || got.Music.Name != "Music" {
 		t.Fatalf("music = %#v", got.Music)
 	}
-	if got.Movies.Path != "/library/Videos" || got.Movies.Name != "Videos" {
-		t.Fatalf("videos should win over movies, got %#v", got.Movies)
+	if got.Videos.Path != "/library/Videos" || got.Videos.Name != "Videos" {
+		t.Fatalf("videos should win over movies, got %#v", got.Videos)
 	}
 	if got.Dashboard != "/library/Dashboard" || got.Data != "/library/data" || got.Log != "/library/livingroom.log" {
 		t.Fatalf("layout = %#v", got)
@@ -49,8 +49,8 @@ func TestMovieLibrarySkipsEmptyVideos(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := ApplyHost(Layout{}, config.Host{Videos: videos, Movies: movies})
-	if got.Movies.Path != movies || got.Movies.Name != "Movies" {
-		t.Fatalf("movies = %#v", got.Movies)
+	if got.Videos.Path != movies || got.Videos.Name != "Videos" {
+		t.Fatalf("videos = %#v", got.Videos)
 	}
 }
 

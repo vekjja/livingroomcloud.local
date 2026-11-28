@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Library is one media folder the dashboard can browse, such as Music or Videos.
@@ -20,10 +21,14 @@ type Library struct {
 	Aliases []string
 }
 
-// Roots are the system data directory and the media libraries.
+// Roots are the system data directory, the media libraries, and the disks
+// the file browser is allowed to open.
 type Roots struct {
 	LFS       string
 	Libraries []Library
+
+	volMu   sync.Mutex
+	volumes []Volume
 }
 
 // Entry is one row in a directory listing.
@@ -32,6 +37,7 @@ type Entry struct {
 	Path        string `json:"path"`
 	IsDirectory bool   `json:"isDirectory"`
 	Size        int64  `json:"size"`
+	Home        bool   `json:"home,omitempty"`
 }
 
 // CodeError carries a stable code the dashboard already knows how to show.
@@ -109,6 +115,8 @@ func (r *Roots) Resolve(fsName, virtual string) (string, error) {
 		return "", err
 	}
 	switch fsName {
+	case "disk":
+		return r.resolveDisk(virtual)
 	case "lfs", "system", "":
 		if r.LFS == "" {
 			return "", code("lfs_not_mounted")
@@ -191,6 +199,9 @@ func (r *Roots) List(fsName, virtual string) ([]Entry, error) {
 	virtual, err := cleanVirtual(virtual)
 	if err != nil {
 		return nil, err
+	}
+	if fsName == "disk" {
+		return r.listDiskPath(virtual)
 	}
 	if (fsName == "sd" || fsName == "media") && virtual == "/" {
 		return r.listLibraries(), nil
@@ -386,7 +397,7 @@ func (r *Roots) Rename(fsName, oldVirtual, newName string) error {
 	if err != nil {
 		return err
 	}
-	if oldVirtual == "/" || r.libraryRoot(fsName, oldVirtual) {
+	if oldVirtual == "/" || r.libraryRoot(fsName, oldVirtual) || (fsName == "disk" && r.diskRoot(oldVirtual)) {
 		return code("protected")
 	}
 	oldFull, err := r.Resolve(fsName, oldVirtual)
@@ -410,7 +421,7 @@ func (r *Roots) Delete(fsName, virtual string) error {
 	if err != nil {
 		return err
 	}
-	if virtual == "/" || r.libraryRoot(fsName, virtual) {
+	if virtual == "/" || r.libraryRoot(fsName, virtual) || (fsName == "disk" && r.diskRoot(virtual)) {
 		return code("protected")
 	}
 	full, err := r.Resolve(fsName, virtual)

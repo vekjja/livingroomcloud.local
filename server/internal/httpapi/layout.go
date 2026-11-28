@@ -7,6 +7,7 @@ import (
 
 	"livingroom.cloud/server/internal/config"
 	"livingroom.cloud/server/internal/fsys"
+	"livingroom.cloud/server/internal/system"
 )
 
 // Layout is where this host keeps its dashboard, settings, and libraries.
@@ -14,31 +15,27 @@ type Layout struct {
 	Data      string
 	Dashboard string
 	Log       string
-	Music     fsys.Library
-	Movies    fsys.Library
+	Music  fsys.Library
+	Videos fsys.Library
 }
 
 // DefaultLayout follows the host home directory.
 // On the Pi that is /home/livingroomcloud, with Music and Videos.
-// On a development machine it is the current user, with Music and Movies
-// unless a Videos folder is already there.
+// On a development machine it is the current user. The video library is
+// always called Videos, even when the folder on disk is still named Movies.
 func DefaultLayout() Layout {
 	home := homeDir()
 	musicPath := envOr("LIVINGROOM_MUSIC", filepath.Join(home, "Music"))
-	moviePath := movieDir(home)
+	videoPath := videoDir(home)
 	return Layout{
 		Data:      envOr("LIVINGROOM_DATA", filepath.Join(home, ".livingroom")),
 		Dashboard: dashboardDir(home),
 		Music: fsys.Library{
-			Name:    filepath.Base(musicPath),
+			Name:    "Music",
 			Path:    musicPath,
 			Aliases: []string{"music"},
 		},
-		Movies: fsys.Library{
-			Name:    filepath.Base(moviePath),
-			Path:    moviePath,
-			Aliases: []string{"movies", "videos", "movie"},
-		},
+		Videos: videoLibrary(videoPath),
 	}
 }
 
@@ -47,8 +44,8 @@ func ApplyHost(layout Layout, host config.Host) Layout {
 	if host.Music != "" {
 		layout.Music = libraryAt(host.Music, []string{"music"})
 	}
-	if movies := movieLibraryPath(host); movies != "" {
-		layout.Movies = libraryAt(movies, []string{"movies", "videos", "movie"})
+	if videos := videoLibraryPath(host); videos != "" {
+		layout.Videos = videoLibrary(videos)
 	}
 	if host.Dashboard != "" {
 		layout.Dashboard = host.Dashboard
@@ -62,9 +59,9 @@ func ApplyHost(layout Layout, host config.Host) Layout {
 	return layout
 }
 
-// movieLibraryPath picks the movie folder. videos is the usual choice, but an
+// videoLibraryPath picks the video folder. videos is the usual choice, but an
 // empty videos directory must not hide a movies directory that has files.
-func movieLibraryPath(host config.Host) string {
+func videoLibraryPath(host config.Host) string {
 	videos := strings.TrimSpace(host.Videos)
 	movies := strings.TrimSpace(host.Movies)
 	switch {
@@ -101,6 +98,14 @@ func libraryAt(path string, aliases []string) fsys.Library {
 	}
 }
 
+func videoLibrary(path string) fsys.Library {
+	return fsys.Library{
+		Name:    "Videos",
+		Path:    path,
+		Aliases: []string{"videos", "movies", "movie"},
+	}
+}
+
 // ListenAddr chooses the listen address.
 // A command flag wins, then the config file, then LIVINGROOM_ADDR.
 // The Pi defaults to port 80. Local development defaults to 8080.
@@ -127,21 +132,9 @@ func normalizeAddr(addr string) string {
 	return addr
 }
 
-func homeDir() string {
-	if v := os.Getenv("LIVINGROOM_HOME"); v != "" {
-		return v
-	}
-	if st, err := os.Stat("/home/livingroomcloud"); err == nil && st.IsDir() {
-		return "/home/livingroomcloud"
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return "."
-	}
-	return home
-}
+func homeDir() string { return system.Home() }
 
-func movieDir(home string) string {
+func videoDir(home string) string {
 	if v := os.Getenv("LIVINGROOM_VIDEOS"); v != "" {
 		return v
 	}
@@ -200,7 +193,7 @@ func envOr(key, fallback string) string {
 }
 
 func (l Layout) libraries() []fsys.Library {
-	return []fsys.Library{l.Music, l.Movies}
+	return []fsys.Library{l.Music, l.Videos}
 }
 
 func (l Layout) musicVirtual() string {
@@ -210,9 +203,9 @@ func (l Layout) musicVirtual() string {
 	return "/" + l.Music.Name
 }
 
-func (l Layout) movieVirtual() string {
-	if l.Movies.Name == "" {
+func (l Layout) videoVirtual() string {
+	if l.Videos.Name == "" {
 		return "/Videos"
 	}
-	return "/" + l.Movies.Name
+	return "/" + l.Videos.Name
 }

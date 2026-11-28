@@ -45,8 +45,15 @@ function formatClock(seconds) {
   return `${m}:${ss}`;
 }
 
+function videoRoot(config) {
+  const raw = String(config?.videoDir || config?.movieDir || "/Videos");
+  const trimmed = raw.replace(/\/+$/, "") || "/Videos";
+  if (/^\/(movies|movie)$/i.test(trimmed)) return "/Videos";
+  return trimmed;
+}
+
 function joinPath(dir, name) {
-  const base = String(dir || "/movies").replace(/\/+$/, "") || "/movies";
+  const base = String(dir || "/Videos").replace(/\/+$/, "") || "/Videos";
   return `${base}/${name}`;
 }
 
@@ -71,7 +78,7 @@ export default function MoviePlayerModule({
   const [searchQuery, setSearchQuery] = useState("");
   const [showSearch, setShowSearch] = useState(false);
   const [settingsData, setSettingsData] = useState({
-    movieDir: config?.movieDir || "/movies",
+    videoDir: videoRoot(config),
   });
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
@@ -91,15 +98,15 @@ export default function MoviePlayerModule({
     const q = (searchQuery || "").trim().toLowerCase();
     if (!q) return movies;
     return movies.filter((file) =>
-      libraryLabel(file, config?.movieDir || "/movies")
+      libraryLabel(file, videoRoot(config))
         .toLowerCase()
         .includes(q)
     );
-  }, [movies, searchQuery, config?.movieDir]);
+  }, [movies, searchQuery, config?.videoDir, config?.movieDir]);
 
   useEffect(() => {
-    setSettingsData({ movieDir: config?.movieDir || "/movies" });
-  }, [config?.movieDir]);
+    setSettingsData({ videoDir: videoRoot(config) });
+  }, [config?.videoDir, config?.movieDir]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -165,7 +172,7 @@ export default function MoviePlayerModule({
     }
     setLoading(true);
     try {
-      const movieDir = config?.movieDir || "/movies";
+      const movieDir = videoRoot(config);
       const files = await listLibraryFiles(
         sendWsCommand,
         movieDir,
@@ -185,7 +192,7 @@ export default function MoviePlayerModule({
       const timer = setTimeout(loadMovies, 500);
       return () => clearTimeout(timer);
     }
-  }, [deviceOnline, config?.movieDir, controlWs]);
+  }, [deviceOnline, config?.videoDir, config?.movieDir, controlWs]);
 
   const playMovie = async (file, index) => {
     const player = playerRef.current;
@@ -210,7 +217,7 @@ export default function MoviePlayerModule({
       if (!mediaWsUrl) throw new Error("Media socket is unavailable.");
       const handle = openMovieFile(
         mediaWsUrl,
-        file.path || joinPath(config?.movieDir || "/movies", file.name)
+        file.path || joinPath(videoRoot(config), file.name)
       );
       await player.load(handle);
       if (seq !== seqRef.current) return;
@@ -295,7 +302,7 @@ export default function MoviePlayerModule({
 
   const handleSaveSettings = (updated) => {
     if (onUpdate && moduleKey && updated) {
-      onUpdate(moduleKey, { movieDir: updated.movieDir });
+      onUpdate(moduleKey, { videoDir: updated.videoDir || updated.movieDir });
     }
     setSettingsOpen(false);
   };
@@ -554,7 +561,7 @@ export default function MoviePlayerModule({
               <Box sx={{ p: 2, textAlign: "center" }}>
                 <Typography variant="body2" color="text.secondary">
                   {movies.length === 0
-                    ? `No videos found in ${config?.movieDir || "/movies"}`
+                    ? `No videos found in ${videoRoot(config)}`
                     : "No matches"}
                 </Typography>
               </Box>
@@ -570,7 +577,7 @@ export default function MoviePlayerModule({
                         onClick={() => playMovie(file, index)}
                       >
                         <ListItemText
-                          primary={libraryLabel(file, config?.movieDir || "/movies")}
+                          primary={libraryLabel(file, videoRoot(config))}
                           primaryTypographyProps={{
                             sx: {
                               fontSize: "0.85rem",

@@ -81,7 +81,7 @@ func (s *Server) handleControl(ctx context.Context, sock *socket, data []byte) e
 	case "get_logs":
 		return s.getLogs(ctx, sock, msg)
 	case "get_storage":
-		return s.wsStorage(ctx, sock, msg.FS)
+		return s.wsStorage(ctx, sock, msg.FS, msg.Path)
 	case "list_files":
 		return s.wsList(ctx, sock, msg)
 	case "mkdir":
@@ -130,8 +130,8 @@ func (s *Server) getLogs(ctx context.Context, sock *socket, msg controlMsg) erro
 	})
 }
 
-func (s *Server) wsStorage(ctx context.Context, sock *socket, fsName string) error {
-	total, used, free, err := s.usage(fsName)
+func (s *Server) wsStorage(ctx context.Context, sock *socket, fsName, virtual string) error {
+	total, used, free, err := s.usage(fsName, virtual)
 	if err != nil {
 		return sock.Text(ctx, map[string]any{"cmd": "get_storage", "ok": false, "error": fsys.Code(err)})
 	}
@@ -146,6 +146,7 @@ func (s *Server) wsStorage(ctx context.Context, sock *socket, fsName string) err
 }
 
 func (s *Server) wsList(ctx context.Context, sock *socket, msg controlMsg) error {
+	s.refreshDisks()
 	var files []fsys.Entry
 	var err error
 	if msg.Recursive {

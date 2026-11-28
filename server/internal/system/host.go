@@ -44,6 +44,7 @@ type Snapshot struct {
 	LFSUsed    uint64 `json:"lfs_used"`
 	SDTotal    uint64 `json:"sd_total"`
 	SDUsed     uint64 `json:"sd_used"`
+	Disks      []Disk `json:"disks"`
 	RSSI       *int   `json:"rssi"`
 	Uptime     int64  `json:"uptime"`
 }
@@ -109,6 +110,7 @@ func (h *Host) Collect(dataRoot string, mediaPaths []string) Snapshot {
 		LFSUsed:    lfsUsed,
 		SDTotal:    sdTotal,
 		SDUsed:     sdUsed,
+		Disks:      Discover(Home()),
 		RSSI:       rssi,
 		Uptime:     uptimeSeconds(),
 	}

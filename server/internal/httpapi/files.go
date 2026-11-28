@@ -14,7 +14,8 @@ import (
 
 func (s *Server) storage(w http.ResponseWriter, r *http.Request) {
 	fsName := r.URL.Query().Get("fs")
-	total, used, free, err := s.usage(fsName)
+	s.refreshDisks()
+	total, used, free, err := s.usage(fsName, r.URL.Query().Get("path"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fsys.Code(err)})
 		return
@@ -22,7 +23,24 @@ func (s *Server) storage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"total": total, "used": used, "free": free})
 }
 
-func (s *Server) usage(fsName string) (total, used, free uint64, err error) {
+func (s *Server) usage(fsName, virtual string) (total, used, free uint64, err error) {
+	if fsName == "disk" {
+		s.refreshDisks()
+		if virtual == "" || virtual == "/" {
+			for _, vol := range s.Files.VolumeSnapshot() {
+				if vol.Home {
+					total, used, free = disk(vol.Path)
+					return total, used, free, nil
+				}
+			}
+		}
+		full, err := s.Files.Resolve("disk", virtual)
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		total, used, free = disk(full)
+		return total, used, free, nil
+	}
 	if fsName == "sd" || fsName == "media" {
 		if _, err = s.Files.Base(fsName); err != nil {
 			return 0, 0, 0, err
@@ -38,7 +56,17 @@ func (s *Server) usage(fsName string) (total, used, free uint64, err error) {
 	return total, used, free, nil
 }
 
+func (s *Server) refreshDisks() {
+	disks := system.Discover(system.Home())
+	vols := make([]fsys.Volume, 0, len(disks))
+	for _, disk := range disks {
+		vols = append(vols, fsys.Volume{Name: disk.Name, Path: disk.Path, Home: disk.Home})
+	}
+	s.Files.SetVolumes(vols)
+}
+
 func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
+	s.refreshDisks()
 	files, err := s.Files.List(r.URL.Query().Get("fs"), r.URL.Query().Get("path"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fsys.Code(err)})
