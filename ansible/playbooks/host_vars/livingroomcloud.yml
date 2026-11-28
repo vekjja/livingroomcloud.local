@@ -13,6 +13,9 @@ files:
 
 firewall_rules:
   - { port: '22', proto: 'tcp', comment: 'SSH' }
+  - { port: '80', proto: 'tcp', comment: 'HTTP' }
+  - { port: '443', proto: 'tcp', comment: 'HTTPS' }
+  - { port: '8080', proto: 'tcp', comment: 'Development Proxy' }
   # - { port: '445', proto: 'tcp', comment: 'SMB over TCP' }
   # - { port: '137', proto: 'udp', comment: 'SMB NetBIOS name' }
   # - { port: '139', proto: 'tcp', comment: 'SMB NetBIOS session' }
@@ -21,8 +24,13 @@ firewall_rules:
 smb_shares:
   - name: movies
     path: /usr/share/movies
-    comment: Movies share
+    comment: Movies Share
+
+  - name: music
+    path: /usr/share/music
+    comment: Music Share
 
   - name: series
     path: /usr/share/series
-    comment: Series share
+    comment: Series Share
+

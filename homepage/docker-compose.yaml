@@ -1,9 +1,0 @@
-services:
-  web:
-    # build: .
-    image: ghcr.io/vekjja/livingroom.cloud:v0.3.0
-    container_name: livingroom-cloud
-    ports:
-    - "3000:3000"
-    env_file:
-    - .env.local
