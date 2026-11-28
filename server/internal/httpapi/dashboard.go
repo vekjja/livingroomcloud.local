@@ -16,7 +16,7 @@ func (s *Server) dashboard() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clean := path.Clean("/" + r.URL.Path)
 		if clean == "/" {
-			http.ServeFile(w, r, filepath.Join(root, "index.html"))
+			serveIndex(w, r, root)
 			return
 		}
 		rel := strings.TrimPrefix(clean, "/")
@@ -25,6 +25,13 @@ func (s *Server) dashboard() http.Handler {
 			files.ServeHTTP(w, r)
 			return
 		}
-		http.ServeFile(w, r, filepath.Join(root, "index.html"))
+		serveIndex(w, r, root)
 	})
+}
+
+func serveIndex(w http.ResponseWriter, r *http.Request, root string) {
+	// The script names change on every build. Don't let the browser keep
+	// an old index.html or playback fixes never show up.
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeFile(w, r, filepath.Join(root, "index.html"))
 }

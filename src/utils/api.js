@@ -118,6 +118,21 @@ export const getWebSocketUrl = (mdnsHostname = null) => {
     return `${protocol}//${window.location.host}`;
   }
 
+  // The built dashboard on localhost is this server. Players still pass the
+  // device hostname, and the production port defaults to 80, so a media
+  // socket would leave the port the page is actually on. The dev server on
+  // :3000 is left alone so it can keep talking to the API.
+  if (!isDevServerOrigin() && !hasForcedApiHost) {
+    const pageHost = (window.location.hostname || "").toLowerCase();
+    if (
+      pageHost === "localhost" ||
+      pageHost === "127.0.0.1" ||
+      pageHost === "::1"
+    ) {
+      return `${protocol}//${window.location.host}`;
+    }
+  }
+
   // If an API host is explicitly forced, prefer it over any passed hostname.
   // This keeps WS behavior consistent with HTTP requests when the dashboard is
   // served from a different origin (e.g. livingroom.cloud).

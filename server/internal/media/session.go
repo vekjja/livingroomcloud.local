@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"sync"
@@ -49,6 +50,7 @@ type Session struct {
 	upGot   int64
 	upSize  int64
 	upChunk int
+	noted   bool
 }
 
 // NewSession starts with no file open.
@@ -126,6 +128,7 @@ func (s *Session) HandleBinary(ctx context.Context, send Sender, data []byte) er
 func (s *Session) mediaStart(ctx context.Context, send Sender, cmd command) error {
 	f, st, err := s.roots.Open(cmd.FS, cmd.Path)
 	if err != nil {
+		slog.Warn("stream open failed", "fs", cmd.FS, "path", cmd.Path, "err", fsys.Code(err))
 		return send.Text(ctx, typed("media_start", fsys.Code(err)))
 	}
 	head := make([]byte, 64*1024)
@@ -142,7 +145,9 @@ func (s *Session) mediaStart(ctx context.Context, send Sender, cmd command) erro
 	s.chunk = clamp(cmd.ChunkSize, 16*1024, 256*1024)
 	s.info = info
 	s.mod = st.ModTime().UnixNano()
+	s.noted = false
 	s.mu.Unlock()
+	slog.Info("stream open", "path", cmd.Path, "size", st.Size(), "duration_ms", info.DurationMs, "mime", cmd.Mime, "chunk", clamp(cmd.ChunkSize, 16*1024, 256*1024))
 
 	return send.Text(ctx, map[string]any{
 		"type":       "media_start",
@@ -159,10 +164,13 @@ func (s *Session) mediaNext(ctx context.Context, send Sender) error {
 	s.mu.Lock()
 	if s.mode != "play" || s.f == nil {
 		s.mu.Unlock()
+		slog.Warn("stream read failed", "err", "no_active_download")
 		return send.Text(ctx, typed("media_chunk", "no_active_download"))
 	}
 	if s.offset >= s.size {
+		path, sent := s.path, s.offset
 		s.mu.Unlock()
+		slog.Info("stream ended", "path", path, "sent", sent)
 		return send.Text(ctx, map[string]any{"type": "media_chunk", "len": 0, "eof": true})
 	}
 	buf := make([]byte, s.chunk)
@@ -170,11 +178,21 @@ func (s *Session) mediaNext(ctx context.Context, send Sender) error {
 	if n > 0 {
 		s.offset += int64(n)
 	}
+	path, sent := s.path, s.offset
+	first := !s.noted && n > 0
+	if first {
+		s.noted = true
+	}
 	s.mu.Unlock()
+	if first {
+		slog.Info("stream sending", "path", path, "bytes", n)
+	}
 	if n == 0 {
 		if err != nil && err != io.EOF {
+			slog.Warn("stream read failed", "path", path, "err", err)
 			return send.Text(ctx, typed("media_chunk", "file_open_failed"))
 		}
+		slog.Info("stream ended", "path", path, "sent", sent)
 		return send.Text(ctx, map[string]any{"type": "media_chunk", "len": 0, "eof": true})
 	}
 	// The player treats eof as "do not wait for bytes", so the last
@@ -196,10 +214,13 @@ func (s *Session) mediaRead(ctx context.Context, send Sender, cmd command) error
 	s.mu.Lock()
 	if s.mode != "play" || s.f == nil {
 		s.mu.Unlock()
+		slog.Warn("stream read failed", "err", "no_active_download", "offset", cmd.Offset)
 		return send.Text(ctx, typed("media_chunk", "no_active_download"))
 	}
 	if cmd.Offset < 0 || cmd.Offset > s.size {
+		path := s.path
 		s.mu.Unlock()
+		slog.Warn("stream read failed", "path", path, "err", "invalid_path", "offset", cmd.Offset)
 		return send.Text(ctx, typed("media_chunk", "invalid_path"))
 	}
 	if cmd.Offset+want > s.size {
@@ -208,9 +229,18 @@ func (s *Session) mediaRead(ctx context.Context, send Sender, cmd command) error
 	buf := make([]byte, want)
 	n, err := s.f.ReadAt(buf, cmd.Offset)
 	s.offset = cmd.Offset + int64(n)
+	path := s.path
+	first := !s.noted && n > 0
+	if first {
+		s.noted = true
+	}
 	s.mu.Unlock()
+	if first {
+		slog.Info("stream sending", "path", path, "offset", cmd.Offset, "bytes", n)
+	}
 	if n == 0 {
 		if err != nil && err != io.EOF {
+			slog.Warn("stream read failed", "path", path, "offset", cmd.Offset, "err", err)
 			return send.Text(ctx, typed("media_chunk", "file_open_failed"))
 		}
 		return send.Text(ctx, map[string]any{"type": "media_chunk", "len": 0})
@@ -225,6 +255,7 @@ func (s *Session) mediaSeek(ctx context.Context, send Sender, cmd command) error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.mode != "play" || s.f == nil {
+		slog.Warn("stream seek failed", "err", "no_active_download", "ms", cmd.Ms)
 		return send.Text(ctx, typed("media_seek", "no_active_download"))
 	}
 	ms := cmd.Ms
@@ -247,12 +278,15 @@ func (s *Session) mediaSeek(ctx context.Context, send Sender, cmd command) error
 		off = s.size
 	}
 	s.offset = off
+	s.noted = false
+	slog.Info("stream seek", "path", s.path, "ms", ms, "offset", off)
 	return send.Text(ctx, map[string]any{"type": "media_seek", "ok": true, "offset": off})
 }
 
 func (s *Session) downStart(ctx context.Context, send Sender, cmd command) error {
 	f, st, err := s.roots.Open(cmd.FS, cmd.Path)
 	if err != nil {
+		slog.Warn("download open failed", "fs", cmd.FS, "path", cmd.Path, "err", fsys.Code(err))
 		return send.Text(ctx, fail(fsys.Code(err)))
 	}
 	s.mu.Lock()
@@ -264,6 +298,7 @@ func (s *Session) downStart(ctx context.Context, send Sender, cmd command) error
 	s.offset = 0
 	s.chunk = 32 * 1024
 	s.mu.Unlock()
+	slog.Info("download open", "path", cmd.Path, "size", st.Size())
 	return send.Text(ctx, map[string]any{
 		"type": "file_down_start",
 		"ok":   true,
@@ -311,6 +346,7 @@ func (s *Session) upStart(ctx context.Context, send Sender, cmd command) error {
 	virtual := joinVirtual(cmd.Path, cmd.Name)
 	full, err := s.roots.Resolve(cmd.FS, virtual)
 	if err != nil {
+		slog.Warn("upload open failed", "path", virtual, "err", fsys.Code(err))
 		return send.Text(ctx, fail(fsys.Code(err)))
 	}
 	_, _, free := system.DiskUsage(full)
@@ -319,6 +355,7 @@ func (s *Session) upStart(ctx context.Context, send Sender, cmd command) error {
 	}
 	f, err := s.roots.Create(cmd.FS, virtual)
 	if err != nil {
+		slog.Warn("upload open failed", "path", virtual, "err", fsys.Code(err))
 		return send.Text(ctx, fail(fsys.Code(err)))
 	}
 	chunk := 32 * 1024
@@ -335,6 +372,7 @@ func (s *Session) upStart(ctx context.Context, send Sender, cmd command) error {
 		s.reset()
 	}
 	s.mu.Unlock()
+	slog.Info("upload open", "path", virtual, "size", cmd.Size)
 	if err := send.Text(ctx, map[string]any{"type": "file_up_start", "ok": true, "chunkSize": chunk}); err != nil {
 		return err
 	}

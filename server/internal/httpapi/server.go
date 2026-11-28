@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"livingroom.cloud/server/internal/auth"
 	"livingroom.cloud/server/internal/config"
@@ -113,8 +114,52 @@ func (s *Server) Handler() http.Handler {
 	if s.Dashboard != "" {
 		mux.Handle("GET /", s.dashboard())
 	}
-	return s.withCORS(s.recover(mux))
+	return s.accessLog(s.withCORS(s.recover(mux)))
 }
+
+func (s *Server) accessLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !logHTTP(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rec := &statusRecorder{ResponseWriter: w, code: http.StatusOK}
+		start := time.Now()
+		next.ServeHTTP(rec, r)
+		level := slog.LevelInfo
+		if rec.code >= 500 {
+			level = slog.LevelError
+		} else if rec.code >= 400 {
+			level = slog.LevelWarn
+		}
+		slog.Log(r.Context(), level, "request",
+			"method", r.Method,
+			"path", r.URL.RequestURI(),
+			"status", rec.code,
+			"ms", time.Since(start).Milliseconds(),
+		)
+	})
+}
+
+func logHTTP(r *http.Request) bool {
+	if r.Method == http.MethodOptions {
+		return false
+	}
+	p := r.URL.Path
+	return strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/sd/") || strings.HasPrefix(p, "/lfs/")
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	code int
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	s.code = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "name": "Living Room Cloud"})
