@@ -15,8 +15,8 @@ type Layout struct {
 	Data      string
 	Dashboard string
 	Log       string
-	Music  fsys.Library
-	Videos fsys.Library
+	Music     fsys.Library
+	Videos    fsys.Library
 }
 
 // DefaultLayout follows the host home directory.

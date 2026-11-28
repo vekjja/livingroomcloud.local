@@ -109,6 +109,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/files/rename", s.authed(s.rename))
 	mux.HandleFunc("POST /api/files/delete", s.authed(s.delete))
 	mux.HandleFunc("GET /api/stream", s.authed(s.stream))
+	mux.HandleFunc("GET /api/media/probe", s.authed(s.probeMedia))
+	mux.HandleFunc("GET /api/media/audio", s.authed(s.mediaAudio))
 	mux.HandleFunc("POST /api/restart", s.authed(s.restart))
 	mux.HandleFunc("POST /api/gpio", s.authed(s.gpio))
 	mux.HandleFunc("GET /sd/", s.authed(s.serveDisk("sd", "/sd")))

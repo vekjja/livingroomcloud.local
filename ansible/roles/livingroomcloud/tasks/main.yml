@@ -41,6 +41,12 @@
     name: "{{ livingroomcloud.hostname }}"
   when: livingroomcloud.hostname | length > 0
 
+- name: Install ffmpeg for movie audio the browser cannot decode
+  become: true
+  ansible.builtin.package:
+    name: ffmpeg
+    state: present
+
 - name: Create living room directories
   become: true
   ansible.builtin.file:

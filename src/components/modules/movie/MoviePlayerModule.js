@@ -31,7 +31,7 @@ import { buildWebSocketUrl } from "../../../utils/api";
 import { libraryLabel, listLibraryFiles } from "../../../utils/libraryFiles";
 import { openMovieFile } from "./movieStream";
 import { createMoviePlayback } from "./moviePlayback";
-import { canUseWebCodecs, createNativePlayback, movieHttpUrl } from "./nativePlayback";
+import { canUseWebCodecs, createNativePlayback } from "./nativePlayback";
 
 const MOVIE_EXTENSIONS = [".mp4", ".m4v", ".mov", ".mkv", ".webm"];
 
@@ -218,7 +218,7 @@ export default function MoviePlayerModule({
       const host = globalConfig?.hostname || globalConfig?.deviceName || null;
       const path = file.path || joinPath(videoRoot(config), file.name);
       if (native) {
-        await player.load(movieHttpUrl(path, host));
+        await player.load({ path, host });
       } else {
         const mediaWsUrl = buildWebSocketUrl("/ws/media", host);
         if (!mediaWsUrl) throw new Error("Media socket is unavailable.");
