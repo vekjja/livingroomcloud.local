@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Button } from "@mui/material";
+import { useEffect } from "react";
+import AddToDashboardButton from "../common/AddToDashboardButton";
 import SearchIcon from "@mui/icons-material/Search";
 import VideoLibraryIcon from "@mui/icons-material/VideoLibrary";
 import QueryStatsIcon from "@mui/icons-material/QueryStats";
@@ -18,12 +18,15 @@ import VideoConversionsModule from "../modules/conversions/VideoConversionsModul
 import SystemInfoModule from "../modules/systemInfo/SystemInfoModule";
 import ToolbarButton from "./ToolbarButton";
 import { addDashboardModule } from "./placeModule";
+import { useToolbarPanel } from "./toolbarView";
+import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
 
-function ViewModal({ open, onClose, title, icon: Icon, onAdd, children, wide = false }) {
+function ViewModal({ open, onClose, title, icon: Icon, onAdd, children, wide = false, docked = false }) {
   return (
     <SettingsModal
       open={open}
       onClose={onClose}
+      docked={docked}
       maxWidth={wide ? false : "md"}
       paperSx={
         wide
@@ -43,19 +46,12 @@ function ViewModal({ open, onClose, title, icon: Icon, onAdd, children, wide = f
         </span>
       }
       actions={
-        <>
-          <Button
-            onClick={() => {
-              onAdd?.();
-              onClose?.();
-            }}
-          >
-            Add to Dashboard
-          </Button>
-          <Button onClick={onClose} color="inherit">
-            Close
-          </Button>
-        </>
+        <AddToDashboardButton
+          onClick={() => {
+            onAdd?.();
+            onClose?.();
+          }}
+        />
       }
     >
       {children}
@@ -64,20 +60,22 @@ function ViewModal({ open, onClose, title, icon: Icon, onAdd, children, wide = f
 }
 
 export function SearchButton({ config, deviceOnline, offlineTitle, saveConfig, saveConfigToDevice }) {
-  const [open, setOpen] = useState(false);
+  const panel = useToolbarPanel("search");
   return (
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Torrent Search"}
-        disabled={!deviceOnline}
-        onClick={() => deviceOnline && setOpen(true)}
+        disabled={!deviceOnline && !panel.open}
+        selected={panel.open}
+        onClick={() => panel.toggle()}
       >
         <SearchIcon />
       </ToolbarButton>
-      {open ? (
+      {panel.open ? (
         <ViewModal
           open
-          onClose={() => setOpen(false)}
+          docked={panel.docked}
+          onClose={panel.close}
           title="Torrent Search"
           icon={SearchIcon}
           onAdd={() =>
@@ -97,22 +95,24 @@ export function SearchButton({ config, deviceOnline, offlineTitle, saveConfig, s
 }
 
 export function LibraryButton({ config, deviceOnline, offlineTitle, saveConfig, saveConfigToDevice }) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => subscribeLibrary(() => setOpen(true)), []);
+  const panel = useToolbarPanel("library");
+  useEffect(() => subscribeLibrary(() => panel.show()), [panel.show]);
   return (
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Video Library"}
-        disabled={!deviceOnline}
-        onClick={() => deviceOnline && setOpen(true)}
+        disabled={!deviceOnline && !panel.open}
+        selected={panel.open}
+        onClick={() => panel.toggle()}
       >
         <VideoLibraryIcon />
       </ToolbarButton>
-      {open ? (
+      {panel.open ? (
         <ViewModal
           open
           wide
-          onClose={() => setOpen(false)}
+          docked={panel.docked}
+          onClose={panel.close}
           title={SECTIONS.catalog.title}
           icon={VideoLibraryIcon}
           onAdd={() =>
@@ -130,7 +130,7 @@ export function LibraryButton({ config, deviceOnline, offlineTitle, saveConfig, 
             deviceOnline={deviceOnline}
             onPlay={() => {
               requestPlayer();
-              setOpen(false);
+              panel.close();
             }}
           />
         </ViewModal>
@@ -147,22 +147,26 @@ export function MusicButton({
   saveConfigToDevice,
   controlWs,
   onMusicPlaybackChange,
+  playback = null,
 }) {
-  const [open, setOpen] = useState(false);
+  const panel = useToolbarPanel("music");
   return (
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Music"}
-        disabled={!deviceOnline}
-        onClick={() => deviceOnline && setOpen(true)}
+        disabled={!deviceOnline && !panel.open}
+        selected={panel.open}
+        activity={mediaActivity(playback)}
+        onClick={() => panel.toggle()}
       >
         <LibraryMusicIcon />
       </ToolbarButton>
-      {open ? (
+      {panel.open ? (
         <ViewModal
           open
           wide
-          onClose={() => setOpen(false)}
+          docked={panel.docked}
+          onClose={panel.close}
           title={SECTIONS.music.title}
           icon={LibraryMusicIcon}
           onAdd={() =>
@@ -189,20 +193,24 @@ export function MusicButton({
 }
 
 export function DownloadsButton({ config, deviceOnline, offlineTitle, saveConfig, saveConfigToDevice }) {
-  const [open, setOpen] = useState(false);
+  const panel = useToolbarPanel("downloads");
+  const activity = useDownloadActivity(deviceOnline);
   return (
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Downloads"}
-        disabled={!deviceOnline}
-        onClick={() => deviceOnline && setOpen(true)}
+        disabled={!deviceOnline && !panel.open}
+        selected={panel.open}
+        activity={activity}
+        onClick={() => panel.toggle()}
       >
         <DownloadingIcon />
       </ToolbarButton>
-      {open ? (
+      {panel.open ? (
         <ViewModal
           open
-          onClose={() => setOpen(false)}
+          docked={panel.docked}
+          onClose={panel.close}
           title={SECTIONS.downloads.title}
           icon={DownloadingIcon}
           onAdd={() =>
@@ -222,20 +230,24 @@ export function DownloadsButton({ config, deviceOnline, offlineTitle, saveConfig
 }
 
 export function ConversionsButton({ config, deviceOnline, offlineTitle, saveConfig, saveConfigToDevice }) {
-  const [open, setOpen] = useState(false);
+  const panel = useToolbarPanel("conversions");
+  const activity = useConversionActivity(deviceOnline);
   return (
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Conversions"}
-        disabled={!deviceOnline}
-        onClick={() => deviceOnline && setOpen(true)}
+        disabled={!deviceOnline && !panel.open}
+        selected={panel.open}
+        activity={activity}
+        onClick={() => panel.toggle()}
       >
         <AutorenewIcon />
       </ToolbarButton>
-      {open ? (
+      {panel.open ? (
         <ViewModal
           open
-          onClose={() => setOpen(false)}
+          docked={panel.docked}
+          onClose={panel.close}
           title={SECTIONS.conversions.title}
           icon={AutorenewIcon}
           onAdd={() =>
@@ -263,25 +275,27 @@ export function SystemButton({
   deviceInfo,
   onSystemInfoWatch,
 }) {
-  const [open, setOpen] = useState(false);
+  const panel = useToolbarPanel("system");
   useEffect(() => {
-    if (!open) return undefined;
+    if (!panel.open) return undefined;
     onSystemInfoWatch?.(true);
     return () => onSystemInfoWatch?.(false);
-  }, [open, onSystemInfoWatch]);
+  }, [panel.open, onSystemInfoWatch]);
   return (
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "System"}
-        disabled={!deviceOnline}
-        onClick={() => deviceOnline && setOpen(true)}
+        disabled={!deviceOnline && !panel.open}
+        selected={panel.open}
+        onClick={() => panel.toggle()}
       >
         <QueryStatsIcon />
       </ToolbarButton>
-      {open ? (
+      {panel.open ? (
         <ViewModal
           open
-          onClose={() => setOpen(false)}
+          docked={panel.docked}
+          onClose={panel.close}
           title={SECTIONS.system.title}
           icon={QueryStatsIcon}
           onAdd={() =>

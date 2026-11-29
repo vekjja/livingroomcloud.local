@@ -402,8 +402,8 @@ export default function MoviePlayerModule({
         flexDirection: "column",
         gap: 0.25,
         minWidth: 0,
-        "& .MuiIconButton-root": { p: 0.5 },
-        "& .MuiSvgIcon-root": { fontSize: 22 },
+        "& .MuiIconButton-root": { p: 0.75 },
+        "& .MuiSvgIcon-root": { fontSize: 24 },
         "@container (max-width: 260px)": {
           "& .player-volume": { display: "none" },
           "& .MuiIconButton-root": { p: 0.25 },
@@ -412,7 +412,10 @@ export default function MoviePlayerModule({
       }}
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
-        <Typography variant="caption" sx={{ flex: "0 0 auto", color: "common.white" }}>
+        <Typography
+          variant="caption"
+          sx={{ flex: "0 0 auto", color: "common.white", fontSize: "0.8125rem", fontVariantNumeric: "tabular-nums" }}
+        >
           {formatClock(currentTime)}
         </Typography>
         <Slider
@@ -429,7 +432,10 @@ export default function MoviePlayerModule({
           onChangeCommitted={(_, value) => handleSeek(value)}
           sx={{ flex: "1 1 auto", minWidth: 0, py: 0.5, mx: 0 }}
         />
-        <Typography variant="caption" sx={{ flex: "0 0 auto", color: "common.white" }}>
+        <Typography
+          variant="caption"
+          sx={{ flex: "0 0 auto", color: "common.white", fontSize: "0.8125rem", fontVariantNumeric: "tabular-nums" }}
+        >
           {formatClock(duration)}
         </Typography>
       </Box>

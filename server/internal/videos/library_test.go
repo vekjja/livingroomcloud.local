@@ -6,6 +6,8 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -450,6 +452,134 @@ func TestCatalogsAReadyVideoFromOMDb(t *testing.T) {
 		if item.Status == Ready && (item.IMDbID != "tt0757091" || item.Plot == "" || strings.HasSuffix(item.Title, ".mp4")) {
 			t.Fatalf("item = %+v", item)
 		}
+	}
+}
+
+func TestMovieKeepsTheMainPosterPlotAndLink(t *testing.T) {
+	shelf := t.TempDir()
+	name := "Enter the Void (2009).mp4"
+	path := filepath.Join(shelf, "Enter the Void (2009)", name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	poster := filepath.Join(t.TempDir(), "main.jpg")
+	writeSolidJPEG(t, poster, color.RGBA{180, 20, 40, 255}, 80)
+	body, err := os.ReadFile(poster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+
+	var saved []Record
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.Catalog = recordList{save: func(rec Record) { saved = append(saved, rec) }}
+	lib.Find = func(_ context.Context, title string, year, season, episode int) (MovieInfo, bool) {
+		if title != "Enter the Void" || year != 2009 || season != 0 || episode != 0 {
+			t.Fatalf("lookup %q %d %d %d", title, year, season, episode)
+		}
+		return MovieInfo{
+			Title: "Enter the Void", Year: 2009, IMDbID: "tt1191111", Rating: "7.2",
+			Plot: "A drug dealer floats through Tokyo.", Poster: srv.URL + "/poster.jpg",
+			ShowPoster: srv.URL + "/poster.jpg",
+		}, true
+	}
+	ctx := context.Background()
+	lib.scan(ctx)
+	lib.catalogOne(ctx)
+
+	if len(saved) != 1 || saved[0].Plot != "A drug dealer floats through Tokyo." || saved[0].IMDbID != "tt1191111" {
+		t.Fatalf("catalog = %+v", saved)
+	}
+	art := strings.TrimSuffix(path, ".mp4") + ".jpg"
+	if _, err := os.Stat(art); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range lib.Items() {
+		if item.Path != "/Videos/Enter the Void (2009)/"+name {
+			continue
+		}
+		if item.Poster == "" || item.Plot == "" || item.IMDbID != "tt1191111" || item.Season != 0 {
+			t.Fatalf("item = %+v", item)
+		}
+		return
+	}
+	t.Fatal("movie was not listed")
+}
+
+func TestSeasonThumbnailFallsBackToTheShow(t *testing.T) {
+	shelf := t.TempDir()
+	write := func(name string) {
+		t.Helper()
+		path := filepath.Join(shelf, "Courage the Cowardly Dog", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("Courage the Cowardly Dog - S01E01 - Pilot.mp4")
+	write("Courage the Cowardly Dog - S02E01 - Pilot.mp4")
+	poster := filepath.Join(t.TempDir(), "season.jpg")
+	writeSolidJPEG(t, poster, color.RGBA{20, 80, 180, 255}, 80)
+	body, err := os.ReadFile(poster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/singlesearch/shows"):
+			_, _ = w.Write([]byte(`{"id":7}`))
+		case r.URL.Path == "/shows/7/seasons":
+			_, _ = w.Write([]byte(`[{"number":1,"image":{"original":"` + srv.URL + `/s1.jpg"}},{"number":2,"image":null}]`))
+		default:
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(body)
+		}
+	}))
+	defer srv.Close()
+	previous := tvmazeEndpoint
+	tvmazeEndpoint = srv.URL
+	t.Cleanup(func() { tvmazeEndpoint = previous })
+
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	if err := os.MkdirAll(filepath.Join(shelf, ".covers"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shelf, ".covers", "Courage the Cowardly Dog.jpg"), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	lib.scan(ctx)
+	lib.saveOneSeasonArt(ctx)
+
+	var season1, season2 Item
+	for _, item := range lib.Items() {
+		switch item.Season {
+		case 1:
+			season1 = item
+		case 2:
+			season2 = item
+		}
+	}
+	if season1.SeasonPoster == "" || !strings.Contains(season1.SeasonPoster, "S01") {
+		t.Fatalf("season 1 poster = %q", season1.SeasonPoster)
+	}
+	if season2.SeasonPoster != "" {
+		t.Fatalf("season 2 should use the show poster, got %q", season2.SeasonPoster)
+	}
+	if season2.ShowPoster == "" {
+		t.Fatal("show poster missing")
 	}
 }
 

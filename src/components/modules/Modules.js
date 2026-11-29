@@ -455,22 +455,20 @@ export default function Modules({
 
   const playFromLibrary = (_file, videoDir) => {
     setModules((current) => {
-      const rest = current.filter((module) => module.type !== "videoCatalog");
-      const next = rest.some((module) => module.type === "moviePlayer")
-        ? rest
-        : [
-            ...rest,
-            {
-              type: "moviePlayer",
-              name: "Video Player",
-              videoDir: videoDir || "/Videos",
-              key:
-                rest.reduce(
-                  (max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1),
-                  -1
-                ) + 1,
-            },
-          ];
+      if (current.some((module) => module.type === "moviePlayer")) return current;
+      const next = [
+        ...current,
+        {
+          type: "moviePlayer",
+          name: "Video Player",
+          videoDir: videoDir || "/Videos",
+          key:
+            current.reduce(
+              (max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1),
+              -1
+            ) + 1,
+        },
+      ];
       saveConfig({ modules: next });
       return next;
     });
@@ -723,6 +721,7 @@ export default function Modules({
         onDragCancel={clearDrag}
       >
         <div
+          className="module-board"
           style={{
             width: "100%",
             marginTop: 16,

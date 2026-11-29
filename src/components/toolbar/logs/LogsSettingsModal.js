@@ -18,7 +18,7 @@ import VerticalAlignBottomOutlinedIcon from "@mui/icons-material/VerticalAlignBo
 import VerticalAlignTopIcon from "@mui/icons-material/VerticalAlignTop";
 import WrapTextIcon from "@mui/icons-material/WrapText";
 import NotesIcon from "@mui/icons-material/Notes";
-import DashboardOutlinedIcon from "@mui/icons-material/DashboardOutlined";
+import AddToDashboardButton from "../../common/AddToDashboardButton";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import FilterAltOffIcon from "@mui/icons-material/FilterAltOff";
@@ -49,6 +49,7 @@ export default function LogsSettingsModal({
   onClose,
   saveConfig = null,
   embedded = false,
+  docked = false,
 }) {
   const [lines, setLines] = useState([]);
   const [logLoading, setLogLoading] = useState(false);
@@ -393,18 +394,7 @@ export default function LogsSettingsModal({
               </Tooltip>
             )}
 
-            {!embedded && (
-              <Tooltip title="Show logs on the dashboard">
-                <Box role="button" aria-label="Add to dashboard" onClick={addToDashboard} sx={menuRowSx()}>
-                  <IconButton size="small" sx={menuIconSx("primary.main")}>
-                    <DashboardOutlinedIcon />
-                  </IconButton>
-                  <Typography variant="body2" sx={menuLabelSx("primary.main")}>
-                    Add to dashboard
-                  </Typography>
-                </Box>
-              </Tooltip>
-            )}
+            {!embedded && <AddToDashboardButton onClick={addToDashboard} />}
           </Box>
 
           <Box
@@ -440,16 +430,16 @@ export default function LogsSettingsModal({
                     justifyContent: "space-between",
                     gap: 1,
                     px: 0.5,
-                    py: 0.25,
+                    py: 0.75,
                     cursor: "pointer",
                     borderRadius: 1,
                     "&:hover": { backgroundColor: "action.hover" },
                   }}
                 >
-                  <Typography noWrap sx={{ fontSize: "0.82rem" }}>
+                  <Typography noWrap sx={{ fontSize: "0.9375rem" }}>
                     {field.key}
                   </Typography>
-                  <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", flex: "0 0 auto" }}>
+                  <Typography sx={{ fontSize: "0.8125rem", color: "text.secondary", flex: "0 0 auto" }}>
                     {field.percent}%
                   </Typography>
                 </Box>
@@ -468,17 +458,17 @@ export default function LogsSettingsModal({
                           gap: 1,
                           pl: 1.5,
                           pr: 0.5,
-                          py: 0.15,
+                          py: 0.5,
                           cursor: "pointer",
                           borderRadius: 1,
                           color: selected ? "primary.main" : "text.secondary",
                           "&:hover": { backgroundColor: "action.hover" },
                         }}
                       >
-                        <Typography noWrap sx={{ fontSize: "0.75rem" }}>
+                        <Typography noWrap sx={{ fontSize: "0.875rem" }}>
                           {item.value || "—"}
                         </Typography>
-                        <Typography sx={{ fontSize: "0.7rem", flex: "0 0 auto" }}>
+                        <Typography sx={{ fontSize: "0.8125rem", flex: "0 0 auto" }}>
                           {item.count}
                         </Typography>
                       </Box>
@@ -628,9 +618,9 @@ export default function LogsSettingsModal({
                       alignItems: "baseline",
                       justifyContent: "flex-start",
                       width: "100%",
-                      py: "1px",
-                      fontSize: "clamp(0.7rem, 2cqw, 0.82rem)",
-                      lineHeight: 1.45,
+                      py: "3px",
+                      fontSize: "clamp(0.8125rem, 2.6cqw, 0.9375rem)",
+                      lineHeight: 1.5,
                       textAlign: "left",
                       whiteSpace: lineWrap ? "pre-wrap" : "pre",
                       wordBreak: lineWrap ? "break-word" : "normal",
@@ -707,6 +697,7 @@ export default function LogsSettingsModal({
   return (
     <SettingsModal
       open={open}
+      docked={docked}
       onClose={onClose}
       title={
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 1, width: "100%" }}>

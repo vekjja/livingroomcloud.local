@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -117,7 +118,7 @@ func TestQueueRemovesFinishedAndKeepsOrder(t *testing.T) {
 		case "/api/v2/app/setPreferences":
 			_ = r.ParseForm()
 			prefs := r.PostForm.Get("json")
-			if !strings.Contains(prefs, `"max_active_downloads":1`) || !strings.Contains(prefs, `"max_ratio_enabled":false`) {
+			if !strings.Contains(prefs, `"max_active_downloads":1`) || !strings.Contains(prefs, `"max_ratio_enabled":false`) || !strings.Contains(prefs, `"incomplete_files_ext":false`) {
 				t.Errorf("queue = %s", prefs)
 			}
 			_, _ = io.WriteString(w, "Ok.")
@@ -158,6 +159,47 @@ func TestQueueRemovesFinishedAndKeepsOrder(t *testing.T) {
 	}
 	if moved != "later" {
 		t.Fatalf("moved = %q", moved)
+	}
+}
+
+func TestFinishedTorrentDropsTheIncompleteSuffix(t *testing.T) {
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "Show")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(folder, "Episode.mkv.!qB")
+	dst := filepath.Join(folder, "Episode.mkv")
+	if err := os.WriteFile(src, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/setPreferences":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[{"hash":"done","name":"Show","progress":1,"state":"uploading","save_path":"`+filepath.ToSlash(dir)+`"}]`)
+		case "/api/v2/torrents/files":
+			_, _ = io.WriteString(w, `[{"name":"Show/Episode.mkv","progress":1}]`)
+		case "/api/v2/torrents/delete":
+			_, _ = io.WriteString(w, "Ok.")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	if _, err := New(srv.URL, "admin", "secret").Downloads(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Fatal("incomplete name was kept")
 	}
 }
 

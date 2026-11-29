@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import IButton from "../common/IButton";
-import { Box, Card, CardContent, Typography } from "@mui/material";
+import { Box, Card, CardContent, Typography, useMediaQuery } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import SettingsIcon from "@mui/icons-material/Settings";
@@ -12,7 +12,7 @@ import SectionTitle from "../common/SectionTitle";
 const MIN_MODULE_WIDTH = 120;
 const MIN_MODULE_HEIGHT = 88;
 const SCALE_BASIS = 340;
-const MIN_SCALE = 0.45;
+const MIN_SCALE = 0.85;
 
 // The board publishes how wide a card can grow and a live size preview so
 // neighbors move while the corner is dragged, before the size is saved.
@@ -75,6 +75,7 @@ export default function Module({
   const [touched, setTouched] = useState(false);
   const [touchTick, setTouchTick] = useState(0);
   const wide = !!moduleConfig?.wide;
+  const narrow = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
   const frame = moduleConfig ? frameSxForModule(moduleConfig) : null;
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const chosen = explicitSize(moduleConfig, liveSize);
@@ -327,6 +328,15 @@ export default function Module({
         ...(errorOutline ? { borderColor: "error.main" } : null),
         ...sx,
         ...liveFrame,
+        "@media (max-width: 599.95px)": {
+          width: "100%",
+          maxWidth: "100%",
+          minWidth: 0,
+          margin: "8px 0",
+          padding: "14px 14px 12px",
+          borderRadius: "12px",
+          boxShadow: "0 10px 28px rgba(0, 0, 0, 0.28)",
+        },
         ...(flooredHeight > 0
           ? {
               minHeight: contentFloor,
@@ -346,6 +356,16 @@ export default function Module({
           },
         },
         "@media (hover: none), (pointer: coarse)": {
+          "& .module-actions": {
+            minHeight: "0 !important",
+            height: 0,
+            overflow: "hidden",
+          },
+          "&.module-touched .module-actions": {
+            height: "auto",
+            minHeight: "44px !important",
+            overflow: "visible",
+          },
           "&.module-touched .module-actions, &.module-touched .module-actions *": {
             opacity: 1,
             pointerEvents: "auto",
@@ -452,7 +472,7 @@ export default function Module({
                 sx={{ mr: 0.5 }}
               />
             )}
-            {onToggleWide && (
+            {onToggleWide && !narrow && (
               <Box
                 data-no-dnd="true"
                 onClick={(event) => {

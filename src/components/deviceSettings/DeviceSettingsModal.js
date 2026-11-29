@@ -23,6 +23,7 @@ export default function DeviceSettingsModal({
   open = false,
   onClose,
   deviceInfoOverride = null,
+  docked = false,
 }) {
   // Device info state
   const [deviceInfo, setDeviceInfo] = useState(null);
@@ -115,11 +116,13 @@ export default function DeviceSettingsModal({
   const getActions = useCallback(() => {
     return (
       <Box sx={{ display: "flex", alignItems: "center", width: "100%", flex: "1 1 auto" }}>
-        <IButton
-          Icon={CloseIcon}
-          onClick={handleCloseModal}
-          tooltip={"Close Settings"}
-        />
+        {docked ? null : (
+          <IButton
+            Icon={CloseIcon}
+            onClick={handleCloseModal}
+            tooltip={"Close Settings"}
+          />
+        )}
         <Box sx={{ flex: 1 }} />
         <IButton
           Icon={RestartIcon}
@@ -135,7 +138,7 @@ export default function DeviceSettingsModal({
         )}
       </Box>
     );
-  }, [config, handleRestart, handleLogout, handleCloseModal]);
+  }, [config, docked, handleRestart, handleLogout, handleCloseModal]);
 
   /**
    * Update JSON config when modal opens
@@ -150,6 +153,7 @@ export default function DeviceSettingsModal({
   return (
     <SettingsModal
       open={open}
+      docked={docked}
       onClose={handleCloseModal}
       title={
         <Box

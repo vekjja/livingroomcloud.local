@@ -7,7 +7,8 @@ import React, {
   Suspense,
   lazy,
 } from "react";
-import { createTheme, ThemeProvider } from "@mui/material/styles";
+import { ThemeProvider } from "@mui/material/styles";
+import { createAppTheme } from "./theme/createAppTheme";
 import Container from "@mui/material/Container";
 import LinearProgress from "@mui/material/LinearProgress";
 import { getApiUrl, buildWebSocketUrl } from "./utils/api";
@@ -62,101 +63,7 @@ const Modules = lazy(() => import("./components/modules/Modules"));
 const Login = lazy(() => import("./components/auth/Login"));
 const SettingsButtonBar = lazy(() => import("./components/toolbar/SettingsButtonBar"));
 
-// Define the theme
-const theme = createTheme({
-  typography: {
-    fontFamily: [
-      "Roboto",
-      "-apple-system",
-      "BlinkMacSystemFont",
-      '"Segoe UI"',
-      '"Helvetica Neue"',
-      "Arial",
-      "sans-serif",
-      '"Apple Color Emoji"',
-      '"Segoe UI Emoji"',
-      '"Segoe UI Symbol"',
-    ].join(","),
-    headerFontFamily: [
-      "Roboto",
-      "Source Code Pro",
-      "Menlo",
-      "Consolas",
-      "Liberation Mono",
-      "Courier New",
-      "monospace",
-    ].join(","),
-  },
-  shape: {
-    borderRadius: 3,
-  },
-  palette: {
-    mode: "dark",
-    primary: {
-      main: "#47FFF0",
-      alt: "#FF4186",
-    },
-    secondary: {
-      main: "#333",
-    },
-    error: {
-      main: "#FE4245",
-      alt: "#FF4186",
-    },
-    success: {
-      main: "#17EB9D",
-    },
-    warning: {
-      main: "#ffa726", // Default Material-UI warning color for dark mode (yellow/orange)
-    },
-    musicPlayer: {
-      playing: "#8400FF",
-      paused: "#ffa726",
-      stopped: "#333",
-    },
-  },
-  components: {
-    MuiTooltip: {
-      styleOverrides: {
-        tooltip: {
-          fontSize: "0.75rem",
-          backgroundColor: "primary",
-          color: "white",
-          padding: "6px 10px",
-          borderRadius: "4px",
-          maxWidth: "200px",
-          textAlign: "center",
-          fontFamily: "Roboto Slab, sans-serif",
-        },
-        arrow: {
-          color: "primary",
-        },
-      },
-      defaultProps: {
-        arrow: true,
-        placement: "bottom",
-        // The popper sits on top of the anchor and steals the click. Keep the
-        // label below the button, and let clicks pass through the popup.
-        disableInteractive: true,
-        enterDelay: 300,
-        leaveDelay: 0,
-        enterNextDelay: 150,
-        slotProps: {
-          popper: {
-            popperOptions: {
-              modifiers: [
-                {
-                  name: "offset",
-                  options: { offset: [0, 9] },
-                },
-              ],
-            },
-          },
-        },
-      },
-    },
-  },
-});
+const theme = createAppTheme();
 
 function mediaPlaying(music, video) {
   return (
@@ -759,14 +666,16 @@ function App() {
 
       <Container
         ref={headerRef}
+        disableGutters
+        maxWidth={false}
         sx={{
           fontFamily: theme.typography.headerFontFamily,
           backgroundColor: !controlConnected
             ? "error.main"
             : mediaPaused(musicPlaybackState, videoPlaybackState)
-            ? "musicPlayer.paused"
+            ? "activity.paused"
             : mediaPlaying(musicPlaybackState, videoPlaybackState)
-            ? "musicPlayer.playing"
+            ? "activity.main"
             : "secondary.light",
           color:
             mediaPlaying(musicPlaybackState, videoPlaybackState) ||
@@ -774,21 +683,38 @@ function App() {
             !controlConnected
               ? "white"
               : "primary.main",
-          fontSize: "3em",
-          // Prefer measured height (CSS var) but keep a fallback for first paint.
-          height: "var(--app-header-height, 9vh)",
+          fontSize: { xs: "1.125rem", sm: "1.75rem", md: "2.5rem" },
+          fontWeight: 500,
+          letterSpacing: { xs: "0.02em", md: "0.04em" },
+          lineHeight: 1.2,
+          minHeight: { xs: 52, sm: 72 },
+          height: "auto",
+          px: 2,
+          pt: "env(safe-area-inset-top)",
           zIndex: 1000,
           textAlign: "center",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          minWidth: "100%",
+          width: "100%",
           position: "sticky",
           top: 0,
+          boxSizing: "border-box",
           transition: "background-color 0.3s ease",
         }}
       >
-        {localConfig?.["deviceName"] || config?.["deviceName"] || "Living Room Cloud"}
+        <span
+          style={{
+            display: "block",
+            maxWidth: "100%",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            padding: "10px 4px",
+          }}
+        >
+          {localConfig?.["deviceName"] || config?.["deviceName"] || "Living Room Cloud"}
+        </span>
       </Container>
 
       {/* Settings Button Bar */}
@@ -832,6 +758,7 @@ function App() {
           deviceInfoOverride={cloudDeviceInfo}
           controlWs={controlWsRef.current}
           onMusicPlaybackChange={setMusicPlaybackState}
+          musicPlayback={musicPlaybackState}
         />
       </Suspense>
 

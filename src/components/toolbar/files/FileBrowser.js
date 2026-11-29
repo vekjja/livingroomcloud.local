@@ -946,7 +946,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
           sx={{
             mb: 1,
             display: { xs: "grid", sm: "flex" },
-            gridTemplateColumns: { xs: "1fr 1fr", sm: "none" },
+            gridTemplateColumns: { xs: "1fr 1fr 40px", sm: "none" },
             alignItems: { xs: "stretch", sm: "center" },
             justifyContent: { xs: "stretch", sm: "center" },
             gap: { xs: 1, sm: 2 },
@@ -963,7 +963,8 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
               width: { xs: "100%", sm: "auto" },
               minWidth: { xs: 0, sm: "80px" },
               px: 1,
-              height: "32px",
+              height: { xs: 40, sm: 32 },
+              fontSize: { xs: "0.875rem", sm: "0.8125rem" },
             }}
           >
             <Box sx={{ display: { xs: "none", sm: "inline" } }}>
@@ -985,7 +986,8 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
               width: { xs: "100%", sm: "auto" },
               minWidth: { xs: 0, sm: "100px" },
               px: 1,
-              height: "32px",
+              height: { xs: 40, sm: 32 },
+              fontSize: { xs: "0.875rem", sm: "0.8125rem" },
             }}
           >
             <Box sx={{ display: { xs: "none", sm: "inline" } }}>New Folder</Box>
@@ -996,7 +998,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
             onClick={() => fetchFiles(currentPath, fileSystem)}
             disabled={loading || isUploading || isDownloading}
             size="small"
-            sx={{ height: "32px", width: "32px" }}
+            sx={{ height: { xs: 40, sm: 32 }, width: { xs: 40, sm: 32 } }}
           >
             <RefreshIcon />
           </IconButton>
@@ -1144,18 +1146,19 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
             overflow: "hidden",
             justifyContent: "center",
             "& .MuiBreadcrumbs-ol": {
-              flexWrap: "nowrap",
+              flexWrap: { xs: "wrap", sm: "nowrap" },
               justifyContent: "center",
+              rowGap: 0.5,
             },
             "& .MuiBreadcrumbs-li": {
               overflow: "hidden",
               textOverflow: "ellipsis",
               whiteSpace: "nowrap",
-              maxWidth: { xs: "100px", sm: "150px" },
+              maxWidth: { xs: "42vw", sm: "150px" },
             },
             "& .MuiLink-root, & .MuiTypography-root": {
-              fontSize: { xs: "0.75rem", sm: "0.8125rem" },
-              lineHeight: 1.2,
+              fontSize: { xs: "0.875rem", sm: "0.8125rem" },
+              lineHeight: 1.4,
             },
           }}
         >
@@ -1244,6 +1247,8 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
                 onContextMenu={(e) => handleContextMenu(e, file)}
                 sx={{
                   cursor: "pointer",
+                  py: { xs: 1.25, sm: 1 },
+                  minHeight: { xs: 56, sm: 48 },
                   "&:hover": { backgroundColor: "action.hover" },
                 }}
               >
@@ -1260,16 +1265,22 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
                     file.isDirectory ? "Folder" : formatBytes(file.size)
                   }
                   sx={{
+                    minWidth: 0,
+                    pr: 5,
                     "& .MuiListItemText-primary": {
                       overflow: "hidden",
                       textOverflow: "ellipsis",
                       whiteSpace: "nowrap",
-                      maxWidth: { xs: "200px", sm: "400px" },
+                      fontSize: { xs: "0.9375rem", sm: "1rem" },
+                      lineHeight: 1.35,
+                      maxWidth: { xs: "100%", sm: "400px" },
                     },
                     "& .MuiListItemText-secondary": {
                       overflow: "hidden",
                       textOverflow: "ellipsis",
                       whiteSpace: "nowrap",
+                      fontSize: "0.8125rem",
+                      lineHeight: 1.35,
                     },
                   }}
                 />

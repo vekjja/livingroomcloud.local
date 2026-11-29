@@ -14,7 +14,7 @@ export default function InfoRow({
   label,
   value,
   inline = false,
-  valueSize = "calc(1.35rem * var(--module-scale, 1))",
+  valueSize = "clamp(0.95rem, calc(1.2rem * var(--module-scale, 1)), 1.35rem)",
   sx = {},
 }) {
   return (
@@ -22,6 +22,7 @@ export default function InfoRow({
       sx={{
         display: "flex",
         flexDirection: inline ? "row" : "column",
+        flexWrap: inline ? "wrap" : "nowrap",
         alignItems: inline ? "baseline" : "flex-start",
         justifyContent: inline ? "space-between" : undefined,
         gap: "calc(4px * var(--module-scale, 1))",
@@ -34,10 +35,11 @@ export default function InfoRow({
         color="text.secondary"
         sx={{ 
           textTransform: "uppercase", 
-          fontSize: "calc(0.8rem * var(--module-scale, 1))",
-          lineHeight: 1.2,
+          fontSize: "clamp(0.75rem, calc(0.8rem * var(--module-scale, 1)), 0.95rem)",
+          lineHeight: 1.35,
           fontWeight: 600,
-          letterSpacing: 0.5
+          letterSpacing: 0.4,
+          flex: inline ? "0 1 auto" : undefined,
         }}
       >
         {label}
@@ -49,8 +51,12 @@ export default function InfoRow({
             fontWeight: 600,
             fontFamily: "monospace",
             fontSize: valueSize,
-            lineHeight: 1.2,
+            lineHeight: 1.35,
             margin: 0,
+            minWidth: 0,
+            overflowWrap: "anywhere",
+            textAlign: inline ? "right" : "left",
+            marginLeft: inline ? "auto" : 0,
           }}
         >
           {value}

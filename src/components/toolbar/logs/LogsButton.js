@@ -1,7 +1,7 @@
-import React, { useState } from "react";
-import { Fab, Tooltip } from "@mui/material";
 import DescriptionIcon from "@mui/icons-material/Description";
 import LogsSettingsModal from "./LogsSettingsModal";
+import ToolbarButton from "../ToolbarButton";
+import { useToolbarPanel } from "../toolbarView";
 
 export default function LogsButton({
   config,
@@ -14,49 +14,28 @@ export default function LogsButton({
   logsError = "",
   onRequestLogs = null,
 }) {
-  const [modalOpen, setModalOpen] = useState(false);
+  const panel = useToolbarPanel("logs");
 
   const handleClick = () => {
-    if (deviceOnline) {
-      setModalOpen(true);
-    }
-  };
-
-  const handleCloseModal = () => {
-    setModalOpen(false);
+    if (panel.open || deviceOnline) panel.toggle();
   };
 
   return (
     <>
-      <Tooltip title={!deviceOnline ? offlineTitle : "Logs"}>
-        {/* MUI Tooltip cannot attach events to a disabled button; wrap in span */}
-        <span>
-          <Fab
-            size="medium"
-            color="primary"
-            onClick={handleClick}
-            disabled={!deviceOnline}
-            sx={{
-              color: !deviceOnline ? "text.disabled" : "primary.main",
-              backgroundColor: !deviceOnline
-                ? "action.disabled"
-                : "action.hover",
-              "&:hover": {
-                backgroundColor: !deviceOnline
-                  ? "action.disabled"
-                  : "action.selected",
-              },
-            }}
-          >
-            <DescriptionIcon />
-          </Fab>
-        </span>
-      </Tooltip>
+      <ToolbarButton
+        title={!deviceOnline ? offlineTitle : "Logs"}
+        onClick={handleClick}
+        disabled={!deviceOnline && !panel.open}
+        selected={panel.open}
+      >
+        <DescriptionIcon />
+      </ToolbarButton>
 
-      {modalOpen && (
+      {panel.open && (
         <LogsSettingsModal
-          open={modalOpen}
-          onClose={handleCloseModal}
+          open
+          docked={panel.docked}
+          onClose={panel.close}
           config={config}
           saveConfig={saveConfig}
           saveConfigToDevice={saveConfigToDevice}

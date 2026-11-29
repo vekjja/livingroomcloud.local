@@ -1103,7 +1103,7 @@ export default function MusicPlayerModule({
               align="center"
               sx={{
                 fontWeight: "bold",
-                fontSize: { xs: "0.8rem", sm: "0.9rem" },
+                fontSize: { xs: "1rem", sm: "0.9rem" },
                 lineHeight: 1.35,
                 width: "100%",
                 flex: "0 0 auto",
@@ -1120,7 +1120,7 @@ export default function MusicPlayerModule({
                 color="text.secondary"
                 align="center"
                 sx={{
-                  fontSize: { xs: "0.7rem", sm: "0.75rem" },
+                  fontSize: { xs: "0.8125rem", sm: "0.75rem" },
                   lineHeight: 1.3,
                   width: "100%",
                   flex: "0 0 auto",
@@ -1166,11 +1166,12 @@ export default function MusicPlayerModule({
                           musicFiles.length === 0 || !currentTrack
                             ? "text.disabled"
                             : "primary.main",
-                        padding: { xs: "4px", sm: 1 },
-                        minWidth: 0,
+                        padding: { xs: "8px", sm: 1 },
+                        minWidth: 44,
+                        minHeight: 44,
                       }}
                     >
-                      <SkipPreviousIcon sx={{ fontSize: { xs: 18, sm: 22 } }} />
+                      <SkipPreviousIcon sx={{ fontSize: { xs: 24, sm: 22 } }} />
                     </IconButton>
                   </span>
                 </Tooltip>
@@ -1185,14 +1186,15 @@ export default function MusicPlayerModule({
                           musicFiles.length === 0
                             ? "text.disabled"
                             : "primary.main",
-                        padding: { xs: "6px", sm: 1 },
-                        minWidth: 0,
+                        padding: { xs: "8px", sm: 1 },
+                        minWidth: 48,
+                        minHeight: 48,
                       }}
                     >
                       {isPlaying && !isPaused ? (
-                        <PauseIcon sx={{ fontSize: { xs: 28, sm: 36 } }} />
+                        <PauseIcon sx={{ fontSize: { xs: 36, sm: 36 } }} />
                       ) : (
-                        <PlayArrowIcon sx={{ fontSize: { xs: 28, sm: 36 } }} />
+                        <PlayArrowIcon sx={{ fontSize: { xs: 36, sm: 36 } }} />
                       )}
                     </IconButton>
                   </span>
@@ -1206,11 +1208,12 @@ export default function MusicPlayerModule({
                       size="small"
                       sx={{
                         color: !isPlaying ? "text.disabled" : "error.main",
-                        padding: { xs: "4px", sm: 1 },
-                        minWidth: 0,
+                        padding: { xs: "8px", sm: 1 },
+                        minWidth: 44,
+                        minHeight: 44,
                       }}
                     >
-                      <StopIcon sx={{ fontSize: { xs: 18, sm: 22 } }} />
+                      <StopIcon sx={{ fontSize: { xs: 24, sm: 22 } }} />
                     </IconButton>
                   </span>
                 </Tooltip>
@@ -1226,11 +1229,12 @@ export default function MusicPlayerModule({
                           musicFiles.length === 0 || !currentTrack
                             ? "text.disabled"
                             : "primary.main",
-                        padding: { xs: "4px", sm: 1 },
-                        minWidth: 0,
+                        padding: { xs: "8px", sm: 1 },
+                        minWidth: 44,
+                        minHeight: 44,
                       }}
                     >
-                      <SkipNextIcon sx={{ fontSize: { xs: 18, sm: 22 } }} />
+                      <SkipNextIcon sx={{ fontSize: { xs: 24, sm: 22 } }} />
                     </IconButton>
                   </span>
                 </Tooltip>
@@ -1239,17 +1243,28 @@ export default function MusicPlayerModule({
               <Box
                 sx={{
                   display: "flex",
+                  flexDirection: { xs: "column", sm: "row" },
                   alignItems: "center",
-                  gap: 0.75,
+                  gap: { xs: 0.5, sm: 0.75 },
                   width: "100%",
                   minWidth: 0,
+                }}
+              >
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1,
+                  width: "100%",
+                  minWidth: 0,
+                  flex: { sm: "1 1 auto" },
                 }}
               >
               <Typography
                 variant="caption"
                 color="text.secondary"
                 sx={{
-                  fontSize: { xs: "0.55rem", sm: "0.7rem" },
+                  fontSize: { xs: "0.8125rem", sm: "0.7rem" },
                   flex: "0 0 auto",
                   textAlign: "left",
                   opacity: duration > 0 ? 1 : 0.6,
@@ -1282,14 +1297,14 @@ export default function MusicPlayerModule({
                   minWidth: 0,
                   mx: 0.25,
                   "& .MuiSlider-thumb": {
-                    width: { xs: 10, sm: 12 },
-                    height: { xs: 10, sm: 12 },
+                    width: { xs: 16, sm: 12 },
+                    height: { xs: 16, sm: 12 },
                   },
                   "& .MuiSlider-track": {
-                    height: { xs: 2, sm: 3 },
+                    height: { xs: 4, sm: 3 },
                   },
                   "& .MuiSlider-rail": {
-                    height: { xs: 2, sm: 3 },
+                    height: { xs: 4, sm: 3 },
                     opacity: 0.3,
                   },
                 }}
@@ -1299,7 +1314,7 @@ export default function MusicPlayerModule({
                 variant="caption"
                 color="text.secondary"
                 sx={{
-                  fontSize: { xs: "0.55rem", sm: "0.7rem" },
+                  fontSize: { xs: "0.8125rem", sm: "0.7rem" },
                   flex: "0 0 auto",
                   textAlign: "right",
                   opacity: duration > 0 ? 1 : 0.6,
@@ -1308,19 +1323,21 @@ export default function MusicPlayerModule({
               >
                 {formatTime(duration)}
               </Typography>
+              </Box>
 
               <Box
                 sx={{
                   display: "flex",
                   alignItems: "center",
-                  flex: "0 1 auto",
-                  gap: 0.5,
+                  flex: { xs: "1 1 auto", sm: "0 1 auto" },
+                  gap: 0.75,
                   minWidth: 0,
-                  maxWidth: "46%",
+                  width: { xs: "100%", sm: "auto" },
+                  maxWidth: { xs: "100%", sm: "46%" },
                   opacity: isCasting ? 0.5 : 1,
                 }}
               >
-                  <VolumeUpIcon sx={{ fontSize: { xs: 18, sm: 20 }, flex: "0 0 auto" }} />
+                  <VolumeUpIcon sx={{ fontSize: { xs: 22, sm: 20 }, flex: "0 0 auto" }} />
                   <Slider
                     value={volume * 100}
                     onChange={handleVolumeChange}
@@ -1333,17 +1350,17 @@ export default function MusicPlayerModule({
                     sx={{
                       width: "auto",
                       flex: "1 1 72px",
-                      minWidth: 48,
-                      maxWidth: 96,
+                      minWidth: { xs: 0, sm: 48 },
+                      maxWidth: { xs: "none", sm: 96 },
                       "& .MuiSlider-thumb": {
-                        width: { xs: 10, sm: 12 },
-                        height: { xs: 10, sm: 12 },
+                        width: { xs: 16, sm: 12 },
+                        height: { xs: 16, sm: 12 },
                       },
                       "& .MuiSlider-track": {
-                        height: { xs: 2, sm: 3 },
+                        height: { xs: 4, sm: 3 },
                       },
                       "& .MuiSlider-rail": {
-                        height: { xs: 2, sm: 3 },
+                        height: { xs: 4, sm: 3 },
                         opacity: 0.3,
                       },
                     }}
@@ -1354,6 +1371,7 @@ export default function MusicPlayerModule({
                         ? "Casting (click to disconnect)"
                         : "Cast to Device"
                     }
+                    disableTouchListener
                   >
                     <span>
                       <IconButton
@@ -1366,11 +1384,12 @@ export default function MusicPlayerModule({
                             : isCasting
                             ? "success.main"
                             : "primary.main",
-                          padding: { xs: "4px", sm: 0.75 },
-                          minWidth: 0,
+                          padding: { xs: "8px", sm: 0.75 },
+                          minWidth: { xs: 44, sm: 0 },
+                          minHeight: { xs: 44, sm: 0 },
                         }}
                       >
-                        <CastIcon sx={{ fontSize: { xs: 18, sm: 22 } }} />
+                        <CastIcon sx={{ fontSize: { xs: 22, sm: 22 } }} />
                       </IconButton>
                     </span>
                   </Tooltip>
@@ -1411,7 +1430,7 @@ export default function MusicPlayerModule({
                 <Typography
                   variant="body2"
                   color="text.secondary"
-                  sx={{ fontSize: { xs: "0.7rem", sm: "0.875rem" } }}
+                  sx={{ fontSize: { xs: "0.9375rem", sm: "0.875rem" }, lineHeight: 1.4 }}
                 >
                   {musicFiles.length === 0
                     ? `No music files found in ${config?.musicDir || "/music"}`
@@ -1435,9 +1454,9 @@ export default function MusicPlayerModule({
                         )
                       }
                       sx={{
-                        py: { xs: "4px", sm: 1 },
-                        px: { xs: 1, sm: 2 },
-                        minHeight: { xs: 36, sm: 48 },
+                        py: { xs: 1, sm: 1 },
+                        px: { xs: 1.25, sm: 2 },
+                        minHeight: { xs: 48, sm: 48 },
                         width: "100%",
                         overflow: "hidden",
                       }}
@@ -1452,7 +1471,7 @@ export default function MusicPlayerModule({
                         }}
                         primaryTypographyProps={{
                           sx: {
-                            fontSize: { xs: "0.7rem", sm: "0.875rem" },
+                            fontSize: { xs: "0.9375rem", sm: "0.875rem" },
                             lineHeight: 1.3,
                             whiteSpace: "normal",
                             overflowWrap: "anywhere",
@@ -1465,8 +1484,8 @@ export default function MusicPlayerModule({
                         }}
                         secondaryTypographyProps={{
                           sx: {
-                            fontSize: { xs: "0.6rem", sm: "0.75rem" },
-                            lineHeight: { xs: 1.2, sm: 1.5 },
+                            fontSize: { xs: "0.8125rem", sm: "0.75rem" },
+                            lineHeight: { xs: 1.35, sm: 1.5 },
                             overflow: "hidden",
                             textOverflow: "ellipsis",
                             whiteSpace: "nowrap",

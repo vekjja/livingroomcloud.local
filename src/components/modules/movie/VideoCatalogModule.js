@@ -91,6 +91,13 @@ function showThumb(show) {
   return { path: "", stamp: 0 };
 }
 
+function seasonThumb(show, season) {
+  for (const file of season.episodes) {
+    if (file.seasonPoster) return { path: file.seasonPoster, stamp: file.seasonPosterStamp };
+  }
+  return showThumb(show);
+}
+
 function CatalogRow({ file, primary, depth, scale, onOpen, onDelete }) {
   const detail = file?.season > 0 ? "" : catalogDetail(file);
   const link = imdbUrl(file.imdbId);
@@ -117,7 +124,8 @@ function CatalogRow({ file, primary, depth, scale, onOpen, onDelete }) {
           pl: depth > 0 ? 5 : 1,
           pr: 6,
           gap: 1.25,
-          py: 0.75,
+          py: 1,
+          minHeight: 56,
         }}
       >
         <Thumb path={file.poster} stamp={file.posterStamp} scale={scale} wide={Number(file?.season) > 0} />
@@ -164,9 +172,12 @@ function CatalogRow({ file, primary, depth, scale, onOpen, onDelete }) {
             ) : null
           }
           primaryTypographyProps={{
-            sx: { fontSize: "0.85rem", overflowWrap: "break-word" },
+            sx: { fontSize: "0.9375rem", lineHeight: 1.35, overflowWrap: "break-word" },
           }}
-          secondaryTypographyProps={{ component: "div" }}
+          secondaryTypographyProps={{
+            component: "div",
+            sx: { fontSize: "0.8125rem", lineHeight: 1.4 },
+          }}
         />
       </ListItemButton>
     </ListItem>
@@ -360,7 +371,7 @@ export default function VideoCatalogModule({
         const ready = mine.filter((item) => item.status === "ready");
         const listed = ready
           .map((item) =>
-            [item.path, item.poster, item.posterStamp, item.showPoster, item.showPosterStamp, item.year, item.season, item.episode, item.episodeTo, item.rating, item.imdbId, item.episodeTitle, item.title, item.plot].join("\t")
+            [item.path, item.poster, item.posterStamp, item.showPoster, item.showPosterStamp, item.seasonPoster, item.seasonPosterStamp, item.year, item.season, item.episode, item.episodeTo, item.rating, item.imdbId, item.episodeTitle, item.title, item.plot].join("\t")
           )
           .join("\n");
         if (listed !== listedRef.current) {
@@ -562,7 +573,7 @@ export default function VideoCatalogModule({
                         ? show.seasons.map((season) => {
                             const seasonKey = `${showKey}:${season.season}`;
                             const seasonOpen = expandedSearch || Boolean(openSeasons[seasonKey]);
-                            const seasonFile = season.episodes[0];
+                            const art = seasonThumb(show, season);
                             return (
                               <React.Fragment key={seasonKey}>
                                 <ListItemButton
@@ -571,11 +582,7 @@ export default function VideoCatalogModule({
                                   }
                                   sx={{ pl: 3, gap: 1, py: 0.75 }}
                                 >
-                                  <Thumb
-                                    path={thumb.path || seasonFile?.poster}
-                                    stamp={thumb.path ? thumb.stamp : seasonFile?.posterStamp}
-                                    scale={thumbScale}
-                                  />
+                                  <Thumb path={art.path} stamp={art.stamp} scale={thumbScale} />
                                   <Typography variant="body2">Season {season.season}</Typography>
                                 </ListItemButton>
                                 {seasonOpen

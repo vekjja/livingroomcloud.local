@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
+import SettingsModal from "../../common/SettingsModal";
 import { SECTIONS } from "../../common/SectionTitle";
 import { moduleScrollbarSx } from "../moduleConfig";
 import { bytesToHumanReadable } from "../../../utils/format";
@@ -28,7 +29,7 @@ function fileLabel(name) {
   return parts[parts.length - 1] || name;
 }
 
-export default function DownloadOptionsModule({ module, onDelete, onUpdate }) {
+export default function DownloadOptionsModule({ module, onDelete, onUpdate, overlay = false }) {
   const [staged, setStaged] = useState(null);
   const [selected, setSelected] = useState([]);
   const [place, setPlace] = useState("/Videos");
@@ -97,6 +98,111 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate }) {
 
   const files = staged?.files || [];
   const customSize = module?.size === "custom" && Number(module.width) > 0;
+  const form = (
+    <>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Save to
+      </Typography>
+      <ToggleButtonGroup
+        exclusive
+        value={place}
+        onChange={(_, next) => next && setPlace(next)}
+        size="small"
+        sx={{ mb: 1 }}
+      >
+        {places.map((item) => (
+          <ToggleButton key={item.id} value={item.id}>
+            {item.label}
+          </ToggleButton>
+        ))}
+      </ToggleButtonGroup>
+      {loading ? (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, py: 2 }}>
+          <CircularProgress size={18} />
+          <Typography variant="body2" color="text.secondary">
+            Reading the torrent…
+          </Typography>
+        </Box>
+      ) : null}
+      {error ? (
+        <Typography variant="body2" color="error.main" sx={{ mb: 1 }}>
+          {error}
+        </Typography>
+      ) : null}
+      {files.length > 0 ? (
+        <Box
+          data-no-dnd="true"
+          sx={{
+            flex: "1 1 auto",
+            minHeight: 0,
+            maxHeight: overlay ? "none" : 320,
+            overflow: "auto",
+            ...moduleScrollbarSx,
+          }}
+        >
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={selected.length === files.length}
+                indeterminate={selected.length > 0 && selected.length < files.length}
+                onChange={(_, checked) =>
+                  setSelected(checked ? files.map((file) => file.index) : [])
+                }
+              />
+            }
+            label="All files"
+          />
+          <List dense sx={{ py: 0 }}>
+            {files.map((file) => (
+              <ListItem key={file.index} disablePadding>
+                <FormControlLabel
+                  sx={{ alignItems: "flex-start", ml: 0, mr: 0, width: "100%" }}
+                  control={
+                    <Checkbox
+                      checked={selected.includes(file.index)}
+                      onChange={() => toggle(file.index)}
+                    />
+                  }
+                  label={
+                    <Box>
+                      <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                        {fileLabel(file.name)}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {bytesToHumanReadable(file.size || 0)}
+                      </Typography>
+                    </Box>
+                  }
+                />
+              </ListItem>
+            ))}
+          </List>
+        </Box>
+      ) : null}
+      <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, mt: overlay ? "auto" : 1, pt: 1 }}>
+        <Button onClick={close} disabled={saving}>
+          Cancel
+        </Button>
+        <Button variant="contained" onClick={start} disabled={loading || saving || selected.length === 0}>
+          {saving ? "Starting" : "Download"}
+        </Button>
+      </Box>
+    </>
+  );
+
+  if (overlay) {
+    return (
+      <SettingsModal
+        open
+        docked
+        zIndex={950}
+        onClose={close}
+        title={module.torrentName || SECTIONS.downloadOptions.title}
+      >
+        <Box sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>{form}</Box>
+      </SettingsModal>
+    );
+  }
 
   return (
     <Module
@@ -119,84 +225,7 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate }) {
         title={module.torrentName || SECTIONS.downloadOptions.title}
         icon={SECTIONS.downloadOptions.icon}
       >
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          Save to
-        </Typography>
-        <ToggleButtonGroup
-          exclusive
-          value={place}
-          onChange={(_, next) => next && setPlace(next)}
-          size="small"
-          sx={{ mb: 1 }}
-        >
-          {places.map((item) => (
-            <ToggleButton key={item.id} value={item.id}>
-              {item.label}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
-        {loading ? (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, py: 2 }}>
-            <CircularProgress size={18} />
-            <Typography variant="body2" color="text.secondary">
-              Reading the torrent…
-            </Typography>
-          </Box>
-        ) : null}
-        {error ? (
-          <Typography variant="body2" color="error.main" sx={{ mb: 1 }}>
-            {error}
-          </Typography>
-        ) : null}
-        {files.length > 0 ? (
-          <Box data-no-dnd="true" sx={{ flex: "1 1 auto", minHeight: 0, maxHeight: 320, overflow: "auto", ...moduleScrollbarSx }}>
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={selected.length === files.length}
-                  indeterminate={selected.length > 0 && selected.length < files.length}
-                  onChange={(_, checked) =>
-                    setSelected(checked ? files.map((file) => file.index) : [])
-                  }
-                />
-              }
-              label="All files"
-            />
-            <List dense sx={{ py: 0 }}>
-              {files.map((file) => (
-                <ListItem key={file.index} disablePadding>
-                  <FormControlLabel
-                    sx={{ alignItems: "flex-start", ml: 0, mr: 0, width: "100%" }}
-                    control={
-                      <Checkbox
-                        checked={selected.includes(file.index)}
-                        onChange={() => toggle(file.index)}
-                      />
-                    }
-                    label={
-                      <Box>
-                        <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                          {fileLabel(file.name)}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {bytesToHumanReadable(file.size || 0)}
-                        </Typography>
-                      </Box>
-                    }
-                  />
-                </ListItem>
-              ))}
-            </List>
-          </Box>
-        ) : null}
-        <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, mt: 1 }}>
-          <Button onClick={close} disabled={saving}>
-            Cancel
-          </Button>
-          <Button variant="contained" onClick={start} disabled={loading || saving || selected.length === 0}>
-            {saving ? "Starting" : "Download"}
-          </Button>
-        </Box>
+        {form}
       </InfoCard>
     </Module>
   );

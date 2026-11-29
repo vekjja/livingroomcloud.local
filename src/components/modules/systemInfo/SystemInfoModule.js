@@ -9,10 +9,10 @@ import { bytesToHumanReadable, formatUptime } from "../../../utils/format";
 import { moduleScrollbarSx } from "../moduleConfig";
 
 const usageCaptionSx = {
-  fontSize: "calc(0.8rem * var(--module-scale, 1))",
-  lineHeight: 1.2,
+  fontSize: "clamp(0.75rem, calc(0.8rem * var(--module-scale, 1)), 0.9rem)",
+  lineHeight: 1.35,
   fontWeight: 600,
-  letterSpacing: 0.5,
+  letterSpacing: 0.4,
   textTransform: "uppercase",
 };
 
@@ -110,7 +110,7 @@ function MemoryBody({ deviceInfo }) {
   return <Volume total={total} used={used} />;
 }
 
-const networkValueSize = "calc(0.95rem * var(--module-scale, 1))";
+const networkValueSize = "clamp(0.875rem, calc(0.95rem * var(--module-scale, 1)), 1.05rem)";
 
 function NetworkBody({ deviceInfo, config }) {
   return (
@@ -331,7 +331,11 @@ function SystemBody({ deviceInfo, config }) {
       <Box sx={{ textAlign: "center", flex: "0 0 auto" }}>
         <Typography variant="body1">{name}</Typography>
         {identity.length > 0 ? (
-          <Typography variant="body2" color="text.secondary">
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ overflowWrap: "anywhere", lineHeight: 1.45, px: 0.5 }}
+          >
             {identity.join(" · ")}
           </Typography>
         ) : null}

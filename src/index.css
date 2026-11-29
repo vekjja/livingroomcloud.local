@@ -1,9 +1,40 @@
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
   background-color: #111;
   font-family: Arial, sans-serif;
   text-align: center;
   margin: 0;
   color: #fff;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea,
+.MuiButton-root,
+.MuiIconButton-root,
+.MuiFab-root {
+  touch-action: manipulation;
+}
+
+/* iOS zooms the page when a focused field is under 16px. */
+@media (max-width: 599.95px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  .module-board {
+    margin-top: 8px !important;
+    padding-left: 10px !important;
+    padding-right: 10px !important;
+  }
 }
 
 /* Drag and Drop Styles for @dnd-kit/core */

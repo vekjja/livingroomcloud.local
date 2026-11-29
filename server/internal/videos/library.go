@@ -97,26 +97,28 @@ var ErrNotReady = errors.New("video is not ready to stream")
 
 // Item is one video as the dashboard sees it.
 type Item struct {
-	Path            string  `json:"path"`
-	Name            string  `json:"name"`
-	Title           string  `json:"title,omitempty"`
-	Year            int     `json:"year,omitempty"`
-	Season          int     `json:"season,omitempty"`
-	Episode         int     `json:"episode,omitempty"`
-	EpisodeTo       int     `json:"episodeTo,omitempty"`
-	EpisodeTitle    string  `json:"episodeTitle,omitempty"`
-	IMDbID          string  `json:"imdbId,omitempty"`
-	Rating          string  `json:"rating,omitempty"`
-	Plot            string  `json:"plot,omitempty"`
-	Genre           string  `json:"genre,omitempty"`
-	Runtime         string  `json:"runtime,omitempty"`
-	Status          string  `json:"status"`
-	Size            int64   `json:"size"`
-	Poster          string  `json:"poster,omitempty"`
-	PosterStamp     int64   `json:"posterStamp,omitempty"`
-	ShowPoster      string  `json:"showPoster,omitempty"`
-	ShowPosterStamp int64   `json:"showPosterStamp,omitempty"`
-	Progress        float64 `json:"progress"`
+	Path              string  `json:"path"`
+	Name              string  `json:"name"`
+	Title             string  `json:"title,omitempty"`
+	Year              int     `json:"year,omitempty"`
+	Season            int     `json:"season,omitempty"`
+	Episode           int     `json:"episode,omitempty"`
+	EpisodeTo         int     `json:"episodeTo,omitempty"`
+	EpisodeTitle      string  `json:"episodeTitle,omitempty"`
+	IMDbID            string  `json:"imdbId,omitempty"`
+	Rating            string  `json:"rating,omitempty"`
+	Plot              string  `json:"plot,omitempty"`
+	Genre             string  `json:"genre,omitempty"`
+	Runtime           string  `json:"runtime,omitempty"`
+	Status            string  `json:"status"`
+	Size              int64   `json:"size"`
+	Poster            string  `json:"poster,omitempty"`
+	PosterStamp       int64   `json:"posterStamp,omitempty"`
+	ShowPoster        string  `json:"showPoster,omitempty"`
+	ShowPosterStamp   int64   `json:"showPosterStamp,omitempty"`
+	SeasonPoster      string  `json:"seasonPoster,omitempty"`
+	SeasonPosterStamp int64   `json:"seasonPosterStamp,omitempty"`
+	Progress          float64 `json:"progress"`
 	// Order is the conversion queue position. Lower runs sooner. Ready videos
 	// leave it at zero.
 	Order    int      `json:"order,omitempty"`
@@ -229,9 +231,11 @@ func (l *Library) Items() []Item {
 	for i := range items {
 		if items[i].Season > 0 && items[i].Title != "" {
 			items[i].ShowPoster = l.showPosterVirtual(items[i].Title)
+			items[i].SeasonPoster = l.seasonPosterVirtual(items[i].Title, items[i].Season)
 		}
 		items[i].PosterStamp = l.imageStamp(items[i].Poster)
 		items[i].ShowPosterStamp = l.imageStamp(items[i].ShowPoster)
+		items[i].SeasonPosterStamp = l.imageStamp(items[i].SeasonPoster)
 	}
 	sort.Slice(items, func(i, j int) bool {
 		return strings.ToLower(items[i].Path) < strings.ToLower(items[i].Path)
@@ -538,6 +542,7 @@ func (l *Library) Run(ctx context.Context) {
 		}
 		l.catalogOne(ctx)
 		l.fixOnePoster(ctx)
+		l.saveOneSeasonArt(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -891,8 +896,9 @@ func (l *Library) catalogOne(ctx context.Context) {
 	l.remember(ctx, pick)
 }
 
-// fillOneRating stores an IMDb rating for one movie the catalog saved before
-// that field existed. One lookup per pass stays out of the way of conversion.
+// fillOneRating stores the main poster, plot, and IMDb page for one movie the
+// catalog saved before those were kept. A widescreen grab is replaced by the
+// poster. One lookup per pass stays out of the way of conversion.
 func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 	if l.Find == nil || len(rows) == 0 {
 		return
@@ -902,7 +908,15 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 	var rec Record
 	for _, e := range l.entries {
 		row, ok := rows[e.Path]
-		if !ok || e.Status != Ready || e.Season > 0 || e.Title == "" || row.Rating != "" {
+		if !ok || e.Status != Ready || e.Season > 0 || e.Title == "" || l.posterTried["movie:"+e.Path] {
+			continue
+		}
+		art := posterBeside(e.full)
+		missingArt := true
+		if st, err := os.Stat(art); err == nil && st.Size() > 0 && !wideImage(art) {
+			missingArt = false
+		}
+		if row.Rating != "" && row.Plot != "" && row.IMDbID != "" && !missingArt {
 			continue
 		}
 		pick = e
@@ -913,18 +927,52 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 	if pick == nil {
 		return
 	}
+	l.markPosterTried("movie:" + pick.Path)
 	info, ok := l.Find(ctx, pick.Title, pick.Year, 0, 0)
-	rating := "N/A"
-	if ok && info.Rating != "" {
-		rating = info.Rating
+	if !ok {
+		return
 	}
-	rec.Rating = rating
+	if info.Year > 0 {
+		rec.Year = info.Year
+	}
+	if info.Rating != "" {
+		rec.Rating = info.Rating
+	} else if rec.Rating == "" {
+		rec.Rating = "N/A"
+	}
+	if info.Plot != "" {
+		rec.Plot = info.Plot
+	}
+	if info.IMDbID != "" {
+		rec.IMDbID = info.IMDbID
+	}
+	poster := ""
+	if info.Poster != "" {
+		art := posterBeside(pick.full)
+		if err := downloadPoster(ctx, info.Poster, art); err != nil {
+			slog.Warn("🎨 could not download the poster", "title", pick.Title, "err", err)
+		} else {
+			poster = l.virtualOf(art)
+			rec.Poster = poster
+			slog.Info("🎨 poster saved", "path", poster)
+		}
+	}
 	if err := l.Catalog.Save(ctx, rec); err != nil {
 		return
 	}
 	l.mu.Lock()
 	if current, ok := l.entries[pick.Path]; ok {
-		current.Rating = rating
+		current.Year = rec.Year
+		current.Rating = rec.Rating
+		if rec.Plot != "" {
+			current.Plot = rec.Plot
+		}
+		if rec.IMDbID != "" {
+			current.IMDbID = rec.IMDbID
+		}
+		if poster != "" {
+			current.Poster = poster
+		}
 	}
 	l.mu.Unlock()
 }
@@ -960,6 +1008,9 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 		}
 	}
 	for _, video := range videos {
+		if video.season <= 0 {
+			continue
+		}
 		sum := sums[video.path]
 		dest := posterBeside(video.full)
 		cover := ""
@@ -1148,7 +1199,7 @@ func (l *Library) next() *entry {
 		pick.Status = Converting
 		return pick
 	case Queued:
-		pick.Status, pick.Progress, pick.started = Converting, 0, time.Now()
+		pick.started = time.Now()
 		return pick
 	default:
 		return nil
@@ -1378,6 +1429,9 @@ func (l *Library) remember(ctx context.Context, e *entry) {
 	if file == "" {
 		file = e.full
 	}
+	if e.Season > 0 {
+		l.ensureSeasonArt(ctx, e.Title, []int{e.Season})
+	}
 	if e.Season > 0 && e.info.ShowPoster != "" {
 		if cover := l.showCoverPath(e.Title); cover != "" {
 			if err := downloadPoster(ctx, e.info.ShowPoster, cover); err != nil {
@@ -1399,7 +1453,7 @@ func (l *Library) remember(ctx context.Context, e *entry) {
 		saved = true
 		slog.Info("🎨 poster saved", "path", e.Poster)
 	}
-	if !saved && e.info.Poster != "" && e.info.Poster != e.info.ShowPoster {
+	if !saved && e.info.Poster != "" && (e.Season == 0 || e.info.Poster != e.info.ShowPoster) {
 		if err := downloadPoster(ctx, e.info.Poster, poster); err != nil {
 			slog.Warn("🎨 could not download the poster", "title", e.Title, "err", err)
 		} else if samePicture(poster, avoid) {
@@ -1521,6 +1575,19 @@ func posterBeside(video string) string {
 	return strings.TrimSuffix(video, filepath.Ext(video)) + ".jpg"
 }
 
+func wideImage(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	cfg, _, err := image.DecodeConfig(f)
+	if err != nil {
+		return false
+	}
+	return cfg.Width > cfg.Height
+}
+
 func (l *Library) showCoverPath(title string) string {
 	if l.Shelf == "" {
 		return ""
@@ -1530,6 +1597,115 @@ func (l *Library) showCoverPath(title string) string {
 		return ""
 	}
 	return filepath.Join(l.Shelf, ".covers", name)
+}
+
+func (l *Library) seasonCoverPath(title string, season int) string {
+	show := l.showCoverPath(title)
+	if show == "" || season <= 0 {
+		return ""
+	}
+	ext := filepath.Ext(show)
+	return strings.TrimSuffix(show, ext) + fmt.Sprintf(" S%02d%s", season, ext)
+}
+
+func (l *Library) seasonPosterVirtual(title string, season int) string {
+	path := l.seasonCoverPath(title, season)
+	if path == "" {
+		return ""
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		return ""
+	}
+	return l.virtualOf(path)
+}
+
+// saveOneSeasonArt downloads one show's season posters. A season with no
+// picture of its own is left empty so the library can use the show poster.
+func (l *Library) saveOneSeasonArt(ctx context.Context) {
+	if ctx.Err() != nil || l.Shelf == "" {
+		return
+	}
+	l.mu.Lock()
+	seasons := map[string][]int{}
+	var title string
+	for _, e := range l.entries {
+		if e.Status != Ready || e.Season <= 0 || e.Title == "" {
+			continue
+		}
+		seasons[e.Title] = append(seasons[e.Title], e.Season)
+	}
+	for name, list := range seasons {
+		if l.posterTried["seasons:"+strings.ToLower(name)] {
+			continue
+		}
+		missing := false
+		for _, season := range list {
+			path := l.seasonCoverPath(name, season)
+			info, err := os.Stat(path)
+			if err != nil || info.Size() == 0 {
+				missing = true
+				break
+			}
+		}
+		if missing {
+			title = name
+			break
+		}
+	}
+	l.mu.Unlock()
+	if title == "" {
+		return
+	}
+	l.ensureSeasonArt(ctx, title, seasons[title])
+}
+
+func (l *Library) ensureSeasonArt(ctx context.Context, title string, seasons []int) {
+	title = strings.TrimSpace(title)
+	if title == "" || l.Shelf == "" {
+		return
+	}
+	var need []int
+	seen := map[int]bool{}
+	for _, season := range seasons {
+		if season <= 0 || seen[season] {
+			continue
+		}
+		seen[season] = true
+		path := l.seasonCoverPath(title, season)
+		info, err := os.Stat(path)
+		if err == nil && info.Size() > 0 {
+			continue
+		}
+		need = append(need, season)
+	}
+	if len(need) == 0 {
+		return
+	}
+	key := "seasons:" + strings.ToLower(title)
+	l.mu.Lock()
+	tried := l.posterTried[key]
+	l.mu.Unlock()
+	if tried {
+		return
+	}
+	images, ok := seasonImages(ctx, title)
+	if !ok {
+		return
+	}
+	l.markPosterTried(key)
+	for _, season := range need {
+		picture := images[season]
+		if picture == "" {
+			continue
+		}
+		path := l.seasonCoverPath(title, season)
+		if err := downloadPoster(ctx, picture, path); err != nil {
+			slog.Warn("🎨 could not download the season poster", "title", title, "season", season, "err", err)
+			continue
+		}
+		slog.Info("🎨 season poster saved", "title", title, "season", season)
+	}
 }
 
 func (l *Library) showPosterVirtual(title string) string {
@@ -1770,6 +1946,7 @@ func (l *Library) transcode(ctx context.Context, e *entry, out string) error {
 	e.part = out
 	e.done = done
 	e.yield = yield
+	e.Status = Converting
 	l.mu.Unlock()
 	go func() {
 		lines := bufio.NewScanner(stdout)

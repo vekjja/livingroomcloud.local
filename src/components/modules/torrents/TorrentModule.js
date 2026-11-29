@@ -9,7 +9,9 @@ import {
   ListItem,
   TextField,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
+import DownloadOptionsModule from "./DownloadOptionsModule";
 import CloseIcon from "@mui/icons-material/Close";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
@@ -39,6 +41,8 @@ export default function TorrentModule({
   const [searching, setSearching] = useState(false);
   const [configured, setConfigured] = useState(true);
   const [error, setError] = useState("");
+  const [pending, setPending] = useState(null);
+  const narrow = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
 
   useEffect(() => {
     if (!deviceOnline) return undefined;
@@ -111,7 +115,24 @@ export default function TorrentModule({
     setError("");
   };
 
+  const openHit = (hit) => {
+    if (!hit?.url) return;
+    if (narrow && panel) setPending(hit);
+    else onOpenDownload?.(hit);
+  };
+
   const results = search?.results || [];
+  const options = pending ? (
+    <DownloadOptionsModule
+      overlay
+      module={{
+        url: pending.url,
+        torrentName: pending.name || "",
+        key: "overlay",
+      }}
+      onDelete={() => setPending(null)}
+    />
+  ) : null;
   const searchBox = (
     <>
       <Box component="form" onSubmit={runSearch} sx={{ display: "flex", gap: 1, mb: 1 }}>
@@ -171,7 +192,11 @@ export default function TorrentModule({
                       {bytesToHumanReadable(hit.size || 0)} · {hit.seeders || 0} seeders
                     </Typography>
                   </Box>
-                  <Button size="small" onClick={() => onOpenDownload?.(hit)}>
+                  <Button
+                    size="small"
+                    onClick={() => openHit(hit)}
+                    sx={{ flex: "0 0 auto", minHeight: 36, px: 1.25 }}
+                  >
                     Download
                   </Button>
                 </Box>
@@ -190,8 +215,9 @@ export default function TorrentModule({
 
   if (panel) {
     return (
-      <Box sx={{ display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" }}>
+      <Box sx={{ position: "relative", display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" }}>
         {searchBox}
+        {options}
       </Box>
     );
   }
@@ -221,6 +247,7 @@ export default function TorrentModule({
         icon={SECTIONS.torrents.icon}
       >
         {searchBox}
+        {options}
       </InfoCard>
     </Module>
   );

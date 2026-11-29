@@ -13,6 +13,28 @@ func TestOMDBYear(t *testing.T) {
 	}
 }
 
+func TestOMDBDropsAYearThatDoesNotMatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("y") == "2009" {
+			_, _ = w.Write([]byte(`{"Response":"False","Error":"Movie not found!"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"Response":"True","Title":"Enter the Void","Year":"2010","imdbID":"tt1191111","imdbRating":"7.2","Plot":"A drug dealer floats through Tokyo.","Poster":"https://example.test/poster.jpg"}`))
+	}))
+	defer srv.Close()
+	previous := omdbEndpoint
+	omdbEndpoint = srv.URL
+	t.Cleanup(func() { omdbEndpoint = previous })
+
+	info, ok := omdbLookup("test-key")(context.Background(), "Enter the Void", 2009, 0, 0)
+	if !ok || info.Title != "Enter the Void" || info.Year != 2010 || info.IMDbID != "tt1191111" {
+		t.Fatalf("info = %+v ok=%v", info, ok)
+	}
+	if info.Plot == "" || info.Poster == "" {
+		t.Fatalf("missing plot or poster: %+v", info)
+	}
+}
+
 func TestOMDBLooksUpASeriesEpisode(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()

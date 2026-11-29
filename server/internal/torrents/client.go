@@ -131,9 +131,10 @@ func (c *Client) prepareQueue(ctx context.Context, qb *qbittorrent.Client) error
 		"max_active_torrents":  1,
 		"max_ratio_enabled":    false,
 		"max_ratio":            -1,
-		// A partial file keeps a .!qB suffix, so a pause cannot look like a
-		// finished video to the converter.
-		"incomplete_files_ext": true,
+		// A finished file has to keep its real name. The .!qB suffix stays on
+		// the file after qBittorrent is done with it, and the converter skips
+		// any name that is not a video.
+		"incomplete_files_ext": false,
 	})
 	if err != nil {
 		return err
@@ -855,11 +856,62 @@ func (c *Client) removeFinished(ctx context.Context, qb *qbittorrent.Client) err
 	if len(hashes) == 0 {
 		return nil
 	}
+	renames := c.finishedNames(ctx, qb, list)
 	if err := qb.DeleteTorrentsCtx(ctx, hashes, false); err != nil {
 		return err
 	}
+	for _, file := range renames {
+		if err := os.Rename(file.src, file.dst); err != nil {
+			slog.Warn("📥 could not finish the download name", "path", file.src, "err", err)
+			continue
+		}
+		slog.Info("📥 download finished", "path", file.dst)
+	}
 	slog.Info("🧲 removed finished torrents", "count", len(hashes))
 	return nil
+}
+
+// finishedNames is a completed video that qBittorrent left under its
+// incomplete suffix. The rename happens after the torrent is removed, so
+// qBittorrent is no longer using the old name.
+type finishedName struct {
+	src, dst string
+}
+
+func (c *Client) finishedNames(ctx context.Context, qb *qbittorrent.Client, list []qbittorrent.Torrent) []finishedName {
+	var out []finishedName
+	for _, t := range list {
+		if t.Hash == "" || c.isStaged(t.Hash, t.Tags) || !finished(string(t.State), t.Progress) {
+			continue
+		}
+		body, err := c.form(ctx, qb, http.MethodGet, "torrents/files", url.Values{"hash": {t.Hash}})
+		if err != nil {
+			continue
+		}
+		var parsed []struct {
+			Name     string  `json:"name"`
+			Progress float64 `json:"progress"`
+		}
+		if json.Unmarshal(body, &parsed) != nil {
+			continue
+		}
+		save := strings.TrimSpace(t.SavePath)
+		for _, file := range parsed {
+			if file.Progress < 1 || strings.TrimSpace(file.Name) == "" || save == "" {
+				continue
+			}
+			dst := filepath.Clean(filepath.Join(save, filepath.FromSlash(file.Name)))
+			src := dst + ".!qB"
+			if _, err := os.Stat(src); err != nil {
+				continue
+			}
+			if _, err := os.Stat(dst); err == nil {
+				continue
+			}
+			out = append(out, finishedName{src: src, dst: dst})
+		}
+	}
+	return out
 }
 
 // UnfinishedPaths lists files that still belong to a torrent that has not

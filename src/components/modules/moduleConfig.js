@@ -232,7 +232,7 @@ export function frameSxForModule(moduleConfig) {
  * Border and background for a card. Returns null when nothing should override
  * the default: cyan primary outline and secondary.light fill.
  *
- * - playback: music outline only, fill stays the default
+ * - playback: activity outline only, fill stays the default
  * - connectionStatus: socket cards. Connected is the default look; anything
  *   else is the dim secondary outline and darker fill
  * - active: on/off. Passed only when the caller sets it
@@ -245,10 +245,10 @@ export function chromeForModule({
   playback,
 } = {}) {
   if (playback === "paused") {
-    return { borderColor: "musicPlayer.paused" };
+    return { borderColor: "activity.paused" };
   }
   if (playback === "playing") {
-    return { borderColor: "musicPlayer.playing" };
+    return { borderColor: "activity.main" };
   }
   if (connectionStatus) {
     const connected = connectionStatus === "connected";

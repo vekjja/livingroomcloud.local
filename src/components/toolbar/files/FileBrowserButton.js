@@ -1,6 +1,6 @@
-import React, { useState } from "react";
-import { Fab, Tooltip } from "@mui/material";
 import FolderOpenIcon from "@mui/icons-material/FolderOpen";
+import ToolbarButton from "../ToolbarButton";
+import { useToolbarPanel } from "../toolbarView";
 import SettingsModal from "../../common/SettingsModal";
 import FileBrowserComponent from "./FileBrowser";
 
@@ -12,49 +12,28 @@ export default function FileBrowserButton({
   controlWs,
   onFileBrowser,
 }) {
-  const [modalOpen, setModalOpen] = useState(false);
+  const panel = useToolbarPanel("files");
 
   const handleClick = () => {
-    if (deviceOnline) {
-      setModalOpen(true);
-    }
-  };
-
-  const handleCloseModal = () => {
-    setModalOpen(false);
+    if (panel.open || deviceOnline) panel.toggle();
   };
 
   return (
     <>
-      <Tooltip title={!deviceOnline ? offlineTitle : "File Browser - Browse device files"}>
-        {/* MUI Tooltip cannot attach events to a disabled button; wrap in span */}
-        <span>
-          <Fab
-            size="medium"
-            color="primary"
-            onClick={handleClick}
-            disabled={!deviceOnline}
-            sx={{
-              color: !deviceOnline ? "text.disabled" : "primary.main",
-              backgroundColor: !deviceOnline
-                ? "action.disabled"
-                : "action.hover",
-              "&:hover": {
-                backgroundColor: !deviceOnline
-                  ? "action.disabled"
-                  : "action.selected",
-              },
-            }}
-          >
-            <FolderOpenIcon />
-          </Fab>
-        </span>
-      </Tooltip>
+      <ToolbarButton
+        title={!deviceOnline ? offlineTitle : "File Browser"}
+        onClick={handleClick}
+        disabled={!deviceOnline && !panel.open}
+        selected={panel.open}
+      >
+        <FolderOpenIcon />
+      </ToolbarButton>
 
-      {modalOpen && (
+      {panel.open && (
         <SettingsModal
-          open={modalOpen}
-          onClose={handleCloseModal}
+          open
+          docked={panel.docked}
+          onClose={panel.close}
           title={
             <span
               style={{

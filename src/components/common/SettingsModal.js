@@ -21,9 +21,12 @@ export default function SettingsModal({
   disableEscapeKeyDown = false,
   paperSx = {},
   contentSx = {},
+  docked = false,
+  zIndex,
 }) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
+  const sheet = docked && isMobile;
 
   return (
     <Dialog
@@ -31,28 +34,75 @@ export default function SettingsModal({
       onClose={onClose}
       maxWidth={maxWidth}
       fullWidth={fullWidth}
-      fullScreen={isMobile}
+      fullScreen={isMobile && !sheet}
+      hideBackdrop={sheet}
+      disableEnforceFocus={sheet}
+      disableAutoFocus={sheet}
       disableEscapeKeyDown={disableEscapeKeyDown}
       disableRestoreFocus={true}
       PaperProps={{
         sx: {
           bgcolor: "background.paper",
-          margin: isMobile ? 0 : "auto",
-          width: isMobile ? "90%" : maxWidth === false ? "650px" : "auto",
-          height: isMobile ? "auto" : "auto",
-          minWidth: isMobile ? "90%" : maxWidth === false ? "650px" : "400px",
-          maxWidth: isMobile ? "90%" : maxWidth === false ? "650px" : "600px",
-          maxHeight: isMobile ? "90%" : "81vh",
-          borderRadius: theme.shape.borderRadius,
           display: "flex",
           flexDirection: "column",
+          borderRadius: theme.shape.borderRadius,
+          ...(isMobile
+            ? { margin: 0 }
+            : {
+                margin: "auto",
+                width: maxWidth === false ? "650px" : "auto",
+                minWidth: maxWidth === false ? "650px" : "400px",
+                maxWidth: maxWidth === false ? "650px" : "600px",
+                maxHeight: "81vh",
+              }),
           ...paperSx,
+          ...(sheet
+            ? {
+                position: "fixed",
+                top: "var(--app-chrome-bottom, 116px)",
+                right: 0,
+                bottom: 0,
+                left: 0,
+                width: "100%",
+                minWidth: 0,
+                maxWidth: "100%",
+                height: "auto",
+                maxHeight: "none",
+                margin: 0,
+                borderRadius: 0,
+                pb: "env(safe-area-inset-bottom)",
+              }
+            : isMobile
+            ? {
+                width: "100%",
+                minWidth: "100%",
+                maxWidth: "100%",
+                height: "100%",
+                maxHeight: "100%",
+                margin: 0,
+                borderRadius: 0,
+              }
+            : null),
         },
       }}
       sx={{
-        "& .MuiDialog-paper": {
-          margin: isMobile ? 0 : "auto",
-        },
+        ...(sheet
+            ? {
+              zIndex: zIndex ?? 900,
+              pointerEvents: "none",
+              "& .MuiDialog-container": {
+                pointerEvents: "none",
+                alignItems: "stretch",
+              },
+              "& .MuiDialog-paper": {
+                pointerEvents: "auto",
+              },
+            }
+          : {
+              "& .MuiDialog-paper": {
+                margin: isMobile ? 0 : "auto",
+              },
+            }),
         "& .MuiBackdrop-root": {
           backdropFilter: "blur(2px)",
           backgroundColor: "rgba(0, 0, 0, 0.5)",
@@ -61,11 +111,13 @@ export default function SettingsModal({
     >
       <DialogTitle
         sx={{
-          pb: isMobile ? 2 : 1.5,
-          pt: isMobile ? 3 : 2,
-          px: isMobile ? 3 : 2,
-          fontSize: isMobile ? "1.25rem" : "1.125rem",
+          pb: isMobile ? 1.25 : 1.5,
+          pt: isMobile ? "max(12px, env(safe-area-inset-top))" : 2,
+          px: 2,
+          fontSize: "1.125rem",
           fontWeight: 600,
+          lineHeight: 1.3,
+          overflowWrap: "anywhere",
           color: "text.primary",
         }}
       >
@@ -76,7 +128,7 @@ export default function SettingsModal({
           sx={{
             borderBottom: 1,
             borderColor: "divider",
-            px: isMobile ? 3 : 2,
+            px: 2,
           }}
         >
           {tabs}
@@ -88,9 +140,9 @@ export default function SettingsModal({
           display: "flex",
           flexDirection: "column",
           minHeight: 0,
-          p: isMobile ? 3 : 2,
-          pt: isMobile ? 2 : 1.5,
-          pb: isMobile ? 2 : 1.5,
+          p: 2,
+          pt: isMobile ? 1.5 : 1.5,
+          pb: isMobile ? 1.5 : 1.5,
           overflowY: "auto",
           "&::-webkit-scrollbar": {
             width: "6px",
@@ -124,15 +176,20 @@ export default function SettingsModal({
       {actions && (
         <DialogActions
           sx={{
-            p: isMobile ? 3 : 2,
-            pt: isMobile ? 2 : 1.5,
-            gap: isMobile ? 2 : 1,
+            p: 2,
+            pt: 1.5,
+            pb: isMobile ? "max(12px, env(safe-area-inset-bottom))" : 2,
+            gap: 1,
             flexWrap: "wrap",
+            flexDirection: isMobile ? "column" : "row",
+            alignItems: isMobile ? "stretch" : "center",
             justifyContent: "flex-end",
             "& .MuiButton-root": {
-              minWidth: isMobile ? "120px" : "100px",
-              height: isMobile ? "48px" : "36px",
-              fontSize: isMobile ? "0.875rem" : "0.8125rem",
+              minWidth: isMobile ? 0 : "100px",
+              width: isMobile ? "100%" : "auto",
+              height: isMobile ? "44px" : "36px",
+              fontSize: isMobile ? "0.9375rem" : "0.8125rem",
+              m: "0 !important",
             },
           }}
         >

@@ -41,6 +41,11 @@ type Lookup func(ctx context.Context, title string, year, season, episode int) (
 func omdbLookup(key string) Lookup {
 	return func(ctx context.Context, title string, year, season, episode int) (MovieInfo, bool) {
 		show, ok := omdbFetch(ctx, key, title, year, 0, 0)
+		// A file year is often the festival year. OMDb keeps the wide-release
+		// year, and sending the wrong one hides the poster, plot, and IMDb page.
+		if !ok && year > 0 {
+			show, ok = omdbFetch(ctx, key, title, 0, 0, 0)
+		}
 		if !ok {
 			return MovieInfo{}, false
 		}
@@ -146,6 +151,81 @@ func omdbRating(raw string) string {
 		return ""
 	}
 	return raw
+}
+
+// tvmazeEndpoint serves season posters. Tests point it at a local server.
+var tvmazeEndpoint = "https://api.tvmaze.com"
+
+// seasonImages lists the poster for each season of a show. A season with no
+// picture is absent. The bool is false when the lookup itself failed.
+func seasonImages(ctx context.Context, title string) (map[int]string, bool) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return nil, false
+	}
+	var show struct {
+		ID int `json:"id"`
+	}
+	switch status := getJSON(ctx, tvmazeEndpoint+"/singlesearch/shows?q="+url.QueryEscape(title), &show); status {
+	case http.StatusOK:
+		if show.ID == 0 {
+			return map[int]string{}, true
+		}
+	case http.StatusNotFound:
+		return map[int]string{}, true
+	default:
+		return nil, false
+	}
+	var seasons []struct {
+		Number int `json:"number"`
+		Image  *struct {
+			Original string `json:"original"`
+			Medium   string `json:"medium"`
+		} `json:"image"`
+	}
+	if status := getJSON(ctx, fmt.Sprintf("%s/shows/%d/seasons", tvmazeEndpoint, show.ID), &seasons); status != http.StatusOK {
+		if status == http.StatusNotFound {
+			return map[int]string{}, true
+		}
+		return nil, false
+	}
+	out := map[int]string{}
+	for _, season := range seasons {
+		if season.Number <= 0 || season.Image == nil {
+			continue
+		}
+		picture := season.Image.Original
+		if picture == "" {
+			picture = season.Image.Medium
+		}
+		if picture != "" {
+			out[season.Number] = picture
+		}
+	}
+	return out, true
+}
+
+func getJSON(ctx context.Context, raw string, dest any) int {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return 0
+	}
+	req.Header.Set("User-Agent", "livingroom.cloud")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil || json.Unmarshal(body, dest) != nil {
+		if res.StatusCode == 0 {
+			return http.StatusBadGateway
+		}
+		return res.StatusCode
+	}
+	return res.StatusCode
 }
 
 func downloadPoster(ctx context.Context, from, to string) error {

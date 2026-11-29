@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState, useRef } from "react";
-import { Stack, Paper, Box } from "@mui/material";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { Stack, Paper, Box, useMediaQuery } from "@mui/material";
 import {
   DndContext,
   DragOverlay,
@@ -26,6 +26,7 @@ import {
   SystemButton,
 } from "./DashboardViews";
 import { hasDashboardModule } from "./placeModule";
+import { ToolbarViewContext } from "./toolbarView";
 
 // Storage keys for persisting button configuration
 const STORAGE_KEY = "settingsButtonOrder.v1";
@@ -119,6 +120,12 @@ function SortableBarItem({ id, children }) {
         // Allow vertical scrolling while still supporting long-press drag
         touchAction: "pan-y",
         cursor: "grab",
+        "@media (max-width: 599.95px)": {
+          flex: "1 1 calc((100% - 40px) / 6)",
+          width: "auto",
+          minWidth: 0,
+          maxWidth: "100%",
+        },
       }}
     >
       {children}
@@ -154,6 +161,7 @@ export default function SettingsButtonBar({
   deviceInfoOverride = null,
   controlWs = null,
   onMusicPlaybackChange = null,
+  musicPlayback = null,
 }) {
   // Track previous visible IDs to detect newly available buttons
   const prevVisibleIdsRef = useRef(new Set());
@@ -230,6 +238,7 @@ export default function SettingsButtonBar({
             saveConfigToDevice={saveConfigToDevice}
             controlWs={controlWs}
             onMusicPlaybackChange={onMusicPlaybackChange}
+            playback={musicPlayback}
           />
         ),
       });
@@ -333,6 +342,7 @@ export default function SettingsButtonBar({
     deviceInfoOverride,
     controlWs,
     onMusicPlaybackChange,
+    musicPlayback,
   ]);
 
   const visibleIds = useMemo(
@@ -464,20 +474,69 @@ export default function SettingsButtonBar({
     return order.map((id) => map.get(id)).filter(Boolean);
   }, [availableButtons, order]);
 
+  const barRef = useRef(null);
+  const isMobile = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
+  const [activeView, setActiveView] = useState(null);
+  const toggleView = useCallback((id) => {
+    setActiveView((current) => (current === id ? null : id));
+  }, []);
+  const openView = useCallback((id) => setActiveView(id), []);
+  const closeView = useCallback((id) => {
+    setActiveView((current) => (current === id ? null : current));
+  }, []);
+  const toolbarViews = useMemo(
+    () => ({
+      active: activeView,
+      isMobile,
+      toggle: toggleView,
+      open: openView,
+      close: closeView,
+    }),
+    [activeView, isMobile, toggleView, openView, closeView]
+  );
+
+  useEffect(() => {
+    if (!isMobile) setActiveView(null);
+  }, [isMobile]);
+
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return undefined;
+    const set = () => {
+      const bottom = Math.round(el.getBoundingClientRect().bottom);
+      document.documentElement.style.setProperty("--app-chrome-bottom", `${bottom}px`);
+    };
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    window.addEventListener("resize", set);
+    window.addEventListener("scroll", set, { passive: true });
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", set);
+      window.removeEventListener("scroll", set);
+    };
+  }, []);
+
   /**
-   * Render the button bar
-   * Same layout for mobile and desktop - horizontal row below header
+   * Phones get a five-across grid so every control stays on screen in two
+   * short rows. Wider windows keep the centered row of round buttons.
    */
   return (
+    <ToolbarViewContext.Provider value={toolbarViews}>
     <Paper
-      elevation={2}
+      ref={barRef}
+      elevation={0}
       sx={{
         position: "sticky",
-        top: "var(--app-header-height, 9vh)", // Below the header (mobile-safe)
+        top: "var(--app-header-height, 52px)",
         zIndex: 1000,
         backgroundColor: "background.paper",
         borderRadius: 0,
+        borderBottom: "1px solid rgba(71, 255, 240, 0.14)",
         p: 1,
+        pl: "max(8px, env(safe-area-inset-left))",
+        pr: "max(8px, env(safe-area-inset-right))",
       }}
     >
       <DndContext
@@ -495,13 +554,19 @@ export default function SettingsButtonBar({
       >
         <Stack
           direction="row"
-          spacing={0.5}
+          spacing={0}
           justifyContent="center"
           alignItems="center"
           sx={{
             flexWrap: "wrap",
-            gap: 0.5,
-            minHeight: "48px", // Ensure consistent height
+            gap: "6px",
+            minHeight: 48,
+            "@media (max-width: 599.95px)": {
+              display: "flex",
+              gap: "8px",
+              minHeight: 46,
+              justifyContent: "stretch",
+            },
           }}
         >
           <SortableContext items={order} strategy={rectSortingStrategy}>
@@ -516,5 +581,6 @@ export default function SettingsButtonBar({
         </Stack>
       </DndContext>
     </Paper>
+    </ToolbarViewContext.Provider>
   );
 }

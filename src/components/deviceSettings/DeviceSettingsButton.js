@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
-import { Fab, Tooltip } from "@mui/material";
+import React, { useEffect } from "react";
 import SettingsIcon from "@mui/icons-material/Settings";
 import DeviceSettingsModal from "./DeviceSettingsModal";
+import ToolbarButton from "../toolbar/ToolbarButton";
+import { useToolbarPanel } from "../toolbar/toolbarView";
 
 export default function DeviceSettingsButton({
   config,
@@ -12,31 +13,27 @@ export default function DeviceSettingsButton({
   onRefreshConfig, // Add callback to refresh config
   onSystemInfoWatch,
 }) {
-  const [modalOpen, setModalOpen] = useState(false);
+  const panel = useToolbarPanel("deviceSettings");
 
   const handleClick = () => {
-    // Only open modal if device is online AND config is loaded
+    if (panel.open) {
+      panel.close();
+      return;
+    }
     if (deviceOnline && config) {
-      // Refresh config before opening modal
-      if (onRefreshConfig) {
-        onRefreshConfig();
-      }
-      setModalOpen(true);
+      if (onRefreshConfig) onRefreshConfig();
+      panel.show();
     }
   };
 
-  const handleCloseModal = () => {
-    setModalOpen(false);
-  };
-
   useEffect(() => {
-    onSystemInfoWatch?.(modalOpen);
+    onSystemInfoWatch?.(panel.open);
     return () => onSystemInfoWatch?.(false);
-  }, [modalOpen, onSystemInfoWatch]);
+  }, [panel.open, onSystemInfoWatch]);
 
   return (
     <>
-      <Tooltip
+      <ToolbarButton
         title={
           !deviceOnline
             ? offlineTitle
@@ -44,35 +41,18 @@ export default function DeviceSettingsButton({
             ? "Loading configuration..."
             : "Living Room Cloud"
         }
+        onClick={handleClick}
+        disabled={(!deviceOnline || !config) && !panel.open}
+        selected={panel.open}
       >
-        <span>
-          <Fab
-            size="medium"
-            color="primary"
-            onClick={handleClick}
-            disabled={!deviceOnline || !config}
-            sx={{
-              color:
-                !deviceOnline || !config ? "text.disabled" : "primary.main",
-              backgroundColor:
-                !deviceOnline || !config ? "action.disabled" : "action.hover",
-              "&:hover": {
-                backgroundColor:
-                  !deviceOnline || !config
-                    ? "action.disabled"
-                    : "action.selected",
-              },
-            }}
-          >
-            <SettingsIcon />
-          </Fab>
-        </span>
-      </Tooltip>
+        <SettingsIcon />
+      </ToolbarButton>
 
-      {modalOpen && config && (
+      {panel.open && config && (
         <DeviceSettingsModal
-          open={modalOpen}
-          onClose={handleCloseModal}
+          open
+          docked={panel.docked}
+          onClose={panel.close}
           config={config}
           saveConfigToDevice={saveConfigToDevice}
           deviceInfoOverride={deviceInfoOverride}

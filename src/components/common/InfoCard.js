@@ -32,29 +32,29 @@ export const infoCardSurfaceSx = {
 /** Type, icons, and bars follow --module-scale from the module shell. */
 const scaleSx = {
   "&& .MuiTypography-caption": {
-    fontSize: "calc(0.8rem * var(--module-scale, 1))",
-    lineHeight: 1.2,
+    fontSize: "clamp(0.75rem, calc(0.8rem * var(--module-scale, 1)), 0.95rem)",
+    lineHeight: 1.35,
   },
   "&& .MuiTypography-h6": {
-    fontSize: "calc(1.35rem * var(--module-scale, 1))",
-    lineHeight: 1.2,
+    fontSize: "clamp(1.05rem, calc(1.35rem * var(--module-scale, 1)), 1.5rem)",
+    lineHeight: 1.25,
   },
   "&& .MuiTypography-subtitle2": {
-    fontSize: "calc(0.9rem * var(--module-scale, 1))",
-    lineHeight: 1.15,
+    fontSize: "clamp(0.875rem, calc(0.9rem * var(--module-scale, 1)), 1rem)",
+    lineHeight: 1.35,
   },
   "&& .MuiTypography-body2": {
-    fontSize: "calc(0.875rem * var(--module-scale, 1))",
-    lineHeight: 1.15,
+    fontSize: "clamp(0.875rem, calc(0.875rem * var(--module-scale, 1)), 1rem)",
+    lineHeight: 1.4,
   },
   "&& .section-title .MuiTypography-root": {
-    fontSize: "calc(1.25rem * var(--module-scale, 1))",
+    fontSize: "clamp(1.05rem, calc(1.25rem * var(--module-scale, 1)), 1.4rem)",
   },
   "&& .section-title .MuiTypography-subtitle2": {
-    fontSize: "calc(0.9rem * var(--module-scale, 1))",
+    fontSize: "clamp(0.875rem, calc(0.9rem * var(--module-scale, 1)), 1rem)",
   },
   "&& .section-title .MuiSvgIcon-root": {
-    fontSize: "calc(24px * var(--module-scale, 1))",
+    fontSize: "clamp(22px, calc(24px * var(--module-scale, 1)), 28px)",
   },
 };
 

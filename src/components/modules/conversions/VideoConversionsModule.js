@@ -16,6 +16,7 @@ import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
 import { moduleScrollbarSx } from "../moduleConfig";
 import { fetchVideos, pauseVideo, prioritizeVideo, resumeVideo, retryVideo } from "../../../utils/videoLibrary";
+import { conversionActivity } from "../../toolbar/activity";
 import { bytesToHumanReadable } from "../../../utils/format";
 
 const BUSY_MS = 2000;
@@ -272,6 +273,12 @@ export default function VideoConversionsModule({
         deleteTooltip: "Remove",
         onResize: ({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height }),
         onToggleWide: () => onUpdate?.(module.key, { wide: !module.wide }),
+        playback:
+          conversionActivity(items) === "processing"
+            ? "playing"
+            : conversionActivity(items) === "paused"
+            ? "paused"
+            : undefined,
         sx: {
           ...(customSize
             ? null
