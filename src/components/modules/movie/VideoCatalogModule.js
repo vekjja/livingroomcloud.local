@@ -114,9 +114,9 @@ function CatalogRow({ file, primary, depth, scale, onOpen, onDelete }) {
       <ListItemButton
         onClick={() => onOpen(file)}
         sx={{
-          pl: `calc(${depth > 0 ? 64 : 8}px * var(--module-scale, 1))`,
-          pr: "calc(48px * var(--module-scale, 1))",
-          gap: "calc(10px * var(--module-scale, 1))",
+          pl: depth > 0 ? 5 : 1,
+          pr: 6,
+          gap: 1.25,
           py: 0.75,
         }}
       >
@@ -164,7 +164,7 @@ function CatalogRow({ file, primary, depth, scale, onOpen, onDelete }) {
             ) : null
           }
           primaryTypographyProps={{
-            sx: { fontSize: "calc(0.85rem * var(--module-scale, 1))", overflowWrap: "anywhere" },
+            sx: { fontSize: "0.85rem", overflowWrap: "break-word" },
           }}
           secondaryTypographyProps={{ component: "div" }}
         />
@@ -422,7 +422,6 @@ export default function VideoCatalogModule({
         <InfoCard
           embedded
           fluid
-          scale
           title={SECTIONS.catalog.title}
           icon={SECTIONS.catalog.icon}
           headerActions={
@@ -539,10 +538,10 @@ export default function VideoCatalogModule({
                     <React.Fragment key={showKey}>
                       <ListItemButton
                         onClick={() => setOpenShows((current) => ({ ...current, [showKey]: !current[showKey] }))}
-                        sx={{ pl: "calc(8px * var(--module-scale, 1))", gap: "calc(8px * var(--module-scale, 1))", py: 0.75 }}
+                        sx={{ pl: 1, gap: 1, py: 0.75 }}
                       >
                         <Thumb path={thumb.path} stamp={thumb.stamp} scale={thumbScale} />
-                        <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                        <Typography variant="body2" sx={{ overflowWrap: "break-word" }}>
                           {show.title}
                         </Typography>
                       </ListItemButton>
@@ -557,9 +556,13 @@ export default function VideoCatalogModule({
                                   onClick={() =>
                                     setOpenSeasons((current) => ({ ...current, [seasonKey]: !current[seasonKey] }))
                                   }
-                                  sx={{ pl: "calc(36px * var(--module-scale, 1))", gap: "calc(8px * var(--module-scale, 1))", py: 0.75 }}
+                                  sx={{ pl: 3, gap: 1, py: 0.75 }}
                                 >
-                                  <Thumb path={seasonFile?.poster} stamp={seasonFile?.posterStamp} scale={thumbScale} wide />
+                                  <Thumb
+                                    path={thumb.path || seasonFile?.poster}
+                                    stamp={thumb.path ? thumb.stamp : seasonFile?.posterStamp}
+                                    scale={thumbScale}
+                                  />
                                   <Typography variant="body2">Season {season.season}</Typography>
                                 </ListItemButton>
                                 {seasonOpen

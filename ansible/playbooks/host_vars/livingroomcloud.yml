@@ -36,7 +36,6 @@ livingroomcloud:
             3762
 
 packages:
-  - ansible
   - ffmpeg
   - golang-go
 
@@ -47,6 +46,21 @@ files:
     - { src: 'dotfiles/.zshrc-common', dest: '~/.zshrc-common' }
     - { src: 'themes/oh-my-posh/kev.omp.json', dest: '~/.kev.omp.json' }
 
+# Saved Wi-Fi is tried at boot. After 6 misses the player shares an access
+# point named below so a phone can open http://10.0.0.10 (or
+# http://livingroomcloud.local) and choose a network. An empty password
+# leaves that access point open.
+wifi:
+  interface: wlan0
+  attempts: 6
+  attempt_seconds: 10
+  ap_connection: livingroom-ap
+  ap_ssid: Living Room Cloud
+  ap_password: ""
+  ap_address: 10.0.0.10
+  ap_prefix: 24
+  ap_channel: 6
+
 firewall_rules:
   - { port: '22', proto: 'tcp', comment: 'SSH' }
   - { port: '80', proto: 'tcp', comment: 'HTTP' }
@@ -54,6 +68,9 @@ firewall_rules:
   - { port: '5353', proto: 'udp', comment: 'mDNS' }
   - { port: '3000', proto: 'tcp', comment: 'Next.js' }
   - { port: '8080', proto: 'tcp', comment: 'Development Proxy' }
+  - { port: '53', proto: 'udp', comment: 'DNS for the Wi-Fi access point' }
+  - { port: '53', proto: 'tcp', comment: 'DNS for the Wi-Fi access point' }
+  - { port: '67', proto: 'udp', comment: 'DHCP for the Wi-Fi access point' }
 
   # - { port: '445', proto: 'tcp', comment: 'SMB over TCP' }
   # - { port: '137', proto: 'udp', comment: 'SMB NetBIOS name' }

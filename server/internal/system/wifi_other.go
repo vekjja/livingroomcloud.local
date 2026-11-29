@@ -11,6 +11,10 @@ func WifiCurrent(context.Context) (WifiNetwork, bool) {
 	return WifiNetwork{}, false
 }
 
+func WifiStatus(context.Context) (WifiState, error) {
+	return WifiState{Mode: "down"}, nil
+}
+
 func WifiScan(context.Context) ([]WifiNetwork, error) {
 	return nil, fmt.Errorf("Wi-Fi controls run on the host")
 }

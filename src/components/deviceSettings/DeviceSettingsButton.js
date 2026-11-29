@@ -42,7 +42,7 @@ export default function DeviceSettingsButton({
             ? offlineTitle
             : !config
             ? "Loading configuration..."
-            : "Device Settings"
+            : "Living Room Cloud"
         }
       >
         <span>

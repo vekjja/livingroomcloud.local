@@ -38,7 +38,7 @@ const DEFAULT_ORDER_PRIORITY = [
 
 // Button label mapping for display
 const BUTTON_LABELS = {
-  deviceSettings: "Device Settings",
+  deviceSettings: "Living Room Cloud",
   logs: "Logs",
   files: "File Browser",
   addModule: "Add Module",

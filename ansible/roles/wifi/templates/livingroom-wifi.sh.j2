@@ -1,0 +1,102 @@
+#!/bin/bash
+# Join the saved Wi-Fi network. After {{ wifi.attempts }} misses, share an access
+# point so a phone can open Living Room Cloud and choose a network.
+
+IFACE="{{ wifi.interface }}"
+AP="{{ wifi.ap_connection }}"
+ATTEMPTS={{ wifi.attempts }}
+WAIT={{ wifi.attempt_seconds }}
+
+log() {
+  echo "livingroom-wifi: $*"
+}
+
+if ! command -v nmcli >/dev/null 2>&1; then
+  log "NetworkManager is not installed"
+  exit 0
+fi
+
+for _ in $(seq 1 30); do
+  if nmcli -t -f STATE general >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+
+nmcli radio wifi on || true
+
+if ! nmcli -t -f DEVICE,TYPE device | grep -qx "${IFACE}:wifi"; then
+  log "no ${IFACE} radio"
+  exit 0
+fi
+
+client_online() {
+  local state con mode addr
+  state=$(nmcli -g GENERAL.STATE device show "$IFACE" 2>/dev/null || true)
+  case "$state" in
+    100*|connected*) ;;
+    *) return 1 ;;
+  esac
+  con=$(nmcli -g GENERAL.CONNECTION device show "$IFACE" 2>/dev/null || true)
+  [ -n "$con" ] || return 1
+  [ "$con" = "$AP" ] && return 1
+  mode=$(nmcli -g 802-11-wireless.mode connection show "$con" 2>/dev/null || true)
+  [ "$mode" = "ap" ] && return 1
+  addr=$(nmcli -g IP4.ADDRESS device show "$IFACE" 2>/dev/null || true)
+  [ -n "$addr" ]
+}
+
+saved_client() {
+  local line name type ts mode best="" best_ts=-1 rest
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    ts="${line##*:}"
+    rest="${line%:*}"
+    type="${rest##*:}"
+    name="${rest%:*}"
+    [ "$type" = "802-11-wireless" ] || continue
+    [ "$name" = "$AP" ] && continue
+    mode=$(nmcli -g 802-11-wireless.mode connection show "$name" 2>/dev/null || true)
+    [ "$mode" = "ap" ] && continue
+    case "$ts" in
+      ''|*[!0-9]*) ts=0 ;;
+    esac
+    if [ "$ts" -gt "$best_ts" ]; then
+      best="$name"
+      best_ts="$ts"
+    fi
+  done < <(nmcli -t -f NAME,TYPE,TIMESTAMP connection show 2>/dev/null || true)
+  [ -n "$best" ] || return 1
+  printf '%s\n' "$best"
+}
+
+if client_online; then
+  log "already connected"
+  exit 0
+fi
+
+for attempt in $(seq 1 "$ATTEMPTS"); do
+  if client_online; then
+    log "connected"
+    exit 0
+  fi
+  if client=$(saved_client); then
+    log "attempt ${attempt} of ${ATTEMPTS}: ${client}"
+    nmcli -w "$WAIT" connection up "$client" || true
+  else
+    log "attempt ${attempt} of ${ATTEMPTS}: no saved network"
+    sleep 2
+  fi
+  if client_online; then
+    log "connected"
+    exit 0
+  fi
+  log "attempt ${attempt} failed"
+done
+
+log "starting access point ${AP}"
+if nmcli connection up "$AP"; then
+  exit 0
+fi
+log "could not start the access point"
+exit 1

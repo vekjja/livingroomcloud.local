@@ -1,16 +1,23 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"livingroom.cloud/server/internal/system"
 )
 
 func (s *Server) wifiStatus(w http.ResponseWriter, r *http.Request) {
-	network, ok := system.WifiCurrent(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{"connected": ok, "network": network})
+	status, err := system.WifiStatus(r.Context())
+	if err != nil {
+		slog.Warn("📶 could not read Wi-Fi", "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Could not read the Wi-Fi connection"})
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (s *Server) wifiScan(w http.ResponseWriter, r *http.Request) {
@@ -32,12 +39,42 @@ func (s *Server) wifiJoin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Choose a network"})
 		return
 	}
+	status, err := system.WifiStatus(r.Context())
+	if err != nil {
+		slog.Warn("📶 could not read Wi-Fi", "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Could not read the Wi-Fi connection"})
+		return
+	}
+	// Joining from the access point drops the radio before this response
+	// can be delivered. Answer first, then switch. A failed join brings
+	// the access point back so the app can be opened again.
+	if status.Mode == "ap" {
+		writeJSON(w, http.StatusAccepted, map[string]any{"switching": true, "mode": "ap"})
+		ssid, password := body.SSID, body.Password
+		go joinWifi(ssid, password)
+		return
+	}
 	if err := system.WifiJoin(r.Context(), body.SSID, body.Password); err != nil {
 		slog.Warn("📶 could not join Wi-Fi", "ssid", body.SSID, "err", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Could not join that network"})
 		return
 	}
 	slog.Info("📶 joined Wi-Fi", "ssid", body.SSID)
-	network, ok := system.WifiCurrent(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{"connected": ok, "network": network})
+	next, err := system.WifiStatus(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"connected": true, "mode": "client", "network": map[string]any{"ssid": body.SSID, "active": true}})
+		return
+	}
+	writeJSON(w, http.StatusOK, next)
+}
+
+func joinWifi(ssid, password string) {
+	time.Sleep(500 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	if err := system.WifiJoin(ctx, ssid, password); err != nil {
+		slog.Warn("📶 could not join Wi-Fi", "ssid", ssid, "err", err)
+		return
+	}
+	slog.Info("📶 joined Wi-Fi", "ssid", ssid)
 }

@@ -28,6 +28,10 @@ func DiskUsage(path string) (total, used, free uint64) {
 // Version is the server version shown in the dashboard.
 const Version = "0.1.0"
 
+// AppVersion is the dashboard version shown in system settings.
+// A deploy build can replace it with -ldflags.
+var AppVersion = "0.1.0"
+
 // Snapshot is the device-info object the dashboard already renders.
 type Snapshot struct {
 	Hostname   string  `json:"hostname"`
@@ -35,6 +39,7 @@ type Snapshot struct {
 	IP         string  `json:"ip"`
 	MAC        string  `json:"mac"`
 	Chip       string  `json:"chip"`
+	AppVersion string  `json:"app_version"`
 	FWVersion  string  `json:"fw_version"`
 	SDKVersion string  `json:"sdk_version"`
 	FreeHeap   uint64  `json:"free_heap"`
@@ -114,6 +119,7 @@ func (h *Host) Collect(dataRoot string, mediaPaths []string) Snapshot {
 		IP:         ip,
 		MAC:        mac,
 		Chip:       model(),
+		AppVersion: AppVersion,
 		FWVersion:  Version,
 		SDKVersion: runtime.Version(),
 		FreeHeap:   free,

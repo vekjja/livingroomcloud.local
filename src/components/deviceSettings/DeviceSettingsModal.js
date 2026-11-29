@@ -162,7 +162,7 @@ export default function DeviceSettingsModal({
           }}
         >
           <SettingsIcon color="primary" />
-          <span>System</span>
+          <span>Living Room Cloud</span>
         </Box>
       }
       maxWidth={false}

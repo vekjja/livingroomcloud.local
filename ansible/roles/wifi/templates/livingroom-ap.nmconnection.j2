@@ -1,0 +1,29 @@
+[connection]
+id={{ wifi.ap_connection }}
+uuid=4f6c8a2e-9b1d-4c70-8e55-1a2b3c4d5e6f
+type=wifi
+interface-name={{ wifi.interface }}
+autoconnect=false
+autoconnect-priority=-100
+
+[wifi]
+mode=ap
+ssid={{ wifi.ap_ssid }}
+band=bg
+channel={{ wifi.ap_channel }}
+powersave=2
+
+[wifi-security]
+{% if wifi.ap_password | length > 0 %}
+key-mgmt=wpa-psk
+psk={{ wifi.ap_password }}
+{% else %}
+key-mgmt=none
+{% endif %}
+
+[ipv4]
+method=shared
+address1={{ wifi.ap_address }}/{{ wifi.ap_prefix }}
+
+[ipv6]
+method=disabled

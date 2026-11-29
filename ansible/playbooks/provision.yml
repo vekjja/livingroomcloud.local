@@ -11,6 +11,7 @@
     - { role: shell, tags: ['shell', 'config'] }
     - { role: files, tags: ['files', 'config'] }
     - { role: ufw, tags: ['ufw', 'config'] }
+    - { role: wifi, tags: ['wifi', 'config'] }
     - { role: postgres, tags: ['postgres', 'config'] }
     - { role: qbittorrent, tags: ['qbittorrent', 'config'] }
 

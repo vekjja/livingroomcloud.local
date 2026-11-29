@@ -44,8 +44,8 @@
     content: |
       [Unit]
       Description=Living Room Cloud
-      After=network-online.target postgresql.service
-      Wants=network-online.target postgresql.service
+      After=livingroom-wifi.service postgresql.service
+      Wants=livingroom-wifi.service postgresql.service
 
       [Service]
       User={{ ansible_facts.user_id }}
@@ -104,7 +104,13 @@
   tags: [deploy]
   delegate_to: localhost
   ansible.builtin.command:
-    cmd: go build -o {{ playbook_dir }}/../.dist/livingroom ./cmd/livingroom
+    argv:
+      - go
+      - build
+      - -ldflags=-X=livingroom.cloud/server/internal/system.AppVersion={{ (lookup('file', playbook_dir + '/../../package.json') | from_json).version }}
+      - -o
+      - "{{ playbook_dir }}/../.dist/livingroom"
+      - ./cmd/livingroom
     chdir: "{{ playbook_dir }}/../../server"
   environment:
     CGO_ENABLED: "0"

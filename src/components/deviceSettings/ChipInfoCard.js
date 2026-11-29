@@ -1,25 +1,23 @@
 /**
- * @file ChipInfoCard.js
- * @brief Chip information display card
- *
- * Displays the host model, server version, and runtime.
+ * Software identity for this Living Room Cloud host.
+ * App version, server version, and the runtime that is serving the dashboard.
  */
 
 import React from "react";
 import { Grid } from "@mui/material";
-import MemoryIcon from "@mui/icons-material/Memory";
+import CloudOutlinedIcon from "@mui/icons-material/CloudOutlined";
 import InfoCard from "../common/InfoCard";
 import InfoRow from "../common/InfoRow";
 
 export default function ChipInfoCard({ deviceInfo }) {
   return (
-    <InfoCard title="Host" icon={MemoryIcon}>
+    <InfoCard title="Living Room Cloud" icon={CloudOutlinedIcon}>
       <Grid container spacing={2}>
         <Grid item xs={12} sm={4}>
-          <InfoRow label="Host:" value={deviceInfo?.chip || "N/A"} />
+          <InfoRow label="App:" value={deviceInfo?.app_version || "N/A"} />
         </Grid>
         <Grid item xs={12} sm={4}>
-          <InfoRow label="Version:" value={deviceInfo?.fw_version || "N/A"} />
+          <InfoRow label="Server:" value={deviceInfo?.fw_version || "N/A"} />
         </Grid>
         <Grid item xs={12} sm={4}>
           <InfoRow label="Runtime:" value={deviceInfo?.sdk_version || "N/A"} />

@@ -1,0 +1,13 @@
+[Unit]
+Description=Living Room Cloud Wi-Fi
+After=NetworkManager.service
+Wants=NetworkManager.service
+Before=livingroom.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/livingroom-wifi
+
+[Install]
+WantedBy=multi-user.target
