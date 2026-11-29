@@ -261,18 +261,12 @@ function Meter({ label, value, detail, note }) {
   );
 }
 
-function DiskBar({ name, used, total }) {
+function DiskBar({ used, total }) {
   const percent = shareOf(used, total);
   const free = Math.max(0, (Number(total) || 0) - (Number(used) || 0));
   return (
     <Box sx={{ minWidth: 0, width: "100%" }}>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
-        <Typography
-          variant="body2"
-          sx={{ flex: "0 1 28%", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-        >
-          {name}
-        </Typography>
         <LinearProgress
           variant="determinate"
           value={percent}
@@ -380,7 +374,6 @@ function SystemBody({ deviceInfo, config }) {
             {disks.map((disk, index) => (
               <DiskBar
                 key={disk.id || disk.mount || disk.name || index}
-                name={disk.name || disk.mount || "Disk"}
                 used={disk.used}
                 total={disk.total}
               />

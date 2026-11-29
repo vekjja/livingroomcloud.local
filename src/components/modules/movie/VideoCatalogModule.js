@@ -51,8 +51,8 @@ function Thumb({ path, stamp }) {
   return (
     <Box
       sx={{
-        width: 36,
-        height: 52,
+        width: "calc(36px * var(--module-scale, 1))",
+        height: "calc(52px * var(--module-scale, 1))",
         borderRadius: 0.5,
         flex: "0 0 auto",
         bgcolor: "action.hover",
@@ -104,7 +104,15 @@ function CatalogRow({ file, primary, depth, onOpen, onDelete }) {
         </IconButton>
       }
     >
-      <ListItemButton onClick={() => onOpen(file)} sx={{ pl: depth > 0 ? 8 : 1, pr: 6, gap: 1.25, py: 0.75 }}>
+      <ListItemButton
+        onClick={() => onOpen(file)}
+        sx={{
+          pl: `calc(${depth > 0 ? 64 : 8}px * var(--module-scale, 1))`,
+          pr: "calc(48px * var(--module-scale, 1))",
+          gap: "calc(10px * var(--module-scale, 1))",
+          py: 0.75,
+        }}
+      >
         <Thumb path={file.poster} stamp={file.posterStamp} />
         <ListItemText
           primary={primary}
@@ -148,7 +156,9 @@ function CatalogRow({ file, primary, depth, onOpen, onDelete }) {
               </Box>
             ) : null
           }
-          primaryTypographyProps={{ sx: { fontSize: "0.85rem", overflowWrap: "anywhere" } }}
+          primaryTypographyProps={{
+            sx: { fontSize: "calc(0.85rem * var(--module-scale, 1))", overflowWrap: "anywhere" },
+          }}
           secondaryTypographyProps={{ component: "div" }}
         />
       </ListItemButton>
@@ -388,6 +398,7 @@ export default function VideoCatalogModule({
         <InfoCard
           embedded
           fluid
+          scale
           title={SECTIONS.catalog.title}
           icon={SECTIONS.catalog.icon}
           headerActions={
@@ -503,7 +514,7 @@ export default function VideoCatalogModule({
                     <React.Fragment key={showKey}>
                       <ListItemButton
                         onClick={() => setOpenShows((current) => ({ ...current, [showKey]: !current[showKey] }))}
-                        sx={{ pl: 1, gap: 1, py: 0.75 }}
+                        sx={{ pl: "calc(8px * var(--module-scale, 1))", gap: "calc(8px * var(--module-scale, 1))", py: 0.75 }}
                       >
                         <Thumb path={thumb.path} stamp={thumb.stamp} />
                         <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
@@ -521,7 +532,7 @@ export default function VideoCatalogModule({
                                   onClick={() =>
                                     setOpenSeasons((current) => ({ ...current, [seasonKey]: !current[seasonKey] }))
                                   }
-                                  sx={{ pl: 4.5, gap: 1, py: 0.75 }}
+                                  sx={{ pl: "calc(36px * var(--module-scale, 1))", gap: "calc(8px * var(--module-scale, 1))", py: 0.75 }}
                                 >
                                   <Thumb path={seasonFile?.poster} stamp={seasonFile?.posterStamp} />
                                   <Typography variant="body2">Season {season.season}</Typography>
@@ -563,15 +574,15 @@ export default function VideoCatalogModule({
       <MoviePlayerSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        title="Video Catalog"
-        deleteTooltip="Delete Video Catalog"
+        title="Video Library"
+        deleteTooltip="Delete Video Library"
         onDelete={() => onDelete?.(moduleKey)}
       />
       <Dialog open={Boolean(pendingDelete)} onClose={() => (deleting ? null : setPendingDelete(null))}>
         <DialogTitle>Delete video</DialogTitle>
         <DialogContent>
           <Typography variant="body2">
-            Delete {pendingDelete ? catalogTitle(pendingDelete, root) : "this video"}? This removes the video file and its catalog entry.
+            Delete {pendingDelete ? catalogTitle(pendingDelete, root) : "this video"}? This removes the video file and its library entry.
           </Typography>
         </DialogContent>
         <DialogActions>

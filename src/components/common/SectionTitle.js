@@ -26,7 +26,7 @@ export const SECTIONS = {
   sd: { title: "Media", icon: SdCardIcon },
   music: { title: "Music", icon: LibraryMusicIcon },
   movie: { title: "Video Player", icon: MovieIcon },
-  catalog: { title: "Video Catalog", icon: VideoLibraryIcon },
+  catalog: { title: "Video Library", icon: VideoLibraryIcon },
   conversions: { title: "Video Conversions", icon: AutorenewIcon },
   torrents: { title: "Torrents", icon: DownloadIcon },
   downloadOptions: { title: "Download", icon: DownloadIcon },

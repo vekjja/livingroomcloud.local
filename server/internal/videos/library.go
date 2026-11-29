@@ -13,6 +13,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -871,7 +873,14 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 	}
 	for _, video := range videos {
 		sum := sums[video.path]
-		if sum != "" && shared[sum] < 2 && !folderArt[sum] {
+		dest := posterBeside(video.full)
+		cover := ""
+		if video.season > 0 {
+			cover = l.showCoverPath(video.title)
+		}
+		// A unique file can still be the series poster: OMDb often serves that
+		// art from a different address, so the bytes do not match the cover.
+		if sum != "" && shared[sum] < 2 && !folderArt[sum] && !samePicture(dest, cover) {
 			continue
 		}
 		l.mu.Lock()
@@ -880,8 +889,7 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 		if tried {
 			continue
 		}
-		dest := posterBeside(video.full)
-		if err := captureFrame(ctx, video.full, dest); err != nil {
+		if err := captureFrame(ctx, video.full, dest, cover); err != nil {
 			l.markPosterTried(video.path)
 			slog.Warn("🎨 could not capture a thumbnail", "path", video.path, "err", err)
 			continue
@@ -1293,19 +1301,28 @@ func (l *Library) remember(ctx context.Context, e *entry) {
 		}
 	}
 	poster := posterBeside(file)
-	episodeArt := e.Season > 0 && (e.info.Poster == "" || e.info.Poster == e.info.ShowPoster)
-	switch {
-	case episodeArt && captureFrame(ctx, file, poster) == nil:
+	avoid := ""
+	if e.Season > 0 {
+		avoid = l.showCoverPath(e.Title)
+	}
+	saved := false
+	if e.Season > 0 && captureFrame(ctx, file, poster, avoid) == nil {
 		e.Poster = l.virtualOf(poster)
+		saved = true
 		slog.Info("🎨 poster saved", "path", e.Poster)
-	case e.info.Poster != "":
+	}
+	if !saved && e.info.Poster != "" && e.info.Poster != e.info.ShowPoster {
 		if err := downloadPoster(ctx, e.info.Poster, poster); err != nil {
 			slog.Warn("🎨 could not download the poster", "title", e.Title, "err", err)
+		} else if samePicture(poster, avoid) {
+			_ = os.Remove(poster)
 		} else {
 			e.Poster = l.virtualOf(poster)
+			saved = true
 			slog.Info("🎨 poster saved", "path", e.Poster)
 		}
-	default:
+	}
+	if !saved {
 		e.Poster = l.posterVirtual(file)
 	}
 	if l.Catalog == nil {
@@ -1510,12 +1527,14 @@ func posterHashes(root string) map[string]bool {
 	return found
 }
 
-func captureFrame(ctx context.Context, video, dest string) error {
+func captureFrame(ctx context.Context, video, dest, avoid string) error {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		return err
 	}
 	var last error
-	for _, at := range []string{"45", "12", "2"} {
+	// Later times come first. The opening of an episode is often the series
+	// poster, and a grab at a few seconds was saving that as the thumbnail.
+	for _, at := range []string{"180", "300", "120", "90", "45", "12", "2"} {
 		// The temp name has to end in .jpg. ffmpeg will not write a picture to
 		// a .part file, and that failure was leaving episode art as a copy of
 		// the show poster.
@@ -1532,6 +1551,11 @@ func captureFrame(ctx context.Context, video, dest string) error {
 			last = fmt.Errorf("empty thumbnail")
 			continue
 		}
+		if samePicture(tmp, avoid) {
+			_ = os.Remove(tmp)
+			last = fmt.Errorf("thumbnail matches the show poster")
+			continue
+		}
 		if err := os.Rename(tmp, dest); err != nil {
 			_ = os.Remove(tmp)
 			return err
@@ -1542,6 +1566,58 @@ func captureFrame(ctx context.Context, video, dest string) error {
 		last = fmt.Errorf("could not capture a thumbnail")
 	}
 	return last
+}
+
+// samePicture reports whether two images are the same picture. Byte hashes
+// miss a poster that was saved again at a different size.
+func samePicture(a, b string) bool {
+	if a == "" || b == "" || samePath(a, b) {
+		return false
+	}
+	left, err := samplePicture(a)
+	if err != nil {
+		return false
+	}
+	right, err := samplePicture(b)
+	if err != nil {
+		return false
+	}
+	diff := 0
+	for i := range left {
+		d := int(left[i]) - int(right[i])
+		if d < 0 {
+			d = -d
+		}
+		diff += d
+	}
+	return diff/len(left) < 24
+}
+
+func samplePicture(path string) ([144]byte, error) {
+	var out [144]byte
+	f, err := os.Open(path)
+	if err != nil {
+		return out, err
+	}
+	defer f.Close()
+	img, _, err := image.Decode(f)
+	if err != nil {
+		return out, err
+	}
+	bounds := img.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if width < 1 || height < 1 {
+		return out, fmt.Errorf("empty image")
+	}
+	n := 0
+	for y := 0; y < 12; y++ {
+		for x := 0; x < 12; x++ {
+			r, g, b, _ := img.At(bounds.Min.X+x*width/12, bounds.Min.Y+y*height/12).RGBA()
+			out[n] = byte((r + g + b) / 3 >> 8)
+			n++
+		}
+	}
+	return out, nil
 }
 
 func sharedPoster(path string) bool {

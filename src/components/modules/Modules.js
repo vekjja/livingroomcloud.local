@@ -60,7 +60,8 @@ function estimateHeight(module) {
     height = module.info === "system" ? 720 : module.info === "storage" ? 760 : 460;
   } else if (
     module.type === "musicPlayer" ||
-    module.type === "moviePlayer"
+    module.type === "moviePlayer" ||
+    module.type === "videoCatalog"
   ) {
     height = viewableCardHeight();
   } else if (module.type === "logs") {
@@ -98,6 +99,24 @@ function clampSlot(x, y, w, h, board) {
   };
 }
 
+// A phone is too narrow for cards to sit beside each other. Stack them in
+// one column and leave the saved positions for a wider screen.
+const STACK_WIDTH = 1000;
+
+function stackModules(items, heights, board, preview) {
+  const boxes = new Map();
+  let y = 0;
+  items.forEach((item) => {
+    const h =
+      preview && item.key === preview.key
+        ? Math.max(1, Math.round(preview.height) + MODULE_GUTTER * 2)
+        : moduleHeight(item, heights);
+    boxes.set(item.key, { x: 0, y, w: board, h });
+    y += h;
+  });
+  return { boxes, height: y, stacked: true };
+}
+
 function slotSize(item, heights, board, size) {
   if (size) {
     const w = item?.wide
@@ -128,7 +147,8 @@ function centerSlot(item, heights, board, boardTop, stagger) {
 function layoutModules(items, heights, boardWidth, preview, boardTop) {
   const board = Math.max(0, Math.round(boardWidth || 0));
   const boxes = new Map();
-  if (!board) return { boxes, height: 0 };
+  if (!board) return { boxes, height: 0, stacked: false };
+  if (board < STACK_WIDTH) return stackModules(items, heights, board, preview);
   let stagger = 0;
   items.forEach((item) => {
     if (preview && item.key === preview.key) return;
@@ -154,7 +174,7 @@ function layoutModules(items, heights, boardWidth, preview, boardTop) {
   boxes.forEach((box) => {
     height = Math.max(height, box.y + box.h);
   });
-  return { boxes, height };
+  return { boxes, height, stacked: false };
 }
 
 function queueAction(ids, seenRef) {
@@ -439,6 +459,7 @@ export default function Modules({
   };
 
   const handleDragStart = (event) => {
+    if (layoutRef.current.stacked) return;
     const key = moduleItems.find(
       (module) => `module-${module.key}` === String(event.active?.id)
     )?.key;

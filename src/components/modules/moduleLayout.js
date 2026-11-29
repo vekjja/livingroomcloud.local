@@ -20,7 +20,7 @@ function writeJson(key, value) {
 const DEFAULT_MODULES = [
   { type: "musicPlayer", name: "Music", musicDir: "/Music", key: 1 },
   { type: "moviePlayer", name: "Video Player", videoDir: "/Videos", key: 2 },
-  { type: "videoCatalog", name: "Video Catalog", videoDir: "/Videos", key: 3 },
+  { type: "videoCatalog", name: "Video Library", videoDir: "/Videos", key: 3 },
 ];
 
 const CATALOG_SPLIT_KEY = "livingroom.videoCatalogSplit";
@@ -55,11 +55,22 @@ function withCatalog(modules) {
     ...modules,
     {
       type: "videoCatalog",
-      name: "Video Catalog",
+      name: "Video Library",
       videoDir: player?.videoDir || "/Videos",
       key: maxKey + 1,
     },
   ];
+}
+
+function withLibraryName(modules) {
+  if (!modules.some((module) => module.type === "videoCatalog" && module.name === "Video Catalog")) {
+    return modules;
+  }
+  return modules.map((module) =>
+    module.type === "videoCatalog" && module.name === "Video Catalog"
+      ? { ...module, name: "Video Library" }
+      : module
+  );
 }
 
 function withSystem(modules) {
@@ -94,7 +105,7 @@ export function rememberBrowserModules(modules) {
 export function adoptBrowserModules() {
   const stored = readBrowserModules();
   if (stored) {
-    const modules = withSystem(withCatalog(stored));
+    const modules = withLibraryName(withSystem(withCatalog(stored)));
     if (modules !== stored) rememberBrowserModules(modules);
     return modules;
   }

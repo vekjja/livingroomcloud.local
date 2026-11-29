@@ -2,6 +2,9 @@ package videos
 
 import (
 	"context"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -710,6 +713,40 @@ func makeSample(t *testing.T, path string, full bool) {
 		"-c:v", "mpeg4", "-c:a", "ac3", "-c:s", "srt",
 		"-attach", cover, "-metadata:s:t", "mimetype=image/png", "-metadata:s:t", "filename=cover.png",
 		path)...)
+}
+
+func TestSamePictureMatchesARecompressedPoster(t *testing.T) {
+	dir := t.TempDir()
+	poster := filepath.Join(dir, "show.jpg")
+	copy := filepath.Join(dir, "episode.jpg")
+	scene := filepath.Join(dir, "scene.jpg")
+	writeSolidJPEG(t, poster, color.RGBA{40, 180, 70, 255}, 70)
+	writeSolidJPEG(t, copy, color.RGBA{40, 180, 70, 255}, 40)
+	writeSolidJPEG(t, scene, color.RGBA{20, 30, 140, 255}, 70)
+	if !samePicture(copy, poster) {
+		t.Fatal("a recompressed copy of the show poster should match")
+	}
+	if samePicture(scene, poster) {
+		t.Fatal("an episode frame should not match the show poster")
+	}
+}
+
+func writeSolidJPEG(t *testing.T, path string, c color.Color, quality int) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 48, 64))
+	for y := 0; y < 64; y++ {
+		for x := 0; x < 48; x++ {
+			img.Set(x, y, c)
+		}
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := jpeg.Encode(f, img, &jpeg.Options{Quality: quality}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func run(t *testing.T, name string, args ...string) {

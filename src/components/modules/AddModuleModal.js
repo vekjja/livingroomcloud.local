@@ -65,7 +65,7 @@ export default function AddModuleModal({
         ...existingModules,
         {
           type: "videoCatalog",
-          name: "Video Catalog",
+          name: "Video Library",
           videoDir: player?.videoDir || "/Videos",
           key: generateUniqueKey(existingModules),
         },
@@ -216,7 +216,7 @@ export default function AddModuleModal({
               </ListItemIcon>
               <ListItemText
                 primary="Video Player"
-                secondary="Play a video chosen from the catalog"
+                secondary="Play a video chosen from the library"
               />
             </ListItemButton>
           </ListItem>
@@ -230,7 +230,7 @@ export default function AddModuleModal({
                 <VideoLibraryIcon />
               </ListItemIcon>
               <ListItemText
-                primary="Video Catalog"
+                primary="Video Library"
                 secondary="Browse videos and open them in the player"
               />
             </ListItemButton>
