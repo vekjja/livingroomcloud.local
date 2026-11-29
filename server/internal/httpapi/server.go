@@ -206,6 +206,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/videos/retry", s.authed(s.retryVideo))
 	mux.HandleFunc("POST /api/videos/pause", s.authed(s.pauseVideo))
 	mux.HandleFunc("POST /api/videos/resume", s.authed(s.resumeVideo))
+	mux.HandleFunc("POST /api/videos/priority", s.authed(s.prioritizeVideo))
 	mux.HandleFunc("POST /api/videos/delete", s.authed(s.deleteVideo))
 	mux.HandleFunc("GET /api/torrents", s.authed(s.listTorrents))
 	mux.HandleFunc("POST /api/torrents/search", s.authed(s.startTorrentSearch))

@@ -160,10 +160,7 @@ export default function AddModuleModal({
   const hasModule = (type) =>
     (config?.modules || []).some((mod) => mod.type === type);
 
-  const CpuIcon = SECTIONS.cpu.icon;
-  const MemoryIcon = SECTIONS.memory.icon;
-  const NetworkIcon = SECTIONS.network.icon;
-  const StorageIcon = SECTIONS.storage.icon;
+  const SystemIcon = SECTIONS.system.icon;
   const ConversionsIcon = SECTIONS.conversions.icon;
   const TorrentsIcon = SECTIONS.torrents.icon;
   const DownloadsIcon = SECTIONS.downloads.icon;
@@ -293,57 +290,15 @@ export default function AddModuleModal({
           </ListItem>
           <ListItem disablePadding>
             <ListItemButton
-              onClick={() => handleAddSystemInfo("cpu")}
-              disabled={hasSystemInfo("cpu")}
+              onClick={() => handleAddSystemInfo("system")}
+              disabled={hasSystemInfo("system")}
             >
               <ListItemIcon>
-                <CpuIcon />
+                <SystemIcon />
               </ListItemIcon>
               <ListItemText
-                primary={SECTIONS.cpu.title}
-                secondary="Usage, cores, and load"
-              />
-            </ListItemButton>
-          </ListItem>
-          <ListItem disablePadding>
-            <ListItemButton
-              onClick={() => handleAddSystemInfo("memory")}
-              disabled={hasSystemInfo("memory")}
-            >
-              <ListItemIcon>
-                <MemoryIcon />
-              </ListItemIcon>
-              <ListItemText
-                primary={SECTIONS.memory.title}
-                secondary="Free, used, and total memory"
-              />
-            </ListItemButton>
-          </ListItem>
-          <ListItem disablePadding>
-            <ListItemButton
-              onClick={() => handleAddSystemInfo("network")}
-              disabled={hasSystemInfo("network")}
-            >
-              <ListItemIcon>
-                <NetworkIcon />
-              </ListItemIcon>
-              <ListItemText
-                primary={SECTIONS.network.title}
-                secondary="Name, hostname, IP, and MAC"
-              />
-            </ListItemButton>
-          </ListItem>
-          <ListItem disablePadding>
-            <ListItemButton
-              onClick={() => handleAddSystemInfo("storage")}
-              disabled={hasSystemInfo("storage")}
-            >
-              <ListItemIcon>
-                <StorageIcon />
-              </ListItemIcon>
-              <ListItemText
-                primary={SECTIONS.storage.title}
-                secondary="Disks on this computer"
+                primary={SECTIONS.system.title}
+                secondary="CPU, memory, storage, and this computer"
               />
             </ListItemButton>
           </ListItem>

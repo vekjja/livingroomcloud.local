@@ -38,6 +38,16 @@ export async function resumeVideo(path) {
   return controlConversion(path, "resume");
 }
 
+export async function prioritizeVideo(path, direction) {
+  const query = new URLSearchParams({ path, direction });
+  const res = await fetch(
+    `${getApiUrl()}/api/videos/priority?${query}`,
+    getFetchOptions({ method: "POST" })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not change the conversion order");
+}
+
 async function controlConversion(path, action) {
   const query = new URLSearchParams({ path });
   const res = await fetch(

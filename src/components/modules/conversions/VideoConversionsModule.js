@@ -3,16 +3,19 @@ import {
   Box,
   Button,
   CircularProgress,
+  IconButton,
   LinearProgress,
   List,
   ListItem,
   Typography,
 } from "@mui/material";
+import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
+import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
 import { moduleScrollbarSx } from "../moduleConfig";
-import { fetchVideos, pauseVideo, resumeVideo, retryVideo } from "../../../utils/videoLibrary";
+import { fetchVideos, pauseVideo, prioritizeVideo, resumeVideo, retryVideo } from "../../../utils/videoLibrary";
 import { bytesToHumanReadable } from "../../../utils/format";
 
 const BUSY_MS = 2000;
@@ -20,6 +23,22 @@ const IDLE_MS = 15000;
 
 function label(item) {
   return String(item.path || item.name).replace(/^\/[^/]+\//, "");
+}
+
+function queueRank(status) {
+  if (status === "converting" || status === "paused") return 0;
+  if (status === "queued") return 1;
+  if (status === "copying") return 2;
+  if (status === "failed") return 3;
+  return 4;
+}
+
+function byQueue(a, b) {
+  const rank = queueRank(a.status) - queueRank(b.status);
+  if (rank) return rank;
+  const order = (a.order || 0) - (b.order || 0);
+  if (order) return order;
+  return label(a).localeCompare(label(b));
 }
 
 function StatusLine({ item, onRetry, onPause, onResume }) {
@@ -83,7 +102,9 @@ export default function VideoConversionsModule({
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
 
-  const pending = (items || []).filter((item) => item.status !== "ready");
+  const pending = (items || []).filter((item) => item.status !== "ready").sort(byQueue);
+  const queued = pending.filter((item) => item.status === "queued");
+  const queuedPlace = new Map(queued.map((item, index) => [item.path, index]));
   const busy = pending.some((item) =>
     ["converting", "paused", "queued", "copying"].includes(item.status)
   );
@@ -135,6 +156,16 @@ export default function VideoConversionsModule({
     setTick((n) => n + 1);
   };
 
+  const handlePriority = async (path, direction) => {
+    try {
+      await prioritizeVideo(path, direction);
+    } catch (err) {
+      console.error("🎬 Could not change conversion order:", path, err);
+      setError(err?.message || "Could not change the conversion order");
+    }
+    setTick((n) => n + 1);
+  };
+
   const customSize = module?.size === "custom" && Number(module.width) > 0;
 
   let body;
@@ -180,16 +211,40 @@ export default function VideoConversionsModule({
               {pending.map((item) => (
                 <ListItem
                   key={item.path}
-                  sx={{ flexDirection: "column", alignItems: "flex-start", gap: 0.25 }}
+                  sx={{ display: "block", px: 1 }}
                 >
-                  <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                    {label(item)}
-                  </Typography>
-                  {item.changes?.length ? (
-                    <Typography variant="caption" color="text.secondary">
-                      {item.changes.join(" · ")}
-                    </Typography>
-                  ) : null}
+                  <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                        {label(item)}
+                      </Typography>
+                      {item.changes?.length ? (
+                        <Typography variant="caption" color="text.secondary">
+                          {item.changes.join(" · ")}
+                        </Typography>
+                      ) : null}
+                    </Box>
+                    {item.status === "queued" ? (
+                      <>
+                        <IconButton
+                          size="small"
+                          aria-label="Convert sooner"
+                          disabled={queuedPlace.get(item.path) === 0}
+                          onClick={() => handlePriority(item.path, "up")}
+                        >
+                          <ArrowUpwardIcon fontSize="small" />
+                        </IconButton>
+                        <IconButton
+                          size="small"
+                          aria-label="Convert later"
+                          disabled={queuedPlace.get(item.path) === queued.length - 1}
+                          onClick={() => handlePriority(item.path, "down")}
+                        >
+                          <ArrowDownwardIcon fontSize="small" />
+                        </IconButton>
+                      </>
+                    ) : null}
+                  </Box>
                   <StatusLine
                     item={item}
                     onRetry={() => handleRetry(item.path)}

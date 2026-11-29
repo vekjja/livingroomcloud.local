@@ -28,6 +28,13 @@ func TestParseRelease(t *testing.T) {
 	if folderName("Movie.Name.2020.1080p.WEB") != "Movie Name (2020)" {
 		t.Fatalf("folder = %q", folderName("Movie.Name.2020.1080p.WEB"))
 	}
+	void := parseRelease("Enter.the.Void.2009.DC.1080p.BluRay.DDP5.1.x265.10bit-GalaxyRG265.mkv")
+	if void.Title != "Enter the Void" || void.Year != 2009 || void.Season != 0 {
+		t.Fatalf("void = %+v", void)
+	}
+	if libraryName(void) != "Enter the Void (2009)" {
+		t.Fatalf("void name = %q", libraryName(void))
+	}
 	if !isSample("sample.mkv") || isSample("The Sample Movie.mkv") {
 		t.Fatal("sample detection")
 	}

@@ -57,7 +57,7 @@ class ModulePointerSensor extends PointerSensor {
 function estimateHeight(module) {
   let height = 280;
   if (module.type === "systemInfo") {
-    height = module.info === "storage" ? 760 : 460;
+    height = module.info === "system" ? 720 : module.info === "storage" ? 760 : 460;
   } else if (
     module.type === "musicPlayer" ||
     module.type === "moviePlayer"

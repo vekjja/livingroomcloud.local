@@ -52,29 +52,32 @@ var ErrNotReady = errors.New("video is not ready to stream")
 
 // Item is one video as the dashboard sees it.
 type Item struct {
-	Path            string   `json:"path"`
-	Name            string   `json:"name"`
-	Title           string   `json:"title,omitempty"`
-	Year            int      `json:"year,omitempty"`
-	Season          int      `json:"season,omitempty"`
-	Episode         int      `json:"episode,omitempty"`
-	EpisodeTo       int      `json:"episodeTo,omitempty"`
-	EpisodeTitle    string   `json:"episodeTitle,omitempty"`
-	IMDbID          string   `json:"imdbId,omitempty"`
-	Rating          string   `json:"rating,omitempty"`
-	Plot            string   `json:"plot,omitempty"`
-	Genre           string   `json:"genre,omitempty"`
-	Runtime         string   `json:"runtime,omitempty"`
-	Status          string   `json:"status"`
-	Size            int64    `json:"size"`
-	Poster          string   `json:"poster,omitempty"`
-	PosterStamp     int64    `json:"posterStamp,omitempty"`
-	ShowPoster      string   `json:"showPoster,omitempty"`
-	ShowPosterStamp int64    `json:"showPosterStamp,omitempty"`
-	Progress        float64  `json:"progress"`
-	Duration        float64  `json:"duration"`
-	Changes         []string `json:"changes,omitempty"`
-	Error           string   `json:"error,omitempty"`
+	Path            string  `json:"path"`
+	Name            string  `json:"name"`
+	Title           string  `json:"title,omitempty"`
+	Year            int     `json:"year,omitempty"`
+	Season          int     `json:"season,omitempty"`
+	Episode         int     `json:"episode,omitempty"`
+	EpisodeTo       int     `json:"episodeTo,omitempty"`
+	EpisodeTitle    string  `json:"episodeTitle,omitempty"`
+	IMDbID          string  `json:"imdbId,omitempty"`
+	Rating          string  `json:"rating,omitempty"`
+	Plot            string  `json:"plot,omitempty"`
+	Genre           string  `json:"genre,omitempty"`
+	Runtime         string  `json:"runtime,omitempty"`
+	Status          string  `json:"status"`
+	Size            int64   `json:"size"`
+	Poster          string  `json:"poster,omitempty"`
+	PosterStamp     int64   `json:"posterStamp,omitempty"`
+	ShowPoster      string  `json:"showPoster,omitempty"`
+	ShowPosterStamp int64   `json:"showPosterStamp,omitempty"`
+	Progress        float64 `json:"progress"`
+	// Order is the conversion queue position. Lower runs sooner. Ready videos
+	// leave it at zero.
+	Order    int      `json:"order,omitempty"`
+	Duration float64  `json:"duration"`
+	Changes  []string `json:"changes,omitempty"`
+	Error    string   `json:"error,omitempty"`
 }
 
 type entry struct {
@@ -251,6 +254,9 @@ func (l *Library) Retry(virtual string) bool {
 	e, ok := l.entries[virtual]
 	if ok && e.Status == Failed {
 		e.Status, e.Error, e.Progress = Queued, "", 0
+		if e.Order == 0 {
+			e.Order = l.highestOrder() + 1
+		}
 	}
 	l.mu.Unlock()
 	if ok {
@@ -258,6 +264,97 @@ func (l *Library) Retry(virtual string) bool {
 		l.poke()
 	}
 	return ok
+}
+
+// Prioritize moves a queued conversion earlier ("up") or later ("down").
+// The encode that is already running stays where it is.
+func (l *Library) Prioritize(virtual, direction string) bool {
+	virtual = strings.TrimSpace(virtual)
+	if direction != "up" && direction != "down" {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	queued := l.queuedLocked()
+	l.numberQueue(queued)
+	idx := -1
+	for i, e := range queued {
+		if e.Path == virtual {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	swap := idx - 1
+	if direction == "down" {
+		swap = idx + 1
+	}
+	if swap < 0 || swap >= len(queued) {
+		return true
+	}
+	queued[idx].Order, queued[swap].Order = queued[swap].Order, queued[idx].Order
+	slog.Info("🎬 conversion order changed", "path", virtual, "direction", direction)
+	return true
+}
+
+func (l *Library) queuedLocked() []*entry {
+	queued := make([]*entry, 0)
+	for _, e := range l.entries {
+		if e.Status == Queued {
+			queued = append(queued, e)
+		}
+	}
+	sort.Slice(queued, func(i, j int) bool {
+		return before(queued[i], queued[j])
+	})
+	return queued
+}
+
+// numberQueue gives every queued video a unique order when some still share
+// the default, so a later move swaps two real positions.
+func (l *Library) numberQueue(queued []*entry) {
+	seen := map[int]bool{}
+	for _, e := range queued {
+		if e.Order > 0 && !seen[e.Order] {
+			seen[e.Order] = true
+			continue
+		}
+		e.Order = 0
+	}
+	next := l.highestOrder()
+	for _, e := range queued {
+		if e.Order > 0 {
+			continue
+		}
+		next++
+		e.Order = next
+	}
+}
+
+func (l *Library) highestOrder() int {
+	max := 0
+	for _, e := range l.entries {
+		if e.Order > max {
+			max = e.Order
+		}
+	}
+	return max
+}
+
+func before(a, b *entry) bool {
+	ao, bo := a.Order, b.Order
+	if ao == 0 {
+		ao = 1 << 30
+	}
+	if bo == 0 {
+		bo = 1 << 30
+	}
+	if ao != bo {
+		return ao < bo
+	}
+	return strings.ToLower(a.Path) < strings.ToLower(b.Path)
 }
 
 // Pause freezes the encode that is running. The partial file stays where it is.
@@ -345,6 +442,27 @@ func (l *Library) copying() bool {
 	return false
 }
 
+// sweepParts removes encode and thumbnail temps left behind when the process
+// was killed. A scan does not run during an encode, so a paused conversion's
+// partial file stays in place.
+func (l *Library) sweepParts(root string) {
+	if root == "" {
+		return
+	}
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d == nil || d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, ".") && (strings.HasSuffix(name, ".mp4.part") || strings.HasSuffix(name, ".part.jpg")) {
+			if err := os.Remove(path); err == nil {
+				slog.Info("🧹 removed unfinished file", "file", path)
+			}
+		}
+		return nil
+	})
+}
+
 func (l *Library) scan(ctx context.Context) {
 	type found struct {
 		full, virtual, stamp string
@@ -352,6 +470,8 @@ func (l *Library) scan(ctx context.Context) {
 		mod                  time.Time
 	}
 	var files []found
+	l.sweepParts(l.Root)
+	l.sweepParts(l.Shelf)
 	err := filepath.WalkDir(l.Root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if path == l.Root {
@@ -360,14 +480,6 @@ func (l *Library) scan(ctx context.Context) {
 			return nil
 		}
 		name := d.Name()
-		// Scans never overlap a conversion, so a hidden temp file is left
-		// over from a conversion that was interrupted.
-		if !d.IsDir() && strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".mp4.part") {
-			if err := os.Remove(path); err == nil {
-				slog.Info("🧹 removed unfinished conversion", "file", path)
-			}
-			return nil
-		}
 		if path != l.Root && (strings.HasPrefix(name, ".") || d.IsDir() && isPartialDir(name)) {
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -405,7 +517,7 @@ func (l *Library) scan(ctx context.Context) {
 
 	held, holdErr := l.downloadHold(ctx)
 	if holdErr != nil {
-		slog.Warn("🎬 could not check unfinished downloads", "err", holdErr)
+		slog.Warn("🎬 could not check unfinished downloads", "err", oneLine(holdErr))
 	}
 
 	seen := make(map[string]bool, len(files))
@@ -475,6 +587,9 @@ func (l *Library) scan(ctx context.Context) {
 			slog.Warn("🎬 video check failed", "path", e.Path, "err", e.Error)
 		}
 		l.mu.Lock()
+		if e.Status == Queued && e.Order == 0 {
+			e.Order = l.highestOrder() + 1
+		}
 		l.entries[f.virtual] = e
 		l.mu.Unlock()
 	}
@@ -723,15 +838,14 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 		}
 		if !ok || poster == "" {
 			l.markPosterTried(key)
-			return
+			continue
 		}
 		if err := downloadPoster(ctx, poster, cover); err != nil {
 			slog.Warn("🎨 could not download the show poster", "title", video.title, "err", err)
-			return
+			continue
 		}
 		l.markPosterTried(key)
 		slog.Info("🎨 poster saved", "path", l.showPosterVirtual(video.title))
-		return
 	}
 }
 
@@ -840,7 +954,7 @@ func (l *Library) next() *entry {
 	defer l.mu.Unlock()
 	var pick *entry
 	for _, e := range l.entries {
-		if e.Status == Queued && (pick == nil || strings.ToLower(e.Path) < strings.ToLower(pick.Path)) {
+		if e.Status == Queued && (pick == nil || before(e, pick)) {
 			pick = e
 		}
 	}
@@ -1278,8 +1392,11 @@ func captureFrame(ctx context.Context, video, dest string) error {
 	}
 	var last error
 	for _, at := range []string{"45", "12", "2"} {
-		tmp := dest + ".part"
-		cmd := exec.CommandContext(ctx, "ffmpeg", "-y", "-ss", at, "-i", video, "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "3", tmp)
+		// The temp name has to end in .jpg. ffmpeg will not write a picture to
+		// a .part file, and that failure was leaving episode art as a copy of
+		// the show poster.
+		tmp := strings.TrimSuffix(dest, filepath.Ext(dest)) + ".part.jpg"
+		cmd := exec.CommandContext(ctx, "ffmpeg", "-y", "-ss", at, "-i", video, "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "3", "-update", "1", tmp)
 		if err := cmd.Run(); err != nil {
 			_ = os.Remove(tmp)
 			last = err
@@ -1519,6 +1636,17 @@ func (l *Library) blocked(held map[string]struct{}, holdErr error, full string) 
 func (l *Library) stillDownloading(ctx context.Context, full string) bool {
 	held, err := l.downloadHold(ctx)
 	return l.blocked(held, err, full)
+}
+
+func oneLine(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if i := strings.IndexByte(msg, '\n'); i >= 0 {
+		msg = msg[:i]
+	}
+	return msg
 }
 
 func pathHeld(full string, held map[string]struct{}) bool {

@@ -1,10 +1,12 @@
 import React from "react";
-import { Box, LinearProgress, Typography } from "@mui/material";
+import { Box, LinearProgress, Typography, useTheme } from "@mui/material";
+import { Gauge } from "@mui/x-charts/Gauge";
+import { BarChart } from "@mui/x-charts/BarChart";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import InfoRow from "../../common/InfoRow";
 import { SECTIONS } from "../../common/SectionTitle";
-import { bytesToHumanReadable } from "../../../utils/format";
+import { bytesToHumanReadable, formatUptime } from "../../../utils/format";
 import { moduleScrollbarSx } from "../moduleConfig";
 
 const usageCaptionSx = {
@@ -177,6 +179,164 @@ function Volume({
   );
 }
 
+function loadWords(load1, cores) {
+  const share = cores > 0 ? load1 / cores : load1;
+  if (share < 0.3) return "quiet";
+  if (share < 0.7) return "comfortable";
+  if (share < 1.1) return "busy";
+  return "overloaded";
+}
+
+function shareOf(used, total) {
+  if (!total) return 0;
+  return Math.max(0, Math.min(100, (used / total) * 100));
+}
+
+function Meter({ label, value, detail, note }) {
+  const theme = useTheme();
+  const shown = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
+  return (
+    <Box sx={{ minWidth: 0 }}>
+      <Typography variant="caption" color="text.secondary" sx={usageCaptionSx}>
+        {label}
+      </Typography>
+      <Gauge
+        value={shown}
+        valueMin={0}
+        valueMax={100}
+        startAngle={-110}
+        endAngle={110}
+        height={132}
+        text={({ value: current }) => `${Math.round(current ?? 0)}%`}
+        sx={{
+          "& .MuiGauge-valueArc": { fill: theme.palette.primary.main },
+          "& .MuiGauge-referenceArc": { fill: "rgba(255,255,255,0.12)" },
+          "& .MuiGauge-valueText": { fontSize: 22, fontWeight: 600 },
+        }}
+      />
+      <Typography variant="body2" sx={{ textAlign: "center" }}>
+        {detail}
+      </Typography>
+      {note ? (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ display: "block", textAlign: "center", mt: 0.25 }}
+        >
+          {note}
+        </Typography>
+      ) : null}
+    </Box>
+  );
+}
+
+function SystemBody({ deviceInfo, config }) {
+  const theme = useTheme();
+  if (!deviceInfo) return <EmptyNote>Waiting for this computer</EmptyNote>;
+  const cores = Number(deviceInfo.cpu_cores) || 0;
+  const cpu = Number(deviceInfo.cpu_percent) || 0;
+  const total = Number(deviceInfo.total_heap) || 0;
+  const used = Number(deviceInfo.used_heap) || 0;
+  const free = Number(deviceInfo.free_heap) || Math.max(0, total - used);
+  const disks = Array.isArray(deviceInfo.disks) ? deviceInfo.disks : [];
+  const load1 = Number(deviceInfo.load1) || 0;
+  const load5 = Number(deviceInfo.load5) || 0;
+  const load15 = Number(deviceInfo.load15) || 0;
+  const name = config?.deviceName || deviceInfo.hostname || "This computer";
+  const host = deviceInfo.mdns || deviceInfo.hostname || "";
+  const uptime = formatUptime(deviceInfo.uptime);
+  const identity = [
+    host && host !== name ? host : "",
+    deviceInfo.ip || "",
+    uptime && uptime !== "N/A" ? `up ${uptime}` : "",
+    deviceInfo.chip || "",
+  ].filter(Boolean);
+
+  const diskRows = disks.map((disk, index) => ({
+    name: disk.name || disk.mount || `Disk ${index + 1}`,
+    percent: Math.round(shareOf(disk.used, disk.total)),
+  }));
+
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, width: "100%" }}>
+      <Box>
+        <Typography variant="body1">{name}</Typography>
+        {identity.length > 0 ? (
+          <Typography variant="body2" color="text.secondary">
+            {identity.join(" · ")}
+          </Typography>
+        ) : null}
+      </Box>
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+          gap: 1,
+        }}
+      >
+        <Meter
+          label="Processor"
+          value={cpu}
+          detail={cores ? `${cores} cores, ${loadWords(load1, cores)}` : "Usage right now"}
+          note={`Load ${load1.toFixed(2)} now, ${load5.toFixed(2)} over 5 min, ${load15.toFixed(2)} over 15 min`}
+        />
+        <Meter
+          label="Memory"
+          value={shareOf(used, total)}
+          detail={
+            total
+              ? `${bytesToHumanReadable(used)} in use of ${bytesToHumanReadable(total)}`
+              : "No memory reading"
+          }
+          note={total ? `${bytesToHumanReadable(free)} free` : ""}
+        />
+      </Box>
+      <Box>
+        <Typography variant="caption" color="text.secondary" sx={usageCaptionSx}>
+          Storage
+        </Typography>
+        {diskRows.length === 0 ? (
+          <EmptyNote>No disks available</EmptyNote>
+        ) : (
+          <>
+            <BarChart
+              dataset={diskRows}
+              layout="horizontal"
+              yAxis={[{ scaleType: "band", dataKey: "name", width: 108 }]}
+              xAxis={[{ min: 0, max: 100 }]}
+              series={[
+                {
+                  dataKey: "percent",
+                  label: "Used",
+                  color: theme.palette.primary.main,
+                  valueFormatter: (value) => `${value}% used`,
+                },
+              ]}
+              height={Math.max(128, diskRows.length * 56)}
+              hideLegend
+              margin={{ left: 0, right: 16, top: 8, bottom: 24 }}
+            />
+            {disks.map((disk, index) => {
+              const diskFree = Math.max(0, (Number(disk.total) || 0) - (Number(disk.used) || 0));
+              return (
+                <Typography
+                  key={disk.id || disk.mount || disk.name || index}
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ display: "block" }}
+                >
+                  {disk.name || "Disk"}: {bytesToHumanReadable(disk.used)} used,{" "}
+                  {bytesToHumanReadable(diskFree)} free of {bytesToHumanReadable(disk.total)}
+                </Typography>
+              );
+            })}
+          </>
+        )}
+      </Box>
+    </Box>
+  );
+}
+
 function StorageBody({ deviceInfo }) {
   const disks = Array.isArray(deviceInfo?.disks) ? deviceInfo.disks : [];
   if (disks.length === 0) {
@@ -237,6 +397,8 @@ export default function SystemInfoModule({
     body = <NetworkBody deviceInfo={deviceInfo} config={config} />;
   } else if (info === "storage") {
     body = <StorageBody deviceInfo={deviceInfo} />;
+  } else if (info === "system") {
+    body = <SystemBody deviceInfo={deviceInfo} config={config} />;
   }
 
   return (
@@ -270,7 +432,7 @@ export default function SystemInfoModule({
         fluid
         scale
         center
-        hug={info !== "storage"}
+        hug={info !== "storage" && info !== "system"}
         minHeight="auto"
         title={title}
         icon={section?.icon}

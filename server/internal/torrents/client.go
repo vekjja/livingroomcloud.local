@@ -101,7 +101,7 @@ func (c *Client) session(ctx context.Context) (*qbittorrent.Client, error) {
 		})
 	}
 	if err := c.qb.LoginCtx(ctx); err != nil {
-		slog.Warn("🧲 qBittorrent login failed", "host", c.host, "err", err)
+		slog.Warn("🧲 qBittorrent login failed", "host", c.host, "err", oneLine(err))
 		return nil, err
 	}
 	if err := c.prepareQueue(ctx, c.qb); err != nil {
@@ -1040,6 +1040,17 @@ func onlyNew(results []Result, known map[string]bool) []Result {
 		kept = append(kept, hit)
 	}
 	return kept
+}
+
+func oneLine(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if i := strings.IndexByte(msg, '\n'); i >= 0 {
+		msg = msg[:i]
+	}
+	return msg
 }
 
 func infoHash(raw string) string {

@@ -62,6 +62,23 @@ function withCatalog(modules) {
   ];
 }
 
+function withSystem(modules) {
+  const hasOld = modules.some(
+    (module) => module.type === "systemInfo" && module.info !== "system"
+  );
+  if (!hasOld) return modules;
+  const hasSystem = modules.some(
+    (module) => module.type === "systemInfo" && module.info === "system"
+  );
+  let converted = false;
+  return modules.flatMap((module) => {
+    if (module.type !== "systemInfo" || module.info === "system") return [module];
+    if (hasSystem || converted) return [];
+    converted = true;
+    return [{ ...module, info: "system", name: "System" }];
+  });
+}
+
 export function readBrowserModules() {
   const stored = readJson(MODULES_KEY);
   return stored && Array.isArray(stored.modules) ? stored.modules : null;
@@ -77,7 +94,7 @@ export function rememberBrowserModules(modules) {
 export function adoptBrowserModules() {
   const stored = readBrowserModules();
   if (stored) {
-    const modules = withCatalog(stored);
+    const modules = withSystem(withCatalog(stored));
     if (modules !== stored) rememberBrowserModules(modules);
     return modules;
   }

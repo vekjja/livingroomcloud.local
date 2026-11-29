@@ -10,7 +10,7 @@
 export const bytesToHumanReadable = (bytes) => {
   if (!bytes || bytes === 0) return "0 B";
 
-  const units = ["B", "KB", "MB", "GB"];
+  const units = ["B", "KB", "MB", "GB", "TB"];
   let unitIndex = 0;
   let size = bytes;
 

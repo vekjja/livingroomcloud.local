@@ -4,8 +4,8 @@
   "private": true,
   "homepage": "/",
   "scripts": {
-    "build": "react-scripts build",
-    "start": "BROWSER=none react-scripts start",
+    "build": "node scripts/react-scripts.js build",
+    "start": "BROWSER=none node scripts/react-scripts.js start",
     "server": "cd server && go run ./cmd/livingroom",
     "deploy": "cd ./ansible && ansible-playbook playbooks/provision.yml --tags deploy",
     "provision": "cd ./ansible && ansible-playbook playbooks/provision.yml --tags config"
@@ -19,6 +19,7 @@
     "@emotion/styled": "^11.14.1",
     "@mui/icons-material": "^6.5.0",
     "@mui/material": "^6.5.0",
+    "@mui/x-charts": "^8.29.3",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.13",

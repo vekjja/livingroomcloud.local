@@ -1,4 +1,4 @@
-- name: Provisions Remote Machines
+- name: Provisions Remote Living Room Cloud Machine
   hosts: remote
   gather_facts: true
 

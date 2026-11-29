@@ -89,6 +89,14 @@ func (s *Server) resumeVideo(w http.ResponseWriter, r *http.Request) {
 	s.videoAction(w, r, "resume", http.StatusConflict, s.Videos.Resume)
 }
 
+func (s *Server) prioritizeVideo(w http.ResponseWriter, r *http.Request) {
+	if s.Videos == nil || !s.Videos.Prioritize(r.URL.Query().Get("path"), r.URL.Query().Get("direction")) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "Could not change that conversion's order"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) videoAction(w http.ResponseWriter, r *http.Request, verb string, status int, act func(string) bool) {
 	virtual := r.URL.Query().Get("path")
 	if !act(virtual) {

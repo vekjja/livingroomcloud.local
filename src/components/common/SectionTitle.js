@@ -11,6 +11,7 @@ import VideoLibraryIcon from "@mui/icons-material/VideoLibrary";
 import AutorenewIcon from "@mui/icons-material/Autorenew";
 import DownloadIcon from "@mui/icons-material/Download";
 import DownloadingIcon from "@mui/icons-material/Downloading";
+import QueryStatsIcon from "@mui/icons-material/QueryStats";
 import WifiIcon from "@mui/icons-material/Wifi";
 
 /** Names and icons shared by settings sections and dashboard modules. */
@@ -20,6 +21,7 @@ export const SECTIONS = {
   network: { title: "Network", icon: LeakAddIcon },
   wifi: { title: "Wi-Fi", icon: WifiIcon },
   storage: { title: "Storage", icon: StorageIcon },
+  system: { title: "System", icon: QueryStatsIcon },
   littlefs: { title: "System", icon: StorageIcon },
   sd: { title: "Media", icon: SdCardIcon },
   music: { title: "Music", icon: LibraryMusicIcon },

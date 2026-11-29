@@ -507,6 +507,65 @@ func TestPauseAndResumeHoldTheEncoder(t *testing.T) {
 	}
 }
 
+func TestScanRemovesAShelfPartLeftByAReboot(t *testing.T) {
+	root := t.TempDir()
+	shelf := t.TempDir()
+	part := filepath.Join(shelf, "Movie (2009)", ".Movie (2009).mp4.part")
+	if err := os.MkdirAll(filepath.Dir(part), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(part, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "old.mkv")
+	if err := os.WriteFile(src, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(src, old, old); err != nil {
+		t.Fatal(err)
+	}
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.Settle = 0
+	lib.scan(context.Background())
+	if _, err := os.Stat(part); !os.IsNotExist(err) {
+		t.Fatalf("unfinished part still on the shelf: %v", err)
+	}
+}
+
+func TestConversionOrderPicksTheEarlierFile(t *testing.T) {
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.entries = map[string]*entry{
+		"/Videos/b.mkv": {Item: Item{Path: "/Videos/b.mkv", Status: Queued, Order: 1}},
+		"/Videos/a.mkv": {Item: Item{Path: "/Videos/a.mkv", Status: Queued, Order: 2}},
+		"/Videos/c.mkv": {Item: Item{Path: "/Videos/c.mkv", Status: Converting}},
+	}
+	if !lib.Prioritize("/Videos/a.mkv", "up") {
+		t.Fatal("up did not move the later file")
+	}
+	if got, want := lib.entries["/Videos/a.mkv"].Order, 1; got != want {
+		t.Fatalf("a order = %d, want %d", got, want)
+	}
+	if got, want := lib.entries["/Videos/b.mkv"].Order, 2; got != want {
+		t.Fatalf("b order = %d, want %d", got, want)
+	}
+	if !lib.Prioritize("/Videos/a.mkv", "down") {
+		t.Fatal("down did not move the file later")
+	}
+	if got := lib.entries["/Videos/a.mkv"].Order; got != 2 {
+		t.Fatalf("a order after down = %d", got)
+	}
+	if lib.Prioritize("/Videos/c.mkv", "up") {
+		t.Fatal("the running encode was reordered")
+	}
+	// a is back at the end, so b still runs first.
+	next := lib.next()
+	if next == nil || next.Path != "/Videos/b.mkv" {
+		t.Fatalf("next = %+v", next)
+	}
+}
+
 func statuses(lib *Library) map[string]string {
 	got := map[string]string{}
 	for _, item := range lib.Items() {

@@ -171,38 +171,42 @@ export default function TorrentDownloadsModule({ module, deviceOnline = true, on
                           {statusLine(item)}
                         </Typography>
                       </Box>
-                      <IconButton
-                        size="small"
-                        aria-label="Pause"
-                        disabled={item.paused || busy.startsWith(item.hash)}
-                        onClick={() => control(item.hash, "pause")}
-                      >
-                        <PauseIcon fontSize="small" />
-                      </IconButton>
-                      <IconButton
-                        size="small"
-                        aria-label="Resume"
-                        disabled={!item.paused || busy.startsWith(item.hash)}
-                        onClick={() => control(item.hash, "resume")}
-                      >
-                        <PlayArrowIcon fontSize="small" />
-                      </IconButton>
-                      <IconButton
-                        size="small"
-                        aria-label="Stop and keep files"
-                        disabled={busy.startsWith(item.hash)}
-                        onClick={() => control(item.hash, "stop")}
-                      >
-                        <StopIcon fontSize="small" />
-                      </IconButton>
-                      <IconButton
-                        size="small"
-                        aria-label="Remove and delete files"
-                        disabled={busy.startsWith(item.hash)}
-                        onClick={() => setPendingRemove(item)}
-                      >
-                        <DeleteOutlineIcon fontSize="small" />
-                      </IconButton>
+                      {(item.active || item.paused) ? (
+                        <>
+                          <IconButton
+                            size="small"
+                            aria-label="Pause"
+                            disabled={item.paused || busy.startsWith(item.hash)}
+                            onClick={() => control(item.hash, "pause")}
+                          >
+                            <PauseIcon fontSize="small" />
+                          </IconButton>
+                          <IconButton
+                            size="small"
+                            aria-label="Resume"
+                            disabled={!item.paused || busy.startsWith(item.hash)}
+                            onClick={() => control(item.hash, "resume")}
+                          >
+                            <PlayArrowIcon fontSize="small" />
+                          </IconButton>
+                          <IconButton
+                            size="small"
+                            aria-label="Stop and keep files"
+                            disabled={busy.startsWith(item.hash)}
+                            onClick={() => control(item.hash, "stop")}
+                          >
+                            <StopIcon fontSize="small" />
+                          </IconButton>
+                          <IconButton
+                            size="small"
+                            aria-label="Remove and delete files"
+                            disabled={busy.startsWith(item.hash)}
+                            onClick={() => setPendingRemove(item)}
+                          >
+                            <DeleteOutlineIcon fontSize="small" />
+                          </IconButton>
+                        </>
+                      ) : null}
                       <IconButton
                         size="small"
                         aria-label="Download sooner"
@@ -220,7 +224,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline = true, on
                         <ArrowDownwardIcon fontSize="small" />
                       </IconButton>
                     </Box>
-                    {item.active ? (
+                    {item.active || item.paused ? (
                       <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                         <LinearProgress
                           variant="determinate"
