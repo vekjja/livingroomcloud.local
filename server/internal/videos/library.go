@@ -51,26 +51,29 @@ var ErrNotReady = errors.New("video is not ready to stream")
 
 // Item is one video as the dashboard sees it.
 type Item struct {
-	Path         string   `json:"path"`
-	Name         string   `json:"name"`
-	Title        string   `json:"title,omitempty"`
-	Year         int      `json:"year,omitempty"`
-	Season       int      `json:"season,omitempty"`
-	Episode      int      `json:"episode,omitempty"`
-	EpisodeTo    int      `json:"episodeTo,omitempty"`
-	EpisodeTitle string   `json:"episodeTitle,omitempty"`
-	IMDbID       string   `json:"imdbId,omitempty"`
-	Rating       string   `json:"rating,omitempty"`
-	Plot         string   `json:"plot,omitempty"`
-	Genre        string   `json:"genre,omitempty"`
-	Runtime      string   `json:"runtime,omitempty"`
-	Status       string   `json:"status"`
-	Size         int64    `json:"size"`
-	Poster       string   `json:"poster,omitempty"`
-	Progress     float64  `json:"progress"`
-	Duration     float64  `json:"duration"`
-	Changes      []string `json:"changes,omitempty"`
-	Error        string   `json:"error,omitempty"`
+	Path            string   `json:"path"`
+	Name            string   `json:"name"`
+	Title           string   `json:"title,omitempty"`
+	Year            int      `json:"year,omitempty"`
+	Season          int      `json:"season,omitempty"`
+	Episode         int      `json:"episode,omitempty"`
+	EpisodeTo       int      `json:"episodeTo,omitempty"`
+	EpisodeTitle    string   `json:"episodeTitle,omitempty"`
+	IMDbID          string   `json:"imdbId,omitempty"`
+	Rating          string   `json:"rating,omitempty"`
+	Plot            string   `json:"plot,omitempty"`
+	Genre           string   `json:"genre,omitempty"`
+	Runtime         string   `json:"runtime,omitempty"`
+	Status          string   `json:"status"`
+	Size            int64    `json:"size"`
+	Poster          string   `json:"poster,omitempty"`
+	PosterStamp     int64    `json:"posterStamp,omitempty"`
+	ShowPoster      string   `json:"showPoster,omitempty"`
+	ShowPosterStamp int64    `json:"showPosterStamp,omitempty"`
+	Progress        float64  `json:"progress"`
+	Duration        float64  `json:"duration"`
+	Changes         []string `json:"changes,omitempty"`
+	Error           string   `json:"error,omitempty"`
 }
 
 type entry struct {
@@ -104,9 +107,10 @@ type Library struct {
 	// before it counts as fully copied or downloaded.
 	Settle time.Duration
 
-	mu      sync.Mutex
-	entries map[string]*entry
-	wake    chan struct{}
+	mu          sync.Mutex
+	entries     map[string]*entry
+	wake        chan struct{}
+	posterTried map[string]bool
 
 	scanned  bool
 	summary  string
@@ -156,8 +160,15 @@ func (l *Library) Items() []Item {
 		items = append(items, e.Item)
 	}
 	l.mu.Unlock()
+	for i := range items {
+		if items[i].Season > 0 && items[i].Title != "" {
+			items[i].ShowPoster = l.showPosterVirtual(items[i].Title)
+		}
+		items[i].PosterStamp = l.imageStamp(items[i].Poster)
+		items[i].ShowPosterStamp = l.imageStamp(items[i].ShowPoster)
+	}
 	sort.Slice(items, func(i, j int) bool {
-		return strings.ToLower(items[i].Path) < strings.ToLower(items[j].Path)
+		return strings.ToLower(items[i].Path) < strings.ToLower(items[i].Path)
 	})
 	return items
 }
@@ -264,6 +275,7 @@ func (l *Library) Run(ctx context.Context) {
 			l.convert(ctx, e)
 		}
 		l.catalogOne(ctx)
+		l.fixOnePoster(ctx)
 		wait := 30 * time.Second
 		if l.copying() {
 			wait = 10 * time.Second
@@ -404,7 +416,9 @@ func (l *Library) scan(ctx context.Context) {
 	keep := map[string]bool{}
 	counts := map[string]int{}
 	for virtual, e := range l.entries {
-		if !seen[virtual] {
+		// seen only walked the download folder. A video already moved into the
+		// library still has to stay listed.
+		if !seen[virtual] && !l.libraryFile(e.full) {
 			slog.Info("🎬 video removed", "path", virtual)
 			delete(l.entries, virtual)
 			continue
@@ -477,7 +491,7 @@ func (l *Library) applyCatalog(ctx context.Context) {
 		if rec.Runtime != "" {
 			e.Runtime = rec.Runtime
 		}
-		if e.Poster == "" && rec.Poster != "" {
+		if rec.Poster != "" && (e.Poster == "" || sharedPoster(e.Poster) && !sharedPoster(rec.Poster)) {
 			e.Poster = rec.Poster
 		}
 	}
@@ -560,7 +574,101 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 	l.mu.Unlock()
 }
 
-// scanShelf lists movies already saved in the organized library.
+// fixOnePoster gives each episode its own frame when several videos are showing
+// the same picture, and saves one series poster for the show. Frame grabs are
+// local. The series art is one lookup per pass.
+func (l *Library) fixOnePoster(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	l.mu.Lock()
+	type snap struct {
+		path, full, title string
+		year, season      int
+	}
+	var videos []snap
+	for _, e := range l.entries {
+		if e.Status != Ready || e.full == "" {
+			continue
+		}
+		videos = append(videos, snap{e.Path, e.full, e.Title, e.Year, e.Season})
+	}
+	l.mu.Unlock()
+	shared := map[string]int{}
+	folderArt := posterHashes(l.Shelf)
+	sums := map[string]string{}
+	for _, video := range videos {
+		sum := hashFile(posterBeside(video.full))
+		sums[video.path] = sum
+		if sum != "" {
+			shared[sum]++
+		}
+	}
+	for _, video := range videos {
+		sum := sums[video.path]
+		if sum != "" && shared[sum] < 2 && !folderArt[sum] {
+			continue
+		}
+		l.mu.Lock()
+		tried := l.posterTried[video.path]
+		l.mu.Unlock()
+		if tried {
+			continue
+		}
+		dest := posterBeside(video.full)
+		if err := captureFrame(ctx, video.full, dest); err != nil {
+			l.markPosterTried(video.path)
+			slog.Warn("🎨 could not capture a thumbnail", "path", video.path, "err", err)
+			continue
+		}
+		virtual := l.virtualOf(dest)
+		l.mu.Lock()
+		if current, exists := l.entries[video.path]; exists {
+			current.Poster = virtual
+		}
+		l.mu.Unlock()
+		slog.Info("🎨 poster saved", "path", virtual)
+	}
+	if l.Find == nil {
+		return
+	}
+	for _, video := range videos {
+		if video.season <= 0 || video.title == "" || l.showCoverPath(video.title) == "" {
+			continue
+		}
+		cover := l.showCoverPath(video.title)
+		sum := hashFile(cover)
+		// A cover that matches an episode image is that episode's picture, not the series art.
+		if sum != "" && shared[sum] == 0 && !folderArt[sum] {
+			continue
+		}
+		key := "show:" + strings.ToLower(video.title)
+		l.mu.Lock()
+		tried := l.posterTried[key]
+		l.mu.Unlock()
+		if tried {
+			continue
+		}
+		info, ok := l.Find(ctx, video.title, video.year, 0, 0)
+		poster := info.ShowPoster
+		if poster == "" {
+			poster = info.Poster
+		}
+		if !ok || poster == "" {
+			l.markPosterTried(key)
+			return
+		}
+		if err := downloadPoster(ctx, poster, cover); err != nil {
+			slog.Warn("🎨 could not download the show poster", "title", video.title, "err", err)
+			return
+		}
+		l.markPosterTried(key)
+		slog.Info("🎨 poster saved", "path", l.showPosterVirtual(video.title))
+		return
+	}
+}
+
+// scanShelf lists videos already saved in the organized library.
 func (l *Library) scanShelf() {
 	if l.Shelf == "" || l.Shelf == l.Root {
 		return
@@ -861,16 +969,31 @@ func (l *Library) remember(ctx context.Context, e *entry) {
 	if file == "" {
 		file = e.full
 	}
-	if e.info.Poster != "" {
-		poster := filepath.Join(filepath.Dir(file), "poster.jpg")
+	if e.Season > 0 && e.info.ShowPoster != "" {
+		if cover := l.showCoverPath(e.Title); cover != "" {
+			if err := downloadPoster(ctx, e.info.ShowPoster, cover); err != nil {
+				slog.Warn("🎨 could not download the show poster", "title", e.Title, "err", err)
+			} else {
+				e.ShowPoster = l.virtualOf(cover)
+				slog.Info("🎨 poster saved", "path", e.ShowPoster)
+			}
+		}
+	}
+	poster := posterBeside(file)
+	episodeArt := e.Season > 0 && (e.info.Poster == "" || e.info.Poster == e.info.ShowPoster)
+	switch {
+	case episodeArt && captureFrame(ctx, file, poster) == nil:
+		e.Poster = l.virtualOf(poster)
+		slog.Info("🎨 poster saved", "path", e.Poster)
+	case e.info.Poster != "":
 		if err := downloadPoster(ctx, e.info.Poster, poster); err != nil {
 			slog.Warn("🎨 could not download the poster", "title", e.Title, "err", err)
 		} else {
 			e.Poster = l.virtualOf(poster)
 			slog.Info("🎨 poster saved", "path", e.Poster)
 		}
-	} else {
-		e.Poster = l.posterVirtual(e.target)
+	default:
+		e.Poster = l.posterVirtual(file)
 	}
 	if l.Catalog == nil {
 		return
@@ -946,7 +1069,7 @@ func occupied(target, self string) bool {
 
 // Poster is the cover image saved beside a library video.
 func (l *Library) Poster(virtual string) (string, error) {
-	if l.Shelf == "" || !strings.HasSuffix(strings.ToLower(virtual), "/poster.jpg") {
+	if l.Shelf == "" || !strings.HasSuffix(strings.ToLower(virtual), ".jpg") {
 		return "", fs.ErrNotExist
 	}
 	rel := strings.TrimPrefix(virtual, strings.TrimRight(l.Virtual, "/")+"/")
@@ -961,12 +1084,181 @@ func (l *Library) Poster(virtual string) (string, error) {
 }
 
 func (l *Library) posterVirtual(video string) string {
+	beside := posterBeside(video)
+	if st, err := os.Stat(beside); err == nil && !st.IsDir() {
+		return l.virtualOf(beside)
+	}
+	if l.sharesFolder(video) {
+		return ""
+	}
 	poster := filepath.Join(filepath.Dir(video), "poster.jpg")
 	st, err := os.Stat(poster)
 	if err != nil || st.IsDir() {
 		return ""
 	}
 	return l.virtualOf(poster)
+}
+
+func posterBeside(video string) string {
+	return strings.TrimSuffix(video, filepath.Ext(video)) + ".jpg"
+}
+
+func (l *Library) showCoverPath(title string) string {
+	if l.Shelf == "" {
+		return ""
+	}
+	name := coverFileName(title)
+	if name == "" {
+		return ""
+	}
+	return filepath.Join(l.Shelf, ".covers", name)
+}
+
+func (l *Library) showPosterVirtual(title string) string {
+	path := l.showCoverPath(title)
+	if path == "" {
+		return ""
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	return l.virtualOf(path)
+}
+
+func (l *Library) imageStamp(virtual string) int64 {
+	full, err := l.Poster(virtual)
+	if err != nil {
+		return 0
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		return 0
+	}
+	return info.ModTime().Unix()
+}
+
+func (l *Library) markPosterTried(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.posterTried == nil {
+		l.posterTried = map[string]bool{}
+	}
+	l.posterTried[key] = true
+}
+
+func coverFileName(title string) string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range title {
+		if r < 32 || r == '/' || r == '\\' || r == ':' {
+			b.WriteByte('-')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	name := strings.Trim(b.String(), " .-")
+	if name == "" {
+		return ""
+	}
+	return name + ".jpg"
+}
+
+func hashFile(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sum := sha1.New()
+	if _, err := io.Copy(sum, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(sum.Sum(nil))
+}
+
+func posterHashes(root string) map[string]bool {
+	found := map[string]bool{}
+	if root == "" {
+		return found
+	}
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.EqualFold(d.Name(), "poster.jpg") {
+			return nil
+		}
+		if sum := hashFile(path); sum != "" {
+			found[sum] = true
+		}
+		return nil
+	})
+	return found
+}
+
+func captureFrame(ctx context.Context, video, dest string) error {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return err
+	}
+	var last error
+	for _, at := range []string{"45", "12", "2"} {
+		tmp := dest + ".part"
+		cmd := exec.CommandContext(ctx, "ffmpeg", "-y", "-ss", at, "-i", video, "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "3", tmp)
+		if err := cmd.Run(); err != nil {
+			_ = os.Remove(tmp)
+			last = err
+			continue
+		}
+		info, err := os.Stat(tmp)
+		if err != nil || info.Size() == 0 {
+			_ = os.Remove(tmp)
+			last = fmt.Errorf("empty thumbnail")
+			continue
+		}
+		if err := os.Rename(tmp, dest); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+		return nil
+	}
+	if last == nil {
+		last = fmt.Errorf("could not capture a thumbnail")
+	}
+	return last
+}
+
+func sharedPoster(path string) bool {
+	return strings.EqualFold(filepath.Base(path), "poster.jpg")
+}
+
+func (l *Library) libraryFile(full string) bool {
+	if full == "" || !l.onShelf(full) {
+		return false
+	}
+	info, err := os.Stat(full)
+	return err == nil && !info.IsDir()
+}
+
+func (l *Library) sharesFolder(video string) bool {
+	dir := filepath.Dir(video)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	count := 0
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		if extensions[strings.ToLower(filepath.Ext(entry.Name()))] {
+			count++
+			if count > 1 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (l *Library) onShelf(full string) bool {

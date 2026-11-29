@@ -14,5 +14,5 @@
     - { role: postgres, tags: ['postgres', 'config'] }
     - { role: qbittorrent, tags: ['qbittorrent', 'config'] }
 
-    - { role: livingroomcloud, tags: ['livingroomcloud', 'deploy'] }
+    - { role: livingroomcloud, tags: ['livingroomcloud'] }
 

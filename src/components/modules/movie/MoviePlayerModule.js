@@ -22,6 +22,7 @@ import { libraryLabel } from "../../../utils/libraryFiles";
 import { episodeCode, fetchVideos, underRoot, videoStreamUrl } from "../../../utils/videoLibrary";
 import { createVideoPlayback } from "./videoPlayback";
 import { subscribeVideoPlay, takeVideoPlay } from "./videoPlayRequest";
+import { clearWatchPosition, resumeAt, saveWatchPosition } from "../../../utils/watchProgress";
 
 const REFRESH_MS = 15000;
 
@@ -87,6 +88,19 @@ export default function MoviePlayerModule({
   const seekingRef = useRef(false);
   const listedRef = useRef(null);
   const hideControlsRef = useRef(null);
+  const watchPathRef = useRef("");
+  const watchTimeRef = useRef(0);
+
+  const rememberWatch = (finished) => {
+    const path = watchPathRef.current;
+    if (!path) return;
+    if (finished) {
+      clearWatchPosition(path);
+      watchPathRef.current = "";
+      return;
+    }
+    saveWatchPosition(path, watchTimeRef.current, durationRef.current);
+  };
 
   const currentIndex = current
     ? movies.findIndex((file) => file.path === current.path)
@@ -108,7 +122,6 @@ export default function MoviePlayerModule({
   }, []);
 
   const revealControls = () => {
-    if (document.fullscreenElement !== stageRef.current) return;
     setControlsOn(true);
     clearTimeout(hideControlsRef.current);
     hideControlsRef.current = setTimeout(() => setControlsOn(false), 2500);
@@ -121,9 +134,11 @@ export default function MoviePlayerModule({
       onTime: (time, total) => {
         if (seekingRef.current) return;
         const second = Math.floor(time);
+        watchTimeRef.current = time;
         if (second !== shownSecondRef.current) {
           shownSecondRef.current = second;
           setCurrentTime(time);
+          if (second > 0 && second % 5 === 0) rememberWatch(false);
         }
         if (total > 0 && total !== durationRef.current) {
           durationRef.current = total;
@@ -131,6 +146,7 @@ export default function MoviePlayerModule({
         }
       },
       onEnded: () => {
+        rememberWatch(true);
         setIsPlaying(false);
         setIsPaused(false);
       },
@@ -196,6 +212,9 @@ export default function MoviePlayerModule({
   const playMovie = async (file) => {
     const player = playerRef.current;
     if (!player || !file) return;
+    rememberWatch(false);
+    watchPathRef.current = file.path || "";
+    watchTimeRef.current = 0;
     const seq = ++seqRef.current;
     setCurrent(file);
     setError("");
@@ -211,6 +230,14 @@ export default function MoviePlayerModule({
       console.log("🎬 Playing:", file.path);
       await player.load(videoStreamUrl(file.path));
       if (seq !== seqRef.current) return;
+      const at = resumeAt(file.path);
+      if (at > 0) {
+        await player.seek(at);
+        if (seq !== seqRef.current) return;
+        watchTimeRef.current = at;
+        setCurrentTime(at);
+        shownSecondRef.current = Math.floor(at);
+      }
       await player.play();
       if (seq !== seqRef.current) return;
       setIsPaused(false);
@@ -247,6 +274,7 @@ export default function MoviePlayerModule({
     const player = playerRef.current;
     if (!player || opening || !current) return;
     if (player.isPlaying()) {
+      rememberWatch(false);
       player.pause();
       setIsPaused(true);
     } else {
@@ -256,6 +284,10 @@ export default function MoviePlayerModule({
   };
 
   const handleStop = () => {
+    const path = watchPathRef.current;
+    watchPathRef.current = "";
+    watchTimeRef.current = 0;
+    clearWatchPosition(path);
     seqRef.current += 1;
     playerRef.current?.stop();
     setIsPlaying(false);
@@ -288,7 +320,10 @@ export default function MoviePlayerModule({
   }, [isPlaying, isPaused, onVideoPlaybackChange]);
 
   useEffect(() => {
-    return () => onVideoPlaybackChange?.({ isPlaying: false, isPaused: false });
+    return () => {
+      rememberWatch(false);
+      onVideoPlaybackChange?.({ isPlaying: false, isPaused: false });
+    };
   }, [onVideoPlaybackChange]);
 
   const handleFullscreen = () => {
@@ -305,10 +340,10 @@ export default function MoviePlayerModule({
     <Box
       data-no-dnd="true"
       onClick={(event) => event.stopPropagation()}
-      sx={{ display: "flex", flexDirection: "column", gap: 0.5, mt: fullscreen ? 0 : 1 }}
+      sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-        <Typography variant="caption" sx={{ minWidth: 36, color: fullscreen ? "common.white" : "text.primary" }}>
+        <Typography variant="caption" sx={{ minWidth: 36, color: "common.white" }}>
           {formatClock(currentTime)}
         </Typography>
         <Slider
@@ -325,7 +360,7 @@ export default function MoviePlayerModule({
           onChangeCommitted={(_, value) => handleSeek(value)}
           sx={{ flex: 1, py: 0.5 }}
         />
-        <Typography variant="caption" sx={{ minWidth: 36, textAlign: "right", color: fullscreen ? "common.white" : "text.primary" }}>
+        <Typography variant="caption" sx={{ minWidth: 36, textAlign: "right", color: "common.white" }}>
           {formatClock(duration)}
         </Typography>
       </Box>
@@ -435,9 +470,11 @@ export default function MoviePlayerModule({
             ref={stageRef}
             data-no-dnd="true"
             onClick={handlePlayPause}
+            onMouseEnter={revealControls}
             onMouseMove={revealControls}
             onMouseLeave={() => {
-              if (document.fullscreenElement === stageRef.current) setControlsOn(false);
+              clearTimeout(hideControlsRef.current);
+              setControlsOn(false);
             }}
             sx={{
               position: "relative",
@@ -447,7 +484,7 @@ export default function MoviePlayerModule({
               bgcolor: "black",
               borderRadius: 1,
               overflow: "hidden",
-              cursor: "pointer",
+              cursor: fullscreen && !controlsOn ? "none" : "pointer",
             }}
           >
             <video
@@ -478,32 +515,32 @@ export default function MoviePlayerModule({
                 )}
               </Box>
             )}
-            {fullscreen ? (
-              <Box
-                onClick={(event) => event.stopPropagation()}
-                sx={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  px: 1,
-                  pb: 1,
-                  background: "linear-gradient(transparent, rgba(0,0,0,0.78))",
-                  opacity: controlsOn ? 1 : 0,
-                  transition: "opacity 160ms ease",
-                  pointerEvents: controlsOn ? "auto" : "none",
-                }}
-              >
-                {playbackControls}
-              </Box>
-            ) : null}
+            <Box
+              onClick={(event) => event.stopPropagation()}
+              sx={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                bottom: 0,
+                px: 1,
+                pb: 1,
+                background: "linear-gradient(transparent, rgba(0,0,0,0.78))",
+                opacity: controlsOn ? 1 : 0,
+                transition: "opacity 160ms ease",
+                pointerEvents: controlsOn ? "auto" : "none",
+              }}
+            >
+              {current ? (
+                <Typography
+                  variant="body2"
+                  sx={{ color: "common.white", mb: 0.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                >
+                  {movieLabel(current, videoRoot(config))}
+                </Typography>
+              ) : null}
+              {playbackControls}
+            </Box>
           </Box>
-
-          {current ? (
-            <Typography variant="body2" sx={{ mt: 1, overflowWrap: "anywhere" }}>
-              {movieLabel(current, videoRoot(config))}
-            </Typography>
-          ) : null}
 
           {warning ? (
             <Typography variant="caption" color="warning.main" sx={{ mt: 0.5 }}>
@@ -511,7 +548,6 @@ export default function MoviePlayerModule({
             </Typography>
           ) : null}
 
-          {fullscreen ? null : playbackControls}
         </InfoCard>
       </Module>
       <MoviePlayerSettingsModal

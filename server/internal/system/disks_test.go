@@ -24,6 +24,18 @@ func TestDisksFromHomeAndExternal(t *testing.T) {
 	}
 }
 
+func TestDisksSkipFirmware(t *testing.T) {
+	home := filepath.Join(string(filepath.Separator), "home", "livingroomcloud")
+	firmware := filepath.Join(string(filepath.Separator), "boot", "firmware")
+	disks := disksFrom([]rawMount{
+		{id: "1:1", point: string(filepath.Separator), total: 100, used: 40, free: 60},
+		{id: "8:1", point: firmware, total: 5, used: 1, free: 4},
+	}, home)
+	if len(disks) != 1 || !disks[0].Home {
+		t.Fatalf("disks = %#v", disks)
+	}
+}
+
 func TestParseMountInfo(t *testing.T) {
 	id, point, source, ok := parseMountInfo(`36 35 8:1 / /home rw,relatime - ext4 /dev/sda1 rw`)
 	if !ok || id != "8:1" || point != "/home" || source != "/dev/sda1" {

@@ -21,6 +21,9 @@ import TorrentModule from "./torrents/TorrentModule";
 import TorrentDownloadsModule from "./torrents/TorrentDownloadsModule";
 import DownloadOptionsModule from "./torrents/DownloadOptionsModule";
 import { ModuleLayoutContext } from "./Module";
+import { SECTIONS } from "../common/SectionTitle";
+import { fetchVideos } from "../../utils/videoLibrary";
+import { fetchTorrents } from "../../utils/torrents";
 import {
   MODULE_GUTTER,
   MODULE_SIZES,
@@ -84,10 +87,6 @@ function hasAnchor(item) {
   return Number.isFinite(item?.x) && Number.isFinite(item?.y);
 }
 
-function overlaps(a, b) {
-  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-}
-
 function clampSlot(x, y, w, h, board) {
   const width = Math.max(1, Math.min(w, Math.max(1, board || w)));
   const maxX = Math.max(0, (board || width) - width);
@@ -115,33 +114,27 @@ function slotSize(item, heights, board, size) {
   };
 }
 
-// A dropped module stays at the coordinates that were saved. Modules that
-// have never been moved take the first open spot and stay there until dragged.
-function openBox(item, heights, board, taken) {
+// A new module opens in the middle of the visible dashboard. Later ones sit
+// a little aside so they can be grabbed. Nothing is packed into a column.
+function centerSlot(item, heights, board, boardTop, stagger) {
   const { w, h } = slotSize(item, heights, board);
-  const step = MODULE_GUTTER * 2;
-  let y = 0;
-  for (let guard = 0; guard < 80; guard += 1) {
-    const maxX = Math.max(0, board - w);
-    for (let x = 0; x <= maxX; x += step) {
-      const rect = { x, y, w, h };
-      if (!taken.some((box) => overlaps(rect, box))) return rect;
-    }
-    y += step;
-  }
-  const bottom = taken.reduce((max, box) => Math.max(max, box.y + box.h), 0);
-  return clampSlot(0, bottom, w, h, board);
+  const shift = (stagger || 0) * 36;
+  const top = Number.isFinite(boardTop) ? boardTop : 0;
+  const x = (board - w) / 2 + shift;
+  const y = (typeof window === "undefined" ? 0 : window.innerHeight) / 2 - top - h / 2 + shift;
+  return clampSlot(x, y, w, h, board);
 }
 
-function layoutModules(items, heights, boardWidth, preview) {
+function layoutModules(items, heights, boardWidth, preview, boardTop) {
   const board = Math.max(0, Math.round(boardWidth || 0));
   const boxes = new Map();
   if (!board) return { boxes, height: 0 };
-  const taken = () => Array.from(boxes.values());
+  let stagger = 0;
   items.forEach((item) => {
     if (preview && item.key === preview.key) return;
     if (hasAnchor(item)) return;
-    boxes.set(item.key, openBox(item, heights, board, taken()));
+    boxes.set(item.key, centerSlot(item, heights, board, boardTop, stagger));
+    stagger += 1;
   });
   items.forEach((item) => {
     if (preview && item.key === preview.key) return;
@@ -162,6 +155,33 @@ function layoutModules(items, heights, boardWidth, preview) {
     height = Math.max(height, box.y + box.h);
   });
   return { boxes, height };
+}
+
+function queueAction(ids, seenRef) {
+  const list = (ids || []).filter(Boolean);
+  const first = seenRef.current == null;
+  const prev = seenRef.current || new Set();
+  const added = list.some((id) => !prev.has(id));
+  seenRef.current = new Set(list);
+  if (list.length === 0) return "remove";
+  if (first || added) return "add";
+  return "keep";
+}
+
+function applyQueue(modules, type, name, action) {
+  const has = modules.some((module) => module.type === type);
+  if (action === "remove") {
+    if (!has) return modules;
+    return modules.filter((module) => module.type !== type);
+  }
+  if (action === "add" && !has) {
+    const maxKey = modules.reduce(
+      (max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1),
+      -1
+    );
+    return [...modules, { type, name, key: maxKey + 1 }];
+  }
+  return modules;
 }
 
 function SortableModule({ module, box, hidden, front, onSelect, children }) {
@@ -224,6 +244,8 @@ export default function Modules({
   const dragKeyRef = useRef(null);
   const dropSlotRef = useRef(null);
   const seenModuleKeysRef = useRef(null);
+  const downloadIDsRef = useRef(null);
+  const convertIDsRef = useRef(null);
   const previewRef = useRef(null);
   const layoutRef = useRef({ boxes: new Map() });
   const metricsRef = useRef({ items: [], heights: {}, boardWidth: 0 });
@@ -261,9 +283,8 @@ export default function Modules({
     }
   }, [config]);
 
-  // A module that was just added has no saved position, so the board would
-  // drop it on top of an existing card. Park it in the first open spot and
-  // keep that spot. Modules already on screen are left where they are.
+  // A module that was just added opens in the center. Its position is saved
+  // so a later layout leaves it where it was put, including after a drag.
   useEffect(() => {
     if (!modules.length) return;
     const keys = modules.map((module) => module.key);
@@ -279,21 +300,68 @@ export default function Modules({
       if (!newcomers.length) seenModuleKeysRef.current = new Set(keys);
       return;
     }
-    const others = modules.filter(
-      (module) => !newcomers.some((item) => item.key === module.key)
-    );
-    const placed = layoutModules(others, heights, boardWidth, null);
-    const taken = Array.from(placed.boxes.values());
+    const boardTop = boardRef.current?.getBoundingClientRect().top ?? 0;
     const next = modules.map((module) => {
-      if (!newcomers.some((item) => item.key === module.key)) return module;
-      const box = openBox(module, heights, boardWidth, taken);
-      taken.push(box);
+      const index = newcomers.findIndex((item) => item.key === module.key);
+      if (index < 0) return module;
+      const box = centerSlot(module, heights, boardWidth, boardTop, index);
       return { ...module, x: box.x, y: box.y };
     });
     seenModuleKeysRef.current = new Set(keys);
     setModules(next);
     saveConfig({ modules: next });
   }, [modules, boardWidth, heights, saveConfig]);
+
+  // Downloads and conversions are on the board only while they have work.
+  // Closing the card leaves the transfer or encode running.
+  useEffect(() => {
+    if (!deviceOnline) return undefined;
+    let cancelled = false;
+    const tick = async () => {
+      let downloadAction = "keep";
+      let convertAction = "keep";
+      try {
+        const downloads = await fetchTorrents();
+        if (cancelled) return;
+        if (downloads.configured) {
+          downloadAction = queueAction(
+            (downloads.items || []).map((item) => item.hash),
+            downloadIDsRef
+          );
+        }
+      } catch (err) {
+        console.warn("🧲 Could not watch downloads:", err?.message || err);
+      }
+      try {
+        const videos = await fetchVideos();
+        if (cancelled) return;
+        convertAction = queueAction(
+          (videos.items || []).filter((item) => item.status && item.status !== "ready").map((item) => item.path),
+          convertIDsRef
+        );
+      } catch (err) {
+        console.warn("🎬 Could not watch conversions:", err?.message || err);
+      }
+      if (cancelled || (downloadAction === "keep" && convertAction === "keep")) return;
+      setModules((current) => {
+        const next = applyQueue(
+          applyQueue(current, "torrentDownloads", SECTIONS.downloads.title, downloadAction),
+          "videoConversions",
+          SECTIONS.conversions.title,
+          convertAction
+        );
+        if (next === current) return current;
+        saveConfig({ modules: next });
+        return next;
+      });
+    };
+    tick();
+    const timer = setInterval(tick, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [deviceOnline, saveConfig]);
 
   // Use useMemo to ensure stable references
   const moduleItems = useMemo(() => modules, [modules]);
@@ -414,22 +482,19 @@ export default function Modules({
 
   const openDownloadOptions = (hit) => {
     if (!hit?.url) return;
-    const rest = modules.filter((item) => item.type !== "downloadOptions");
-    const current = modules.find((item) => item.type === "downloadOptions");
+    if (modules.some((item) => item.type === "downloadOptions" && item.url === hit.url)) return;
     const maxKey = modules.reduce(
       (max, item) => Math.max(max, typeof item.key === "number" ? item.key : -1),
       -1
     );
     const next = [
-      ...rest,
+      ...modules,
       {
         type: "downloadOptions",
-        name: "Download",
-        key: current?.key ?? maxKey + 1,
+        name: hit.name || "Download",
+        key: maxKey + 1,
         url: hit.url,
         torrentName: hit.name || "",
-        x: current?.x,
-        y: current?.y,
       },
     ];
     setModules(next);
@@ -534,7 +599,14 @@ export default function Modules({
   }, [moduleItems]);
 
   const layout = useMemo(
-    () => layoutModules(moduleItems, heights, boardWidth, resizePreview),
+    () =>
+      layoutModules(
+        moduleItems,
+        heights,
+        boardWidth,
+        resizePreview,
+        boardRef.current?.getBoundingClientRect().top
+      ),
     [moduleItems, heights, boardWidth, resizePreview, viewportHeight]
   );
   layoutRef.current = layout;

@@ -24,6 +24,7 @@ type MovieInfo struct {
 	IMDbID       string
 	Rating       string
 	Poster       string
+	ShowPoster   string
 	Plot         string
 	Genre        string
 	Runtime      string
@@ -43,6 +44,7 @@ func omdbLookup(key string) Lookup {
 		if !ok {
 			return MovieInfo{}, false
 		}
+		show.ShowPoster = show.Poster
 		if season > 0 && episode > 0 {
 			if ep, ok := omdbFetch(ctx, key, title, 0, season, episode); ok {
 				if ep.Title != "" && !strings.EqualFold(ep.Title, show.Title) {
@@ -60,7 +62,7 @@ func omdbLookup(key string) Lookup {
 				if ep.Rating != "" {
 					show.Rating = ep.Rating
 				}
-				if show.Poster == "" {
+				if ep.Poster != "" {
 					show.Poster = ep.Poster
 				}
 				if show.Year == 0 {

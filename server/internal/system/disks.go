@@ -92,6 +92,8 @@ func disksFrom(mounts []rawMount, home string) []Disk {
 			disk.Path = home
 			disk.Name = "Home"
 			disk.Home = true
+		} else if hiddenDisk(chosen.point) {
+			continue
 		} else {
 			disk.Path = chosen.point
 			disk.Name = diskName(chosen.point)
@@ -135,6 +137,10 @@ func betterMount(next, best rawMount, holdsHome bool, home string) bool {
 		return false
 	}
 	return len(next.point) < len(best.point)
+}
+
+func hiddenDisk(mount string) bool {
+	return strings.EqualFold(filepath.Base(filepath.Clean(mount)), "firmware")
 }
 
 func diskName(mount string) string {

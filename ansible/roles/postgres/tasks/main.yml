@@ -20,7 +20,7 @@
     group: postgres
     mode: "0700"
 
-- name: Create the movie database
+- name: Create the video database
   become: true
   become_user: postgres
   vars:

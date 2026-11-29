@@ -60,11 +60,7 @@ firewall_rules:
   # - { port: '138', proto: 'udp', comment: 'SMB NetBIOS datagram' }
 
 smb_shares:
-  - name: videos
-    path: /home/livingroomcloud/Videos
-    comment: Movies Share
-
-  - name: music
-    path: /home/livingroomcloud/Music
-    comment: Music Share
+  - name: shared
+    path: /home/livingroomcloud/Shared
+    comment: Living Room Cloud network share
 

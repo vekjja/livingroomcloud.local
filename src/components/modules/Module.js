@@ -1,7 +1,7 @@
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import IButton from "../common/IButton";
-import DeleteButton from "../common/DeleteButton";
 import { Box, Card, CardContent, Typography } from "@mui/material";
+import CloseIcon from "@mui/icons-material/Close";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import SettingsIcon from "@mui/icons-material/Settings";
 import PhotoSizeSelectSmallIcon from "@mui/icons-material/PhotoSizeSelectSmall";
@@ -414,9 +414,12 @@ export default function Module({
         >
           <div style={{ display: "flex", alignItems: "center" }}>
             {onDelete && (
-              <DeleteButton
+              <IButton
+                color="default"
                 onClick={onDelete}
-                tooltip={deleteTooltip}
+                tooltip={deleteTooltip === "Delete" ? "Close" : deleteTooltip}
+                tooltipPlacement="bottom"
+                Icon={CloseIcon}
               />
             )}
             {onSettings && (

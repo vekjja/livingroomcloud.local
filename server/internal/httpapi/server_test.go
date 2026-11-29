@@ -261,6 +261,27 @@ func readJSON(ctx context.Context, conn *websocket.Conn, dest any) error {
 	return json.Unmarshal(data, dest)
 }
 
+func TestVideoShelfRenamesMovies(t *testing.T) {
+	data := t.TempDir()
+	movies := filepath.Join(data, "movies")
+	if err := os.Mkdir(movies, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(movies, "clip.mp4"), []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := videoShelf(data)
+	if got != filepath.Join(data, "videos") {
+		t.Fatalf("shelf = %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(data, "videos", "clip.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(movies); !os.IsNotExist(err) {
+		t.Fatal("movies directory still exists")
+	}
+}
+
 func toneWAV() []byte {
 	const samples = 800
 	data := make([]byte, 44+samples)

@@ -24,6 +24,7 @@ import {
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
+import UnfoldLessIcon from "@mui/icons-material/UnfoldLess";
 import MoviePlayerSettingsModal from "./MoviePlayerSettingsModal";
 import { libraryLabel } from "../../../utils/libraryFiles";
 import {
@@ -37,7 +38,104 @@ import {
 } from "../../../utils/videoLibrary";
 import { requestVideoPlay } from "./videoPlayRequest";
 
-const REFRESH_MS = 15000;
+const REFRESH_MS = 2000;
+
+function posterSrc(path, stamp) {
+  if (!path) return "";
+  const url = videoPosterUrl(path);
+  return stamp ? `${url}&v=${stamp}` : url;
+}
+
+function Thumb({ path, stamp }) {
+  const src = posterSrc(path, stamp);
+  return (
+    <Box
+      sx={{
+        width: 36,
+        height: 52,
+        borderRadius: 0.5,
+        flex: "0 0 auto",
+        bgcolor: "action.hover",
+        overflow: "hidden",
+      }}
+    >
+      {src ? (
+        <Box component="img" src={src} alt="" sx={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+      ) : null}
+    </Box>
+  );
+}
+
+function episodeLabel(file) {
+  const episode = Number(file?.episode) || 0;
+  const end = Number(file?.episodeTo) || 0;
+  let name = episode > 0 ? `Episode ${episode}` : "Episode";
+  if (end > episode) name = `Episode ${episode}–${end}`;
+  if (file?.episodeTitle) name = `${name} · ${file.episodeTitle}`;
+  return name;
+}
+
+function showThumb(show) {
+  for (const season of show.seasons) {
+    for (const file of season.episodes) {
+      if (file.showPoster) return { path: file.showPoster, stamp: file.showPosterStamp };
+    }
+  }
+  return { path: "", stamp: 0 };
+}
+
+function CatalogRow({ file, primary, depth, onOpen, onDelete }) {
+  const detail = file?.season > 0 ? "" : catalogDetail(file);
+  const link = imdbUrl(file.imdbId);
+  return (
+    <ListItem
+      disablePadding
+      secondaryAction={
+        <IconButton
+          edge="end"
+          aria-label="Delete video"
+          onClick={(event) => {
+            event.stopPropagation();
+            onDelete(file);
+          }}
+        >
+          <DeleteOutlineIcon fontSize="small" />
+        </IconButton>
+      }
+    >
+      <ListItemButton onClick={() => onOpen(file)} sx={{ pl: depth > 0 ? 8 : 1, pr: 6, gap: 1.25, py: 0.75 }}>
+        <Thumb path={file.poster} stamp={file.posterStamp} />
+        <ListItemText
+          primary={primary}
+          secondary={
+            detail || link ? (
+              <Box component="span" sx={{ display: "block" }}>
+                {detail ? <span>{detail}</span> : null}
+                {link ? (
+                  <>
+                    {detail ? " · " : null}
+                    <Box
+                      component="span"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        window.open(link, "_blank", "noopener,noreferrer");
+                      }}
+                      sx={{ color: "primary.main", textDecoration: "underline" }}
+                    >
+                      IMDb
+                    </Box>
+                  </>
+                ) : null}
+              </Box>
+            ) : null
+          }
+          primaryTypographyProps={{ sx: { fontSize: "0.85rem", overflowWrap: "anywhere" } }}
+          secondaryTypographyProps={{ component: "div" }}
+        />
+      </ListItemButton>
+    </ListItem>
+  );
+}
 
 function stripExtension(name) {
   return String(name || "").replace(/\.[^./]+$/, "");
@@ -57,10 +155,39 @@ function catalogTitle(file, root) {
 
 function catalogDetail(file) {
   const code = episodeCode(file);
-  if (code) {
-    return file.episodeTitle ? `${code} · ${file.episodeTitle}` : code;
-  }
+  if (code) return code;
   return [file?.year ? String(file.year) : "", shownRating(file)].filter(Boolean).join(" · ");
+}
+
+function groupCatalog(files, root) {
+  const movies = [];
+  const shows = new Map();
+  files.forEach((file) => {
+    const series = Number(file.season) > 0 && Number(file.episode) > 0;
+    if (!series) {
+      movies.push(file);
+      return;
+    }
+    const title = catalogTitle(file, root);
+    if (!shows.has(title)) shows.set(title, new Map());
+    const seasons = shows.get(title);
+    const season = Number(file.season);
+    if (!seasons.has(season)) seasons.set(season, []);
+    seasons.get(season).push(file);
+  });
+  movies.sort((a, b) => catalogTitle(a, root).localeCompare(catalogTitle(b, root)));
+  const series = [...shows.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([title, seasons]) => ({
+      title,
+      seasons: [...seasons.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([season, episodes]) => ({
+          season,
+          episodes: [...episodes].sort((a, b) => Number(a.episode) - Number(b.episode)),
+        })),
+    }));
+  return { movies, series };
 }
 
 export default function VideoCatalogModule({
@@ -77,10 +204,15 @@ export default function VideoCatalogModule({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showSearch, setShowSearch] = useState(false);
+  const [openShows, setOpenShows] = useState({});
+  const [openSeasons, setOpenSeasons] = useState({});
+  const [foldSearch, setFoldSearch] = useState(false);
+  const searchInputRef = useRef(null);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const listedRef = useRef(null);
+  const seenPathsRef = useRef(null);
   const root = videoRoot(config);
 
   const filtered = useMemo(() => {
@@ -106,6 +238,61 @@ export default function VideoCatalogModule({
     });
   }, [movies, searchQuery, root]);
 
+  const grouped = useMemo(() => groupCatalog(filtered, root), [filtered, root]);
+  const searching = Boolean((searchQuery || "").trim());
+  const expandedSearch = searching && !foldSearch;
+
+  useEffect(() => {
+    setFoldSearch(false);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (showSearch) searchInputRef.current?.focus();
+  }, [showSearch]);
+
+  useEffect(() => {
+    const paths = new Set(movies.map((file) => file.path).filter(Boolean));
+    const previous = seenPathsRef.current;
+    seenPathsRef.current = paths;
+    if (!previous || previous.size === 0) return;
+    const added = movies.filter((file) => file.path && !previous.has(file.path));
+    if (!added.length) return;
+    setOpenShows((current) => {
+      const next = { ...current };
+      added.forEach((file) => {
+        if (Number(file.season) > 0) next[catalogTitle(file, root)] = true;
+      });
+      return next;
+    });
+    setOpenSeasons((current) => {
+      const next = { ...current };
+      added.forEach((file) => {
+        const season = Number(file.season) || 0;
+        if (season > 0) next[`${catalogTitle(file, root)}:${season}`] = true;
+      });
+      return next;
+    });
+  }, [movies, root]);
+
+  const closeSearch = () => {
+    setShowSearch(false);
+    setSearchQuery("");
+  };
+
+  const collapseAll = () => {
+    setOpenShows({});
+    setOpenSeasons({});
+    setFoldSearch(true);
+  };
+
+  const anythingOpen =
+    expandedSearch ||
+    grouped.series.some(
+      (show) =>
+        openShows[show.title] ||
+        show.seasons.some((season) => openSeasons[`${show.title}:${season.season}`])
+    );
+
   useEffect(() => {
     if (!deviceOnline) return undefined;
     let cancelled = false;
@@ -119,7 +306,7 @@ export default function VideoCatalogModule({
         const ready = mine.filter((item) => item.status === "ready");
         const listed = ready
           .map((item) =>
-            [item.path, item.year, item.season, item.episode, item.episodeTo, item.rating, item.imdbId, item.episodeTitle].join("\t")
+            [item.path, item.poster, item.posterStamp, item.showPoster, item.showPosterStamp, item.year, item.season, item.episode, item.episodeTo, item.rating, item.imdbId, item.episodeTitle, item.title].join("\t")
           )
           .join("\n");
         if (listed !== listedRef.current) {
@@ -186,6 +373,21 @@ export default function VideoCatalogModule({
           icon={SECTIONS.catalog.icon}
           headerActions={
             <Box component="span" sx={{ display: "inline-flex" }}>
+              {grouped.series.length > 0 ? (
+                <Tooltip title="Collapse all">
+                  <span>
+                    <IconButton
+                      onClick={collapseAll}
+                      size="small"
+                      disabled={!anythingOpen}
+                      aria-label="Collapse all"
+                      sx={{ color: "primary.main" }}
+                    >
+                      <UnfoldLessIcon fontSize="small" />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+              ) : null}
               {showSearch ? (
                 <Box sx={{ width: 34, height: 34 }} />
               ) : (
@@ -218,7 +420,7 @@ export default function VideoCatalogModule({
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search…"
                   size="small"
-                  autoFocus={showSearch}
+                  inputRef={searchInputRef}
                   sx={{
                     width: "100%",
                     "& .MuiInputBase-root": {
@@ -229,7 +431,7 @@ export default function VideoCatalogModule({
                   InputProps={{
                     endAdornment: (
                       <InputAdornment position="end">
-                        <IconButton size="small" onClick={() => setShowSearch(false)}>
+                        <IconButton size="small" aria-label="Close search" onClick={closeSearch}>
                           <CloseIcon fontSize="small" />
                         </IconButton>
                       </InputAdornment>
@@ -274,72 +476,66 @@ export default function VideoCatalogModule({
               </Box>
             ) : (
               <List dense sx={{ py: 0.5, width: "100%" }}>
-                {filtered.map((file) => {
-                  const detail = catalogDetail(file);
-                  const link = imdbUrl(file.imdbId);
+                {grouped.series.map((show) => {
+                  const showKey = show.title;
+                  const expanded = expandedSearch || Boolean(openShows[showKey]);
+                  const thumb = showThumb(show);
                   return (
-                    <ListItem
-                      key={file.path || file.name}
-                      disablePadding
-                      secondaryAction={
-                        <IconButton
-                          edge="end"
-                          aria-label="Delete video"
-                          onClick={() => setPendingDelete(file)}
-                        >
-                          <DeleteOutlineIcon fontSize="small" />
-                        </IconButton>
-                      }
-                    >
-                      <ListItemButton onClick={() => openVideo(file)} sx={{ pr: 6 }}>
-                        {file.poster ? (
-                          <Box
-                            component="img"
-                            src={videoPosterUrl(file.poster)}
-                            alt=""
-                            sx={{ width: 42, height: 62, objectFit: "cover", borderRadius: 0.5, mr: 1.5, flex: "0 0 auto" }}
-                          />
-                        ) : null}
-                        <ListItemText
-                          primary={catalogTitle(file, root)}
-                          secondary={
-                            detail || link ? (
-                              <Box component="span" sx={{ display: "block" }}>
-                                {detail ? <span>{detail}</span> : null}
-                                {link ? (
-                                  <>
-                                    {detail ? " · " : null}
-                                    <Box
-                                      component="span"
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        window.open(link, "_blank", "noopener,noreferrer");
-                                      }}
-                                      sx={{ color: "primary.main", textDecoration: "underline" }}
-                                    >
-                                      IMDb
-                                    </Box>
-                                  </>
-                                ) : null}
-                              </Box>
-                            ) : null
-                          }
-                          primaryTypographyProps={{
-                            sx: {
-                              fontSize: "0.85rem",
-                              overflowWrap: "anywhere",
-                              display: "-webkit-box",
-                              WebkitLineClamp: 2,
-                              WebkitBoxOrient: "vertical",
-                              overflow: "hidden",
-                            },
-                          }}
-                          secondaryTypographyProps={{ component: "div" }}
-                        />
+                    <React.Fragment key={showKey}>
+                      <ListItemButton
+                        onClick={() => setOpenShows((current) => ({ ...current, [showKey]: !current[showKey] }))}
+                        sx={{ pl: 1, gap: 1, py: 0.75 }}
+                      >
+                        <Thumb path={thumb.path} stamp={thumb.stamp} />
+                        <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                          {show.title}
+                        </Typography>
                       </ListItemButton>
-                    </ListItem>
+                      {expanded
+                        ? show.seasons.map((season) => {
+                            const seasonKey = `${showKey}:${season.season}`;
+                            const seasonOpen = expandedSearch || Boolean(openSeasons[seasonKey]);
+                            const seasonFile = season.episodes[0];
+                            return (
+                              <React.Fragment key={seasonKey}>
+                                <ListItemButton
+                                  onClick={() =>
+                                    setOpenSeasons((current) => ({ ...current, [seasonKey]: !current[seasonKey] }))
+                                  }
+                                  sx={{ pl: 4.5, gap: 1, py: 0.75 }}
+                                >
+                                  <Thumb path={seasonFile?.poster} stamp={seasonFile?.posterStamp} />
+                                  <Typography variant="body2">Season {season.season}</Typography>
+                                </ListItemButton>
+                                {seasonOpen
+                                  ? season.episodes.map((file) => (
+                                      <CatalogRow
+                                        key={file.path || file.name}
+                                        file={file}
+                                        primary={episodeLabel(file)}
+                                        depth={2}
+                                        onOpen={openVideo}
+                                        onDelete={setPendingDelete}
+                                      />
+                                    ))
+                                  : null}
+                              </React.Fragment>
+                            );
+                          })
+                        : null}
+                    </React.Fragment>
                   );
                 })}
+                {grouped.movies.map((file) => (
+                  <CatalogRow
+                    key={file.path || file.name}
+                    file={file}
+                    primary={catalogTitle(file, root)}
+                    depth={0}
+                    onOpen={openVideo}
+                    onDelete={setPendingDelete}
+                  />
+                ))}
               </List>
             )}
           </Box>

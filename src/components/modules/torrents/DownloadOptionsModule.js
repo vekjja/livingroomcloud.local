@@ -112,10 +112,13 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate }) {
         boxSizing: "border-box",
       }}
     >
-      <InfoCard embedded fluid minHeight="auto" title={SECTIONS.downloadOptions.title} icon={SECTIONS.downloadOptions.icon}>
-        <Typography variant="body2" sx={{ overflowWrap: "anywhere", mb: 1 }}>
-          {module.torrentName || module.name}
-        </Typography>
+      <InfoCard
+        embedded
+        fluid
+        minHeight="auto"
+        title={module.torrentName || SECTIONS.downloadOptions.title}
+        icon={SECTIONS.downloadOptions.icon}
+      >
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
           Save to
         </Typography>

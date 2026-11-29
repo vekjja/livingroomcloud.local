@@ -430,6 +430,51 @@ func needFFmpeg(t *testing.T) {
 	}
 }
 
+func TestShelfVideosStayListedAcrossScans(t *testing.T) {
+	root := t.TempDir()
+	shelf := t.TempDir()
+	shared := filepath.Join(shelf, "Show")
+	alone := filepath.Join(shelf, "Film")
+	if err := os.MkdirAll(shared, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(alone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"One.mp4", "Two.mp4"} {
+		if err := os.WriteFile(filepath.Join(shared, name), []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(shared, "poster.jpg"), []byte("shared"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(alone, "Film.mp4"), []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(alone, "poster.jpg"), []byte("film"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	ctx := context.Background()
+	lib.scan(ctx)
+	lib.scan(ctx)
+	got := map[string]string{}
+	for _, item := range lib.Items() {
+		got[item.Path] = item.Poster
+	}
+	if len(got) != 3 {
+		t.Fatalf("items = %+v", lib.Items())
+	}
+	if got["/Videos/Show/One.mp4"] != "" || got["/Videos/Show/Two.mp4"] != "" {
+		t.Fatalf("shared folder poster was given to both videos: %+v", got)
+	}
+	if got["/Videos/Film/Film.mp4"] != "/Videos/Film/poster.jpg" {
+		t.Fatalf("single video poster = %q", got["/Videos/Film/Film.mp4"])
+	}
+}
+
 // makeSample writes an MKV a browser cannot play: MPEG-4 video and AC-3 audio.
 // The full sample adds a second audio track, subtitles, and cover art.
 func makeSample(t *testing.T, path string, full bool) {

@@ -61,6 +61,11 @@ export default function MusicPlayerModule({
   const [volume, setVolume] = useState(0.7);
   const [isCasting, setIsCasting] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
+  const searchInputRef = useRef(null);
+
+  useEffect(() => {
+    if (showSearch) searchInputRef.current?.focus();
+  }, [showSearch]);
 
   const isMountedRef = useRef(true);
   const audioRef = useRef(null);
@@ -1009,7 +1014,7 @@ export default function MusicPlayerModule({
                   placeholder="Search…"
                   size="small"
                   autoComplete="off"
-                  autoFocus={showSearch}
+                  inputRef={searchInputRef}
                   sx={{
                     width: "100%",
                     maxWidth: "100%",

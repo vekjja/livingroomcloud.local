@@ -135,9 +135,27 @@ func (s *Server) Close() {
 	slog.Info("🏠 stopped")
 }
 
+func videoShelf(data string) string {
+	videosDir := filepath.Join(data, "videos")
+	moviesDir := filepath.Join(data, "movies")
+	if _, err := os.Stat(videosDir); err == nil {
+		return videosDir
+	}
+	info, err := os.Stat(moviesDir)
+	if err != nil || !info.IsDir() {
+		return videosDir
+	}
+	if err := os.Rename(moviesDir, videosDir); err != nil {
+		slog.Warn("🎬 could not rename the video library", "from", moviesDir, "to", videosDir, "err", err)
+		return moviesDir
+	}
+	slog.Info("🎬 video library", "path", videosDir)
+	return videosDir
+}
+
 func newVideoLibrary(root, virtual, data string, layout Layout) *videos.Library {
 	lib := videos.New(root, virtual, filepath.Join(data, "converted"))
-	lib.Shelf = filepath.Join(data, "movies")
+	lib.Shelf = videoShelf(data)
 	dsn := layout.Database
 	if dsn == "" {
 		dsn = defaultMovieDSN()
