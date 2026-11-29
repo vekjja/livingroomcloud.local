@@ -3,18 +3,21 @@ import {
   Box,
   Button,
   CircularProgress,
+  IconButton,
   LinearProgress,
   List,
   ListItem,
   TextField,
   Typography,
 } from "@mui/material";
+import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
+import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
 import { moduleScrollbarSx } from "../moduleConfig";
 import { bytesToHumanReadable } from "../../../utils/format";
-import { addTorrent, fetchTorrents, searchTorrents, torrentSearchResults } from "../../../utils/torrents";
+import { addTorrent, fetchTorrents, prioritizeTorrent, searchTorrents, torrentSearchResults } from "../../../utils/torrents";
 
 function resultName(name) {
   return String(name || "").replace(/\.[^./]+$/, "");
@@ -87,6 +90,18 @@ export default function TorrentModule({ module, deviceOnline = true, onDelete, o
       setError(err?.message || "qBittorrent could not search");
     } finally {
       setSearching(false);
+    }
+  };
+
+  const prioritize = async (hash, direction) => {
+    setError("");
+    try {
+      await prioritizeTorrent(hash, direction);
+      const next = await fetchTorrents(dir);
+      setDownloads(next.items);
+    } catch (err) {
+      console.error("🧲 could not change download order:", err);
+      setError(err?.message || "Could not change the download order");
     }
   };
 
@@ -176,11 +191,34 @@ export default function TorrentModule({ module, deviceOnline = true, onDelete, o
           >
             {downloads.length > 0 ? (
               <List dense sx={{ py: 0 }}>
-                {downloads.map((item) => (
+                {downloads.map((item, index) => (
                   <ListItem key={item.hash || item.name} sx={{ display: "block", px: 0 }}>
-                    <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                      {resultName(item.name)}
-                    </Typography>
+                    <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                          {resultName(item.name)}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {item.active ? "Downloading" : "Queued"}
+                        </Typography>
+                      </Box>
+                      <IconButton
+                        size="small"
+                        aria-label="Download sooner"
+                        disabled={index === 0}
+                        onClick={() => prioritize(item.hash, "up")}
+                      >
+                        <ArrowUpwardIcon fontSize="small" />
+                      </IconButton>
+                      <IconButton
+                        size="small"
+                        aria-label="Download later"
+                        disabled={index === downloads.length - 1}
+                        onClick={() => prioritize(item.hash, "down")}
+                      >
+                        <ArrowDownwardIcon fontSize="small" />
+                      </IconButton>
+                    </Box>
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                       <LinearProgress
                         variant="determinate"

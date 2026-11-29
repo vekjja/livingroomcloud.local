@@ -1,7 +1,9 @@
 - name: Install qBittorrent
   become: true
   ansible.builtin.apt:
-    name: qbittorrent-nox
+    name:
+      - qbittorrent-nox
+      - python3
     state: present
 
 - name: Create the qBittorrent config directory
@@ -9,6 +11,20 @@
     path: "{{ ansible_facts.user_dir }}/.config/qBittorrent"
     state: directory
     mode: "0755"
+
+- name: Create the qBittorrent search plugin directory
+  ansible.builtin.file:
+    path: "{{ ansible_facts.user_dir }}/.local/share/qBittorrent/nova3/engines"
+    state: directory
+    mode: "0755"
+
+- name: Install qBittorrent search plugins
+  ansible.builtin.get_url:
+    url: "https://raw.githubusercontent.com/qbittorrent/search-plugins/master/nova3/engines/{{ item }}"
+    dest: "{{ ansible_facts.user_dir }}/.local/share/qBittorrent/nova3/engines/{{ item }}"
+    mode: "0644"
+  loop: "{{ livingroomcloud.qbit_search_plugins }}"
+  notify: Restart qBittorrent
 
 - name: Hash the qBittorrent WebUI password
   delegate_to: localhost
@@ -48,6 +64,13 @@
     - { section: Preferences, option: 'WebUI\Username', value: "{{ livingroomcloud.qbit_user }}" }
     - { section: Preferences, option: 'WebUI\LocalHostAuth', value: "false" }
     - { section: Preferences, option: 'Session\DefaultSavePath', value: "{{ livingroomcloud.videos | replace('~', ansible_facts.user_dir) }}" }
+    - { section: Preferences, option: 'Queueing\QueueingEnabled', value: "true" }
+    - { section: Preferences, option: 'Queueing\MaxActiveDownloads', value: "1" }
+    - { section: Preferences, option: 'Queueing\MaxActiveUploads', value: "0" }
+    - { section: Preferences, option: 'Queueing\MaxActiveTorrents', value: "1" }
+    - { section: Preferences, option: 'Session\MaxRatioEnabled', value: "true" }
+    - { section: Preferences, option: 'Session\MaxRatio', value: "0" }
+    - { section: Preferences, option: 'Session\MaxRatioAction', value: "1" }
   notify: Restart qBittorrent
 
 - name: Set the qBittorrent WebUI password

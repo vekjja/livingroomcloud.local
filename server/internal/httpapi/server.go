@@ -102,6 +102,7 @@ func New(layout Layout) (*Server, error) {
 	s.Auth = auth.New(store.Auth)
 	go func() {
 		defer close(s.stopped)
+		go s.maintainTorrents(ctx)
 		s.Videos.Run(ctx)
 	}()
 	slog.Info("🏠 living room cloud ready", "data", dataAbs, "dashboard", dash, "libraries", roots.Paths(), "ffmpeg", videos.HasFFmpeg())
@@ -109,6 +110,24 @@ func New(layout Layout) (*Server, error) {
 }
 
 // Close stops a running conversion so ffmpeg does not outlive the server.
+func (s *Server) maintainTorrents(ctx context.Context) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if s.Torrents == nil {
+				continue
+			}
+			if err := s.Torrents.Settle(ctx); err != nil {
+				slog.Warn("🧲 could not update the download queue", "err", err)
+			}
+		}
+	}
+}
+
 func (s *Server) Close() {
 	s.stop()
 	<-s.stopped
@@ -165,6 +184,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/torrents/search", s.authed(s.startTorrentSearch))
 	mux.HandleFunc("GET /api/torrents/search", s.authed(s.torrentSearchResults))
 	mux.HandleFunc("POST /api/torrents/add", s.authed(s.addTorrent))
+	mux.HandleFunc("POST /api/torrents/priority", s.authed(s.prioritizeTorrent))
 	mux.HandleFunc("POST /api/restart", s.authed(s.restart))
 	mux.HandleFunc("POST /api/gpio", s.authed(s.gpio))
 	mux.HandleFunc("GET /sd/", s.authed(s.serveDisk("sd", "/sd")))

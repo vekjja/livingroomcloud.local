@@ -54,7 +54,7 @@ func (s *Server) startTorrentSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	found, err := s.Torrents.StartSearch(r.Context(), body.Query)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "qBittorrent could not search"})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, found)
@@ -98,6 +98,26 @@ func (s *Server) addTorrent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Torrents.Add(r.Context(), body.URL, dir); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) prioritizeTorrent(w http.ResponseWriter, r *http.Request) {
+	if s.Torrents == nil || !s.Torrents.Configured() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})
+		return
+	}
+	var body struct {
+		Hash      string `json:"hash"`
+		Direction string `json:"direction"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing torrent"})
+		return
+	}
+	if err := s.Torrents.Prioritize(r.Context(), body.Hash, body.Direction); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}

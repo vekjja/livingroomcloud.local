@@ -37,6 +37,19 @@ export async function torrentSearchResults(id) {
   return body;
 }
 
+export async function prioritizeTorrent(hash, direction) {
+  const res = await fetch(
+    `${getApiUrl()}/api/torrents/priority`,
+    getFetchOptions({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hash, direction }),
+    })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not change the download order");
+}
+
 export async function addTorrent(url, dir) {
   const res = await fetch(
     `${getApiUrl()}/api/torrents/add`,

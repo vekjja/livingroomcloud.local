@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -37,7 +38,8 @@ type Search struct {
 	Results []Result `json:"results"`
 }
 
-// Download is a torrent still coming into the chosen folder.
+// Download is one torrent still in the queue. Lower priority downloads sooner.
+// Only one torrent downloads at a time.
 type Download struct {
 	Hash     string  `json:"hash"`
 	Name     string  `json:"name"`
@@ -45,14 +47,17 @@ type Download struct {
 	State    string  `json:"state"`
 	Size     int64   `json:"size"`
 	Speed    int64   `json:"speed"`
+	Priority int64   `json:"priority"`
+	Active   bool    `json:"active"`
 }
 
 // Client talks to one qBittorrent WebUI.
 type Client struct {
-	host string
-	user string
-	pass string
-	qb   *qbittorrent.Client
+	host       string
+	user       string
+	pass       string
+	qb         *qbittorrent.Client
+	queueReady bool
 }
 
 func New(host, user, pass string) *Client {
@@ -82,8 +87,47 @@ func (c *Client) session(ctx context.Context) (*qbittorrent.Client, error) {
 		slog.Warn("🧲 qBittorrent login failed", "host", c.host, "err", err)
 		return nil, err
 	}
+	if err := c.prepareQueue(ctx, c.qb); err != nil {
+		slog.Warn("🧲 could not set the download queue", "err", err)
+	}
 	return c.qb, nil
 }
+
+// prepareQueue keeps a single download running and drops a torrent once it
+// has finished, leaving the files in place.
+func (c *Client) prepareQueue(ctx context.Context, qb *qbittorrent.Client) error {
+	if c.queueReady {
+		return nil
+	}
+	err := qb.SetPreferencesCtx(ctx, map[string]interface{}{
+		"queueing_enabled":     true,
+		"max_active_downloads": 1,
+		"max_active_uploads":   0,
+		"max_active_torrents":  1,
+		"max_ratio_enabled":    true,
+		"max_ratio":            0,
+		"max_ratio_act":        1,
+	})
+	if err != nil {
+		return err
+	}
+	c.queueReady = true
+	return nil
+}
+
+// searchPluginFiles are the official qBittorrent engines. Each one queries a
+// public torrent index, which is how a search reaches the web.
+var searchPluginFiles = []string{
+	"eztv.py",
+	"limetorrents.py",
+	"piratebay.py",
+	"solidtorrents.py",
+	"torlock.py",
+	"torrentproject.py",
+	"torrentscsv.py",
+}
+
+const searchPluginBase = "https://raw.githubusercontent.com/qbittorrent/search-plugins/master/nova3/engines/"
 
 // StartSearch asks every enabled search plugin for the query.
 func (c *Client) StartSearch(ctx context.Context, query string) (Search, error) {
@@ -93,6 +137,9 @@ func (c *Client) StartSearch(ctx context.Context, query string) (Search, error) 
 	}
 	qb, err := c.session(ctx)
 	if err != nil {
+		return Search{}, err
+	}
+	if err := c.ensurePlugins(ctx, qb); err != nil {
 		return Search{}, err
 	}
 	body, err := c.form(ctx, qb, http.MethodPost, "search/start", url.Values{
@@ -128,6 +175,11 @@ func (c *Client) Results(ctx context.Context, id int) (Search, error) {
 	if err != nil {
 		return Search{}, err
 	}
+	known, err := c.knownHashes(ctx, qb)
+	if err != nil {
+		return Search{}, err
+	}
+	found.Results = onlyNew(found.Results, known)
 	return found, nil
 }
 
@@ -157,35 +209,170 @@ func (c *Client) Add(ctx context.Context, rawURL, dir string) error {
 	return nil
 }
 
-// Downloads lists torrents still arriving in dir.
+// Prioritize moves a queued torrent earlier ("up") or later ("down").
+func (c *Client) Prioritize(ctx context.Context, hash, direction string) error {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	if hash == "" {
+		return fmt.Errorf("missing torrent")
+	}
+	qb, err := c.session(ctx)
+	if err != nil {
+		return err
+	}
+	switch direction {
+	case "up":
+		err = qb.IncreasePriorityCtx(ctx, []string{hash})
+	case "down":
+		err = qb.DecreasePriorityCtx(ctx, []string{hash})
+	default:
+		return fmt.Errorf("missing torrent")
+	}
+	if err != nil {
+		slog.Warn("🧲 could not change download order", "hash", hash, "direction", direction, "err", err)
+		return fmt.Errorf("could not change the download order")
+	}
+	return nil
+}
+
+// Settle removes finished torrents and keeps the one-at-a-time queue.
+// The downloaded files stay where they were saved.
+func (c *Client) Settle(ctx context.Context) error {
+	if !c.Configured() {
+		return nil
+	}
+	qb, err := c.session(ctx)
+	if err != nil {
+		return err
+	}
+	return c.removeFinished(ctx, qb)
+}
+
+// Downloads lists torrents that have not finished, earliest in the queue first.
+// dir is accepted so the caller can create the save folder; the queue itself
+// is the whole client because only one download runs at a time.
 func (c *Client) Downloads(ctx context.Context, dir string) ([]Download, error) {
+	_ = dir
 	qb, err := c.session(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if err := c.removeFinished(ctx, qb); err != nil {
+		slog.Warn("🧲 could not remove finished torrents", "err", err)
 	}
 	list, err := qb.GetTorrentsCtx(ctx, qbittorrent.TorrentFilterOptions{})
 	if err != nil {
 		slog.Warn("🧲 could not list torrents", "err", err)
 		return nil, err
 	}
-	dir = filepath.Clean(dir)
 	var out []Download
 	for _, t := range list {
-		if !inDir(t.SavePath, dir) || !stillDownloading(string(t.State), t.Progress) {
+		state := string(t.State)
+		if finished(state, t.Progress) {
 			continue
 		}
 		out = append(out, Download{
 			Hash: t.Hash, Name: t.Name, Progress: t.Progress,
-			State: string(t.State), Size: t.Size, Speed: t.DlSpeed,
+			State: state, Size: t.Size, Speed: t.DlSpeed,
+			Priority: t.Priority, Active: activeState(state),
 		})
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return queueRank(out[i].Priority) < queueRank(out[j].Priority)
+	})
 	if out == nil {
 		out = []Download{}
 	}
 	return out, nil
 }
 
+func (c *Client) removeFinished(ctx context.Context, qb *qbittorrent.Client) error {
+	list, err := qb.GetTorrentsCtx(ctx, qbittorrent.TorrentFilterOptions{})
+	if err != nil {
+		return err
+	}
+	var hashes []string
+	for _, t := range list {
+		if t.Hash != "" && finished(string(t.State), t.Progress) {
+			hashes = append(hashes, t.Hash)
+		}
+	}
+	if len(hashes) == 0 {
+		return nil
+	}
+	if err := qb.DeleteTorrentsCtx(ctx, hashes, false); err != nil {
+		return err
+	}
+	slog.Info("🧲 removed finished torrents", "count", len(hashes))
+	return nil
+}
+
+func (c *Client) knownHashes(ctx context.Context, qb *qbittorrent.Client) (map[string]bool, error) {
+	list, err := qb.GetTorrentsCtx(ctx, qbittorrent.TorrentFilterOptions{})
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for _, t := range list {
+		if hash := strings.ToLower(strings.TrimSpace(t.Hash)); hash != "" {
+			known[hash] = true
+		}
+	}
+	return known, nil
+}
+
+type searchPlugin struct {
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+}
+
+// ensurePlugins turns on web search. qBittorrent ships with no indexes, so the
+// first search installs the official plugins and enables any that are present.
+func (c *Client) ensurePlugins(ctx context.Context, qb *qbittorrent.Client) error {
+	body, err := c.form(ctx, qb, http.MethodGet, "search/plugins", nil)
+	if err != nil {
+		return err
+	}
+	var plugins []searchPlugin
+	if err := json.Unmarshal(body, &plugins); err != nil {
+		return fmt.Errorf("qBittorrent could not search the web")
+	}
+	var disabled []string
+	for _, plugin := range plugins {
+		if plugin.Enabled {
+			return nil
+		}
+		if plugin.Name != "" {
+			disabled = append(disabled, plugin.Name)
+		}
+	}
+	if len(disabled) > 0 {
+		_, err = c.form(ctx, qb, http.MethodPost, "search/enablePlugin", url.Values{
+			"names": {strings.Join(disabled, "|")},
+		})
+		return err
+	}
+	sources := make([]string, len(searchPluginFiles))
+	for i, name := range searchPluginFiles {
+		sources[i] = searchPluginBase + name
+	}
+	if _, err = c.formTimeout(ctx, qb, http.MethodPost, "search/installPlugin", url.Values{
+		"sources": {strings.Join(sources, "|")},
+	}, 2*time.Minute); err != nil {
+		slog.Warn("🧲 could not install search plugins", "err", err)
+		return fmt.Errorf("qBittorrent could not search the web")
+	}
+	slog.Info("🧲 installed torrent search plugins", "count", len(sources))
+	return nil
+}
+
 func (c *Client) form(ctx context.Context, qb *qbittorrent.Client, method, path string, values url.Values) ([]byte, error) {
+	return c.formTimeout(ctx, qb, method, path, values, 20*time.Second)
+}
+
+func (c *Client) formTimeout(ctx context.Context, qb *qbittorrent.Client, method, path string, values url.Values, timeout time.Duration) ([]byte, error) {
+	if values == nil {
+		values = url.Values{}
+	}
 	endpoint := c.host + "/api/v2/" + path
 	var body io.Reader
 	if method == http.MethodPost {
@@ -202,7 +389,7 @@ func (c *Client) form(ctx context.Context, qb *qbittorrent.Client, method, path 
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req = req.WithContext(ctx)
 	res, err := qb.GetHTTPClient().Do(req)
@@ -250,6 +437,33 @@ func decodeResults(id int, body []byte) (Search, error) {
 	return out, nil
 }
 
+func onlyNew(results []Result, known map[string]bool) []Result {
+	if len(known) == 0 {
+		return results
+	}
+	kept := make([]Result, 0, len(results))
+	for _, hit := range results {
+		if hash := infoHash(hit.URL); hash != "" && known[hash] {
+			continue
+		}
+		kept = append(kept, hit)
+	}
+	return kept
+}
+
+func infoHash(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	xt := u.Query().Get("xt")
+	const prefix = "urn:btih:"
+	if i := strings.Index(strings.ToLower(xt), prefix); i >= 0 {
+		return strings.ToLower(xt[i+len(prefix):])
+	}
+	return ""
+}
+
 func allowedURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" {
@@ -263,16 +477,29 @@ func allowedURL(raw string) error {
 	}
 }
 
-func inDir(save, dir string) bool {
-	save, dir = filepath.Clean(save), filepath.Clean(dir)
-	return save == dir || strings.HasPrefix(save, dir+string(os.PathSeparator))
+func finished(state string, progress float64) bool {
+	switch state {
+	case "uploading", "pausedUP", "stoppedUP", "queuedUP", "stalledUP", "checkingUP", "forcedUP":
+		return true
+	case "downloading", "stalledDL", "forcedDL", "queuedDL", "pausedDL", "stoppedDL":
+		return progress >= 1
+	default:
+		return false
+	}
 }
 
-func stillDownloading(state string, progress float64) bool {
+func activeState(state string) bool {
 	switch state {
-	case "uploading", "pausedUP", "queuedUP", "stalledUP", "checkingUP", "forcedUP":
-		return false
+	case "downloading", "metaDL", "stalledDL", "forcedDL", "checkingDL", "allocating":
+		return true
 	default:
-		return progress < 1 || state != ""
+		return false
 	}
+}
+
+func queueRank(priority int64) int64 {
+	if priority < 0 {
+		return 1<<62 - 1
+	}
+	return priority
 }
