@@ -90,7 +90,7 @@ export default function DeviceSettingsInfoTab({
   // ====== Main Render ======
   return (
     <Grid container spacing={2} sx={{ pb: 4, width: "100%", m: 0 }}>
-      <ChipInfoCard deviceInfo={deviceInfo} />
+      <WifiCard />
 
       <NetworkInfoCard
         deviceInfo={deviceInfo}
@@ -98,7 +98,7 @@ export default function DeviceSettingsInfoTab({
         onSave={saveConfigToDevice}
       />
 
-      <WifiCard />
+      <ChipInfoCard deviceInfo={deviceInfo} />
 
       <AuthInfoCard config={config} onSave={saveConfigToDevice} />
     </Grid>

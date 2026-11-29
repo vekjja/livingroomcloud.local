@@ -1,19 +1,20 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Alert,
   Box,
   Button,
   CircularProgress,
+  Collapse,
   IconButton,
   InputAdornment,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from "@mui/material";
 import LockIcon from "@mui/icons-material/Lock";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import InfoCard from "../common/InfoCard";
-import InfoRow from "../common/InfoRow";
 import { SECTIONS } from "../common/SectionTitle";
 import { fetchWifi, joinWifi, scanWifi, startAccessPoint } from "../../utils/wifi";
 
@@ -24,6 +25,8 @@ export default function WifiCard() {
   const [networks, setNetworks] = useState([]);
   const [searching, setSearching] = useState(false);
   const [joining, setJoining] = useState(false);
+  const [intent, setIntent] = useState("");
+  const [manual, setManual] = useState(false);
   const [ssid, setSsid] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -72,24 +75,19 @@ export default function WifiCard() {
 
   const choose = (network) => {
     if (network.active) return;
+    setManual(false);
     setSsid(network.ssid);
     setPassword("");
     setError("");
     setNotice("");
   };
 
-  const beginJoin = (network) => {
-    if (!network || network.active || joining || starting) return;
-    const secret = ssid === network.ssid ? password : "";
-    setSsid(network.ssid);
-    if (ssid !== network.ssid) setPassword("");
+  const chooseManual = () => {
+    setManual(true);
+    setSsid("");
+    setPassword("");
     setError("");
-    if (network.security && !secret) {
-      setNotice(`Enter the password for ${network.ssid}, then press Join.`);
-      return;
-    }
     setNotice("");
-    void connect(network.ssid, network.security ? secret : "");
   };
 
   const watchForSwitch = () => {
@@ -215,177 +213,207 @@ export default function WifiCard() {
   const needsPassword = known ? Boolean(known.security) : false;
   const connectedName = mode === "ap" ? ap?.ssid || "Access point" : current?.ssid || "Not connected";
   const apAddress = ap?.address ? `http://${ap.address}` : "";
+  const showJoinFields = Boolean(ssid) || manual;
+
+  const passwordField = (label, value, onChange, shown, onToggle) => (
+    <TextField
+      size="small"
+      fullWidth
+      type={shown ? "text" : "password"}
+      label={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      disabled={joining || starting}
+      InputProps={{
+        endAdornment: (
+          <InputAdornment position="end">
+            <IconButton
+              aria-label={shown ? "Hide password" : "Show password"}
+              onClick={onToggle}
+              edge="end"
+              size="small"
+              disabled={joining || starting}
+            >
+              {shown ? <VisibilityOffIcon /> : <VisibilityIcon />}
+            </IconButton>
+          </InputAdornment>
+        ),
+      }}
+    />
+  );
 
   return (
     <InfoCard {...SECTIONS.wifi} gridSize={{ xs: 12 }}>
-      <InfoRow label={mode === "ap" ? "Sharing:" : "Connected:"} value={connectedName} />
-      {mode === "client" && current?.signal ? (
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
-          Signal {current.signal}%
+      <Box>
+        <Typography variant="caption" color="text.secondary" sx={{ letterSpacing: 0.4, textTransform: "uppercase" }}>
+          {mode === "ap" ? "Sharing" : "Connected"}
         </Typography>
-      ) : null}
-      {mode === "ap" ? (
-        <Alert severity="info" sx={{ mt: 1.5 }}>
-          This player is sharing {ap?.ssid || profile?.ssid || "its own network"}.
-          {ap?.secured ? " The network asks for a password." : " The network is open."}
-          {apAddress ? ` Open ${apAddress} on a device connected to that network to use the app.` : " Devices on that network can use the app."}
-          {" "}Join a network below to leave the access point. Type the network name if search cannot run while the access point is on.
-        </Alert>
-      ) : null}
-      <Box sx={{ display: "flex", justifyContent: "flex-end", mt: 1.5 }}>
-        <Button size="small" variant="outlined" onClick={search} disabled={searching || joining || starting}>
-          {searching ? "Searching" : "Search networks"}
-        </Button>
+        <Typography variant="body1">{connectedName}</Typography>
+        {mode === "client" && current?.signal ? (
+          <Typography variant="caption" color="text.secondary">
+            Signal {current.signal}%
+          </Typography>
+        ) : null}
+        {mode === "ap" ? (
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+            {ap?.secured ? "Password required" : "Open network"}
+            {apAddress ? ` · ${apAddress}` : ""}
+          </Typography>
+        ) : null}
       </Box>
+
+      <ToggleButtonGroup
+        exclusive
+        fullWidth
+        size="small"
+        value={intent}
+        onChange={(_, value) => {
+          if (!value) return;
+          setIntent(value);
+          setError("");
+          setNotice("");
+        }}
+        sx={{ "& .MuiToggleButton-root": { textTransform: "none", py: 1 } }}
+      >
+        <ToggleButton value="join">Join a network</ToggleButton>
+        <ToggleButton value="ap">Access point</ToggleButton>
+      </ToggleButtonGroup>
+
       {error ? (
-        <Typography variant="body2" color="error.main" sx={{ mt: 1 }}>
+        <Typography variant="body2" color="error.main">
           {error}
         </Typography>
       ) : null}
       {notice ? (
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+        <Typography variant="body2" color="text.secondary">
           {notice}
         </Typography>
       ) : null}
-      {searching ? (
-        <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
-          <CircularProgress size={22} />
-        </Box>
-      ) : null}
-      {networks.length > 0 ? (
-        <Box sx={{ mt: 1, maxHeight: 320, overflowY: "auto" }}>
-          {networks.map((network) => (
-            <Box
-              key={network.ssid}
-              onClick={() => choose(network)}
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1,
-                px: 1,
-                py: 0.75,
-                borderRadius: 1,
-                cursor: network.active ? "default" : "pointer",
-                bgcolor: ssid === network.ssid ? "action.selected" : "transparent",
-                "&:hover": network.active ? undefined : { bgcolor: "action.hover" },
-              }}
-            >
-              <Box sx={{ flex: "1 1 auto", minWidth: 0 }}>
-                <Typography noWrap>{network.ssid}</Typography>
-                <Typography variant="caption" color="text.secondary">
-                  {network.active ? "Connected" : network.security || "Open"}
-                </Typography>
-              </Box>
-              {network.security ? <LockIcon fontSize="small" color="action" /> : null}
-              <Typography variant="caption" color="text.secondary" sx={{ minWidth: 36, textAlign: "right" }}>
-                {network.signal}%
-              </Typography>
-              {network.active ? null : (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    beginJoin(network);
-                  }}
-                  disabled={joining || starting}
-                >
-                  {joining && ssid === network.ssid ? "Joining" : "Join"}
-                </Button>
-              )}
+
+      <Collapse in={intent === "join"} unmountOnExit>
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 1 }}>
+            <Button size="small" onClick={chooseManual} disabled={joining || starting}>
+              Enter a network name
+            </Button>
+            <Button size="small" variant="outlined" onClick={search} disabled={searching || joining || starting}>
+              {searching ? "Searching" : "Search"}
+            </Button>
+          </Box>
+          {mode === "ap" ? (
+            <Typography variant="caption" color="text.secondary">
+              Search may be unavailable while the access point is on. Enter the network name instead.
+            </Typography>
+          ) : null}
+          {searching ? (
+            <Box sx={{ display: "flex", justifyContent: "center", py: 1 }}>
+              <CircularProgress size={22} />
             </Box>
-          ))}
-        </Box>
-      ) : null}
-      <Box sx={{ display: "flex", gap: 1, mt: 1.5, alignItems: "flex-start", flexWrap: "wrap" }}>
-        <TextField
-          size="small"
-          label="Network name"
-          value={ssid}
-          onChange={(event) => setSsid(event.target.value)}
-          disabled={joining || starting}
-          sx={{ flex: "1 1 160px" }}
-        />
-        <TextField
-          size="small"
-          type={showPassword ? "text" : "password"}
-          label="Password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          disabled={joining || starting}
-          sx={{ flex: "1 1 160px" }}
-          InputProps={{
-            endAdornment: (
-              <InputAdornment position="end">
-                <IconButton
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  onClick={() => setShowPassword((current) => !current)}
-                  edge="end"
-                  size="small"
-                  disabled={joining || starting}
-                >
-                  {showPassword ? <VisibilityOffIcon /> : <VisibilityIcon />}
-                </IconButton>
-              </InputAdornment>
-            ),
-          }}
-        />
-        <Button
-          variant="contained"
-          size="small"
-          onClick={join}
-          disabled={joining || starting || !ssid.trim() || (needsPassword && !password)}
-          sx={{ mt: 0.25 }}
-        >
-          {joining ? "Joining" : "Join"}
-        </Button>
-      </Box>
-      <Box sx={{ mt: 2.5, pt: 2, borderTop: 1, borderColor: "divider" }}>
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, letterSpacing: 0.5 }}>
-          ACCESS POINT
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-          Share {profile?.ssid || "Living Room Cloud"}
-          {profile?.address ? ` at http://${profile.address}` : ""}. Leave the password empty for an open network.
-          {profile?.secured ? " A password is already set. A new one replaces it, and a blank one removes it." : ""}
-        </Typography>
-        <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start", flexWrap: "wrap" }}>
-          <TextField
-            size="small"
-            type={showApPassword ? "text" : "password"}
-            label="Access point password"
-            value={apPassword}
-            onChange={(event) => setApPassword(event.target.value)}
-            disabled={starting || joining}
-            helperText={apPassword.length > 0 && apPassword.length < 8 ? "Use 8 to 63 characters" : " "}
-            sx={{ flex: "1 1 220px" }}
-            InputProps={{
-              endAdornment: (
-                <InputAdornment position="end">
-                  <IconButton
-                    aria-label={showApPassword ? "Hide password" : "Show password"}
-                    onClick={() => setShowApPassword((current) => !current)}
-                    edge="end"
-                    size="small"
-                    disabled={starting || joining}
+          ) : null}
+          {networks.length > 0 ? (
+            <Box sx={{ maxHeight: 280, overflowY: "auto" }}>
+              {networks.map((network) => {
+                const selected = !manual && ssid === network.ssid;
+                return (
+                  <Box
+                    key={network.ssid}
+                    onClick={() => choose(network)}
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 1,
+                      px: 1,
+                      py: 0.75,
+                      borderRadius: 1,
+                      cursor: network.active ? "default" : "pointer",
+                      bgcolor: selected ? "action.selected" : "transparent",
+                      "&:hover": network.active ? undefined : { bgcolor: "action.hover" },
+                    }}
                   >
-                    {showApPassword ? <VisibilityOffIcon /> : <VisibilityIcon />}
-                  </IconButton>
-                </InputAdornment>
-              ),
-            }}
-          />
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={share}
-            disabled={starting || joining || (apPassword.length > 0 && (apPassword.length < 8 || apPassword.length > 63))}
-            sx={{ mt: 0.25 }}
-          >
-            {starting ? "Starting" : mode === "ap" ? "Update access point" : "Start access point"}
-          </Button>
+                    <Box sx={{ flex: "1 1 auto", minWidth: 0 }}>
+                      <Typography noWrap>{network.ssid}</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {network.active ? "Connected" : network.security || "Open"}
+                      </Typography>
+                    </Box>
+                    {network.security ? <LockIcon fontSize="small" color="action" /> : null}
+                    <Typography variant="caption" color="text.secondary" sx={{ minWidth: 36, textAlign: "right" }}>
+                      {network.signal}%
+                    </Typography>
+                  </Box>
+                );
+              })}
+            </Box>
+          ) : null}
+          <Collapse in={showJoinFields} unmountOnExit>
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+              {manual ? (
+                <TextField
+                  size="small"
+                  fullWidth
+                  label="Network name"
+                  value={ssid}
+                  onChange={(event) => setSsid(event.target.value)}
+                  disabled={joining || starting}
+                  autoFocus
+                />
+              ) : (
+                <Typography variant="body2">{ssid}</Typography>
+              )}
+              {manual || needsPassword
+                ? passwordField(
+                    "Password",
+                    password,
+                    setPassword,
+                    showPassword,
+                    () => setShowPassword((current) => !current)
+                  )
+                : null}
+              <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+                <Button
+                  variant="contained"
+                  size="small"
+                  onClick={join}
+                  disabled={joining || starting || !ssid.trim() || (needsPassword && !password)}
+                >
+                  {joining ? "Joining" : "Join"}
+                </Button>
+              </Box>
+            </Box>
+          </Collapse>
         </Box>
-      </Box>
+      </Collapse>
+
+      <Collapse in={intent === "ap"} unmountOnExit>
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+          <Typography variant="body2" color="text.secondary">
+            Share {profile?.ssid || "Living Room Cloud"}
+            {profile?.address ? ` at http://${profile.address}` : ""}. Leave the password empty for an open network.
+          </Typography>
+          {passwordField(
+            "Access point password",
+            apPassword,
+            setApPassword,
+            showApPassword,
+            () => setShowApPassword((current) => !current)
+          )}
+          {apPassword.length > 0 && (apPassword.length < 8 || apPassword.length > 63) ? (
+            <Typography variant="caption" color="error.main">
+              Use 8 to 63 characters
+            </Typography>
+          ) : null}
+          <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+            <Button
+              variant="contained"
+              size="small"
+              onClick={share}
+              disabled={starting || joining || (apPassword.length > 0 && (apPassword.length < 8 || apPassword.length > 63))}
+            >
+              {starting ? "Starting" : mode === "ap" ? "Update access point" : "Start access point"}
+            </Button>
+          </Box>
+        </Box>
+      </Collapse>
     </InfoCard>
   );
 }
