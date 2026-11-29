@@ -27,12 +27,21 @@ import CloseIcon from "@mui/icons-material/Close";
 import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import MoviePlayerSettingsModal from "./MoviePlayerSettingsModal";
-import { buildWebSocketUrl } from "../../../utils/api";
-import { libraryLabel, listLibraryFiles } from "../../../utils/libraryFiles";
-import { openMovieFile } from "./movieStream";
-import { createMoviePlayback } from "./moviePlayback";
+import { libraryLabel } from "../../../utils/libraryFiles";
+import { fetchVideos, underRoot, videoPosterUrl, videoStreamUrl } from "../../../utils/videoLibrary";
+import { createVideoPlayback } from "./videoPlayback";
 
-const MOVIE_EXTENSIONS = [".mp4", ".m4v", ".mov", ".mkv", ".webm"];
+const REFRESH_MS = 15000;
+
+function stripExtension(name) {
+  return String(name || "").replace(/\.[^./]+$/, "");
+}
+
+function movieLabel(file, root) {
+  if (file?.episodeTitle) return file.episodeTitle;
+  if (file?.title) return file.year ? `${file.title} (${file.year})` : file.title;
+  return stripExtension(libraryLabel(file, root));
+}
 
 function formatClock(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
@@ -52,24 +61,17 @@ function videoRoot(config) {
   return trimmed;
 }
 
-function joinPath(dir, name) {
-  const base = String(dir || "/Videos").replace(/\/+$/, "") || "/Videos";
-  return `${base}/${name}`;
-}
-
 export default function MoviePlayerModule({
   config,
-  globalConfig,
   onUpdate,
   onDelete,
   deviceOnline = true,
-  controlWs,
   onVideoPlaybackChange,
 }) {
   const moduleKey = config?.key;
   const [movies, setMovies] = useState([]);
+  const [pendingCount, setPendingCount] = useState(0);
   const [current, setCurrent] = useState(null);
-  const [currentIndex, setCurrentIndex] = useState(-1);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -86,32 +88,37 @@ export default function MoviePlayerModule({
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
 
-  const canvasRef = useRef(null);
+  const videoRef = useRef(null);
   const stageRef = useRef(null);
   const playerRef = useRef(null);
   const seqRef = useRef(0);
   const shownSecondRef = useRef(-1);
   const durationRef = useRef(0);
   const seekingRef = useRef(false);
+  const listedRef = useRef(null);
 
   const filtered = useMemo(() => {
     const q = (searchQuery || "").trim().toLowerCase();
     if (!q) return movies;
-    return movies.filter((file) =>
-      libraryLabel(file, videoRoot(config))
-        .toLowerCase()
-        .includes(q)
-    );
+    return movies.filter((file) => {
+      const label = movieLabel(file, videoRoot(config)).toLowerCase();
+      const title = `${file.title || ""} ${file.episodeTitle || ""}`.toLowerCase();
+      return label.includes(q) || title.includes(q);
+    });
   }, [movies, searchQuery, config?.videoDir, config?.movieDir]);
+
+  const currentIndex = current
+    ? movies.findIndex((file) => file.path === current.path)
+    : -1;
 
   useEffect(() => {
     setSettingsData({ videoDir: videoRoot(config) });
   }, [config?.videoDir, config?.movieDir]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
-    const player = createMoviePlayback(canvas, {
+    const video = videoRef.current;
+    if (!video) return undefined;
+    const player = createVideoPlayback(video, {
       onTime: (time, total) => {
         if (seekingRef.current) return;
         const second = Math.floor(time);
@@ -136,6 +143,7 @@ export default function MoviePlayerModule({
         shownSecondRef.current = 0;
       },
       onError: (err) => {
+        console.error("🎬 Video element error:", err?.message || err);
         setError(err?.message || "Playback failed");
         setIsPlaying(false);
         setIsPaused(false);
@@ -144,7 +152,7 @@ export default function MoviePlayerModule({
     playerRef.current = player;
     player.setVolume(volume);
     return () => {
-      player.stop();
+      player.dispose();
       playerRef.current = null;
     };
   }, []);
@@ -159,47 +167,46 @@ export default function MoviePlayerModule({
     }
   }, [deviceOnline]);
 
-  const sendWsCommand = async (cmd) => {
-    if (!controlWs || controlWs.readyState !== WebSocket.OPEN) {
-      throw new Error("WebSocket not connected");
-    }
-    return await controlWs.sendCommand(cmd, 10000);
-  };
-
-  const loadMovies = async () => {
-    if (!deviceOnline || !controlWs || controlWs.readyState !== WebSocket.OPEN) {
-      return;
-    }
-    setLoading(true);
-    try {
-      const movieDir = videoRoot(config);
-      const files = await listLibraryFiles(
-        sendWsCommand,
-        movieDir,
-        MOVIE_EXTENSIONS
-      );
-      setMovies(files);
-    } catch (err) {
-      console.warn("🎬 Error loading movies:", err.message || err);
-      setMovies([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  // Converted videos join the list as the server finishes them.
   useEffect(() => {
-    if (deviceOnline && controlWs && controlWs.readyState === WebSocket.OPEN) {
-      const timer = setTimeout(loadMovies, 500);
-      return () => clearTimeout(timer);
-    }
-  }, [deviceOnline, config?.videoDir, config?.movieDir, controlWs]);
+    if (!deviceOnline) return undefined;
+    let cancelled = false;
+    let first = true;
+    const root = videoRoot(config);
+    const load = async () => {
+      if (first) setLoading(true);
+      try {
+        const { items } = await fetchVideos();
+        if (cancelled) return;
+        const mine = items.filter((item) => underRoot(item, root));
+        const ready = mine.filter((item) => item.status === "ready");
+        const listed = ready.map((item) => item.path).join("\n");
+        if (listed !== listedRef.current) {
+          listedRef.current = listed;
+          console.log(`🎬 ${ready.length} videos ready to stream, ${mine.length - ready.length} still converting`);
+          setMovies(ready);
+        }
+        setPendingCount(mine.length - ready.length);
+      } catch (err) {
+        if (!cancelled) console.warn("🎬 Error loading videos:", err.message || err);
+      } finally {
+        if (first && !cancelled) setLoading(false);
+        first = false;
+      }
+    };
+    load();
+    const timer = setInterval(load, REFRESH_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [deviceOnline, config?.videoDir, config?.movieDir]);
 
-  const playMovie = async (file, index) => {
+  const playMovie = async (file) => {
     const player = playerRef.current;
     if (!player || !file) return;
     const seq = ++seqRef.current;
     setCurrent(file);
-    setCurrentIndex(index);
     setError("");
     setWarning("");
     setOpening(true);
@@ -210,16 +217,8 @@ export default function MoviePlayerModule({
     durationRef.current = 0;
     shownSecondRef.current = -1;
     try {
-      const mediaWsUrl = buildWebSocketUrl(
-        "/ws/media",
-        globalConfig?.hostname || globalConfig?.deviceName || null
-      );
-      if (!mediaWsUrl) throw new Error("Media socket is unavailable.");
-      const handle = openMovieFile(
-        mediaWsUrl,
-        file.path || joinPath(videoRoot(config), file.name)
-      );
-      await player.load(handle);
+      console.log("🎬 Playing:", file.path);
+      await player.load(videoStreamUrl(file.path));
       if (seq !== seqRef.current) return;
       await player.play();
       if (seq !== seqRef.current) return;
@@ -240,8 +239,7 @@ export default function MoviePlayerModule({
     const player = playerRef.current;
     if (!player || opening) return;
     if (!current && filtered.length > 0) {
-      const index = movies.findIndex((file) => file.path === filtered[0].path);
-      playMovie(filtered[0], index);
+      playMovie(filtered[0]);
       return;
     }
     if (!current) return;
@@ -269,7 +267,7 @@ export default function MoviePlayerModule({
     if (!movies.length) return;
     const next = currentIndex + delta;
     if (next < 0 || next >= movies.length) return;
-    playMovie(movies[next], next);
+    playMovie(movies[next]);
   };
 
   const handleSeek = (value) => {
@@ -400,8 +398,10 @@ export default function MoviePlayerModule({
               cursor: "pointer",
             }}
           >
-            <canvas
-              ref={canvasRef}
+            <video
+              ref={videoRef}
+              playsInline
+              preload="metadata"
               style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
             />
             {(opening || error || (!current && !opening)) && (
@@ -560,24 +560,33 @@ export default function MoviePlayerModule({
             ) : filtered.length === 0 ? (
               <Box sx={{ p: 2, textAlign: "center" }}>
                 <Typography variant="body2" color="text.secondary">
-                  {movies.length === 0
-                    ? `No videos found in ${videoRoot(config)}`
-                    : "No matches"}
+                  {movies.length > 0
+                    ? "No matches"
+                    : pendingCount > 0
+                    ? `${pendingCount} ${pendingCount === 1 ? "video is" : "videos are"} being prepared for streaming`
+                    : `No videos found in ${videoRoot(config)}`}
                 </Typography>
               </Box>
             ) : (
               <List dense sx={{ py: 0.5, width: "100%" }}>
                 {filtered.map((file) => {
-                  const index = movies.findIndex((item) => item.path === file.path);
                   const selected = current?.path === file.path;
                   return (
                     <ListItem key={file.path || file.name} disablePadding>
                       <ListItemButton
                         selected={selected}
-                        onClick={() => playMovie(file, index)}
+                        onClick={() => playMovie(file)}
                       >
+                        {file.poster ? (
+                          <Box
+                            component="img"
+                            src={videoPosterUrl(file.poster)}
+                            alt=""
+                            sx={{ width: 42, height: 62, objectFit: "cover", borderRadius: 0.5, mr: 1.5, flex: "0 0 auto" }}
+                          />
+                        ) : null}
                         <ListItemText
-                          primary={libraryLabel(file, videoRoot(config))}
+                          primary={movieLabel(file, videoRoot(config))}
                           primaryTypographyProps={{
                             sx: {
                               fontSize: "0.85rem",

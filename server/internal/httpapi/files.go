@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strconv"
@@ -17,6 +18,7 @@ func (s *Server) storage(w http.ResponseWriter, r *http.Request) {
 	s.refreshDisks()
 	total, used, free, err := s.usage(fsName, r.URL.Query().Get("path"))
 	if err != nil {
+		slog.Warn("💾 storage failed", "fs", fsName, "err", fsys.Code(err))
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fsys.Code(err)})
 		return
 	}
@@ -67,11 +69,14 @@ func (s *Server) refreshDisks() {
 
 func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 	s.refreshDisks()
-	files, err := s.Files.List(r.URL.Query().Get("fs"), r.URL.Query().Get("path"))
+	fsName, virtual := r.URL.Query().Get("fs"), r.URL.Query().Get("path")
+	files, err := s.Files.List(fsName, virtual)
 	if err != nil {
+		slog.Warn("📁 list files failed", "fs", fsName, "path", virtual, "err", fsys.Code(err))
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fsys.Code(err)})
 		return
 	}
+	slog.Info("📁 list files", "fs", fsName, "path", virtual, "count", len(files))
 	writeJSON(w, http.StatusOK, map[string]any{"files": files})
 }
 
@@ -82,31 +87,31 @@ func (s *Server) mkdir(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		slog.Warn("📁 mkdir failed", "err", "invalid_body")
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_path"})
 		return
 	}
-	if err := s.Files.Mkdir(body.FS, body.Path, body.Name); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fsys.Code(err)})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	s.fileResult(w, "mkdir", s.Files.Mkdir(body.FS, body.Path, body.Name), "fs", body.FS, "path", body.Path, "name", body.Name)
 }
 
 func (s *Server) rename(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	if err := s.Files.Rename(q.Get("fs"), q.Get("oldPath"), q.Get("newName")); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fsys.Code(err)})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	s.fileResult(w, "rename", s.Files.Rename(q.Get("fs"), q.Get("oldPath"), q.Get("newName")),
+		"fs", q.Get("fs"), "path", q.Get("oldPath"), "name", q.Get("newName"))
 }
 
 func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	if err := s.Files.Delete(q.Get("fs"), q.Get("path")); err != nil {
+	s.fileResult(w, "delete", s.Files.Delete(q.Get("fs"), q.Get("path")), "fs", q.Get("fs"), "path", q.Get("path"))
+}
+
+func (s *Server) fileResult(w http.ResponseWriter, op string, err error, attrs ...any) {
+	if err != nil {
+		slog.Warn("📁 "+op+" failed", append(attrs, "err", fsys.Code(err))...)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fsys.Code(err)})
 		return
 	}
+	slog.Info("📁 "+op, attrs...)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -138,17 +143,20 @@ func (s *Server) serveResolved(w http.ResponseWriter, r *http.Request, fsName, v
 	}
 	full, err := s.Files.Resolve(fsName, virtual)
 	if err != nil {
+		slog.Warn("📁 serve file failed", "fs", fsName, "path", virtual, "err", fsys.Code(err))
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fsys.Code(err)})
 		return
 	}
 	f, err := os.Open(full)
 	if err != nil {
+		slog.Warn("📁 serve file failed", "fs", fsName, "path", virtual, "err", err)
 		http.NotFound(w, r)
 		return
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
+		slog.Warn("📁 serve file failed", "fs", fsName, "path", virtual, "err", err)
 		http.NotFound(w, r)
 		return
 	}

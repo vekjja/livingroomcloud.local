@@ -132,6 +132,24 @@ export default function AddModuleModal({
     onClose();
   };
 
+  const handleAddConversions = () => {
+    const existingModules = config?.modules || [];
+    if (existingModules.some((mod) => mod.type === "videoConversions")) return;
+    const configToSave = {
+      modules: [
+        ...existingModules,
+        {
+          type: "videoConversions",
+          name: SECTIONS.conversions.title,
+          key: generateUniqueKey(existingModules),
+        },
+      ],
+    };
+    saveConfig(configToSave);
+    saveConfigToDevice(configToSave);
+    onClose();
+  };
+
   const handleAddSystemInfo = (info) => {
     const existingModules = config?.modules || [];
     if (
@@ -165,6 +183,7 @@ export default function AddModuleModal({
   const MemoryIcon = SECTIONS.memory.icon;
   const NetworkIcon = SECTIONS.network.icon;
   const StorageIcon = SECTIONS.storage.icon;
+  const ConversionsIcon = SECTIONS.conversions.icon;
 
   return (
     <>
@@ -218,6 +237,21 @@ export default function AddModuleModal({
               <ListItemText
                 primary="Videos"
                 secondary="Play videos from the media library"
+              />
+            </ListItemButton>
+          </ListItem>
+
+          <ListItem disablePadding>
+            <ListItemButton
+              onClick={handleAddConversions}
+              disabled={hasModule("videoConversions")}
+            >
+              <ListItemIcon>
+                <ConversionsIcon />
+              </ListItemIcon>
+              <ListItemText
+                primary={SECTIONS.conversions.title}
+                secondary="Videos the server is converting for streaming"
               />
             </ListItemButton>
           </ListItem>

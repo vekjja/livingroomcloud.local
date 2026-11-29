@@ -112,7 +112,7 @@ class ErrorBoundary extends React.Component {
   }
   componentDidCatch(error) {
     // eslint-disable-next-line no-console
-    console.error("App error boundary caught:", error);
+    console.error("💥 App error boundary caught:", error);
   }
   render() {
     if (this.state.hasError) {

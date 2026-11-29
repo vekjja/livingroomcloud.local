@@ -15,6 +15,7 @@ import MusicPlayerModule from "./music/MusicPlayerModule";
 import MoviePlayerModule from "./movie/MoviePlayerModule";
 import SystemInfoModule from "./systemInfo/SystemInfoModule";
 import LogsModule from "./logs/LogsModule";
+import VideoConversionsModule from "./conversions/VideoConversionsModule";
 import { ModuleLayoutContext } from "./Module";
 import {
   MODULE_GUTTER,
@@ -510,12 +511,19 @@ export default function Modules({
       child = (
         <MoviePlayerModule
           config={module}
-          globalConfig={config}
           onUpdate={updateModule}
           onDelete={deleteModule}
           deviceOnline={deviceOnline}
-          controlWs={controlWs}
           onVideoPlaybackChange={onVideoPlaybackChange}
+        />
+      );
+    } else if (module.type === "videoConversions") {
+      child = (
+        <VideoConversionsModule
+          module={module}
+          deviceOnline={deviceOnline}
+          onUpdate={updateModule}
+          onDelete={deleteModule}
         />
       );
     } else if (module.type === "systemInfo") {

@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"livingroom.cloud/server/internal/config"
 	"livingroom.cloud/server/internal/fsys"
 	"livingroom.cloud/server/internal/system"
+	"livingroom.cloud/server/internal/videos"
 )
 
 func init() {
@@ -40,8 +43,12 @@ type Server struct {
 	Auth      *auth.Service
 	Files     *fsys.Roots
 	Host      *system.Host
+	Videos    *videos.Library
 	LogFile   string
 	Dashboard string
+
+	stop    context.CancelFunc
+	stopped chan struct{}
 }
 
 // New prepares storage, config, and logging from layout.
@@ -74,16 +81,54 @@ func New(layout Layout) (*Server, error) {
 			dash = abs
 		}
 	}
+	videoRoot := layout.Videos.Path
+	if abs, err := filepath.Abs(videoRoot); err == nil {
+		videoRoot = abs
+	}
+	ctx, stop := context.WithCancel(context.Background())
 	s := &Server{
 		Config:    store,
 		Files:     roots,
 		Host:      &system.Host{},
+		Videos:    newVideoLibrary(videoRoot, layout.videoVirtual(), dataAbs, layout),
 		LogFile:   logFile,
 		Dashboard: dash,
+		stop:      stop,
+		stopped:   make(chan struct{}),
 	}
 	s.Auth = auth.New(store.Auth)
-	slog.Info("living room cloud ready", "data", dataAbs, "dashboard", dash, "libraries", roots.Paths())
+	go func() {
+		defer close(s.stopped)
+		s.Videos.Run(ctx)
+	}()
+	slog.Info("🏠 living room cloud ready", "data", dataAbs, "dashboard", dash, "libraries", roots.Paths(), "ffmpeg", videos.HasFFmpeg())
 	return s, nil
+}
+
+// Close stops a running conversion so ffmpeg does not outlive the server.
+func (s *Server) Close() {
+	s.stop()
+	<-s.stopped
+	s.Videos.Close()
+	slog.Info("🏠 stopped")
+}
+
+func newVideoLibrary(root, virtual, data string, layout Layout) *videos.Library {
+	lib := videos.New(root, virtual, filepath.Join(data, "converted"))
+	lib.Shelf = filepath.Join(data, "movies")
+	dsn := layout.Database
+	if dsn == "" {
+		dsn = defaultMovieDSN()
+	}
+	lib.UseServices(dsn, layout.OMDBKey)
+	return lib
+}
+
+func defaultMovieDSN() string {
+	if runtime.GOOS == "linux" {
+		return "postgres:///livingroomcloud?host=/var/run/postgresql"
+	}
+	return "postgres://localhost/livingroomcloud?sslmode=disable"
 }
 
 func absLibraries(libs []fsys.Library) []fsys.Library {
@@ -109,6 +154,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/files/rename", s.authed(s.rename))
 	mux.HandleFunc("POST /api/files/delete", s.authed(s.delete))
 	mux.HandleFunc("GET /api/stream", s.authed(s.stream))
+	mux.HandleFunc("GET /api/videos", s.authed(s.listVideos))
+	mux.HandleFunc("GET /api/videos/stream", s.authed(s.streamVideo))
+	mux.HandleFunc("GET /api/videos/poster", s.authed(s.videoPoster))
+	mux.HandleFunc("POST /api/videos/retry", s.authed(s.retryVideo))
 	mux.HandleFunc("POST /api/restart", s.authed(s.restart))
 	mux.HandleFunc("POST /api/gpio", s.authed(s.gpio))
 	mux.HandleFunc("GET /sd/", s.authed(s.serveDisk("sd", "/sd")))
@@ -136,7 +185,7 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 		} else if rec.code >= 400 {
 			level = slog.LevelWarn
 		}
-		slog.Log(r.Context(), level, "request",
+		slog.Log(r.Context(), level, "🌐 request",
 			"method", r.Method,
 			"path", r.URL.RequestURI(),
 			"status", rec.code,
@@ -180,9 +229,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	token, ok := s.Auth.Login(body.Username, body.Password)
 	if !ok {
+		slog.Warn("🔑 login failed", "user", body.Username, "remote", r.RemoteAddr)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
+	slog.Info("🔑 login", "user", body.Username, "remote", r.RemoteAddr)
 	writeJSON(w, http.StatusOK, map[string]any{"token": token})
 }
 
@@ -191,7 +242,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) restart(w http.ResponseWriter, _ *http.Request) {
-	slog.Info("restart requested; this process keeps running")
+	slog.Info("🔄 restart requested; this process keeps running")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -217,6 +268,7 @@ func (s *Server) allowed(r *http.Request) bool {
 func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.allowed(r) {
+			slog.Warn("🔑 unauthorized", "path", r.URL.Path, "remote", r.RemoteAddr)
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
@@ -228,7 +280,7 @@ func (s *Server) recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
-				slog.Error("request panic", "err", rec, "path", r.URL.Path)
+				slog.Error("💥 request panic", "err", rec, "path", r.URL.Path)
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 			}
 		}()
@@ -293,6 +345,6 @@ func openLog(path string) error {
 	if err != nil {
 		return err
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, f), &slog.HandlerOptions{Level: slog.LevelInfo})))
+	slog.SetDefault(slog.New(emojiHandler{slog.NewTextHandler(io.MultiWriter(os.Stderr, f), &slog.HandlerOptions{Level: slog.LevelInfo})}))
 	return nil
 }

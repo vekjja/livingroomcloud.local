@@ -13,14 +13,17 @@
 
 # local release copied to the host by pnpm deploy
 /ansible/.dist
+/ansible/.ansible/vault_password
 
 # misc
 .DS_Store
 
 # local device config; may contain API keys
 /public/config.json
+/server/livingroomcloud.config
 
 # local server state
+
 /server/data/config.json
 /server/data/*.log
 /server/data/*.tmp

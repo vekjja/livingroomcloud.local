@@ -1,0 +1,147 @@
+package videos
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var errNoDatabase = errors.New("no database configured")
+
+// Record is one movie in Postgres. Path is the virtual library path.
+type Record struct {
+	Path         string
+	Title        string
+	Year         int
+	Season       int
+	Episode      int
+	EpisodeTo    int
+	EpisodeTitle string
+	IMDbID       string
+	Poster       string
+	Plot         string
+	Genre        string
+	Runtime      string
+}
+
+// Catalog stores movie records. Save is safe to call when Postgres is down:
+// it logs and returns the error so the file can still be kept.
+type Catalog interface {
+	Save(context.Context, Record) error
+	Load(context.Context) (map[string]Record, error)
+}
+
+// Postgres is the movie catalog. The pool connects on the first save.
+type Postgres struct {
+	DSN  string
+	pool *pgxpool.Pool
+}
+
+func (p *Postgres) Save(ctx context.Context, rec Record) error {
+	if err := p.connect(ctx); err != nil {
+		slog.Warn("🗄️ movie catalog unavailable", "err", err)
+		return err
+	}
+	_, err := p.pool.Exec(ctx, `
+		INSERT INTO movies (path, title, year, season, episode, episode_to, episode_title, imdb_id, poster, plot, genre, runtime)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		ON CONFLICT (path) DO UPDATE SET
+			title = EXCLUDED.title,
+			year = EXCLUDED.year,
+			season = EXCLUDED.season,
+			episode = EXCLUDED.episode,
+			episode_to = EXCLUDED.episode_to,
+			episode_title = EXCLUDED.episode_title,
+			imdb_id = EXCLUDED.imdb_id,
+			poster = EXCLUDED.poster,
+			plot = EXCLUDED.plot,
+			genre = EXCLUDED.genre,
+			runtime = EXCLUDED.runtime
+	`, rec.Path, rec.Title, rec.Year, rec.Season, rec.Episode, rec.EpisodeTo, rec.EpisodeTitle, rec.IMDbID, rec.Poster, rec.Plot, rec.Genre, rec.Runtime)
+	if err != nil {
+		slog.Warn("🗄️ could not save the movie", "path", rec.Path, "err", err)
+		return err
+	}
+	slog.Info("🗄️ movie saved", "path", rec.Path, "title", rec.Title, "year", rec.Year, "season", rec.Season, "episode", rec.Episode)
+	return nil
+}
+
+func (p *Postgres) Load(ctx context.Context) (map[string]Record, error) {
+	if err := p.connect(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := p.pool.Query(ctx, `
+		SELECT path, title, year, season, episode, episode_to, episode_title, imdb_id, poster, plot, genre, runtime
+		FROM movies`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Record{}
+	for rows.Next() {
+		var rec Record
+		if err := rows.Scan(&rec.Path, &rec.Title, &rec.Year, &rec.Season, &rec.Episode, &rec.EpisodeTo, &rec.EpisodeTitle, &rec.IMDbID, &rec.Poster, &rec.Plot, &rec.Genre, &rec.Runtime); err != nil {
+			return nil, err
+		}
+		out[rec.Path] = rec
+	}
+	return out, rows.Err()
+}
+
+func (p *Postgres) Close() {
+	if p.pool != nil {
+		p.pool.Close()
+	}
+}
+
+func (p *Postgres) connect(ctx context.Context) error {
+	if p.pool != nil {
+		return nil
+	}
+	if p.DSN == "" {
+		return errNoDatabase
+	}
+	cfg, err := pgxpool.ParseConfig(p.DSN)
+	if err != nil {
+		return err
+	}
+	cfg.MaxConns = 4
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS movies (
+			path text PRIMARY KEY,
+			title text NOT NULL,
+			year int NOT NULL DEFAULT 0,
+			season int NOT NULL DEFAULT 0,
+			episode int NOT NULL DEFAULT 0,
+			episode_to int NOT NULL DEFAULT 0,
+			episode_title text NOT NULL DEFAULT '',
+			imdb_id text NOT NULL DEFAULT '',
+			poster text NOT NULL DEFAULT '',
+			plot text NOT NULL DEFAULT '',
+			genre text NOT NULL DEFAULT '',
+			runtime text NOT NULL DEFAULT '',
+			created_at timestamptz NOT NULL DEFAULT now()
+		)`); err != nil {
+		pool.Close()
+		return err
+	}
+	if _, err := pool.Exec(ctx, `
+		ALTER TABLE movies ADD COLUMN IF NOT EXISTS episode_to int NOT NULL DEFAULT 0;
+		ALTER TABLE movies ADD COLUMN IF NOT EXISTS episode_title text NOT NULL DEFAULT '';
+	`); err != nil {
+		pool.Close()
+		return err
+	}
+	p.pool = pool
+	slog.Info("🗄️ movie catalog connected")
+	return nil
+}

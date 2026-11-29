@@ -565,7 +565,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
           });
         }
       } catch (err) {
-        console.error(`Failed to fetch storage info: ${err.message}`);
+        console.error(`💾 Failed to fetch storage info: ${err.message}`);
         setStorageInfo((prev) => ({ ...prev, loading: false }));
       }
     },
@@ -632,7 +632,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
           errorMsg = `Failed to load files: ${err.message}`;
         }
         setError(errorMsg);
-        console.error("Error fetching files:", err);
+        console.error("📁 Error fetching files:", err);
       } finally {
         if (seq === listSeqRef.current) setLoading(false);
       }

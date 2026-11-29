@@ -893,7 +893,7 @@ export default function MusicPlayerModule({
   // Handle settings
   const handleOpenSettings = () => {
     if (!globalConfig || !saveConfigToDevice) {
-      console.warn("Cannot open music player settings - config not loaded yet");
+      console.warn("🎵 Cannot open music player settings - config not loaded yet");
       return;
     }
     setSettingsModalOpen(true);

@@ -1,0 +1,424 @@
+package videos
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPlanFor(t *testing.T) {
+	h264 := &stream{Codec: "h264", PixFmt: "yuv420p"}
+	mp4 := "mov,mp4,m4a,3gp,3g2,mj2"
+	cases := []struct {
+		name    string
+		p       probe
+		ready   bool
+		changes []string
+	}{
+		{"mp4 h264 aac", probe{Format: mp4, Video: h264, Audios: []stream{{Codec: "aac"}}}, true, nil},
+		{"mp4 h264 mp3", probe{Format: mp4, Video: h264, Audios: []stream{{Codec: "mp3"}}}, true, nil},
+		{"mp4 h264 silent", probe{Format: mp4, Video: h264}, true, nil},
+		{"mp4 h264 aac then ac3", probe{Format: mp4, Video: h264, Audios: []stream{{Codec: "aac"}, {Codec: "ac3"}}}, true, nil},
+		{"mp4 h264 ac3", probe{Container: "MP4", Format: mp4, Video: h264, Audios: []stream{{Codec: "ac3"}}}, false,
+			[]string{"AC-3 audio to AAC"}},
+		{"mkv hevc eac3", probe{Container: "MKV", Format: "matroska,webm", Video: &stream{Codec: "hevc", PixFmt: "yuv420p"}, Audios: []stream{{Codec: "eac3"}}}, false,
+			[]string{"HEVC video to H.264", "E-AC-3 audio to AAC", "MKV to MP4"}},
+		{"mkv h264 aac", probe{Container: "MKV", Format: "matroska,webm", Video: h264, Audios: []stream{{Codec: "aac"}}}, false,
+			[]string{"MKV to MP4"}},
+		{"10-bit h264", probe{Container: "MP4", Format: mp4, Video: &stream{Codec: "h264", PixFmt: "yuv420p10le"}, Audios: []stream{{Codec: "aac"}}}, false,
+			[]string{"10-bit H.264 video to H.264"}},
+		{"blu-ray subtitles", probe{Container: "MKV", Format: "matroska,webm", Video: h264, Audios: []stream{{Codec: "aac"}},
+			Subs: []stream{{Codec: "subrip"}, {Codec: "hdmv_pgs_subtitle"}}}, false,
+			[]string{"MKV to MP4", "drops 1 picture-based subtitle track(s)"}},
+	}
+	for _, c := range cases {
+		pl := planFor(c.p)
+		if pl.ready != c.ready || !reflect.DeepEqual(pl.changes, c.changes) {
+			t.Errorf("%s: ready=%v changes=%q, want ready=%v changes=%q", c.name, pl.ready, pl.changes, c.ready, c.changes)
+		}
+	}
+}
+
+func TestWaitsUntilACopyFinishes(t *testing.T) {
+	root := t.TempDir()
+	ctx := context.Background()
+	old := time.Now().Add(-2 * time.Hour)
+
+	settled := filepath.Join(root, "old.mkv")
+	growing := filepath.Join(root, "new.mkv")
+	safari := filepath.Join(root, "movie.mkv.download", "movie.mkv")
+	if err := os.MkdirAll(filepath.Dir(safari), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{settled, growing, safari} {
+		if err := os.WriteFile(path, []byte("part"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(settled, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Settle = 200 * time.Millisecond
+
+	// At startup a file with an old mtime is trusted. A new one waits, and a
+	// browser's .download folder is never listed.
+	lib.scan(ctx)
+	got := statuses(lib)
+	if got["/Videos/old.mkv"] == Copying || got["/Videos/new.mkv"] != Copying || len(got) != 2 {
+		t.Fatalf("first scan = %v", got)
+	}
+
+	// More data arrives with the mtime set back, as Finder does when it
+	// finishes a copy. The new size alone restarts the wait.
+	time.Sleep(300 * time.Millisecond)
+	if err := os.WriteFile(growing, []byte("partial data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(growing, old, old); err != nil {
+		t.Fatal(err)
+	}
+	lib.scan(ctx)
+	if got := statuses(lib); got["/Videos/new.mkv"] != Copying {
+		t.Fatalf("after growing = %v", got)
+	}
+
+	time.Sleep(300 * time.Millisecond)
+	lib.scan(ctx)
+	if got := statuses(lib); got["/Videos/new.mkv"] == Copying {
+		t.Fatalf("after settling = %v", got)
+	}
+}
+
+func TestDeletesTheTorrentFolderAfterSaving(t *testing.T) {
+	needFFmpeg(t)
+	root := t.TempDir()
+	shelf := t.TempDir()
+	dir := filepath.Join(root, "Courage.the.Cowardly.Dog.1999.1080p.WEB-DL")
+	src := filepath.Join(dir, "Courage.the.Cowardly.Dog.1999.1080p.WEB-DL.mkv")
+	makeSample(t, src, false)
+	if err := os.WriteFile(filepath.Join(dir, "RARBG.txt"), []byte("tracker"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saved := []Record{}
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.Settle = 0
+	lib.Catalog = recordList{save: func(rec Record) { saved = append(saved, rec) }}
+	lib.Find = func(context.Context, string, int, int, int) (MovieInfo, bool) {
+		return MovieInfo{Title: "Courage the Cowardly Dog", Year: 1999, IMDbID: "tt123", Poster: ""}, true
+	}
+	ctx := context.Background()
+	lib.scan(ctx)
+	lib.convert(ctx, lib.next())
+
+	want := "/Videos/Courage the Cowardly Dog (1999)/Courage the Cowardly Dog (1999).mp4"
+	if got := statuses(lib); got[want] != Ready {
+		t.Fatalf("items = %+v", lib.Items())
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("torrent folder still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(shelf, "Courage the Cowardly Dog (1999)", "Courage the Cowardly Dog (1999).mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved) != 1 || saved[0].Title != "Courage the Cowardly Dog" || saved[0].IMDbID != "tt123" {
+		t.Fatalf("catalog = %+v", saved)
+	}
+}
+
+type recordList struct {
+	save func(Record)
+	rows map[string]Record
+}
+
+func (r recordList) Save(_ context.Context, rec Record) error {
+	if r.save != nil {
+		r.save(rec)
+	}
+	return nil
+}
+
+func (r recordList) Load(context.Context) (map[string]Record, error) {
+	return r.rows, nil
+}
+
+func TestReplacesTheOriginalAndKeepsItsTracks(t *testing.T) {
+	needFFmpeg(t)
+	root := t.TempDir()
+	src := filepath.Join(root, "Show", "Season 1", "Episode 1.mkv")
+	makeSample(t, src, true)
+
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Settle = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go lib.Run(ctx)
+
+	want := "/Videos/Show/Season 1/Episode 1.mp4"
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) && statuses(lib)[want] != Ready {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if got := statuses(lib); got[want] != Ready || len(got) != 1 {
+		t.Fatalf("items = %+v", lib.Items())
+	}
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Fatalf("original still there: %v", err)
+	}
+	names, _ := os.ReadDir(filepath.Dir(src))
+	if len(names) != 1 || names[0].Name() != "Episode 1.mp4" {
+		t.Fatalf("folder has %v, want only Episode 1.mp4", names)
+	}
+
+	out, err := lib.Source(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := probeFile(context.Background(), out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !planFor(p).ready || len(p.Audios) != 2 || len(p.Subs) != 1 || len(p.Pics) != 1 {
+		t.Fatalf("converted file: ready=%v audio=%d subs=%d pics=%d", planFor(p).ready, len(p.Audios), len(p.Subs), len(p.Pics))
+	}
+}
+
+func TestDoesNotConvertAFileThatChanged(t *testing.T) {
+	needFFmpeg(t)
+	root := t.TempDir()
+	src := filepath.Join(root, "clip.mkv")
+	makeSample(t, src, false)
+
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Settle = 0
+	ctx := context.Background()
+	lib.scan(ctx)
+	if items := lib.Items(); len(items) != 1 || items[0].Status != Queued {
+		t.Fatalf("items = %+v", items)
+	}
+
+	f, err := os.OpenFile(src, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.Write(make([]byte, 1024))
+	f.Close()
+
+	lib.convert(ctx, lib.next())
+	if items := lib.Items(); items[0].Status != Copying {
+		t.Fatalf("status = %s, want %s", items[0].Status, Copying)
+	}
+	names, _ := os.ReadDir(root)
+	if len(names) != 1 || names[0].Name() != "clip.mkv" {
+		t.Fatalf("folder has %v, want only clip.mkv", names)
+	}
+}
+
+func TestReusesAnEarlierConversion(t *testing.T) {
+	needFFmpeg(t)
+	root := t.TempDir()
+	cache := t.TempDir()
+	src := filepath.Join(root, "clip.mkv")
+	makeSample(t, src, false)
+	info, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(cache, cacheName("/Videos/clip.mkv", stampOf(info)))
+	run(t, "ffmpeg", "-v", "error", "-i", src, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mp4", legacy)
+
+	lib := New(root, "/Videos", cache)
+	lib.Settle = 0
+	ctx := context.Background()
+	lib.scan(ctx)
+	lib.convert(ctx, lib.next())
+
+	if got := statuses(lib); got["/Videos/clip.mp4"] != Ready {
+		t.Fatalf("items = %+v", lib.Items())
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("old conversion was not moved: %v", err)
+	}
+	lib.scan(ctx)
+	if _, err := os.Stat(cache); !os.IsNotExist(err) {
+		t.Fatalf("old conversion folder still there: %v", err)
+	}
+}
+
+func TestReusesAnEarlierConversionIntoANewFolder(t *testing.T) {
+	needFFmpeg(t)
+	root := t.TempDir()
+	shelf := t.TempDir()
+	cache := t.TempDir()
+	name := "Courage the Cowardly Dog - S01 E01-E02 - A Night at the Katz Motel and Cajun Granny Stew (1080p - AMZN Web-DL).mp4"
+	src := filepath.Join(root, "Courage the Cowardly Dog", name)
+	makeSample(t, src, false)
+	info, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	virtual := "/Videos/Courage the Cowardly Dog/" + name
+	legacy := filepath.Join(cache, cacheName(virtual, stampOf(info)))
+	run(t, "ffmpeg", "-v", "error", "-i", src, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mp4", legacy)
+
+	lib := New(root, "/Videos", cache)
+	lib.Shelf = shelf
+	lib.Settle = 0
+	ctx := context.Background()
+	lib.scan(ctx)
+	lib.convert(ctx, lib.next())
+
+	wantName := "Courage the Cowardly Dog - A Night at the Katz Motel and Cajun Granny Stew.mp4"
+	want := "/Videos/Courage the Cowardly Dog/" + wantName
+	if got := statuses(lib); got[want] != Ready {
+		t.Fatalf("items = %+v", lib.Items())
+	}
+	if _, err := os.Stat(filepath.Join(shelf, "Courage the Cowardly Dog", wantName)); err != nil {
+		t.Fatal(err)
+	}
+	var saved Record
+	for _, item := range lib.Items() {
+		if item.Path != want {
+			continue
+		}
+		if item.Season != 1 || item.Episode != 1 || item.EpisodeTo != 2 || item.EpisodeTitle == "" {
+			t.Fatalf("season data = %+v", item)
+		}
+		saved = Record{Path: item.Path, Title: item.Title, Season: item.Season, Episode: item.Episode, EpisodeTo: item.EpisodeTo, EpisodeTitle: item.EpisodeTitle}
+	}
+	again := New(t.TempDir(), "/Videos", t.TempDir())
+	again.Shelf = shelf
+	again.Catalog = recordList{rows: map[string]Record{want: saved}}
+	again.scan(context.Background())
+	got := statuses(again)
+	if got[want] != Ready {
+		t.Fatalf("reloaded = %+v", again.Items())
+	}
+	for _, item := range again.Items() {
+		if item.Path == want && (item.Season != 1 || item.Episode != 1 || item.EpisodeTo != 2 || item.EpisodeTitle == "") {
+			t.Fatalf("reloaded season data = %+v", item)
+		}
+	}
+}
+
+func TestCatalogsAReadyVideoFromOMDb(t *testing.T) {
+	root := t.TempDir()
+	shelf := t.TempDir()
+	name := "Courage the Cowardly Dog - S01E01 - A Night at the Katz Motel.mp4"
+	path := filepath.Join(shelf, "Courage the Cowardly Dog", name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saved := []Record{}
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.Catalog = recordList{save: func(rec Record) { saved = append(saved, rec) }}
+	lib.Find = func(_ context.Context, title string, _, season, episode int) (MovieInfo, bool) {
+		if title != "Courage the Cowardly Dog" || season != 1 || episode != 1 {
+			t.Fatalf("lookup %q season %d episode %d", title, season, episode)
+		}
+		return MovieInfo{
+			Title: "Courage the Cowardly Dog", Year: 1999, EpisodeTitle: "A Night at the Katz Motel",
+			IMDbID: "tt0757091", Plot: "Katz runs a motel.", Genre: "Animation", Runtime: "11 min",
+		}, true
+	}
+	ctx := context.Background()
+	lib.scan(ctx)
+	lib.catalogOne(ctx)
+
+	if len(saved) != 1 || saved[0].IMDbID != "tt0757091" || saved[0].Season != 1 || saved[0].Episode != 1 {
+		t.Fatalf("catalog = %+v", saved)
+	}
+	if saved[0].Plot != "Katz runs a motel." || saved[0].EpisodeTitle != "A Night at the Katz Motel" {
+		t.Fatalf("omdb fields = %+v", saved[0])
+	}
+	for _, item := range lib.Items() {
+		if item.Status == Ready && (item.IMDbID != "tt0757091" || item.Plot == "" || strings.HasSuffix(item.Title, ".mp4")) {
+			t.Fatalf("item = %+v", item)
+		}
+	}
+}
+
+func TestLeavesAFileWhoseNewNameIsTaken(t *testing.T) {
+	needFFmpeg(t)
+	root := t.TempDir()
+	makeSample(t, filepath.Join(root, "clip.mkv"), false)
+	if err := os.WriteFile(filepath.Join(root, "clip.mp4"), []byte("someone else's file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	lib := New(root, "/Videos", "")
+	lib.Settle = 0
+	lib.scan(context.Background())
+	for _, item := range lib.Items() {
+		if item.Path == "/Videos/clip.mkv" {
+			if item.Status != Failed || !strings.Contains(item.Error, "clip.mp4 already exists") {
+				t.Fatalf("item = %+v", item)
+			}
+			return
+		}
+	}
+	t.Fatalf("clip.mkv not listed: %+v", lib.Items())
+}
+
+func statuses(lib *Library) map[string]string {
+	got := map[string]string{}
+	for _, item := range lib.Items() {
+		got[item.Path] = item.Status
+	}
+	return got
+}
+
+func needFFmpeg(t *testing.T) {
+	if !HasFFmpeg() {
+		t.Skip("ffmpeg is not installed")
+	}
+}
+
+// makeSample writes an MKV a browser cannot play: MPEG-4 video and AC-3 audio.
+// The full sample adds a second audio track, subtitles, and cover art.
+func makeSample(t *testing.T, path string, full bool) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-v", "error",
+		"-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=24",
+		"-f", "lavfi", "-i", "sine=duration=2",
+	}
+	if !full {
+		run(t, "ffmpeg", append(args, "-c:v", "mpeg4", "-c:a", "ac3", path)...)
+		return
+	}
+	dir := t.TempDir()
+	subs := filepath.Join(dir, "subs.srt")
+	cover := filepath.Join(dir, "cover.png")
+	if err := os.WriteFile(subs, []byte("1\n00:00:00,000 --> 00:00:01,500\nHello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64", "-frames:v", "1", cover)
+	run(t, "ffmpeg", append(args,
+		"-f", "lavfi", "-i", "sine=frequency=880:duration=2",
+		"-i", subs,
+		"-map", "0", "-map", "1", "-map", "2", "-map", "3",
+		"-c:v", "mpeg4", "-c:a", "ac3", "-c:s", "srt",
+		"-attach", cover, "-metadata:s:t", "mimetype=image/png", "-metadata:s:t", "filename=cover.png",
+		path)...)
+}
+
+func run(t *testing.T, name string, args ...string) {
+	t.Helper()
+	if out, err := exec.Command(name, args...).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+	}
+}

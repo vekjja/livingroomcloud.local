@@ -24,6 +24,8 @@ type Host struct {
 	Dashboard string `json:"dashboard"`
 	Data      string `json:"data"`
 	Log       string `json:"log"`
+	Database  string `json:"database"`
+	OMDBKey   string `json:"omdbKey"`
 }
 
 // Resolve finds the config file.
@@ -83,6 +85,8 @@ func Read(path string) (Host, error) {
 	host.Dashboard = resolvePath(base, host.Dashboard)
 	host.Data = resolvePath(base, host.Data)
 	host.Log = resolvePath(base, host.Log)
+	host.Database = strings.TrimSpace(host.Database)
+	host.OMDBKey = strings.TrimSpace(host.OMDBKey)
 	return host, nil
 }
 

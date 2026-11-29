@@ -29,22 +29,22 @@ type controlMsg struct {
 
 func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	if !originAllowed(r) {
-		slog.Warn("control rejected", "reason", "origin", "origin", r.Header.Get("Origin"), "remote", r.RemoteAddr)
+		slog.Warn("🔌 control rejected", "reason", "origin", "origin", r.Header.Get("Origin"), "remote", r.RemoteAddr)
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
-		slog.Warn("control accept failed", "remote", r.RemoteAddr, "err", err)
+		slog.Warn("🔌 control accept failed", "remote", r.RemoteAddr, "err", err)
 		return
 	}
 	conn.SetReadLimit(1 << 20)
 	if !s.allowed(r) {
-		slog.Warn("control rejected", "reason", "unauthorized", "remote", r.RemoteAddr)
+		slog.Warn("🔌 control rejected", "reason", "unauthorized", "remote", r.RemoteAddr)
 		_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized")
 		return
 	}
-	slog.Info("control connected", "remote", r.RemoteAddr)
+	slog.Info("🔌 control connected", "remote", r.RemoteAddr)
 	defer conn.Close(websocket.StatusNormalClosure, "")
 	sock := &socket{conn: conn}
 	ctx := r.Context()
@@ -55,7 +55,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.handleControl(ctx, sock, data); err != nil {
-			slog.Warn("control write failed", "remote", r.RemoteAddr, "err", err)
+			slog.Warn("🔌 control write failed", "remote", r.RemoteAddr, "err", err)
 			return
 		}
 	}
@@ -95,7 +95,7 @@ func (s *Server) handleControl(ctx context.Context, sock *socket, data []byte) e
 	case "take_snapshot":
 		return sock.Text(ctx, map[string]any{"cmd": msg.Cmd, "ok": false, "error": "camera_unavailable"})
 	default:
-		slog.Warn("control unknown", "cmd", msg.Cmd)
+		slog.Warn("🎛️ control unknown", "cmd", msg.Cmd)
 		return sock.Text(ctx, map[string]any{"cmd": msg.Cmd, "ok": false, "error": "unknown_cmd"})
 	}
 }
@@ -109,9 +109,10 @@ func (s *Server) setConfig(ctx context.Context, sock *socket, raw json.RawMessag
 		return sock.Text(ctx, map[string]any{"cmd": "set_config", "ok": false, "error": "invalid_path"})
 	}
 	if err := s.Config.Merge(patch); err != nil {
-		slog.Error("save config", "err", err)
+		slog.Error("⚙️ save config failed", "err", err)
 		return sock.Text(ctx, map[string]any{"cmd": "set_config", "ok": false, "error": "write_failed"})
 	}
+	slog.Info("⚙️ config saved", "keys", len(patch))
 	return sock.Text(ctx, map[string]any{"cmd": "set_config", "ok": true})
 }
 
@@ -155,40 +156,40 @@ func (s *Server) wsList(ctx context.Context, sock *socket, msg controlMsg) error
 		files, err = s.Files.List(msg.FS, msg.Path)
 	}
 	if err != nil {
-		slog.Warn("list files", "fs", msg.FS, "path", msg.Path, "err", fsys.Code(err))
+		slog.Warn("📁 list files failed", "fs", msg.FS, "path", msg.Path, "err", fsys.Code(err))
 		return sock.Text(ctx, map[string]any{"cmd": "list_files", "ok": false, "error": fsys.Code(err)})
 	}
-	slog.Info("list files", "fs", msg.FS, "path", msg.Path, "count", len(files))
+	slog.Info("📁 list files", "fs", msg.FS, "path", msg.Path, "count", len(files))
 	return sock.Text(ctx, map[string]any{"cmd": "list_files", "ok": true, "files": files})
 }
 
 func (s *Server) wsCode(ctx context.Context, sock *socket, cmd string, err error) error {
 	if err != nil {
-		slog.Warn(cmd, "err", fsys.Code(err))
+		slog.Warn("📁 "+cmd+" failed", "err", fsys.Code(err))
 		return sock.Text(ctx, map[string]any{"cmd": cmd, "ok": false, "error": fsys.Code(err)})
 	}
-	slog.Info(cmd)
+	slog.Info("📁 " + cmd)
 	return sock.Text(ctx, map[string]any{"cmd": cmd, "ok": true})
 }
 
 func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 	if !originAllowed(r) {
-		slog.Warn("media rejected", "reason", "origin", "origin", r.Header.Get("Origin"), "remote", r.RemoteAddr)
+		slog.Warn("🔌 media rejected", "reason", "origin", "origin", r.Header.Get("Origin"), "remote", r.RemoteAddr)
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
-		slog.Warn("media accept failed", "remote", r.RemoteAddr, "err", err)
+		slog.Warn("🔌 media accept failed", "remote", r.RemoteAddr, "err", err)
 		return
 	}
 	conn.SetReadLimit(32 << 20)
 	if !s.allowed(r) {
-		slog.Warn("media rejected", "reason", "unauthorized", "remote", r.RemoteAddr)
+		slog.Warn("🔌 media rejected", "reason", "unauthorized", "remote", r.RemoteAddr)
 		_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized")
 		return
 	}
-	slog.Info("media connected", "remote", r.RemoteAddr)
+	slog.Info("🔌 media connected", "remote", r.RemoteAddr)
 	defer conn.Close(websocket.StatusNormalClosure, "")
 	sock := &socket{conn: conn}
 	session := media.NewSession(s.Files)
@@ -207,7 +208,7 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 			call = session.HandleText(ctx, sock, data)
 		}
 		if call != nil {
-			slog.Warn("media write failed", "remote", r.RemoteAddr, "err", call)
+			slog.Warn("🔌 media write failed", "remote", r.RemoteAddr, "err", call)
 			return
 		}
 	}
@@ -216,10 +217,10 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 func logSocketEnd(name, remote string, err error) {
 	status := websocket.CloseStatus(err)
 	if status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
-		slog.Info(name+" disconnected", "remote", remote)
+		slog.Info("🔌 "+name+" disconnected", "remote", remote)
 		return
 	}
-	slog.Warn(name+" disconnected", "remote", remote, "status", status, "err", err)
+	slog.Warn("🔌 "+name+" disconnected", "remote", remote, "status", status, "err", err)
 }
 
 func originAllowed(r *http.Request) bool {

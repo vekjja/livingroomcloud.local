@@ -304,7 +304,7 @@ export default function LogsSettingsModal({
       if (error.name === "AbortError") {
         setLogError("Request timed out - device may be offline");
       } else {
-        console.error("Failed to fetch logs:", error);
+        console.error("📜 Failed to fetch logs:", error);
         setLogError(`Failed to fetch logs: ${error.message}`);
       }
     } finally {
@@ -428,7 +428,7 @@ export default function LogsSettingsModal({
       // Use saveConfigToDevice which handles PUT /config
       await saveConfigToDevice(partialConfig);
     } catch (error) {
-      console.error("Failed to update log settings:", error);
+      console.error("📜 Failed to update log settings:", error);
       setLogError(`Failed to update log settings: ${error.message}`);
     }
   };

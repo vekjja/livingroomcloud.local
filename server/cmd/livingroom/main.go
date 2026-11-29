@@ -23,14 +23,14 @@ func main() {
 
 	configPath, err := config.Resolve(*configFlag)
 	if err != nil {
-		slog.Error("startup failed", "err", err)
+		slog.Error("🏠 startup failed", "err", err)
 		os.Exit(1)
 	}
 	var host config.Host
 	if configPath != "" {
 		host, err = config.Read(configPath)
 		if err != nil {
-			slog.Error("startup failed", "err", err)
+			slog.Error("🏠 startup failed", "err", err)
 			os.Exit(1)
 		}
 	}
@@ -39,7 +39,7 @@ func main() {
 
 	srv, err := httpapi.New(layout)
 	if err != nil {
-		slog.Error("startup failed", "err", err)
+		slog.Error("🏠 startup failed", "err", err)
 		os.Exit(1)
 	}
 
@@ -51,7 +51,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("listening", "addr", addr, "config", configPath)
+		slog.Info("🏠 listening", "addr", addr, "config", configPath)
 		fmt.Printf("Living Room Cloud  http://localhost%s\n", portSuffix(addr))
 		if configPath != "" {
 			fmt.Printf("  config             %s\n", configPath)
@@ -76,14 +76,17 @@ func main() {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	select {
 	case err := <-errCh:
+		srv.Close()
 		if err != nil && err != http.ErrServerClosed {
-			slog.Error("server stopped", "err", err)
+			slog.Error("🏠 server stopped", "err", err)
 			os.Exit(1)
 		}
-	case <-sig:
+	case s := <-sig:
+		slog.Info("🏠 shutting down", "signal", s.String())
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpServer.Shutdown(ctx)
+		srv.Close()
 	}
 }
 

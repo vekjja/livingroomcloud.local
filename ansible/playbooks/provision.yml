@@ -10,10 +10,8 @@
     - { role: packages, tags: ['packages', 'config'] }
     - { role: shell, tags: ['shell', 'config'] }
     - { role: files, tags: ['files', 'config'] }
-
-    # - { role: smb, tags: ['smb', 'filesystem'] }
-
-    - { role: ufw, tags: ['ufw', 'network'] }
-    # - { role: wakeonlan, tags: ['wakeonlan', 'network'] }
-
+    - { role: ufw, tags: ['ufw', 'config'] }
+    - { role: postgres, tags: ['postgres', 'config'] }
+    
     - { role: livingroomcloud, tags: ['livingroomcloud', 'deploy'] }
+

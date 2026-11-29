@@ -1,0 +1,1062 @@
+// Package videos keeps every file in the video library playable by a browser's
+// <video> element. Downloads land in Root. Once a file has finished copying,
+// it is converted if needed and saved under Shelf with the same folders and a
+// readable name. The original file is deleted, and when a download folder has
+// no videos left its leftover torrent files go with it.
+package videos
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	Copying    = "copying"
+	Ready      = "ready"
+	Queued     = "queued"
+	Converting = "converting"
+	Failed     = "failed"
+)
+
+// Download folders that hold a file until it is complete, like Safari's
+// name.mkv.download/. Incomplete single files (.part, .crdownload, .!qB) are
+// already skipped because their extension is not a video.
+var partialDirs = []string{".download", ".crdownload", ".part"}
+
+var extensions = map[string]bool{
+	".mp4": true, ".m4v": true, ".mov": true, ".mkv": true, ".webm": true,
+	".avi": true, ".wmv": true, ".flv": true, ".ts": true, ".m2ts": true,
+	".mpg": true, ".mpeg": true, ".3gp": true,
+}
+
+// ErrNotReady is returned for a video that is still waiting to be converted.
+var ErrNotReady = errors.New("video is not ready to stream")
+
+// Item is one video as the dashboard sees it.
+type Item struct {
+	Path         string   `json:"path"`
+	Name         string   `json:"name"`
+	Title        string   `json:"title,omitempty"`
+	Year         int      `json:"year,omitempty"`
+	Season       int      `json:"season,omitempty"`
+	Episode      int      `json:"episode,omitempty"`
+	EpisodeTo    int      `json:"episodeTo,omitempty"`
+	EpisodeTitle string   `json:"episodeTitle,omitempty"`
+	IMDbID       string   `json:"imdbId,omitempty"`
+	Plot         string   `json:"plot,omitempty"`
+	Genre        string   `json:"genre,omitempty"`
+	Runtime      string   `json:"runtime,omitempty"`
+	Status       string   `json:"status"`
+	Size         int64    `json:"size"`
+	Poster       string   `json:"poster,omitempty"`
+	Progress     float64  `json:"progress"`
+	Duration     float64  `json:"duration"`
+	Changes      []string `json:"changes,omitempty"`
+	Error        string   `json:"error,omitempty"`
+}
+
+type entry struct {
+	Item
+	full     string
+	stamp    string
+	since    time.Time
+	target   string
+	legacy   string
+	moveOnly bool
+	info     MovieInfo
+	probe    probe
+	started  time.Time
+}
+
+// Library scans Root and converts what the browser cannot play in place.
+type Library struct {
+	Root    string
+	Virtual string
+	// Shelf is the organized library. Empty means a conversion replaces the
+	// original in Root, which the tests use. The server sets this to its data
+	// directory so downloads and the library stay apart.
+	Shelf string
+	// Cache is where earlier versions kept conversions under hashed names.
+	// Those files are moved into the library instead of converting again.
+	Cache   string
+	Catalog Catalog
+	// Find asks OMDb for the title and poster. Nil skips the lookup.
+	Find Lookup
+	// Settle is how long a file's size and modified time must stay the same
+	// before it counts as fully copied or downloaded.
+	Settle time.Duration
+
+	mu      sync.Mutex
+	entries map[string]*entry
+	wake    chan struct{}
+
+	scanned  bool
+	summary  string
+	noFFmpeg bool
+}
+
+// UseServices connects the movie catalog and OMDb when the values are set.
+func (l *Library) UseServices(dsn, omdbKey string) {
+	if dsn != "" {
+		l.Catalog = &Postgres{DSN: dsn}
+	}
+	if omdbKey != "" {
+		l.Find = omdbLookup(omdbKey)
+	}
+}
+
+// Close releases the catalog connection.
+func (l *Library) Close() {
+	if db, ok := l.Catalog.(*Postgres); ok {
+		db.Close()
+	}
+}
+
+func New(root, virtual, cache string) *Library {
+	return &Library{
+		Root:    root,
+		Virtual: strings.TrimRight(virtual, "/"),
+		Cache:   cache,
+		Settle:  time.Minute,
+		entries: map[string]*entry{},
+		wake:    make(chan struct{}, 1),
+	}
+}
+
+// HasFFmpeg reports whether conversion is possible on this host.
+func HasFFmpeg() bool {
+	_, a := exec.LookPath("ffmpeg")
+	_, b := exec.LookPath("ffprobe")
+	return a == nil && b == nil
+}
+
+// Items lists every video, sorted by path.
+func (l *Library) Items() []Item {
+	l.mu.Lock()
+	items := make([]Item, 0, len(l.entries))
+	for _, e := range l.entries {
+		items = append(items, e.Item)
+	}
+	l.mu.Unlock()
+	sort.Slice(items, func(i, j int) bool {
+		return strings.ToLower(items[i].Path) < strings.ToLower(items[j].Path)
+	})
+	return items
+}
+
+// Source is the file to stream for a ready video.
+func (l *Library) Source(virtual string) (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.entries[virtual]
+	if !ok {
+		return "", fs.ErrNotExist
+	}
+	if e.Status != Ready {
+		return "", ErrNotReady
+	}
+	return e.full, nil
+}
+
+// Retry queues a failed video again.
+func (l *Library) Retry(virtual string) bool {
+	l.mu.Lock()
+	e, ok := l.entries[virtual]
+	if ok && e.Status == Failed {
+		e.Status, e.Error, e.Progress = Queued, "", 0
+	}
+	l.mu.Unlock()
+	if ok {
+		slog.Info("🎬 video retry queued", "path", virtual)
+		l.poke()
+	}
+	return ok
+}
+
+func (l *Library) poke() {
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run scans the library, converts what is queued, and rescans every 30 seconds
+// so new files show up without a restart, or every 10 while a file is still
+// copying. It returns when ctx is done.
+func (l *Library) Run(ctx context.Context) {
+	for {
+		l.scan(ctx)
+		for ctx.Err() == nil {
+			e := l.next()
+			if e == nil {
+				break
+			}
+			l.convert(ctx, e)
+		}
+		l.catalogOne(ctx)
+		wait := 30 * time.Second
+		if l.copying() {
+			wait = 10 * time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		case <-l.wake:
+		}
+	}
+}
+
+func (l *Library) copying() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, e := range l.entries {
+		if e.Status == Copying {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *Library) scan(ctx context.Context) {
+	type found struct {
+		full, virtual, stamp string
+		size                 int64
+		mod                  time.Time
+	}
+	var files []found
+	err := filepath.WalkDir(l.Root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if path == l.Root {
+				return err
+			}
+			return nil
+		}
+		name := d.Name()
+		// Scans never overlap a conversion, so a hidden temp file is left
+		// over from a conversion that was interrupted.
+		if !d.IsDir() && strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".mp4.part") {
+			if err := os.Remove(path); err == nil {
+				slog.Info("🧹 removed unfinished conversion", "file", path)
+			}
+			return nil
+		}
+		if path != l.Root && (strings.HasPrefix(name, ".") || d.IsDir() && isPartialDir(name)) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() || !extensions[strings.ToLower(filepath.Ext(path))] || isSample(name) {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		files = append(files, found{
+			full:    path,
+			virtual: l.virtualOf(path),
+			stamp:   stampOf(info),
+			size:    info.Size(),
+			mod:     info.ModTime(),
+		})
+		return nil
+	})
+	if err != nil {
+		slog.Warn("🎬 video scan failed", "root", l.Root, "err", err)
+		return
+	}
+	if missing := !HasFFmpeg(); missing != l.noFFmpeg {
+		l.noFFmpeg = missing
+		if missing {
+			slog.Warn("🎬 ffmpeg is not installed; only MP4 videos that already play in a browser are listed")
+		} else {
+			slog.Info("🎬 ffmpeg found; videos will be converted")
+		}
+	}
+
+	seen := make(map[string]bool, len(files))
+	for _, f := range files {
+		if ctx.Err() != nil {
+			return
+		}
+		seen[f.virtual] = true
+		l.mu.Lock()
+		old, ok := l.entries[f.virtual]
+		l.mu.Unlock()
+		if ok && old.stamp == f.stamp && old.Status != Copying {
+			continue
+		}
+
+		// A file still being copied or downloaded keeps changing size or
+		// modified time. Wait until it has been still for Settle. Files that
+		// are already here when the server starts only need an old mtime.
+		since := time.Now()
+		switch {
+		case ok && old.stamp == f.stamp:
+			since = old.since
+		case !l.scanned:
+			since = time.Time{}
+		}
+		if time.Since(f.mod) < l.Settle || time.Since(since) < l.Settle {
+			if !ok || old.Status != Copying {
+				slog.Info("📥 video still copying; waiting for it to finish", "path", f.virtual, "size", f.size)
+			}
+			l.mu.Lock()
+			l.entries[f.virtual] = &entry{
+				Item:  Item{Path: f.virtual, Name: filepath.Base(f.full), Status: Copying, Size: f.size},
+				full:  f.full,
+				stamp: f.stamp,
+				since: since,
+			}
+			l.mu.Unlock()
+			continue
+		}
+		if ok && old.Status == Copying {
+			slog.Info("📥 video copy finished", "path", f.virtual, "size", f.size)
+		}
+
+		e := l.check(ctx, f.full, f.virtual, f.stamp)
+		e.Size, e.since = f.size, since
+		switch e.Status {
+		case Queued:
+			slog.Info("🎬 video needs converting", "path", e.Path, "changes", strings.Join(e.Changes, ", "))
+		case Failed:
+			slog.Warn("🎬 video check failed", "path", e.Path, "err", e.Error)
+		}
+		l.mu.Lock()
+		l.entries[f.virtual] = e
+		l.mu.Unlock()
+	}
+
+	l.mu.Lock()
+	keep := map[string]bool{}
+	counts := map[string]int{}
+	for virtual, e := range l.entries {
+		if !seen[virtual] {
+			slog.Info("🎬 video removed", "path", virtual)
+			delete(l.entries, virtual)
+			continue
+		}
+		counts[e.Status]++
+		if e.legacy != "" {
+			keep[filepath.Base(e.legacy)] = true
+		}
+	}
+	l.mu.Unlock()
+	if summary := fmt.Sprint(len(seen), counts); summary != l.summary {
+		l.summary = summary
+		slog.Info("🎬 video library", "root", l.Root, "videos", len(seen),
+			"ready", counts[Ready], "copying", counts[Copying], "queued", counts[Queued],
+			"converting", counts[Converting], "failed", counts[Failed])
+	}
+	l.scanned = true
+	l.scanShelf()
+	l.applyCatalog(ctx)
+	// An unmounted or empty library would otherwise throw away old conversions.
+	if len(files) > 0 {
+		l.prune(keep)
+	}
+}
+
+// applyCatalog fills season and episode data that the file name no longer shows.
+func (l *Library) applyCatalog(ctx context.Context) {
+	if l.Catalog == nil {
+		return
+	}
+	rows, err := l.Catalog.Load(ctx)
+	if err != nil {
+		slog.Warn("🗄️ could not read the movie catalog", "err", err)
+		return
+	}
+	if len(rows) == 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for path, rec := range rows {
+		e, ok := l.entries[path]
+		if !ok {
+			continue
+		}
+		if rec.Title != "" {
+			e.Title = rec.Title
+		}
+		if rec.Year > 0 {
+			e.Year = rec.Year
+		}
+		if rec.Season > 0 {
+			e.Season, e.Episode, e.EpisodeTo = rec.Season, rec.Episode, rec.EpisodeTo
+		}
+		if rec.EpisodeTitle != "" {
+			e.EpisodeTitle = rec.EpisodeTitle
+		}
+		if rec.IMDbID != "" {
+			e.IMDbID = rec.IMDbID
+		}
+		if rec.Plot != "" {
+			e.Plot = rec.Plot
+		}
+		if rec.Genre != "" {
+			e.Genre = rec.Genre
+		}
+		if rec.Runtime != "" {
+			e.Runtime = rec.Runtime
+		}
+		if e.Poster == "" && rec.Poster != "" {
+			e.Poster = rec.Poster
+		}
+	}
+}
+
+// catalogOne asks OMDb about one ready video that is not in Postgres yet and
+// saves the result. One video per pass keeps a slow lookup from holding up
+// conversion.
+func (l *Library) catalogOne(ctx context.Context) {
+	if l.Catalog == nil || l.Find == nil || ctx.Err() != nil {
+		return
+	}
+	rows, err := l.Catalog.Load(ctx)
+	if err != nil {
+		slog.Warn("🗄️ could not read the movie catalog", "err", err)
+		return
+	}
+	l.mu.Lock()
+	var pick *entry
+	for _, e := range l.entries {
+		if e.Status != Ready {
+			continue
+		}
+		if _, ok := rows[e.Path]; ok {
+			continue
+		}
+		if e.Title == "" && releaseOf(e.full).Title == "" {
+			continue
+		}
+		pick = e
+		break
+	}
+	l.mu.Unlock()
+	if pick == nil {
+		return
+	}
+	l.identify(ctx, pick)
+	if pick.info.Title == "" && pick.IMDbID == "" {
+		return
+	}
+	l.remember(ctx, pick)
+}
+
+// scanShelf lists movies already saved in the organized library.
+func (l *Library) scanShelf() {
+	if l.Shelf == "" || l.Shelf == l.Root {
+		return
+	}
+	_ = filepath.WalkDir(l.Shelf, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !extensions[strings.ToLower(filepath.Ext(path))] {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		virtual := l.virtualOf(path)
+		rel := parseRelease(d.Name())
+		l.mu.Lock()
+		if _, ok := l.entries[virtual]; !ok {
+			e := &entry{
+				Item: Item{
+					Path: virtual, Name: d.Name(), Status: Ready, Size: info.Size(),
+					Poster: l.posterVirtual(path),
+				},
+				full: path, stamp: stampOf(info), since: info.ModTime(),
+			}
+			e.applyRelease(rel)
+			l.entries[virtual] = e
+		}
+		l.mu.Unlock()
+		return nil
+	})
+}
+
+// check probes one file and decides whether it is ready or needs converting.
+func (l *Library) check(ctx context.Context, full, virtual, stamp string) *entry {
+	e := &entry{
+		Item:  Item{Path: virtual, Name: filepath.Base(full)},
+		full:  full,
+		stamp: stamp,
+	}
+	if !HasFFmpeg() {
+		if isMP4(full) {
+			e.Status = Ready
+		} else {
+			e.Status, e.Error = Failed, "ffmpeg is not installed on the server"
+		}
+		return e
+	}
+	p, err := probeFile(ctx, full)
+	if err != nil {
+		e.Status, e.Error = Failed, err.Error()
+		return e
+	}
+	e.probe = p
+	e.Duration = p.Duration
+	if p.Video == nil {
+		e.Status, e.Error = Failed, "no video stream"
+		return e
+	}
+	pl := planFor(p)
+	rel := releaseOf(full)
+	e.applyRelease(rel)
+	if pl.ready && l.onShelf(full) {
+		e.Status = Ready
+		e.Poster = l.posterVirtual(full)
+		return e
+	}
+	if pl.ready && l.Shelf != "" && l.Shelf != l.Root {
+		e.moveOnly = true
+		e.Status = Queued
+		e.target = l.destination(full, rel)
+		if occupied(e.target, full) {
+			e.moveOnly = false
+			e.Status = Failed
+			e.Error = filepath.Base(e.target) + " already exists in this folder; remove one of them to convert this file"
+		}
+		return e
+	}
+	if pl.ready {
+		e.Status = Ready
+		return e
+	}
+	e.Changes = pl.changes
+	e.target = l.destination(full, rel)
+	if occupied(e.target, full) {
+		e.Status = Failed
+		e.Error = filepath.Base(e.target) + " already exists in this folder; remove one of them to convert this file"
+		return e
+	}
+	// Old conversions kept only the first audio track, so they are reused only
+	// when the original has nothing else worth keeping.
+	if l.Cache != "" && len(p.Audios) <= 1 && len(keptSubs(p)) == 0 && len(keptPics(p)) == 0 {
+		legacy := filepath.Join(l.Cache, cacheName(virtual, stamp))
+		if _, err := os.Stat(legacy); err == nil {
+			e.legacy = legacy
+		}
+	}
+	e.Status = Queued
+	return e
+}
+
+func (l *Library) next() *entry {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var pick *entry
+	for _, e := range l.entries {
+		if e.Status == Queued && (pick == nil || strings.ToLower(e.Path) < strings.ToLower(pick.Path)) {
+			pick = e
+		}
+	}
+	if pick != nil {
+		pick.Status, pick.Progress, pick.started = Converting, 0, time.Now()
+	}
+	return pick
+}
+
+func (l *Library) convert(ctx context.Context, e *entry) {
+	if l.sourceChanged(e, "before converting") {
+		return
+	}
+	var err error
+	tmp := e.legacy
+	reused := false
+	if tmp != "" {
+		if err := verify(ctx, tmp, e.Duration); err != nil {
+			slog.Warn("♻️ earlier conversion is unusable; converting again", "path", e.Path, "err", err)
+			_ = os.Remove(tmp)
+			tmp = ""
+		} else {
+			reused = true
+			slog.Info("♻️ reusing earlier conversion", "path", e.Path, "file", tmp)
+		}
+		e.legacy = ""
+	}
+	rel := l.identify(ctx, e)
+	e.target = l.destination(e.full, rel)
+	if e.moveOnly {
+		slog.Info("📚 moving video into the library", "path", e.Path, "to", e.target)
+		if mkErr := os.MkdirAll(filepath.Dir(e.target), 0o755); mkErr != nil {
+			err = mkErr
+		} else if err = moveFile(e.full, e.target); err == nil {
+			l.removeDownload(e.full)
+		}
+	} else if tmp == "" {
+		if mkErr := os.MkdirAll(filepath.Dir(e.target), 0o755); mkErr != nil {
+			err = mkErr
+		} else {
+			tmp = filepath.Join(filepath.Dir(e.target), "."+filepath.Base(e.target)+".part")
+			slog.Info("🎬 video convert", "path", e.Path, "to", e.target, "changes", strings.Join(e.Changes, ", "))
+			err = l.transcode(ctx, e, tmp)
+			if err == nil {
+				err = verify(ctx, tmp, e.Duration)
+			}
+		}
+	}
+	// A paused download can resume while ffmpeg reads it. That copy is incomplete.
+	// A plain move has already taken the file, so there is nothing to recheck.
+	if err == nil && !e.moveOnly && l.sourceChanged(e, "while converting") {
+		_ = os.Remove(tmp)
+		return
+	}
+	var info fs.FileInfo
+	if err == nil && !e.moveOnly {
+		info, err = l.publish(e, tmp)
+	} else if err == nil {
+		info, err = os.Stat(e.target)
+	}
+	if err != nil && tmp != "" && !reused {
+		_ = os.Remove(tmp)
+	}
+	if err == nil {
+		l.remember(ctx, e)
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch {
+	case err == nil:
+		from := e.Path
+		delete(l.entries, e.Path)
+		e.full, e.stamp, e.target = e.target, stampOf(info), ""
+		e.Path, e.Name, e.Size = l.virtualOf(e.full), info.Name(), info.Size()
+		e.Status, e.Progress, e.Changes = Ready, 1, nil
+		l.entries[e.Path] = e
+		slog.Info("🎬 video converted", "from", from, "to", e.Path, "took", time.Since(e.started).Round(time.Second).String())
+	case ctx.Err() != nil:
+		e.Status, e.Progress = Queued, 0
+		slog.Info("🎬 video convert stopped", "path", e.Path, "reason", "server stopping")
+	default:
+		e.Status, e.Error = Failed, err.Error()
+		slog.Warn("🎬 video convert failed", "path", e.Path, "err", err)
+	}
+}
+
+// publish moves a checked conversion into the library and deletes the download.
+func (l *Library) publish(e *entry, tmp string) (fs.FileInfo, error) {
+	original := e.full
+	if err := os.MkdirAll(filepath.Dir(e.target), 0o755); err != nil {
+		return nil, fmt.Errorf("could not create the library folder: %w", err)
+	}
+	if err := moveFile(tmp, e.target); err != nil {
+		return nil, fmt.Errorf("could not move the converted file into place: %w", err)
+	}
+	info, err := os.Stat(e.target)
+	if err != nil {
+		return nil, err
+	}
+	l.removeDownload(original)
+	return info, nil
+}
+
+// destination is the library path for a finished video. Folders are kept and
+// cleaned; the file gets a readable name.
+func (l *Library) destination(full string, rel release) string {
+	base := l.Root
+	parentRoot := l.Root
+	if l.Shelf != "" {
+		base = l.Shelf
+	}
+	if l.onShelf(full) {
+		parentRoot = l.Shelf
+	}
+	parent, err := filepath.Rel(parentRoot, filepath.Dir(full))
+	relDir := ""
+	if err == nil && parent != "." {
+		var parts []string
+		for _, component := range strings.Split(filepath.ToSlash(parent), "/") {
+			if component == "" || component == "." {
+				continue
+			}
+			parts = append(parts, folderName(component))
+		}
+		relDir = filepath.Join(parts...)
+	}
+	return filepath.Join(base, relDir, libraryName(rel)+".mp4")
+}
+
+func releaseOf(full string) release {
+	rel := parseRelease(filepath.Base(full))
+	if rel.Title != "" {
+		return rel
+	}
+	parent := parseRelease(filepath.Base(filepath.Dir(full)))
+	parent.Season, parent.Episode, parent.EpisodeTo = rel.Season, rel.Episode, rel.EpisodeTo
+	if parent.EpisodeTitle == "" {
+		parent.EpisodeTitle = rel.EpisodeTitle
+	}
+	return parent
+}
+
+// identify asks OMDb and copies the result onto the video. The returned
+// release is what the saved file is named from. A series lookup keeps the
+// show title; a single episode also gets its episode title.
+func (l *Library) identify(ctx context.Context, e *entry) release {
+	rel := releaseOf(e.full)
+	if e.Season > 0 {
+		rel.Season, rel.Episode, rel.EpisodeTo = e.Season, e.Episode, e.EpisodeTo
+	}
+	if rel.EpisodeTitle == "" {
+		rel.EpisodeTitle = e.EpisodeTitle
+	}
+	if rel.Title == "" {
+		rel.Title = e.Title
+	}
+	season, episode := 0, 0
+	if rel.Season > 0 && rel.Episode > 0 && (rel.EpisodeTo == 0 || rel.EpisodeTo == rel.Episode) {
+		season, episode = rel.Season, rel.Episode
+	}
+	if l.Find != nil && rel.Title != "" {
+		if info, ok := l.Find(ctx, rel.Title, rel.Year, season, episode); ok {
+			e.info = info
+			if info.Title != "" {
+				rel.Title = info.Title
+			}
+			if info.Year > 0 {
+				rel.Year = info.Year
+			}
+			if info.EpisodeTitle != "" && season > 0 {
+				rel.EpisodeTitle = info.EpisodeTitle
+			}
+			e.IMDbID, e.Plot, e.Genre, e.Runtime = info.IMDbID, info.Plot, info.Genre, info.Runtime
+			slog.Info("🎨 found the movie", "title", info.Title, "year", info.Year, "imdb", info.IMDbID)
+		}
+	}
+	e.applyRelease(rel)
+	return rel
+}
+
+func (item *Item) applyRelease(rel release) {
+	item.Title = rel.Title
+	item.Year = rel.Year
+	item.Season = rel.Season
+	item.Episode = rel.Episode
+	item.EpisodeTo = rel.EpisodeTo
+	item.EpisodeTitle = rel.EpisodeTitle
+}
+
+func (l *Library) remember(ctx context.Context, e *entry) {
+	file := e.target
+	if file == "" {
+		file = e.full
+	}
+	if e.info.Poster != "" {
+		poster := filepath.Join(filepath.Dir(file), "poster.jpg")
+		if err := downloadPoster(ctx, e.info.Poster, poster); err != nil {
+			slog.Warn("🎨 could not download the poster", "title", e.Title, "err", err)
+		} else {
+			e.Poster = l.virtualOf(poster)
+			slog.Info("🎨 poster saved", "path", e.Poster)
+		}
+	} else {
+		e.Poster = l.posterVirtual(e.target)
+	}
+	if l.Catalog == nil {
+		return
+	}
+	if err := l.Catalog.Save(ctx, Record{
+		Path: l.virtualOf(file), Title: e.Title, Year: e.Year,
+		Season: e.Season, Episode: e.Episode, EpisodeTo: e.EpisodeTo, EpisodeTitle: e.EpisodeTitle,
+		IMDbID: e.IMDbID, Poster: e.Poster, Plot: e.Plot, Genre: e.Genre, Runtime: e.Runtime,
+	}); err != nil {
+		slog.Warn("🗄️ movie was saved on disk but not in the catalog", "path", file, "err", err)
+	}
+}
+
+// removeDownload deletes the source file, then any download folder that no
+// longer contains a video. The library root is never removed.
+func (l *Library) removeDownload(original string) {
+	if _, err := os.Stat(original); err == nil {
+		if err := os.Remove(original); err != nil {
+			slog.Warn("🗑️ could not remove the original", "path", original, "err", err)
+			return
+		}
+		slog.Info("🗑️ removed original", "path", original)
+	}
+	if l.Shelf == "" || samePath(l.Shelf, l.Root) {
+		return
+	}
+	dir := filepath.Dir(original)
+	root := filepath.Clean(l.Root)
+	for {
+		dir = filepath.Clean(dir)
+		if dir == root || !strings.HasPrefix(dir, root+string(os.PathSeparator)) {
+			return
+		}
+		if directoryHasVideo(dir) {
+			return
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			slog.Warn("🗑️ could not remove the download folder", "dir", dir, "err", err)
+			return
+		}
+		slog.Info("🗑️ removed download folder", "dir", dir)
+		dir = filepath.Dir(dir)
+	}
+}
+
+func directoryHasVideo(dir string) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if extensions[strings.ToLower(filepath.Ext(path))] && !isSample(d.Name()) {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+func samePath(a, b string) bool {
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+func occupied(target, self string) bool {
+	other, err := os.Stat(target)
+	if err != nil {
+		return false
+	}
+	mine, err := os.Stat(self)
+	return err != nil || !os.SameFile(mine, other)
+}
+
+// Poster is the cover image saved beside a library video.
+func (l *Library) Poster(virtual string) (string, error) {
+	if l.Shelf == "" || !strings.HasSuffix(strings.ToLower(virtual), "/poster.jpg") {
+		return "", fs.ErrNotExist
+	}
+	rel := strings.TrimPrefix(virtual, strings.TrimRight(l.Virtual, "/")+"/")
+	full := filepath.Join(l.Shelf, filepath.FromSlash(rel))
+	if !l.onShelf(full) {
+		return "", fs.ErrNotExist
+	}
+	if _, err := os.Stat(full); err != nil {
+		return "", err
+	}
+	return full, nil
+}
+
+func (l *Library) posterVirtual(video string) string {
+	poster := filepath.Join(filepath.Dir(video), "poster.jpg")
+	st, err := os.Stat(poster)
+	if err != nil || st.IsDir() {
+		return ""
+	}
+	return l.virtualOf(poster)
+}
+
+func (l *Library) onShelf(full string) bool {
+	if l.Shelf == "" {
+		return false
+	}
+	rel, err := filepath.Rel(l.Shelf, full)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+}
+
+func (l *Library) transcode(ctx context.Context, e *entry, out string) error {
+	cmd := exec.CommandContext(ctx, "ffmpeg", ffmpegArgs(e.full, out, e.probe, planFor(e.probe))...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	var stderr tailBuffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// Leave the CPU to the dashboard and playback while a long encode runs.
+	_ = syscall.Setpriority(syscall.PRIO_PROCESS, cmd.Process.Pid, 10)
+
+	lines := bufio.NewScanner(stdout)
+	for lines.Scan() {
+		key, value, ok := strings.Cut(lines.Text(), "=")
+		if !ok || (key != "out_time_us" && key != "out_time_ms") || e.Duration <= 0 {
+			continue
+		}
+		us, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			continue
+		}
+		progress := min(max(us/1e6/e.Duration, 0), 0.99)
+		l.mu.Lock()
+		e.Progress = progress
+		l.mu.Unlock()
+	}
+	if err := cmd.Wait(); err != nil {
+		if msg := stderr.lastLine(); msg != "" {
+			return errors.New(msg)
+		}
+		return err
+	}
+	return nil
+}
+
+// sourceChanged puts a video back to copying when its file is not the one
+// that was checked, so the next scan waits for it to settle again.
+func (l *Library) sourceChanged(e *entry, when string) bool {
+	info, err := os.Stat(e.full)
+	if err == nil && stampOf(info) == e.stamp {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err != nil {
+		e.Status, e.Error = Failed, "file is gone"
+		slog.Warn("🎬 video disappeared "+when, "path", e.Path, "err", err)
+		return true
+	}
+	e.Status, e.Progress, e.Size = Copying, 0, info.Size()
+	e.stamp, e.since = stampOf(info), time.Now()
+	slog.Info("📥 video changed "+when+"; waiting for the copy to finish", "path", e.Path, "size", info.Size())
+	return true
+}
+
+// prune clears out the old hashed cache: files whose source is gone, then the
+// folder itself once it is empty.
+func (l *Library) prune(keep map[string]bool) {
+	if l.Cache == "" {
+		return
+	}
+	names, err := os.ReadDir(l.Cache)
+	if err != nil {
+		return
+	}
+	for _, d := range names {
+		name := d.Name()
+		if d.IsDir() || keep[name] {
+			continue
+		}
+		if strings.HasSuffix(name, ".mp4") || strings.HasSuffix(name, ".mp4.part") {
+			if err := os.Remove(filepath.Join(l.Cache, name)); err != nil {
+				slog.Warn("🧹 remove stale conversion failed", "file", name, "err", err)
+			} else {
+				slog.Info("🧹 removed stale conversion", "file", name)
+			}
+		}
+	}
+	if err := os.Remove(l.Cache); err == nil {
+		slog.Info("🧹 removed the old conversion folder", "dir", l.Cache)
+	}
+}
+
+func (l *Library) virtualOf(full string) string {
+	base := l.Root
+	if l.onShelf(full) {
+		base = l.Shelf
+	}
+	rel, err := filepath.Rel(base, full)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return l.Virtual + "/" + filepath.Base(full)
+	}
+	return l.Virtual + "/" + filepath.ToSlash(rel)
+}
+
+// moveFile renames, or copies when the two paths are on different disks.
+func moveFile(src, dst string) error {
+	err := os.Rename(src, dst)
+	if !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	tmp := filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+".part")
+	if err := copyFile(src, tmp); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Remove(src)
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func stampOf(info fs.FileInfo) string {
+	return strconv.FormatInt(info.Size(), 10) + ":" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
+}
+
+func isPartialDir(name string) bool {
+	lower := strings.ToLower(name)
+	for _, suffix := range partialDirs {
+		if strings.HasSuffix(lower, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// cacheName is how earlier versions named a conversion in Cache.
+func cacheName(virtual, stamp string) string {
+	sum := sha1.Sum([]byte(virtual + "\x00" + stamp))
+	return hex.EncodeToString(sum[:10]) + ".mp4"
+}
+
+func isMP4(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".m4v", ".mov":
+		return true
+	}
+	return false
+}
+
+// tailBuffer keeps the end of ffmpeg's stderr for the error message.
+type tailBuffer struct {
+	buf []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > 4096 {
+		t.buf = t.buf[len(t.buf)-4096:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) lastLine() string {
+	lines := bytes.Split(bytes.TrimSpace(t.buf), []byte("\n"))
+	return strings.TrimSpace(string(lines[len(lines)-1]))
+}

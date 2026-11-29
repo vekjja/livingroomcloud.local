@@ -15,6 +15,8 @@ type Layout struct {
 	Data      string
 	Dashboard string
 	Log       string
+	Database  string
+	OMDBKey   string
 	Music     fsys.Library
 	Videos    fsys.Library
 }
@@ -55,6 +57,12 @@ func ApplyHost(layout Layout, host config.Host) Layout {
 	}
 	if host.Log != "" {
 		layout.Log = host.Log
+	}
+	if host.Database != "" {
+		layout.Database = host.Database
+	}
+	if host.OMDBKey != "" {
+		layout.OMDBKey = host.OMDBKey
 	}
 	return layout
 }

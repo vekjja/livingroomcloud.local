@@ -60,7 +60,9 @@
         "videos": "{{ livingroomcloud.videos }}",
         "dashboard": "{{ livingroomcloud.dashboard_dir }}",
         "data": "{{ livingroomcloud.data_dir }}",
-        "log": "{{ livingroomcloud.log }}"
+        "log": "{{ livingroomcloud.log }}",
+        "database": "{{ livingroomcloud.database }}",
+        "omdbKey": "{{ livingroomcloud.omdb_key }}"
       }
 
 - name: Install the systemd unit
@@ -71,8 +73,8 @@
     content: |
       [Unit]
       Description=Living Room Cloud
-      After=network-online.target
-      Wants=network-online.target
+      After=network-online.target postgresql.service
+      Wants=network-online.target postgresql.service
 
       [Service]
       User={{ ansible_facts.user_id }}

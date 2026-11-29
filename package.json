@@ -8,7 +8,7 @@
     "start": "BROWSER=none react-scripts start",
     "server": "cd server && go run ./cmd/livingroom",
     "deploy": "cd ./ansible && ansible-playbook playbooks/provision.yml --tags deploy",
-    "provision": "cd ./ansible && ansible-playbook playbooks/provision.yml --tags config,network"
+    "provision": "cd ./ansible && ansible-playbook playbooks/provision.yml --tags config"
   },
   "dependencies": {
     "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
@@ -17,13 +17,11 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
-    "@mediabunny/ac3": "1.66.5",
     "@mui/icons-material": "^6.5.0",
     "@mui/material": "^6.5.0",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.13",
-    "mediabunny": "^1.66.5",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

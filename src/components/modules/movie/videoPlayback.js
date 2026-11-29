@@ -1,0 +1,66 @@
+// Plays a server-prepared MP4 in a <video> element. The server only lists
+// videos as ready once they are H.264 with AAC or MP3, so every browser can
+// play them over plain HTTP, and seeking is a Range request.
+
+function waitFor(video, ok, ...fail) {
+  return new Promise((resolve, reject) => {
+    const done = (fn, value) => {
+      video.removeEventListener(ok, onOk);
+      fail.forEach((name) => video.removeEventListener(name, onFail));
+      fn(value);
+    };
+    const onOk = () => done(resolve);
+    const onFail = () => done(reject, new Error(mediaError(video)));
+    video.addEventListener(ok, onOk);
+    fail.forEach((name) => video.addEventListener(name, onFail));
+  });
+}
+
+function mediaError(video) {
+  const code = video.error?.code;
+  if (code === 4) return "This video format is not supported.";
+  if (code === 2) return "The video stopped downloading.";
+  return video.error?.message || "Playback failed";
+}
+
+export function createVideoPlayback(video, hooks = {}) {
+  const onTime = () => hooks.onTime?.(video.currentTime, video.duration || 0);
+  const onEnded = () => hooks.onEnded?.();
+  const onError = () => {
+    if (video.getAttribute("src")) hooks.onError?.(new Error(mediaError(video)));
+  };
+  video.addEventListener("timeupdate", onTime);
+  video.addEventListener("ended", onEnded);
+  video.addEventListener("error", onError);
+
+  return {
+    async load(url) {
+      video.src = url;
+      video.load();
+      await waitFor(video, "loadedmetadata", "error", "abort");
+      hooks.onReady?.({ duration: video.duration || 0 });
+    },
+    play: () => video.play(),
+    pause: () => video.pause(),
+    async seek(seconds) {
+      const seeked = waitFor(video, "seeked", "error");
+      video.currentTime = seconds;
+      await seeked;
+    },
+    setVolume(value) {
+      video.volume = Math.max(0, Math.min(1, value));
+    },
+    isPlaying: () => !video.paused && !video.ended,
+    stop() {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    },
+    dispose() {
+      this.stop();
+      video.removeEventListener("timeupdate", onTime);
+      video.removeEventListener("ended", onEnded);
+      video.removeEventListener("error", onError);
+    },
+  };
+}

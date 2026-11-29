@@ -335,7 +335,7 @@ function App() {
       } catch (err) {
         // If we're offline / device not reachable, don't trap the UI in login.
         if (!cancelled) {
-          console.warn("[App] Auth bootstrap failed:", err);
+          console.warn("🔑 Auth bootstrap failed:", err);
           setAuthenticated(true);
           setAuthChecked(true);
           setCheckingAuth(false);
@@ -475,7 +475,7 @@ function App() {
     };
 
     console.log(
-      "[App] Setting up control WebSocket connection to:",
+      "🔌 Connecting control socket:",
       controlWsUrl
     );
 
@@ -567,7 +567,7 @@ function App() {
       },
       onOpen: (ws) => {
         opened = true;
-        console.log("[App] Control WebSocket connected");
+        console.log("🔌 Control socket connected");
         try {
           ws.send(JSON.stringify({ cmd: "ping" }));
           ws.send(JSON.stringify({ cmd: "get_config" }));
@@ -578,14 +578,14 @@ function App() {
       },
       onMessage: handleControlMessage,
       onClose: (evt) => {
-        console.log("[App] Control WebSocket closed, code:", evt?.code);
+        console.log("🔌 Control socket closed, code:", evt?.code);
         controlWsRef.current = null;
         logsFetchRef.current.inProgress = false;
         rejectPending("WebSocket closed");
       },
       onAuthFailure: () => {
         console.warn(
-          "[App] Control socket rejected the token. Requiring login."
+          "🔑 Control socket rejected the token. Requiring login."
         );
         clearAuthToken();
         setAuthenticated(false);
@@ -655,7 +655,7 @@ function App() {
 
       const ws = controlWsRef.current;
       if (!ws || ws.readyState !== 1) {
-        console.warn("Control WS not connected; config saved locally only.");
+        console.warn("⚙️ Control socket not connected; config saved locally only.");
         return Promise.resolve(null);
       }
       try {
@@ -670,7 +670,7 @@ function App() {
         }, 750);
         return Promise.resolve(true);
       } catch (e) {
-        console.warn("Failed to send set_config over control WS:", e);
+        console.warn("⚙️ Failed to send set_config over the control socket:", e);
         return Promise.resolve(false);
       }
     },
@@ -684,7 +684,7 @@ function App() {
   const refreshConfigFromDevice = useCallback(() => {
     const ws = controlWsRef.current;
     if (!ws || ws.readyState !== 1) {
-      console.warn("Control WS not connected; cannot refresh config.");
+      console.warn("⚙️ Control socket not connected; cannot refresh config.");
       return;
     }
     try {
@@ -692,7 +692,7 @@ function App() {
       ws.send(JSON.stringify({ cmd: "get_config" }));
       ws.send(JSON.stringify({ cmd: "get_info" }));
     } catch (err) {
-      console.error("Error refreshing config from device:", err);
+      console.error("📡 Error refreshing config from device:", err);
     }
   }, []);
 
