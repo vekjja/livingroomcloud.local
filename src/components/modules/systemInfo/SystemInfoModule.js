@@ -1,7 +1,6 @@
-import React from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { Box, LinearProgress, Typography, useTheme } from "@mui/material";
 import { Gauge } from "@mui/x-charts/Gauge";
-import { BarChart } from "@mui/x-charts/BarChart";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import InfoRow from "../../common/InfoRow";
@@ -192,21 +191,34 @@ function shareOf(used, total) {
   return Math.max(0, Math.min(100, (used / total) * 100));
 }
 
-function Meter({ label, value, detail, note }) {
+function FittedGauge({ value }) {
   const theme = useTheme();
+  const ref = useRef(null);
+  const [width, setWidth] = useState(180);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return undefined;
+    const measure = () => {
+      const next = Math.max(80, Math.round(node.clientWidth));
+      setWidth((prev) => (Math.abs(prev - next) < 2 ? prev : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const shown = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
   return (
-    <Box sx={{ minWidth: 0 }}>
-      <Typography variant="caption" color="text.secondary" sx={usageCaptionSx}>
-        {label}
-      </Typography>
+    <Box ref={ref} sx={{ width: "100%", maxWidth: 240, height: 120, flex: "0 0 auto" }}>
       <Gauge
         value={shown}
         valueMin={0}
         valueMax={100}
         startAngle={-110}
         endAngle={110}
-        height={132}
+        width={width}
+        height={120}
+        margin={{ top: 4, bottom: 4, left: 4, right: 4 }}
         text={({ value: current }) => `${Math.round(current ?? 0)}%`}
         sx={{
           "& .MuiGauge-valueArc": { fill: theme.palette.primary.main },
@@ -214,6 +226,25 @@ function Meter({ label, value, detail, note }) {
           "& .MuiGauge-valueText": { fontSize: 22, fontWeight: 600 },
         }}
       />
+    </Box>
+  );
+}
+
+function Meter({ label, value, detail, note }) {
+  return (
+    <Box
+      sx={{
+        minWidth: 0,
+        minHeight: 0,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+      }}
+    >
+      <Typography variant="caption" color="text.secondary" sx={{ ...usageCaptionSx, textAlign: "center" }}>
+        {label}
+      </Typography>
+      <FittedGauge value={value} />
       <Typography variant="body2" sx={{ textAlign: "center" }}>
         {detail}
       </Typography>
@@ -230,8 +261,46 @@ function Meter({ label, value, detail, note }) {
   );
 }
 
+function DiskBar({ name, used, total }) {
+  const percent = shareOf(used, total);
+  const free = Math.max(0, (Number(total) || 0) - (Number(used) || 0));
+  return (
+    <Box sx={{ minWidth: 0, width: "100%" }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+        <Typography
+          variant="body2"
+          sx={{ flex: "0 1 28%", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+        >
+          {name}
+        </Typography>
+        <LinearProgress
+          variant="determinate"
+          value={percent}
+          sx={{
+            flex: "1 1 auto",
+            minWidth: 0,
+            height: 12,
+            borderRadius: 1,
+            backgroundColor: "rgba(255,255,255,0.12)",
+            "& .MuiLinearProgress-bar": {
+              borderRadius: 1,
+              backgroundColor: "primary.main",
+            },
+          }}
+        />
+        <Typography variant="body2" sx={{ flex: "0 0 auto", minWidth: "3em", textAlign: "right" }}>
+          {Math.round(percent)}%
+        </Typography>
+      </Box>
+      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
+        {bytesToHumanReadable(used)} used, {bytesToHumanReadable(free)} free of{" "}
+        {bytesToHumanReadable(total)}
+      </Typography>
+    </Box>
+  );
+}
+
 function SystemBody({ deviceInfo, config }) {
-  const theme = useTheme();
   if (!deviceInfo) return <EmptyNote>Waiting for this computer</EmptyNote>;
   const cores = Number(deviceInfo.cpu_cores) || 0;
   const cpu = Number(deviceInfo.cpu_percent) || 0;
@@ -252,14 +321,20 @@ function SystemBody({ deviceInfo, config }) {
     deviceInfo.chip || "",
   ].filter(Boolean);
 
-  const diskRows = disks.map((disk, index) => ({
-    name: disk.name || disk.mount || `Disk ${index + 1}`,
-    percent: Math.round(shareOf(disk.used, disk.total)),
-  }));
-
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, width: "100%" }}>
-      <Box>
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        flex: "1 1 auto",
+        gap: 1.5,
+        minWidth: 0,
+        minHeight: 0,
+        width: "100%",
+        height: "auto",
+      }}
+    >
+      <Box sx={{ textAlign: "center", flex: "0 0 auto" }}>
         <Typography variant="body1">{name}</Typography>
         {identity.length > 0 ? (
           <Typography variant="body2" color="text.secondary">
@@ -270,8 +345,11 @@ function SystemBody({ deviceInfo, config }) {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 160px), 1fr))",
           gap: 1,
+          flex: "1 1 auto",
+          minHeight: 0,
+          alignItems: "stretch",
         }}
       >
         <Meter
@@ -291,46 +369,23 @@ function SystemBody({ deviceInfo, config }) {
           note={total ? `${bytesToHumanReadable(free)} free` : ""}
         />
       </Box>
-      <Box>
-        <Typography variant="caption" color="text.secondary" sx={usageCaptionSx}>
+      <Box sx={{ flex: "0 0 auto", minWidth: 0, width: "100%" }}>
+        <Typography variant="caption" color="text.secondary" sx={{ ...usageCaptionSx, textAlign: "center" }}>
           Storage
         </Typography>
-        {diskRows.length === 0 ? (
+        {disks.length === 0 ? (
           <EmptyNote>No disks available</EmptyNote>
         ) : (
-          <>
-            <BarChart
-              dataset={diskRows}
-              layout="horizontal"
-              yAxis={[{ scaleType: "band", dataKey: "name", width: 108 }]}
-              xAxis={[{ min: 0, max: 100 }]}
-              series={[
-                {
-                  dataKey: "percent",
-                  label: "Used",
-                  color: theme.palette.primary.main,
-                  valueFormatter: (value) => `${value}% used`,
-                },
-              ]}
-              height={Math.max(128, diskRows.length * 56)}
-              hideLegend
-              margin={{ left: 0, right: 16, top: 8, bottom: 24 }}
-            />
-            {disks.map((disk, index) => {
-              const diskFree = Math.max(0, (Number(disk.total) || 0) - (Number(disk.used) || 0));
-              return (
-                <Typography
-                  key={disk.id || disk.mount || disk.name || index}
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ display: "block" }}
-                >
-                  {disk.name || "Disk"}: {bytesToHumanReadable(disk.used)} used,{" "}
-                  {bytesToHumanReadable(diskFree)} free of {bytesToHumanReadable(disk.total)}
-                </Typography>
-              );
-            })}
-          </>
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1, mt: 0.5 }}>
+            {disks.map((disk, index) => (
+              <DiskBar
+                key={disk.id || disk.mount || disk.name || index}
+                name={disk.name || disk.mount || "Disk"}
+                used={disk.used}
+                total={disk.total}
+              />
+            ))}
+          </Box>
         )}
       </Box>
     </Box>
@@ -431,6 +486,7 @@ export default function SystemInfoModule({
         embedded
         fluid
         scale
+        fit={info === "system"}
         center
         hug={info !== "storage" && info !== "system"}
         minHeight="auto"

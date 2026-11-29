@@ -36,6 +36,7 @@ livingroomcloud:
             3762
 
 packages:
+  - ansible
   - ffmpeg
   - golang-go
 

@@ -301,6 +301,8 @@ export default function MoviePlayerModule({
     setError("");
     setCurrentTime(0);
     shownSecondRef.current = 0;
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    onDelete?.(moduleKey);
   };
 
   const stepMovie = (delta) => {
