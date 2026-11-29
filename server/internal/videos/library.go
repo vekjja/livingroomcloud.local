@@ -122,6 +122,9 @@ type Library struct {
 	// Settle is how long a file's size and modified time must stay the same
 	// before it counts as fully copied or downloaded.
 	Settle time.Duration
+	// Rescan is how often the library looks for new files while an encode is
+	// running or paused. Zero means 30 seconds, or 10 while a file is copying.
+	Rescan time.Duration
 	// Unfinished lists absolute paths that still belong to a download.
 	// A paused or partial download stays out of the converter until it is gone
 	// from this list. Nil means the library has no download client to ask.
@@ -492,17 +495,24 @@ func (l *Library) Run(ctx context.Context) {
 		}
 		l.catalogOne(ctx)
 		l.fixOnePoster(ctx)
-		wait := 30 * time.Second
-		if l.copying() {
-			wait = 10 * time.Second
-		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(wait):
+		case <-time.After(l.rescanWait()):
 		case <-l.wake:
 		}
 	}
+}
+
+func (l *Library) rescanWait() time.Duration {
+	wait := l.Rescan
+	if wait <= 0 {
+		wait = 30 * time.Second
+	}
+	if l.copying() && wait > 10*time.Second {
+		wait = 10 * time.Second
+	}
+	return wait
 }
 
 func (l *Library) copying() bool {
@@ -517,8 +527,8 @@ func (l *Library) copying() bool {
 }
 
 // sweepParts removes encode and thumbnail temps left behind when the process
-// was killed. A scan does not run during an encode, so a paused conversion's
-// partial file stays in place.
+// was killed. The partial file of a running or paused encode is kept, so a
+// scan can look for new downloads without throwing that encode away.
 func (l *Library) sweepParts(root string) {
 	if root == "" {
 		return
@@ -613,7 +623,13 @@ func (l *Library) scan(ctx context.Context) {
 		seen[f.virtual] = true
 		l.mu.Lock()
 		old, ok := l.entries[f.virtual]
+		live := ok && (old.proc != nil || old.Status == Converting || old.Status == Paused)
 		l.mu.Unlock()
+		// An encode in progress, including one that is paused, keeps its
+		// process and partial file. A scan only adds what is new.
+		if live {
+			continue
+		}
 		// A paused download stops changing size, so the settle timer alone
 		// would treat a partial file as ready. Hold it until the download
 		// client says it is finished.
@@ -1746,31 +1762,40 @@ func (l *Library) waitEncode(ctx context.Context, e *entry, resume bool) error {
 	if done == nil {
 		return errors.New("conversion is not running")
 	}
-	select {
-	case err := <-done:
-		l.mu.Lock()
-		e.proc = nil
-		e.done = nil
-		e.yield = nil
-		e.part = ""
-		l.mu.Unlock()
-		return err
-	case <-yield:
-		if proc != nil {
-			_ = proc.Signal(syscall.SIGSTOP)
+	// The encode blocks this loop, including while it is paused. Keep looking
+	// for finished downloads so they join the queue without a restart.
+	timer := time.NewTimer(l.rescanWait())
+	defer timer.Stop()
+	for {
+		select {
+		case err := <-done:
+			l.mu.Lock()
+			e.proc = nil
+			e.done = nil
+			e.yield = nil
+			e.part = ""
+			l.mu.Unlock()
+			return err
+		case <-yield:
+			if proc != nil {
+				_ = proc.Signal(syscall.SIGSTOP)
+			}
+			return errSuspended
+		case <-ctx.Done():
+			if proc != nil {
+				_ = proc.Kill()
+			}
+			<-done
+			l.mu.Lock()
+			e.proc = nil
+			e.done = nil
+			e.yield = nil
+			l.mu.Unlock()
+			return ctx.Err()
+		case <-timer.C:
+			l.scan(ctx)
+			timer.Reset(l.rescanWait())
 		}
-		return errSuspended
-	case <-ctx.Done():
-		if proc != nil {
-			_ = proc.Kill()
-		}
-		<-done
-		l.mu.Lock()
-		e.proc = nil
-		e.done = nil
-		e.yield = nil
-		l.mu.Unlock()
-		return ctx.Err()
 	}
 }
 

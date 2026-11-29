@@ -109,15 +109,28 @@ export default function MoviePlayerModule({
 
   useEffect(() => {
     const onChange = () => {
-      const on = document.fullscreenElement === stageRef.current;
+      const active = document.fullscreenElement || document.webkitFullscreenElement;
+      const on = active === stageRef.current || active === videoRef.current;
       setFullscreen(on);
       setControlsOn(on);
       clearTimeout(hideControlsRef.current);
       if (on) hideControlsRef.current = setTimeout(() => setControlsOn(false), 2500);
     };
+    const video = videoRef.current;
+    const onBegin = () => {
+      setFullscreen(true);
+      setControlsOn(true);
+    };
+    const onEnd = () => setFullscreen(false);
     document.addEventListener("fullscreenchange", onChange);
+    document.addEventListener("webkitfullscreenchange", onChange);
+    video?.addEventListener("webkitbeginfullscreen", onBegin);
+    video?.addEventListener("webkitendfullscreen", onEnd);
     return () => {
       document.removeEventListener("fullscreenchange", onChange);
+      document.removeEventListener("webkitfullscreenchange", onChange);
+      video?.removeEventListener("webkitbeginfullscreen", onBegin);
+      video?.removeEventListener("webkitendfullscreen", onEnd);
       clearTimeout(hideControlsRef.current);
     };
   }, []);
@@ -301,7 +314,11 @@ export default function MoviePlayerModule({
     setError("");
     setCurrentTime(0);
     shownSecondRef.current = 0;
-    if (document.fullscreenElement) document.exitFullscreen?.();
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      exit?.call(document);
+    }
+    videoRef.current?.webkitExitFullscreen?.();
     onDelete?.(moduleKey);
   };
 
@@ -334,13 +351,46 @@ export default function MoviePlayerModule({
   }, [onVideoPlaybackChange]);
 
   const handleFullscreen = () => {
-    const node = stageRef.current;
-    if (!node) return;
-    if (document.fullscreenElement) {
-      document.exitFullscreen?.();
+    const stage = stageRef.current;
+    const video = videoRef.current;
+    if (!stage && !video) return;
+    const active = document.fullscreenElement || document.webkitFullscreenElement;
+    if (active || video?.webkitDisplayingFullscreen) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      const pending = exit?.call(document);
+      if (pending?.catch) pending.catch(() => {});
+      video?.webkitExitFullscreen?.();
       return;
     }
-    node.requestFullscreen?.();
+    // Phones reject fullscreen on a page element. The video's own request is
+    // the one they accept, and iOS only provides the webkit method.
+    const enterVideo = () => {
+      if (!video) return;
+      const request = video.requestFullscreen || video.webkitRequestFullscreen;
+      let pending;
+      try {
+        pending = request?.call(video);
+      } catch {
+        pending = null;
+      }
+      if (pending?.catch) {
+        pending.catch(() => video.webkitEnterFullscreen?.());
+        return;
+      }
+      if (!request) video.webkitEnterFullscreen?.();
+    };
+    const request = stage?.requestFullscreen || stage?.webkitRequestFullscreen;
+    let pending;
+    try {
+      pending = request?.call(stage);
+    } catch {
+      pending = null;
+    }
+    if (pending?.catch) {
+      pending.catch(enterVideo);
+      return;
+    }
+    if (!request) enterVideo();
   };
 
   const playbackControls = (
@@ -462,8 +512,13 @@ export default function MoviePlayerModule({
             sx={{ width: 72, flex: "0 0 72px", py: 0.5, mx: 0 }}
           />
         </Box>
-        <Tooltip title="Fullscreen">
-          <IconButton size="small" onClick={handleFullscreen} sx={{ color: "primary.main", flex: "0 0 auto" }}>
+        <Tooltip title="Fullscreen" disableTouchListener>
+          <IconButton
+            size="small"
+            aria-label="Fullscreen"
+            onClick={handleFullscreen}
+            sx={{ color: "primary.main", flex: "0 0 auto" }}
+          >
             <FullscreenIcon />
           </IconButton>
         </Tooltip>

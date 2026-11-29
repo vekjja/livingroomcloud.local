@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Module from "../Module";
 import { moduleScrollbarSx } from "../moduleConfig";
 import InfoCard from "../../common/InfoCard";
@@ -46,21 +46,28 @@ function posterSrc(path, stamp) {
   return stamp ? `${url}&v=${stamp}` : url;
 }
 
-function Thumb({ path, stamp }) {
+function Thumb({ path, stamp, scale = 1, wide = false }) {
   const src = posterSrc(path, stamp);
+  const width = Math.round((wide ? 148 : 76) * scale);
+  const height = Math.round((wide ? 84 : 112) * scale);
   return (
     <Box
       sx={{
-        width: "calc(36px * var(--module-scale, 1))",
-        height: "calc(52px * var(--module-scale, 1))",
+        width,
+        height,
         borderRadius: 0.5,
         flex: "0 0 auto",
-        bgcolor: "action.hover",
+        bgcolor: "rgba(0, 0, 0, 0.35)",
         overflow: "hidden",
       }}
     >
       {src ? (
-        <Box component="img" src={src} alt="" sx={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+        <Box
+          component="img"
+          src={src}
+          alt=""
+          sx={{ width: "100%", height: "100%", objectFit: "contain", objectPosition: "center", display: "block" }}
+        />
       ) : null}
     </Box>
   );
@@ -84,7 +91,7 @@ function showThumb(show) {
   return { path: "", stamp: 0 };
 }
 
-function CatalogRow({ file, primary, depth, onOpen, onDelete }) {
+function CatalogRow({ file, primary, depth, scale, onOpen, onDelete }) {
   const detail = file?.season > 0 ? "" : catalogDetail(file);
   const link = imdbUrl(file.imdbId);
   const plot = String(file?.plot || "").trim();
@@ -113,7 +120,7 @@ function CatalogRow({ file, primary, depth, onOpen, onDelete }) {
           py: 0.75,
         }}
       >
-        <Thumb path={file.poster} stamp={file.posterStamp} />
+        <Thumb path={file.poster} stamp={file.posterStamp} scale={scale} wide={Number(file?.season) > 0} />
         <ListItemText
           primary={primary}
           secondary={
@@ -243,6 +250,23 @@ export default function VideoCatalogModule({
   const listedRef = useRef(null);
   const seenPathsRef = useRef(null);
   const root = videoRoot(config);
+  const listRef = useRef(null);
+  const [thumbScale, setThumbScale] = useState(1);
+
+  useLayoutEffect(() => {
+    const node = listRef.current;
+    if (!node) return undefined;
+    const measure = () => {
+      const width = node.clientWidth;
+      if (width <= 0) return;
+      const next = Math.round(Math.min(2.6, Math.max(0.65, width / 480)) * 100) / 100;
+      setThumbScale((prev) => (Math.abs(prev - next) < 0.03 ? prev : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const filtered = useMemo(() => {
     const q = (searchQuery || "").trim().toLowerCase();
@@ -478,6 +502,7 @@ export default function VideoCatalogModule({
             </Typography>
           ) : null}
           <Box
+            ref={listRef}
             data-no-dnd="true"
             sx={{
               width: "100%",
@@ -516,7 +541,7 @@ export default function VideoCatalogModule({
                         onClick={() => setOpenShows((current) => ({ ...current, [showKey]: !current[showKey] }))}
                         sx={{ pl: "calc(8px * var(--module-scale, 1))", gap: "calc(8px * var(--module-scale, 1))", py: 0.75 }}
                       >
-                        <Thumb path={thumb.path} stamp={thumb.stamp} />
+                        <Thumb path={thumb.path} stamp={thumb.stamp} scale={thumbScale} />
                         <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
                           {show.title}
                         </Typography>
@@ -534,7 +559,7 @@ export default function VideoCatalogModule({
                                   }
                                   sx={{ pl: "calc(36px * var(--module-scale, 1))", gap: "calc(8px * var(--module-scale, 1))", py: 0.75 }}
                                 >
-                                  <Thumb path={seasonFile?.poster} stamp={seasonFile?.posterStamp} />
+                                  <Thumb path={seasonFile?.poster} stamp={seasonFile?.posterStamp} scale={thumbScale} wide />
                                   <Typography variant="body2">Season {season.season}</Typography>
                                 </ListItemButton>
                                 {seasonOpen
@@ -544,6 +569,7 @@ export default function VideoCatalogModule({
                                         file={file}
                                         primary={episodeLabel(file)}
                                         depth={2}
+                                        scale={thumbScale}
                                         onOpen={openVideo}
                                         onDelete={setPendingDelete}
                                       />
@@ -562,6 +588,7 @@ export default function VideoCatalogModule({
                     file={file}
                     primary={catalogTitle(file, root)}
                     depth={0}
+                    scale={thumbScale}
                     onOpen={openVideo}
                     onDelete={setPendingDelete}
                   />

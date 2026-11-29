@@ -518,6 +518,74 @@ func TestPauseAndResumeHoldTheEncoder(t *testing.T) {
 	}
 }
 
+func TestPausedEncodeStillQueuesANestedDownload(t *testing.T) {
+	needFFmpeg(t)
+	root := t.TempDir()
+	current := filepath.Join(root, "current.mkv")
+	makeSample(t, current, false)
+	info, err := os.Stat(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Settle = 0
+	lib.Rescan = 20 * time.Millisecond
+	lib.Shelf = filepath.Join(t.TempDir(), "shelf")
+	if err := os.MkdirAll(lib.Shelf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	part := filepath.Join(lib.Shelf, ".current.mp4.part")
+	if err := os.WriteFile(part, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	virtual := lib.virtualOf(current)
+	lib.entries[virtual] = &entry{
+		Item:    Item{Path: virtual, Status: Paused, Progress: 0.2},
+		full:    current,
+		stamp:   stampOf(info),
+		proc:    cmd.Process,
+		held:    true,
+		part:    part,
+		done:    done,
+		yield:   make(chan struct{}, 1),
+		waiting: true,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() { errc <- lib.waitEncode(ctx, lib.entries[virtual], false) }()
+
+	nested := filepath.Join(root, "Show", "Season 1", "Episode.mkv")
+	makeSample(t, nested, false)
+	want := lib.virtualOf(nested)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && statuses(lib)[want] == "" {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := statuses(lib)[want]; got != Queued {
+		t.Fatalf("nested download = %q, items = %+v", got, lib.Items())
+	}
+	if got := statuses(lib)[virtual]; got != Paused {
+		t.Fatalf("paused encode became %s", got)
+	}
+	if _, err := os.Stat(part); err != nil {
+		t.Fatalf("partial file removed: %v", err)
+	}
+	cancel()
+	<-errc
+}
+
 func TestPriorityPausesTheRunningEncode(t *testing.T) {
 	cmd := exec.Command("sleep", "30")
 	if err := cmd.Start(); err != nil {
