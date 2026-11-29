@@ -9,8 +9,8 @@ livingroomcloud:
   log: "~/.livingroom/livingroom.log"
   dashboard_dir: "~/.livingroom/dashboard"
   database: "postgres:///livingroomcloud?host=/var/run/postgresql"
-  qbit_url: "http://127.0.0.1:8080"
   qbit_user: admin
+  qbit_url: "http://127.0.0.1:8080"
   qbit_search_plugins:
     - eztv.py
     - limetorrents.py
@@ -51,15 +51,15 @@ files:
 # http://livingroomcloud.local) and choose a network. An empty password
 # leaves that access point open.
 wifi:
-  interface: wlan0
   attempts: 6
+  ap_channel: 6
+  ap_prefix: 24
+  ap_password: ""
+  interface: wlan0
   attempt_seconds: 10
+  ap_address: 10.0.0.10
   ap_connection: livingroom-ap
   ap_ssid: Living Room Cloud
-  ap_password: ""
-  ap_address: 10.0.0.10
-  ap_prefix: 24
-  ap_channel: 6
 
 firewall_rules:
   - { port: '22', proto: 'tcp', comment: 'SSH' }
