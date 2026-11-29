@@ -831,6 +831,7 @@ function App() {
           controlConnected={controlConnected}
           deviceInfoOverride={cloudDeviceInfo}
           controlWs={controlWsRef.current}
+          onMusicPlaybackChange={setMusicPlaybackState}
         />
       </Suspense>
 

@@ -346,7 +346,7 @@ func searchRunning(status string) bool {
 
 // Add starts a magnet or torrent URL into dir, which must already exist.
 func (c *Client) Add(ctx context.Context, rawURL, dir string) error {
-	rawURL, err := resolveTorrentURL(ctx, rawURL)
+	src, err := resolveTorrentURL(ctx, rawURL)
 	if err != nil {
 		return err
 	}
@@ -359,7 +359,7 @@ func (c *Client) Add(ctx context.Context, rawURL, dir string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := qb.AddTorrentFromUrlCtx(ctx, rawURL, map[string]string{
+	if err := c.addSource(ctx, qb, src, map[string]string{
 		"savepath": dir,
 		"autoTMM":  "false",
 	}); err != nil {
@@ -387,7 +387,7 @@ type Staged struct {
 // Stage adds the torrent without downloading so its file list can be shown.
 // dir is only a holding folder until Begin moves it.
 func (c *Client) Stage(ctx context.Context, rawURL, dir string) (Staged, error) {
-	rawURL, err := resolveTorrentURL(ctx, rawURL)
+	src, err := resolveTorrentURL(ctx, rawURL)
 	if err != nil {
 		return Staged{}, err
 	}
@@ -404,7 +404,7 @@ func (c *Client) Stage(ctx context.Context, rawURL, dir string) (Staged, error) 
 	if err != nil {
 		return Staged{}, err
 	}
-	if _, err := qb.AddTorrentFromUrlCtx(ctx, rawURL, map[string]string{
+	if err := c.addSource(ctx, qb, src, map[string]string{
 		"savepath": dir,
 		"autoTMM":  "false",
 		"stopped":  "true",
@@ -412,8 +412,11 @@ func (c *Client) Stage(ctx context.Context, rawURL, dir string) (Staged, error) 
 		"tags":     stagingTag,
 	}); err != nil {
 		slog.Warn("🧲 torrent add failed", "err", err)
+		if len(src.file) > 0 {
+			return Staged{}, fmt.Errorf("could not add the torrent")
+		}
 	}
-	hash, err := c.addedHash(ctx, qb, before, rawURL)
+	hash, err := c.addedHash(ctx, qb, before, src.find)
 	if err != nil {
 		return Staged{}, fmt.Errorf("could not add the torrent")
 	}
@@ -1070,56 +1073,141 @@ func infoHash(raw string) string {
 	return ""
 }
 
-var magnetHref = regexp.MustCompile(`(?i)href\s*=\s*["'](magnet:[^"']+)["']`)
+var (
+	magnetHref  = regexp.MustCompile(`(?i)href\s*=\s*["'](magnet:[^"']+)["']`)
+	torrentHref = regexp.MustCompile(`(?i)href\s*=\s*["']([^"']+\.torrent(?:\?[^"']*)?)["']`)
+)
 
-// resolveTorrentURL turns a listing page into the magnet it points at.
-// Search plugins such as LimeTorrents put the episode page in the result,
-// and qBittorrent cannot read that page as a torrent file. The page itself
-// holds the magnet link.
-func resolveTorrentURL(ctx context.Context, raw string) (string, error) {
+// torrentSource is what qBittorrent should add. A listing page often links a
+// .torrent file as well as a magnet. The file already contains the names, so
+// the download does not have to wait for peers to send that metadata.
+type torrentSource struct {
+	url  string
+	file []byte
+	find string
+}
+
+func (c *Client) addSource(ctx context.Context, qb *qbittorrent.Client, src torrentSource, options map[string]string) error {
+	if len(src.file) > 0 {
+		_, err := qb.AddTorrentFromMemoryCtx(ctx, src.file, options)
+		return err
+	}
+	_, err := qb.AddTorrentFromUrlCtx(ctx, src.url, options)
+	return err
+}
+
+// resolveTorrentURL turns a listing page into a torrent qBittorrent can add.
+// Search plugins such as LimeTorrents put the episode page in the result.
+// That page is HTML, so reading it as a torrent fails. A linked .torrent file
+// is used when the page has one. A magnet is the fallback.
+func resolveTorrentURL(ctx context.Context, raw string) (torrentSource, error) {
 	raw = strings.TrimSpace(raw)
 	if err := allowedURL(raw); err != nil {
-		return "", err
+		return torrentSource{}, err
 	}
 	u, err := url.Parse(raw)
 	if err != nil || strings.EqualFold(u.Scheme, "magnet") {
-		return raw, nil
+		return torrentSource{url: raw, find: raw}, nil
 	}
 	if strings.HasSuffix(strings.ToLower(u.Path), ".torrent") {
-		return raw, nil
+		return torrentSource{url: raw, find: raw}, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
-	if err != nil {
-		return "", fmt.Errorf("could not read the torrent")
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0")
-	res, err := http.DefaultClient.Do(req)
+	body, err := getPage(ctx, raw)
 	if err != nil {
 		slog.Warn("🧲 could not open torrent page", "host", u.Host, "err", oneLine(err))
-		return "", fmt.Errorf("could not read the torrent")
+		return torrentSource{}, fmt.Errorf("could not read the torrent")
 	}
-	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if err != nil || res.StatusCode != http.StatusOK {
-		slog.Warn("🧲 could not open torrent page", "host", u.Host, "status", res.StatusCode)
-		return "", fmt.Errorf("could not read the torrent")
-	}
-	if torrentFile(res.Header.Get("Content-Type"), body) {
-		return raw, nil
+	if href := torrentHref.FindSubmatch(body); href != nil {
+		file, hash, err := downloadTorrentFile(ctx, u, html.UnescapeString(string(href[1])))
+		if err == nil && len(file) > 0 {
+			find := raw
+			if hash != "" {
+				find = "magnet:?xt=urn:btih:" + hash
+			}
+			slog.Info("🧲 using the torrent file from the listing", "host", u.Host)
+			return torrentSource{file: file, find: find}, nil
+		}
+		slog.Warn("🧲 could not download the torrent file", "host", u.Host, "err", oneLine(err))
 	}
 	match := magnetHref.FindSubmatch(body)
 	if match == nil {
 		slog.Warn("🧲 torrent page has no magnet", "host", u.Host)
-		return "", fmt.Errorf("that listing has no torrent link")
+		return torrentSource{}, fmt.Errorf("that listing has no torrent link")
 	}
 	magnet := html.UnescapeString(string(match[1]))
 	if err := allowedURL(magnet); err != nil {
-		return "", err
+		return torrentSource{}, err
 	}
 	slog.Info("🧲 using the magnet from the torrent page", "host", u.Host)
-	return magnet, nil
+	return torrentSource{url: magnet, find: magnet}, nil
+}
+
+func getPage(ctx context.Context, raw string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", res.StatusCode)
+	}
+	return body, nil
+}
+
+func downloadTorrentFile(ctx context.Context, page *url.URL, href string) ([]byte, string, error) {
+	ref, err := url.Parse(href)
+	if err != nil {
+		return nil, "", err
+	}
+	abs := page.ResolveReference(ref)
+	if err := allowedURL(abs.String()); err != nil {
+		return nil, "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, abs.String(), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	if res.StatusCode != http.StatusOK || !torrentFile(res.Header.Get("Content-Type"), body) {
+		return nil, "", fmt.Errorf("listing file is not a torrent")
+	}
+	return body, hashFromTorrentURL(abs.String()), nil
+}
+
+func hashFromTorrentURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	base := u.Path
+	if i := strings.LastIndex(base, "/"); i >= 0 {
+		base = base[i+1:]
+	}
+	base = strings.TrimSuffix(strings.ToLower(base), ".torrent")
+	if len(base) == 40 && isHex(base) {
+		return base
+	}
+	return ""
 }
 
 func torrentFile(contentType string, body []byte) bool {

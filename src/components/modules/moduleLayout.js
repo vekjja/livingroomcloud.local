@@ -17,49 +17,33 @@ function writeJson(key, value) {
   }
 }
 
-const DEFAULT_MODULES = [
-  { type: "musicPlayer", name: "Music", musicDir: "/Music", key: 1 },
-  { type: "moviePlayer", name: "Video Player", videoDir: "/Videos", key: 2 },
-  { type: "videoCatalog", name: "Video Library", videoDir: "/Videos", key: 3 },
-];
+const DEFAULT_MODULES = [];
 
-const CATALOG_SPLIT_KEY = "livingroom.videoCatalogSplit";
+const TOOLBAR_HOME_KEY = "livingroom.toolbarHome";
+const TOOLBAR_TYPES = new Set([
+  "musicPlayer",
+  "moviePlayer",
+  "videoCatalog",
+  "torrentDownloads",
+  "videoConversions",
+]);
 
-function withCatalog(modules) {
-  if (modules.some((module) => module.type === "videoCatalog")) {
-    try {
-      localStorage.setItem(CATALOG_SPLIT_KEY, "1");
-    } catch {
-      // The catalog is already in the list.
-    }
-    return modules;
-  }
-  let already = false;
+// Music, the library, downloads, and conversions live on the toolbar. Move
+// those cards off an existing dashboard once so their buttons show.
+function withToolbarHome(modules) {
+  let done = false;
   try {
-    already = localStorage.getItem(CATALOG_SPLIT_KEY) === "1";
+    done = localStorage.getItem(TOOLBAR_HOME_KEY) === "1";
   } catch {
-    already = false;
+    done = false;
   }
-  if (already) return modules;
-  const player = modules.find((module) => module.type === "moviePlayer");
-  const maxKey = modules.reduce(
-    (max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1),
-    -1
-  );
+  if (done) return modules;
   try {
-    localStorage.setItem(CATALOG_SPLIT_KEY, "1");
+    localStorage.setItem(TOOLBAR_HOME_KEY, "1");
   } catch {
-    // The added module is still remembered with the list below.
+    // The filtered list is still returned for this session.
   }
-  return [
-    ...modules,
-    {
-      type: "videoCatalog",
-      name: "Video Library",
-      videoDir: player?.videoDir || "/Videos",
-      key: maxKey + 1,
-    },
-  ];
+  return modules.filter((module) => !TOOLBAR_TYPES.has(module.type));
 }
 
 function withLibraryName(modules) {
@@ -99,13 +83,12 @@ export function rememberBrowserModules(modules) {
   writeJson(MODULES_KEY, { modules: Array.isArray(modules) ? modules : [] });
 }
 
-// A browser with nothing saved starts with Music, the video player, and the
-// catalog. After that, the browser copy wins. An existing board gets the
-// catalog once, so removing it later stays removed.
+// A browser with nothing saved starts with an empty dashboard. Toolbar
+// buttons open music, the library, downloads, and conversions.
 export function adoptBrowserModules() {
   const stored = readBrowserModules();
   if (stored) {
-    const modules = withLibraryName(withSystem(withCatalog(stored)));
+    const modules = withToolbarHome(withLibraryName(withSystem(stored)));
     if (modules !== stored) rememberBrowserModules(modules);
     return modules;
   }

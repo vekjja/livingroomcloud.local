@@ -21,9 +21,8 @@ import TorrentModule from "./torrents/TorrentModule";
 import TorrentDownloadsModule from "./torrents/TorrentDownloadsModule";
 import DownloadOptionsModule from "./torrents/DownloadOptionsModule";
 import { ModuleLayoutContext } from "./Module";
-import { SECTIONS } from "../common/SectionTitle";
-import { fetchVideos } from "../../utils/videoLibrary";
-import { fetchTorrents } from "../../utils/torrents";
+import { subscribeDownload } from "./torrents/downloadRequest";
+import { requestLibrary, subscribePlayer } from "./movie/videoPlayRequest";
 import {
   MODULE_GUTTER,
   MODULE_SIZES,
@@ -177,52 +176,6 @@ function layoutModules(items, heights, boardWidth, preview, boardTop) {
   return { boxes, height, stacked: false };
 }
 
-function queueAction(ids, seenRef) {
-  const list = (ids || []).filter(Boolean);
-  const first = seenRef.current == null;
-  const prev = seenRef.current || new Set();
-  const added = list.some((id) => !prev.has(id));
-  seenRef.current = new Set(list);
-  if (list.length === 0) return "remove";
-  if (first || added) return "add";
-  return "keep";
-}
-
-function conversionAction(ids, seenRef) {
-  const list = (ids || []).filter(Boolean);
-  const first = seenRef.current == null;
-  const prev = seenRef.current || new Set();
-  const added = list.some((id) => !prev.has(id));
-  seenRef.current = new Set(list);
-  if (added) return "add";
-  if (!first && prev.size > 0 && list.length === 0) return "remove";
-  return "keep";
-}
-
-function applyQueue(modules, type, name, action, keepManual = false) {
-  const found = modules.filter((module) => module.type === type);
-  if (action === "remove") {
-    if (!found.length) return modules;
-    // A card the user added has no auto flag, so an empty queue leaves it up.
-    if (keepManual) {
-      if (!found.some((module) => module.auto)) return modules;
-      return modules.filter((module) => module.type !== type || !module.auto);
-    }
-    return modules.filter((module) => module.type !== type);
-  }
-  if (action === "add" && !found.length) {
-    const maxKey = modules.reduce(
-      (max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1),
-      -1
-    );
-    return [
-      ...modules,
-      { type, name, key: maxKey + 1, ...(keepManual ? { auto: true } : {}) },
-    ];
-  }
-  return modules;
-}
-
 function SortableModule({ module, box, hidden, front, onSelect, children }) {
   const { attributes, listeners, setNodeRef } = useSortable({
     id: `module-${module.key}`,
@@ -283,8 +236,6 @@ export default function Modules({
   const dragKeyRef = useRef(null);
   const dropSlotRef = useRef(null);
   const seenModuleKeysRef = useRef(null);
-  const downloadIDsRef = useRef(null);
-  const convertIDsRef = useRef(null);
   const previewRef = useRef(null);
   const layoutRef = useRef({ boxes: new Map() });
   const metricsRef = useRef({ items: [], heights: {}, boardWidth: 0 });
@@ -350,60 +301,6 @@ export default function Modules({
     setModules(next);
     saveConfig({ modules: next });
   }, [modules, boardWidth, heights, saveConfig]);
-
-  // A download card opened by a transfer closes when the queue is empty. One
-  // the user added stays open. The converter opens only while a conversion
-  // is running, and stays closed for a queue.
-  useEffect(() => {
-    if (!deviceOnline) return undefined;
-    let cancelled = false;
-    const tick = async () => {
-      let downloadAction = "keep";
-      let convertAction = "keep";
-      try {
-        const downloads = await fetchTorrents();
-        if (cancelled) return;
-        if (downloads.configured) {
-          downloadAction = queueAction(
-            (downloads.items || []).map((item) => item.hash),
-            downloadIDsRef
-          );
-        }
-      } catch (err) {
-        console.warn("🧲 Could not watch downloads:", err?.message || err);
-      }
-      try {
-        const videos = await fetchVideos();
-        if (cancelled) return;
-        convertAction = conversionAction(
-          (videos.items || [])
-            .filter((item) => item.status === "converting" || item.status === "paused")
-            .map((item) => item.path),
-          convertIDsRef
-        );
-      } catch (err) {
-        console.warn("🎬 Could not watch conversions:", err?.message || err);
-      }
-      if (cancelled || (downloadAction === "keep" && convertAction === "keep")) return;
-      setModules((current) => {
-        const next = applyQueue(
-          applyQueue(current, "torrentDownloads", SECTIONS.downloads.title, downloadAction, true),
-          "videoConversions",
-          SECTIONS.conversions.title,
-          convertAction
-        );
-        if (next === current) return current;
-        saveConfig({ modules: next });
-        return next;
-      });
-    };
-    tick();
-    const timer = setInterval(tick, 2000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [deviceOnline, saveConfig]);
 
   // Use useMemo to ensure stable references
   const moduleItems = useMemo(() => modules, [modules]);
@@ -544,7 +441,7 @@ export default function Modules({
     saveConfig({ modules: next });
   };
 
-  const openVideoCatalog = (videoDir) => {
+  const openVideoCatalog = () => {
     const existing = modules.find((module) => module.type === "videoCatalog");
     if (existing) {
       setFrontKey(existing.key);
@@ -553,21 +450,30 @@ export default function Modules({
         ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       return;
     }
-    const maxKey = modules.reduce(
-      (max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1),
-      -1
-    );
-    const next = [
-      ...modules,
-      {
-        type: "videoCatalog",
-        name: SECTIONS.catalog.title,
-        videoDir: videoDir || "/Videos",
-        key: maxKey + 1,
-      },
-    ];
-    setModules(next);
-    saveConfig({ modules: next });
+    requestLibrary();
+  };
+
+  const playFromLibrary = (_file, videoDir) => {
+    setModules((current) => {
+      const rest = current.filter((module) => module.type !== "videoCatalog");
+      const next = rest.some((module) => module.type === "moviePlayer")
+        ? rest
+        : [
+            ...rest,
+            {
+              type: "moviePlayer",
+              name: "Video Player",
+              videoDir: videoDir || "/Videos",
+              key:
+                rest.reduce(
+                  (max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1),
+                  -1
+                ) + 1,
+            },
+          ];
+      saveConfig({ modules: next });
+      return next;
+    });
   };
 
   const openVideoPlayer = (_file, videoDir) => {
@@ -588,6 +494,9 @@ export default function Modules({
     setModules(next);
     saveConfig({ modules: next });
   };
+
+  useEffect(() => subscribeDownload(openDownloadOptions), [modules]);
+  useEffect(() => subscribePlayer(() => openVideoPlayer()), [modules]);
 
   const updateModule = (moduleKey, moduleState) => {
     // Update local state immediately
@@ -701,7 +610,7 @@ export default function Modules({
           config={module}
           onUpdate={updateModule}
           onDelete={deleteModule}
-          onOpenCatalog={() => openVideoCatalog(module.videoDir || module.movieDir)}
+          onOpenCatalog={openVideoCatalog}
           deviceOnline={deviceOnline}
           onVideoPlaybackChange={onVideoPlaybackChange}
         />
@@ -712,7 +621,7 @@ export default function Modules({
           config={module}
           onUpdate={updateModule}
           onDelete={deleteModule}
-          onPlay={openVideoPlayer}
+          onPlay={playFromLibrary}
           deviceOnline={deviceOnline}
         />
       );

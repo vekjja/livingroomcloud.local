@@ -45,7 +45,7 @@ export default function LogsModule({
       icon={DescriptionIcon}
       online={deviceOnline}
       onDelete={() => onDelete(module.key)}
-      deleteTooltip="Remove"
+      deleteTooltip="Close"
       onResize={({ width, height }) =>
         onUpdate?.(module.key, { size: "custom", width, height })
       }
@@ -62,7 +62,6 @@ export default function LogsModule({
         logsText={logsText}
         logsError={logsError}
         onRequestLogs={onRequestLogs}
-        onMoveToToolbar={() => onDelete(module.key)}
       />
     </Module>
   );

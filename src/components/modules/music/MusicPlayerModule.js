@@ -45,6 +45,7 @@ export default function MusicPlayerModule({
   deviceOnline = true,
   controlWs,
   onMusicPlaybackChange,
+  panel = false,
 }) {
   const moduleKey = config?.key;
   const [musicFiles, setMusicFiles] = useState([]);
@@ -941,25 +942,35 @@ export default function MusicPlayerModule({
     return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   };
 
+  const Frame = panel ? Box : Module;
+  const frameProps = panel
+    ? {
+        sx: {
+          display: "flex",
+          flexDirection: "column",
+          minHeight: 0,
+          height: "100%",
+          overflow: "hidden",
+        },
+      }
+    : {
+        onResize: ({ width, height }) => onUpdate?.(moduleKey, { size: "custom", width, height }),
+        onToggleWide: () => onUpdate?.(moduleKey, { wide: !config?.wide }),
+        moduleConfig: config,
+        online: deviceOnline,
+        playback: isPlaying ? (isPaused ? "paused" : "playing") : undefined,
+        onDelete: handleDeleteModule,
+      };
+
   return (
     <>
-      <Module
-        onResize={({ width, height }) =>
-          onUpdate?.(moduleKey, { size: "custom", width, height })
-        }
-        onToggleWide={() => onUpdate?.(moduleKey, { wide: !config?.wide })}
-        moduleConfig={config}
-        online={deviceOnline}
-        playback={
-          isPlaying ? (isPaused ? "paused" : "playing") : undefined
-        }
-        onDelete={handleDeleteModule}
-      >
+      <Frame {...frameProps}>
         <InfoCard
           embedded
           fluid
           title={SECTIONS.music.title}
           icon={SECTIONS.music.icon}
+          hideTitle={panel}
           headerActions={
             <Box
               component="span"
@@ -1471,7 +1482,7 @@ export default function MusicPlayerModule({
           </Box>
         </Box>
         </InfoCard>
-      </Module>
+      </Frame>
     </>
   );
 }

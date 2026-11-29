@@ -453,11 +453,33 @@ func TestTorrentPageUsesItsMagnet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Bob" {
-		t.Fatalf("link = %q", got)
+	if got.url != "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Bob" || len(got.file) != 0 {
+		t.Fatalf("link = %+v", got)
 	}
 	if _, err := resolveTorrentURL(context.Background(), page.URL+"/empty.html"); err == nil {
 		t.Fatal("a page without a magnet was accepted")
+	}
+}
+
+func TestTorrentPagePrefersTheTorrentFile(t *testing.T) {
+	const hash = "0123456789abcdef0123456789abcdef01234567"
+	payload := []byte("d8:announce0:4:infod6:lengthi1eee")
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".torrent") {
+			w.Header().Set("Content-Type", "application/x-bittorrent")
+			_, _ = w.Write(payload)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, `<a href="/`+hash+`.torrent">file</a><a href="magnet:?xt=urn:btih:`+hash+`">magnet</a>`)
+	}))
+	defer page.Close()
+	got, err := resolveTorrentURL(context.Background(), page.URL+"/listing.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got.file) != string(payload) || got.find != "magnet:?xt=urn:btih:"+hash {
+		t.Fatalf("source = %+v", got)
 	}
 }
 

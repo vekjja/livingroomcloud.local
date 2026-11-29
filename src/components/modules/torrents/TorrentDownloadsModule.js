@@ -51,7 +51,13 @@ function statusLine(item) {
   return eta ? `Downloading · ${speed} · ${eta} left` : `Downloading · ${speed}`;
 }
 
-export default function TorrentDownloadsModule({ module, deviceOnline = true, onDelete, onUpdate }) {
+export default function TorrentDownloadsModule({
+  module,
+  deviceOnline = true,
+  onDelete,
+  onUpdate,
+  panel = false,
+}) {
   const [downloads, setDownloads] = useState([]);
   const [configured, setConfigured] = useState(true);
   const [error, setError] = useState("");
@@ -121,28 +127,33 @@ export default function TorrentDownloadsModule({ module, deviceOnline = true, on
   };
 
   const customSize = module?.size === "custom" && Number(module.width) > 0;
+  const Frame = panel ? Box : Module;
+  const frameProps = panel
+    ? { sx: { display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" } }
+    : {
+        moduleConfig: module,
+        online: deviceOnline,
+        onDelete: () => onDelete?.(module.key),
+        deleteTooltip: "Remove",
+        onResize: ({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height }),
+        onToggleWide: () => onUpdate?.(module.key, { wide: !module.wide }),
+        sx: {
+          ...(customSize
+            ? null
+            : { width: "calc(100% - 20px)", maxWidth: "calc(100% - 20px)", minWidth: 0 }),
+          boxSizing: "border-box",
+        },
+      };
 
   return (
-    <Module
-      moduleConfig={module}
-      online={deviceOnline}
-      onDelete={() => onDelete?.(module.key)}
-      deleteTooltip="Remove"
-      onResize={({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height })}
-      onToggleWide={() => onUpdate?.(module.key, { wide: !module.wide })}
-      sx={{
-        ...(customSize
-          ? null
-          : { width: "calc(100% - 20px)", maxWidth: "calc(100% - 20px)", minWidth: 0 }),
-        boxSizing: "border-box",
-      }}
-    >
+    <Frame {...frameProps}>
       <InfoCard
         embedded
         fluid
         minHeight="auto"
         title={SECTIONS.downloads.title}
         icon={SECTIONS.downloads.icon}
+        hideTitle={panel}
       >
         {error ? (
           <Typography variant="body2" color="error.main" sx={{ mb: 1 }}>
@@ -257,6 +268,6 @@ export default function TorrentDownloadsModule({ module, deviceOnline = true, on
           </DialogActions>
         </Dialog>
       </InfoCard>
-    </Module>
+    </Frame>
   );
 }

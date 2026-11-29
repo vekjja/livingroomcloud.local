@@ -90,6 +90,7 @@ export default function InfoCard({
   fit = false,
   hug = false,
   center = false,
+  hideTitle = false,
 }) {
   const card = (
       <Card
@@ -129,6 +130,23 @@ export default function InfoCard({
               : undefined
           }
         >
+          {hideTitle ? (
+            headerActions ? (
+              <Box
+                sx={{
+                  display: "flex",
+                  justifyContent: "flex-end",
+                  alignItems: "center",
+                  position: "relative",
+                  mb: fluid ? 1.5 : 2,
+                  minHeight: 36,
+                  minWidth: 0,
+                }}
+              >
+                {headerActions}
+              </Box>
+            ) : null
+          ) : (
           <Box
             sx={{
               display: "flex",
@@ -143,13 +161,14 @@ export default function InfoCard({
               {headerActions}
             </SectionTitle>
             {editable && !isEditing && (
-              <Tooltip title={`Edit ${title.toLowerCase()}`}>
+              <Tooltip title={`Edit ${(title || "").toLowerCase()}`}>
                 <IconButton onClick={onEdit} size="small">
                   <EditIcon />
                 </IconButton>
               </Tooltip>
             )}
           </Box>
+          )}
 
           {/* View Mode */}
           {fluid ? (

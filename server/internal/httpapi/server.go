@@ -191,6 +191,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("GET /api/info", s.authed(s.info))
+	mux.HandleFunc("GET /api/logs", s.authed(s.logs))
 	mux.HandleFunc("GET /api/wifi", s.authed(s.wifiStatus))
 	mux.HandleFunc("POST /api/wifi/scan", s.authed(s.wifiScan))
 	mux.HandleFunc("POST /api/wifi/join", s.authed(s.wifiJoin))
@@ -238,19 +239,32 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 		rec := &statusRecorder{ResponseWriter: w, code: http.StatusOK}
 		start := time.Now()
 		next.ServeHTTP(rec, r)
-		level := slog.LevelInfo
-		if rec.code >= 500 {
-			level = slog.LevelError
-		} else if rec.code >= 400 {
-			level = slog.LevelWarn
-		}
-		slog.Log(r.Context(), level, "🌐 request",
+		// One line per request. Success stays at debug so the info log is
+		// the work the server did, not every poll. Failures keep their severity.
+		attrs := []any{
+			"request_id", newRequestID(),
+			"client", clientIP(r),
 			"method", r.Method,
-			"path", r.URL.RequestURI(),
+			"path", r.URL.Path,
 			"status", rec.code,
-			"ms", time.Since(start).Milliseconds(),
-		)
+			"duration_ms", time.Since(start).Milliseconds(),
+		}
+		if query := logQuery(r.URL); query != "" {
+			attrs = append(attrs, "query", query)
+		}
+		slog.Log(r.Context(), accessLevel(rec.code), "🌐 request", attrs...)
 	})
+}
+
+func accessLevel(code int) slog.Level {
+	switch {
+	case code >= 500:
+		return slog.LevelError
+	case code >= 400:
+		return slog.LevelWarn
+	default:
+		return slog.LevelDebug
+	}
 }
 
 func logHTTP(r *http.Request) bool {
@@ -258,6 +272,10 @@ func logHTTP(r *http.Request) bool {
 		return false
 	}
 	p := r.URL.Path
+	// The viewer polls this. Logging it would fill the file with itself.
+	if p == "/api/logs" {
+		return false
+	}
 	return strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/sd/") || strings.HasPrefix(p, "/lfs/")
 }
 
@@ -288,11 +306,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	token, ok := s.Auth.Login(body.Username, body.Password)
 	if !ok {
-		slog.Warn("🔑 login failed", "user", body.Username, "remote", r.RemoteAddr)
+		slog.Warn("🔑 login failed", "user", body.Username, "client", clientIP(r))
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
-	slog.Info("🔑 login", "user", body.Username, "remote", r.RemoteAddr)
+	slog.Info("🔑 login", "user", body.Username, "client", clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"token": token})
 }
 
@@ -320,7 +338,7 @@ func (s *Server) allowed(r *http.Request) bool {
 func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.allowed(r) {
-			slog.Warn("🔑 unauthorized", "path", r.URL.Path, "remote", r.RemoteAddr)
+			slog.Warn("🔑 unauthorized", "path", r.URL.Path, "client", clientIP(r))
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
@@ -397,6 +415,12 @@ func openLog(path string) error {
 	if err != nil {
 		return err
 	}
-	slog.SetDefault(slog.New(emojiHandler{slog.NewTextHandler(io.MultiWriter(os.Stderr, f), &slog.HandlerOptions{Level: slog.LevelInfo})}))
+	// Debug so access lines are kept. The file is JSON, one event per line.
+	// Stderr stays text. The file rolls over so it cannot grow without a bound.
+	opts := &slog.HandlerOptions{Level: slog.LevelDebug}
+	file := &logFile{path: path, max: logRotateBytes, f: f}
+	stderr := emojiHandler{Handler: slog.NewTextHandler(os.Stderr, opts)}
+	disk := rotatingJSON{file: file, inner: slog.NewJSONHandler(f, opts)}
+	slog.SetDefault(slog.New(multiHandler{stderr, disk}))
 	return nil
 }

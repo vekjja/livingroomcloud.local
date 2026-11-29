@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useState, useRef } from "react";
-import { Stack, Paper, Box, Typography } from "@mui/material";
+import { Stack, Paper, Box } from "@mui/material";
 import {
   DndContext,
   DragOverlay,
   PointerSensor,
-  useDroppable,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
@@ -15,34 +14,38 @@ import {
   arrayMove,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import DeviceSettingsButton from "../deviceSettings/DeviceSettingsButton";
 import LogsButton from "./logs/LogsButton";
 import FileBrowserButton from "./files/FileBrowserButton";
-import AddModuleButton from "../modules/AddModuleButton";
+import {
+  ConversionsButton,
+  DownloadsButton,
+  LibraryButton,
+  MusicButton,
+  SearchButton,
+  SystemButton,
+} from "./DashboardViews";
+import { hasDashboardModule } from "./placeModule";
 
 // Storage keys for persisting button configuration
 const STORAGE_KEY = "settingsButtonOrder.v1";
 const ENABLED_KEY = "settingsButtonEnabled.v1";
 
 // Button IDs that cannot be removed from the bar
-const NON_REMOVABLE_IDS = new Set(["deviceSettings", "addModule"]);
+const NON_REMOVABLE_IDS = new Set(["deviceSettings"]);
 
 // Default button order priority for initial setup
 const DEFAULT_ORDER_PRIORITY = [
   "deviceSettings",
-  "addModule",
+  "search",
+  "library",
+  "music",
+  "downloads",
+  "conversions",
+  "system",
   "files",
   "logs",
 ];
-
-// Button label mapping for display
-const BUTTON_LABELS = {
-  deviceSettings: "Living Room Cloud",
-  logs: "Logs",
-  files: "File Browser",
-  addModule: "Add Module",
-};
 
 /**
  * Compute default button order based on priority list
@@ -69,20 +72,6 @@ function computeDefaultOrder(ids) {
 }
 
 /**
- * Insert button ID after another ID in the list
- * @param {string[]} list - Current button list
- * @param {string} id - ID to insert
- * @param {string} afterId - ID to insert after
- * @returns {string[]} Updated list
- */
-function insertAfter(list, id, afterId) {
-  if (list.includes(id)) return list;
-  const idx = list.indexOf(afterId);
-  if (idx === -1) return [...list, id];
-  return [...list.slice(0, idx + 1), id, ...list.slice(idx + 1)];
-}
-
-/**
  * Ensure non-removable buttons are in preferred positions
  * @param {string[]} list - Current button list
  * @returns {string[]} List with non-removables positioned correctly
@@ -94,52 +83,7 @@ function ensureNonRemovablesInPreferredPositions(list) {
     next = ["deviceSettings", ...next];
   }
 
-  // Add after Settings when possible
-  if (!next.includes("addModule")) {
-    next = next.includes("deviceSettings")
-      ? insertAfter(next, "addModule", "deviceSettings")
-      : [...next, "addModule"];
-  }
-
   return next;
-}
-
-/**
- * Drop zone component for removing buttons
- * Appears when dragging a removable button
- * @param {Object} props - Component props
- * @param {string|null} props.activeId - Currently dragged button ID
- */
-function RemoveDropZone({ activeId }) {
-  const { isOver, setNodeRef } = useDroppable({ id: "trash" });
-  const canRemove = Boolean(activeId) && !NON_REMOVABLE_IDS.has(activeId);
-  if (!canRemove) return null;
-
-  return (
-    <Box
-      ref={setNodeRef}
-      sx={{
-        width: "100%",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 1,
-        mt: 1,
-        py: 1,
-        borderRadius: 1.5,
-        border: "1px dashed",
-        borderColor: isOver ? "error.main" : "divider",
-        bgcolor: isOver ? "rgba(244, 67, 54, 0.12)" : "transparent",
-        color: isOver ? "error.main" : "text.secondary",
-        userSelect: "none",
-      }}
-    >
-      <DeleteOutlineIcon fontSize="small" />
-      <Typography variant="body2" sx={{ fontWeight: 600 }}>
-        Drop here to remove
-      </Typography>
-    </Box>
-  );
 }
 
 /**
@@ -186,8 +130,7 @@ function SortableBarItem({ id, children }) {
  * Settings button bar component with drag-and-drop reordering
  * Features:
  * - Drag-and-drop button reordering
- * - Show/hide buttons (except non-removable ones)
- * - Persistent storage of button order and visibility
+ * - Persistent storage of button order
  * - Conditional button rendering based on device capabilities
  *
  * @param {Object} props - Component props
@@ -210,6 +153,7 @@ export default function SettingsButtonBar({
   controlConnected = false,
   deviceInfoOverride = null,
   controlWs = null,
+  onMusicPlaybackChange = null,
 }) {
   // Track previous visible IDs to detect newly available buttons
   const prevVisibleIdsRef = useRef(new Set());
@@ -243,6 +187,100 @@ export default function SettingsButtonBar({
         />
       ),
     });
+
+    if (!hasDashboardModule(config, "torrents")) {
+      items.push({
+        id: "search",
+        render: () => (
+          <SearchButton
+            config={config}
+            deviceOnline={deviceOnline}
+            offlineTitle={offlineTitle}
+            saveConfig={saveConfig}
+            saveConfigToDevice={saveConfigToDevice}
+          />
+        ),
+      });
+    }
+
+    if (!hasDashboardModule(config, "videoCatalog")) {
+      items.push({
+        id: "library",
+        render: () => (
+          <LibraryButton
+            config={config}
+            deviceOnline={deviceOnline}
+            offlineTitle={offlineTitle}
+            saveConfig={saveConfig}
+            saveConfigToDevice={saveConfigToDevice}
+          />
+        ),
+      });
+    }
+
+    if (!hasDashboardModule(config, "musicPlayer")) {
+      items.push({
+        id: "music",
+        render: () => (
+          <MusicButton
+            config={config}
+            deviceOnline={deviceOnline}
+            offlineTitle={offlineTitle}
+            saveConfig={saveConfig}
+            saveConfigToDevice={saveConfigToDevice}
+            controlWs={controlWs}
+            onMusicPlaybackChange={onMusicPlaybackChange}
+          />
+        ),
+      });
+    }
+
+    if (!hasDashboardModule(config, "torrentDownloads")) {
+      items.push({
+        id: "downloads",
+        render: () => (
+          <DownloadsButton
+            config={config}
+            deviceOnline={deviceOnline}
+            offlineTitle={offlineTitle}
+            saveConfig={saveConfig}
+            saveConfigToDevice={saveConfigToDevice}
+          />
+        ),
+      });
+    }
+
+    if (!hasDashboardModule(config, "videoConversions")) {
+      items.push({
+        id: "conversions",
+        render: () => (
+          <ConversionsButton
+            config={config}
+            deviceOnline={deviceOnline}
+            offlineTitle={offlineTitle}
+            saveConfig={saveConfig}
+            saveConfigToDevice={saveConfigToDevice}
+          />
+        ),
+      });
+    }
+
+    if (!hasDashboardModule(config, "systemInfo", "system")) {
+      items.push({
+        id: "system",
+        render: () => (
+          <SystemButton
+            config={config}
+            deviceOnline={deviceOnline}
+            offlineTitle={offlineTitle}
+            saveConfig={saveConfig}
+            saveConfigToDevice={saveConfigToDevice}
+            deviceInfo={deviceInfoOverride}
+            onSystemInfoWatch={onSystemInfoWatch}
+          />
+        ),
+      });
+    }
 
     const logsOnDashboard = (config?.modules || []).some(
       (mod) => mod.type === "logs"
@@ -279,21 +317,6 @@ export default function SettingsButtonBar({
       ),
     });
 
-    items.push({
-      id: "addModule",
-      render: () => (
-        <AddModuleButton
-          config={config}
-          deviceOnline={deviceOnline}
-          offlineTitle={offlineTitle}
-          saveConfig={saveConfig}
-          saveConfigToDevice={saveConfigToDevice}
-          missingSettingsButtons={[]}
-          onAddSettingsButton={() => {}}
-        />
-      ),
-    });
-
     return items;
   }, [
     config,
@@ -309,6 +332,7 @@ export default function SettingsButtonBar({
     offlineTitle,
     deviceInfoOverride,
     controlWs,
+    onMusicPlaybackChange,
   ]);
 
   const visibleIds = useMemo(
@@ -343,9 +367,6 @@ export default function SettingsButtonBar({
       return computeDefaultOrder(visibleIds);
     }
   });
-
-  // Currently dragged button ID
-  const [activeId, setActiveId] = useState(null);
 
   /**
    * Reconcile enabled buttons when available buttons change
@@ -444,36 +465,6 @@ export default function SettingsButtonBar({
   }, [availableButtons, order]);
 
   /**
-   * Get list of buttons that can be added back
-   */
-  const missingSettingsButtons = useMemo(() => {
-    const enabledSet = new Set(enabledIds);
-    return visibleIds
-      .filter((id) => !enabledSet.has(id) && !NON_REMOVABLE_IDS.has(id))
-      .map((id) => ({ id, label: BUTTON_LABELS[id] || id }));
-  }, [enabledIds, visibleIds]);
-
-  /**
-   * Add a button back to the bar
-   * @param {string} id - Button ID to add
-   */
-  const handleAddSettingsButton = (id) => {
-    if (!id) return;
-    if (NON_REMOVABLE_IDS.has(id)) return;
-    if (!visibleIds.includes(id)) return;
-    setEnabledIds((prev) => {
-      const next = Array.isArray(prev) ? [...prev] : [];
-      if (!next.includes(id)) next.push(id);
-      return next;
-    });
-    setOrder((prev) => {
-      const next = Array.isArray(prev) ? [...prev] : [];
-      if (!next.includes(id)) next.push(id);
-      return next;
-    });
-  };
-
-  /**
    * Render the button bar
    * Same layout for mobile and desktop - horizontal row below header
    */
@@ -491,26 +482,8 @@ export default function SettingsButtonBar({
     >
       <DndContext
         sensors={sensors}
-        onDragStart={({ active }) => {
-          setActiveId(active?.id ?? null);
-        }}
-        onDragCancel={() => setActiveId(null)}
         onDragEnd={({ active, over }) => {
-          setActiveId(null);
           if (!over || active.id === over.id) return;
-
-          // Drop-to-remove
-          if (over.id === "trash") {
-            const id = String(active.id);
-            if (NON_REMOVABLE_IDS.has(id)) return;
-            setEnabledIds((prev) =>
-              Array.isArray(prev) ? prev.filter((x) => x !== id) : []
-            );
-            setOrder((prev) =>
-              Array.isArray(prev) ? prev.filter((x) => x !== id) : []
-            );
-            return;
-          }
 
           setOrder((items) => {
             const oldIndex = items.indexOf(active.id);
@@ -534,27 +507,13 @@ export default function SettingsButtonBar({
           <SortableContext items={order} strategy={rectSortingStrategy}>
             {orderedButtons.map((btn) => (
               <SortableBarItem key={btn.id} id={btn.id}>
-                {btn.id === "addModule"
-                  ? (() => (
-                      <AddModuleButton
-                        config={config}
-                        deviceOnline={deviceOnline}
-                        offlineTitle={offlineTitle}
-                        saveConfig={saveConfig}
-                        saveConfigToDevice={saveConfigToDevice}
-                        missingSettingsButtons={missingSettingsButtons}
-                        onAddSettingsButton={handleAddSettingsButton}
-                      />
-                    ))()
-                  : btn.render()}
+                {btn.render()}
               </SortableBarItem>
             ))}
           </SortableContext>
 
           <DragOverlay />
         </Stack>
-
-        <RemoveDropZone activeId={activeId} />
       </DndContext>
     </Paper>
   );

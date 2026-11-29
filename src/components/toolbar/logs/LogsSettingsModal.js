@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   Box,
   Alert,
@@ -8,53 +8,65 @@ import {
   Paper,
   IconButton,
   Tooltip,
-  Menu,
-  MenuItem,
+  TextField,
+  Chip,
 } from "@mui/material";
 import DescriptionIcon from "@mui/icons-material/Description";
 import AutorenewIcon from "@mui/icons-material/Autorenew";
 import VerticalAlignBottomIcon from "@mui/icons-material/VerticalAlignBottom";
 import VerticalAlignBottomOutlinedIcon from "@mui/icons-material/VerticalAlignBottomOutlined";
 import VerticalAlignTopIcon from "@mui/icons-material/VerticalAlignTop";
-import FilterListIcon from "@mui/icons-material/FilterList";
 import WrapTextIcon from "@mui/icons-material/WrapText";
 import NotesIcon from "@mui/icons-material/Notes";
 import DashboardOutlinedIcon from "@mui/icons-material/DashboardOutlined";
-import MenuOutlinedIcon from "@mui/icons-material/MenuOutlined";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import FilterAltOffIcon from "@mui/icons-material/FilterAltOff";
 import SettingsModal from "../../common/SettingsModal";
 import { moduleScrollbarSx } from "../../modules/moduleConfig";
 import { buildApiUrl, getFetchOptions } from "../../../utils/api";
+import {
+  LOG_LEVELS,
+  LEVEL_COLOR,
+  fieldStats,
+  fieldText,
+  formatLogTime,
+  levelKey,
+  lineMatches,
+  takeLogChunk,
+  volumeBuckets,
+} from "../../../utils/logLines";
+
+const MAX_LINES = 2000;
+const POLL_MS = 2000;
+
+const emptyLevels = () => ({ debug: true, info: true, warn: true, error: true });
 
 export default function LogsSettingsModal({
   config,
   saveConfigToDevice,
   open = false,
   onClose,
-  controlConnected = false,
-  logsText = "",
-  logsError = "",
-  onRequestLogs = null,
   saveConfig = null,
   embedded = false,
-  onMoveToToolbar = null,
 }) {
-  const [logs, setLogs] = useState("");
+  const [lines, setLines] = useState([]);
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState("");
-  const [logEnabled, setLogEnabled] = useState(config?.log?.enabled !== false);
-  const [logLevel, setLogLevel] = useState(config?.log?.level || "info");
-  // Auto refresh interval: null (disabled) or 3 seconds
-  const [refreshInterval, setRefreshInterval] = useState(null);
-  const [autoScroll, setAutoScroll] = useState(false);
+  const [auto, setAuto] = useState(false);
+  const [follow, setFollow] = useState(false);
   const [lineWrap, setLineWrap] = useState(true);
-  const [logLevelMenuAnchor, setLogLevelMenuAnchor] = useState(null);
+  const [query, setQuery] = useState("");
+  const [levels, setLevels] = useState(emptyLevels);
+  const [filters, setFilters] = useState([]);
+  const [fieldsOpen, setFieldsOpen] = useState(false);
+  const [openField, setOpenField] = useState("");
   const logContainerRef = useRef(null);
-  const refreshIntervalRef = useRef(null);
-  const scrollSentinelRef = useRef(null);
-  const observerRef = useRef(null);
-  const hasScrolledInitiallyRef = useRef(false);
-  const prevAutoScrollRef = useRef(autoScroll);
-  const [isAtBottom, setIsAtBottom] = useState(true);
+  const nextRef = useRef(null);
+  const partialRef = useRef("");
+  const genRef = useRef(0);
+  const abortRef = useRef(null);
+  const scrollingRef = useRef(false);
 
   const menuRowSx = (extra = {}) => ({
     display: "grid",
@@ -85,9 +97,7 @@ export default function LogsSettingsModal({
     pointerEvents: "none",
     p: "calc(4px * var(--module-scale, 1))",
     justifySelf: "center",
-    "& svg": {
-      fontSize: "calc(22px * var(--module-scale, 1))",
-    },
+    "& svg": { fontSize: "calc(22px * var(--module-scale, 1))" },
   });
 
   const menuLabelSx = (color, extra = {}) => ({
@@ -99,376 +109,136 @@ export default function LogsSettingsModal({
     whiteSpace: "nowrap",
     overflow: "hidden",
     textOverflow: "ellipsis",
-    "@container logs (max-width: 560px)": {
-      display: "none",
-    },
+    "@container logs (max-width: 560px)": { display: "none" },
     ...extra,
   });
 
-  const scrollToTop = useCallback(() => {
-    const container = logContainerRef.current;
-    if (!container) return;
-    container.scrollTop = 0;
-    // If user intentionally scrolls away, disable auto-scroll so UI matches behavior
-    setAutoScroll(false);
-    // Ensure we don't immediately auto-scroll back down on next update
-    setIsAtBottom(false);
-    hasScrolledInitiallyRef.current = true;
-  }, []);
-
-  // If user manually scrolls away from the bottom, disable auto-scroll so the UI reflects it.
-  const handleLogScroll = useCallback(() => {
-    if (!autoScroll) return;
-    const container = logContainerRef.current;
-    if (!container) return;
-
-    const distanceFromBottom =
-      container.scrollHeight - container.scrollTop - container.clientHeight;
-
-    // If user is not near the bottom, treat this as a manual scroll-up and disable auto-scroll.
-    if (distanceFromBottom > 100) {
-      setAutoScroll(false);
-    }
-  }, [autoScroll]);
-
-  // Use Intersection Observer API (industry standard) to detect if user is at bottom
-  useEffect(() => {
-    if (!autoScroll) {
-      setIsAtBottom(true); // Default to true when auto-scroll is disabled
-      if (observerRef.current) {
-        observerRef.current.disconnect();
-        observerRef.current = null;
-      }
-      return;
-    }
-
-    // Wait for next tick to ensure DOM is ready
-    const timeoutId = setTimeout(() => {
-      const container = logContainerRef.current;
-      const sentinel = scrollSentinelRef.current;
-
-      if (!container || !sentinel) {
-        return;
-      }
-
-      // Clean up existing observer
-      if (observerRef.current) {
-        observerRef.current.disconnect();
-      }
-
-      // Create Intersection Observer to watch the sentinel element
-      const observer = new IntersectionObserver(
-        (entries) => {
-          // If sentinel is visible, user is at (or near) bottom
-          setIsAtBottom(entries[0].isIntersecting);
-        },
-        {
-          root: container, // Observe within the scroll container
-          rootMargin: "0px 0px 100px 0px", // Consider "at bottom" if within 100px
-          threshold: 0,
-        }
-      );
-
-      observer.observe(sentinel);
-      observerRef.current = observer;
-
-      // Initial check - if sentinel is already visible, we're at bottom
-      const rect = sentinel.getBoundingClientRect();
-      const containerRect = container.getBoundingClientRect();
-      if (
-        rect.top >= containerRect.top &&
-        rect.bottom <= containerRect.bottom + 100
-      ) {
-        setIsAtBottom(true);
-      }
-    }, 150);
-
-    return () => {
-      clearTimeout(timeoutId);
-      if (observerRef.current) {
-        observerRef.current.disconnect();
-        observerRef.current = null;
-      }
-    };
-  }, [autoScroll, logs]); // Re-run when logs change to ensure observer is set up after DOM update
-
-  // Fetch logs from device
-  const fetchLogs = async () => {
-    setLogLoading(true);
-    setLogError("");
-
+  const pull = useCallback(async (mode) => {
+    const ticket = ++genRef.current;
+    abortRef.current?.abort();
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
-
+    abortRef.current = controller;
+    setLogLoading(true);
     try {
-      // The device serves logs as a normal file:
-      // - SD:  /sd/<logFilePath>
-      // - LFS: /lfs/<logFilePath>
-      //
-      // The log file path comes from config.log.file or
-      // config.log.filePath; default is "/livingroom.log".
-      let logFilePath =
-        config?.log?.file || config?.log?.filePath || "/livingroom.log";
-      if (
-        typeof logFilePath !== "string" ||
-        logFilePath.trim() === "" ||
-        logFilePath.trim().toUpperCase() === "NONE"
-      ) {
-        logFilePath = "/livingroom.log";
-      }
-      if (!logFilePath.startsWith("/")) {
-        logFilePath = `/${logFilePath}`;
-      }
-
-      // Avoid fetching huge log files (can exceed UI timeout and cause the device
-      // to see ECONNRESET mid-stream). Ask for the last ~64KB.
-      const tailBytes = 256 * 1024;
-
-      // The log file lives in the data directory. A media-folder path is only
-      // used when a device config still asks for it, and a 400 there is the
-      // same as a missing file: try the other place.
-      const useSD = config?.log?.useSD === true;
-
-      const candidates = useSD
-        ? [
-            `/sd${logFilePath}?tail=${tailBytes}`,
-            `/lfs${logFilePath}?tail=${tailBytes}`,
-          ]
-        : [
-            `/lfs${logFilePath}?tail=${tailBytes}`,
-            `/sd${logFilePath}?tail=${tailBytes}`,
-          ];
-      let lastResponse = null;
-
-      for (const path of candidates) {
-        const fetchUrl = buildApiUrl(path);
+      let pending = mode === "new" ? partialRef.current : "";
+      let collected = [];
+      let replace = mode !== "new" || nextRef.current == null;
+      let next = nextRef.current;
+      for (let hop = 0; hop < 8; hop += 1) {
+        const params = new URLSearchParams();
+        if (!replace && next != null) params.set("offset", String(next));
+        else params.set("tail", "262144");
+        params.set("max", replace ? "262144" : "65536");
         // eslint-disable-next-line no-await-in-loop
         const response = await fetch(
-          fetchUrl,
-          getFetchOptions({
-            signal: controller.signal,
-          })
+          buildApiUrl(`/api/logs?${params}`),
+          getFetchOptions({ signal: controller.signal })
         );
-        lastResponse = response;
-
-        if (response.ok) {
-          // eslint-disable-next-line no-await-in-loop
-          let text = await response.text();
-          if (text.length > tailBytes) {
-            text = text.slice(-tailBytes);
-            const nl = text.indexOf("\n");
-            if (nl >= 0 && nl < text.length - 1) {
-              text = text.slice(nl + 1);
-            }
-          }
-          setLogs(text);
-          setLogError("");
-          clearTimeout(timeoutId);
-          return;
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
         }
-
-        // If SD isn't mounted or file doesn't exist there, fall back to LFS.
-        if (response.status === 400 || response.status === 404 || response.status === 503) {
-          continue;
+        // eslint-disable-next-line no-await-in-loop
+        const body = await response.json();
+        if (ticket !== genRef.current) return;
+        if (body?.ok === false) {
+          throw new Error(body.error || "Could not read logs");
         }
-
-        // Auth errors etc should be surfaced immediately.
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
-
-      clearTimeout(timeoutId);
-
-      // Both candidates failed. The control socket can still report why.
-      if (typeof onRequestLogs === "function" && lastResponse?.status !== 200) {
-        await onRequestLogs();
-        clearTimeout(timeoutId);
-        return;
-      }
-
-      // Both candidates failed.
-      if (lastResponse?.status === 404) {
-        setLogs(
-          "Log file not found. Logging may be disabled or the file hasn't been created yet."
-        );
-        setLogError("");
-      } else if (lastResponse?.status === 503) {
-        setLogError("Filesystem not available");
-      } else {
-        throw new Error(
-          `Failed to fetch logs${
-            lastResponse ? ` (HTTP ${lastResponse.status})` : ""
-          }`
-        );
-      }
-    } catch (error) {
-      clearTimeout(timeoutId);
-      if (error.name === "AbortError") {
-        setLogError("Request timed out - device may be offline");
-      } else {
-        console.error("📜 Failed to fetch logs:", error);
-        setLogError(`Failed to fetch logs: ${error.message}`);
-      }
-    } finally {
-      setLogLoading(false);
-    }
-  };
-
-  // Socket log chunks are a fallback. An empty or partial payload must not
-  // wipe a log file that already loaded.
-  useEffect(() => {
-    if (!controlConnected) return;
-    if (typeof logsText === "string" && logsText.length > 0) {
-      setLogs((prev) => (prev && prev.length > logsText.length ? prev : logsText));
-    }
-    if (typeof logsError === "string" && logsError) {
-      setLogError(logsError);
-    }
-  }, [controlConnected, logsText, logsError]);
-
-  // Scroll to bottom of log container
-  const scrollToBottom = useCallback(() => {
-    const container = logContainerRef.current;
-    if (!container) return;
-
-    // Use double requestAnimationFrame for reliable DOM timing
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (container) {
-          container.scrollTop = container.scrollHeight;
-          // Verify we're at bottom after scrolling
-          const isReallyAtBottom =
-            Math.abs(
-              container.scrollHeight -
-                container.scrollTop -
-                container.clientHeight
-            ) < 10;
-          if (isReallyAtBottom) {
-            setIsAtBottom(true);
-          }
+        if (body?.reset) {
+          replace = true;
+          pending = "";
+          collected = [];
         }
+        const taken = takeLogChunk(pending, body?.logs || "", Boolean(body?.eof));
+        pending = taken.pending;
+        collected = collected.concat(taken.lines);
+        if (Number.isFinite(body?.next)) next = body.next;
+        if (body?.eof || !body?.logs) break;
+        replace = false;
+      }
+      if (ticket !== genRef.current) return;
+      partialRef.current = pending;
+      nextRef.current = next;
+      setLines((prev) => {
+        const merged = replace ? collected : prev.concat(collected);
+        return merged.length > MAX_LINES ? merged.slice(merged.length - MAX_LINES) : merged;
       });
-    });
+      setLogError("");
+    } catch (error) {
+      if (error?.name === "AbortError" || ticket !== genRef.current) return;
+      setLogError(error?.message || "Could not read logs");
+    } finally {
+      if (ticket === genRef.current) setLogLoading(false);
+    }
   }, []);
 
-  // Auto-scroll to bottom when logs update or autoScroll is enabled (if user is at bottom)
   useEffect(() => {
-    if (!autoScroll || !logContainerRef.current || !logs) {
-      prevAutoScrollRef.current = autoScroll;
-      return;
-    }
+    if (!open) return undefined;
+    partialRef.current = "";
+    nextRef.current = null;
+    pull("tail");
+    return () => abortRef.current?.abort();
+  }, [open, pull]);
 
-    // Check if autoScroll was just enabled (transitioned from false to true)
-    const wasJustEnabled = !prevAutoScrollRef.current && autoScroll;
-    prevAutoScrollRef.current = autoScroll;
-
-    // Only auto-scroll if user is at bottom (hasn't manually scrolled up)
-    // Exception: always scroll on initial load, toggle-on, or when logs change and we're at bottom
-    if (!isAtBottom && hasScrolledInitiallyRef.current && !wasJustEnabled) {
-      return;
-    }
-
-    // Wait for DOM to update with new log content, then scroll
-    const timeoutId = setTimeout(() => {
-      scrollToBottom();
-      hasScrolledInitiallyRef.current = true;
-    }, 150);
-
-    return () => {
-      clearTimeout(timeoutId);
-    };
-  }, [logs, autoScroll, isAtBottom, scrollToBottom]);
-
-  // Auto-refresh setup
   useEffect(() => {
-    if (refreshInterval && refreshInterval > 0) {
-      // Initial fetch
-      fetchLogs();
+    if (!open || !auto) return undefined;
+    pull("new");
+    const id = setInterval(() => pull("new"), POLL_MS);
+    return () => clearInterval(id);
+  }, [open, auto, pull]);
 
-      // Set up interval
-      const intervalId = setInterval(() => {
-        fetchLogs();
-      }, refreshInterval * 1000);
+  const searched = useMemo(
+    () => lines.filter((line) => lineMatches(line, { levels, query, filters: [] })),
+    [lines, levels, query]
+  );
+  const shown = useMemo(
+    () => searched.filter((line) => lineMatches(line, { levels, query, filters })),
+    [searched, levels, query, filters]
+  );
+  const stats = useMemo(() => fieldStats(searched), [searched]);
+  const buckets = useMemo(() => volumeBuckets(shown), [shown]);
+  const peak = buckets.reduce((max, bucket) => Math.max(max, bucket.total), 0);
 
-      refreshIntervalRef.current = intervalId;
+  useEffect(() => {
+    if (!follow) return undefined;
+    const el = logContainerRef.current;
+    if (!el) return undefined;
+    scrollingRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    const frame = requestAnimationFrame(() => {
+      scrollingRef.current = false;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [shown, follow]);
 
-      return () => {
-        if (refreshIntervalRef.current) {
-          clearInterval(refreshIntervalRef.current);
-          refreshIntervalRef.current = null;
-        }
-      };
-    } else {
-      // Clear interval if auto-refresh is disabled
-      if (refreshIntervalRef.current) {
-        clearInterval(refreshIntervalRef.current);
-        refreshIntervalRef.current = null;
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshInterval]);
-
-  // Update log settings
-  const updateLogSettings = async (enabled, level) => {
-    try {
-      // Validate log level
-      const validLevels = ["access", "debug", "info", "warning", "error"];
-      if (level && !validLevels.includes(level)) {
-        throw new Error(
-          "Invalid log level. Must be: access, debug, info, warning, or error"
-        );
-      }
-
-      // Create partial config with just the log section
-      const partialConfig = {
-        log: {
-          enabled: enabled,
-          level: level,
-        },
-      };
-
-      // Use saveConfigToDevice which handles PUT /config
-      await saveConfigToDevice(partialConfig);
-    } catch (error) {
-      console.error("📜 Failed to update log settings:", error);
-      setLogError(`Failed to update log settings: ${error.message}`);
-    }
+  const handleLogScroll = () => {
+    if (!follow || scrollingRef.current) return;
+    const el = logContainerRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distance > 80) setFollow(false);
   };
 
-  // Handle log enabled change
-  const handleLogEnabledChange = () => {
-    const newValue = !logEnabled;
-    setLogEnabled(newValue);
-    // Update immediately
-    updateLogSettings(newValue, logLevel);
+  const scrollToTop = () => {
+    const el = logContainerRef.current;
+    if (!el) return;
+    el.scrollTop = 0;
+    setFollow(false);
   };
 
-  // Handle log level change
-  const handleLogLevelChange = (newValue) => {
-    setLogLevel(newValue);
-    setLogLevelMenuAnchor(null);
-    // Update immediately
-    updateLogSettings(logEnabled, newValue);
+  const toggleLevel = (key) => {
+    setLevels((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const handleLogLevelMenuOpen = (event) => {
-    setLogLevelMenuAnchor(event.currentTarget);
+  const toggleFilter = (key, value) => {
+    setFilters((prev) => {
+      const exists = prev.some((item) => item.key === key && item.value === value);
+      if (exists) return prev.filter((item) => !(item.key === key && item.value === value));
+      return [...prev, { key, value }];
+    });
   };
 
-  const handleLogLevelMenuClose = () => {
-    setLogLevelMenuAnchor(null);
-  };
-
-  const onDashboard =
-    embedded ||
-    (Array.isArray(config?.modules) &&
-      config.modules.some((mod) => mod.type === "logs"));
-
-  const handlePlacement = () => {
-    if (embedded) {
-      if (typeof onMoveToToolbar === "function") onMoveToToolbar();
-      return;
-    }
-    if (!config) return;
+  const addToDashboard = () => {
+    if (!config || embedded) return;
     const existing = Array.isArray(config.modules) ? config.modules : [];
     if (!existing.some((mod) => mod.type === "logs")) {
       const maxKey = existing.reduce((max, mod) => {
@@ -476,14 +246,7 @@ export default function LogsSettingsModal({
         return Math.max(max, key);
       }, -1);
       const updated = {
-        modules: [
-          ...existing,
-          {
-            type: "logs",
-            name: "Logs",
-            key: maxKey + 1,
-          },
-        ],
+        modules: [...existing, { type: "logs", name: "Logs", key: maxKey + 1 }],
       };
       if (typeof saveConfig === "function") saveConfig(updated);
       if (typeof saveConfigToDevice === "function") saveConfigToDevice(updated);
@@ -491,21 +254,22 @@ export default function LogsSettingsModal({
     if (typeof onClose === "function") onClose();
   };
 
-  // Initial fetch on mount (only when modal is open)
-  useEffect(() => {
-    if (open) {
-      fetchLogs();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  const filtersActive =
+    filters.length > 0 ||
+    query.trim() !== "" ||
+    LOG_LEVELS.some((level) => !levels[level.key]);
 
-  // Update local state when config changes
-  useEffect(() => {
-    if (config) {
-      setLogEnabled(config.log?.enabled !== false);
-      setLogLevel(config.log?.level || "info");
-    }
-  }, [config]);
+  const clearFilters = () => {
+    setFilters([]);
+    setQuery("");
+    setLevels(emptyLevels());
+  };
+
+  const levelCounts = { debug: 0, info: 0, warn: 0, error: 0 };
+  for (const line of shown) {
+    const key = levelKey(line.level);
+    if (key) levelCounts[key] += 1;
+  }
 
   const body = (
     <Box
@@ -521,373 +285,402 @@ export default function LogsSettingsModal({
         minWidth: 0,
         width: "100%",
         overflow: "hidden",
-        "@container logs (max-width: 560px)": {
-          flexDirection: "column",
-        },
+        "@container logs (max-width: 560px)": { flexDirection: "column" },
       }}
     >
-        {/* Controls */}
-        <Card
+      <Card
+        sx={{
+          position: "relative",
+          zIndex: 10,
+          bgcolor: "background.paper",
+          boxShadow: 2,
+          flex: "0 0 auto",
+          width: "clamp(168px, 28cqw, 240px)",
+          height: "100%",
+          minHeight: 0,
+          minWidth: 0,
+          maxHeight: "100%",
+          overflow: "hidden",
+          display: "flex",
+          flexDirection: "column",
+          "@container logs (max-width: 560px)": {
+            width: "100%",
+            height: "auto",
+            maxHeight: "42%",
+          },
+        }}
+      >
+        <CardContent
           sx={{
-            // On desktop the modal content doesn't scroll; the log output does.
-            // So we can keep this as a full-height left rail without sticky positioning.
-            position: "relative",
-            zIndex: 10,
-            bgcolor: "background.paper",
-            boxShadow: 2,
-            flex: "0 0 auto",
-            width: "clamp(148px, 30cqw, 220px)",
-            height: "100%",
-            minHeight: 0,
-            minWidth: 0,
-            maxHeight: "100%",
-            overflow: "hidden",
-            "@container logs (max-width: 560px)": {
-              width: "100%",
-              height: "auto",
-              maxHeight: "42%",
-              flex: "0 0 auto",
-            },
-            display: "flex",
-            flexDirection: "column",
-            alignSelf: "stretch",
-          }}
-        >
-          <CardContent
-            sx={{
-              py: "calc(8px * var(--module-scale, 1))",
-              px: "calc(8px * var(--module-scale, 1))",
-              flex: "1 1 auto",
-              minHeight: 0,
-              overflow: "auto",
-              ...moduleScrollbarSx,
-              "&:last-child": { paddingBottom: "calc(8px * var(--module-scale, 1))" },
-            }}
-          >
-            <Box
-              sx={{
-                display: "flex",
-                flexDirection: "column",
-                flexWrap: "nowrap",
-                alignItems: "stretch",
-                gap: 1,
-                "@container logs (max-width: 560px)": {
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  justifyContent: "space-evenly",
-                  alignItems: "center",
-                  gap: 0.5,
-                },
-              }}
-            >
-              {/* Enable/Disable Logging */}
-              <Tooltip
-                title={
-                  logEnabled
-                    ? "Click to disable Logging"
-                    : "Click to enable Logging"
-                }
-              >
-                <Box onClick={handleLogEnabledChange} sx={menuRowSx()}>
-                  <IconButton
-                    size="small"
-                    sx={menuIconSx(
-                      logEnabled ? "primary.main" : "text.disabled"
-                    )}
-                  >
-                    <DescriptionIcon />
-                  </IconButton>
-                  <Typography
-                    variant="body2"
-                    sx={menuLabelSx(
-                      logEnabled ? "primary.main" : "text.disabled"
-                    )}
-                  >
-                    {logEnabled ? "Logging Enabled" : "Logging Disabled"}
-                  </Typography>
-                </Box>
-              </Tooltip>
-
-              {/* Auto Scroll - Toggle */}
-              <Tooltip
-                title={
-                  autoScroll
-                    ? "Click to disable Auto Scroll"
-                    : "Click to enable Auto Scroll"
-                }
-              >
-                <Box
-                  onClick={() => {
-                    const newValue = !autoScroll;
-                    setAutoScroll(newValue);
-                    if (newValue) {
-                      // Reset state when enabling auto-scroll
-                      // The effect will handle scrolling when autoScroll changes
-                      hasScrolledInitiallyRef.current = false;
-                      setIsAtBottom(true);
-                    }
-                  }}
-                  sx={menuRowSx()}
-                >
-                  <IconButton
-                    size="small"
-                    sx={menuIconSx(
-                      autoScroll ? "primary.main" : "text.disabled"
-                    )}
-                  >
-                    {autoScroll ? (
-                      <VerticalAlignBottomIcon />
-                    ) : (
-                      <VerticalAlignBottomOutlinedIcon />
-                    )}
-                  </IconButton>
-                  <Typography
-                    variant="body2"
-                    sx={menuLabelSx(
-                      autoScroll ? "primary.main" : "text.disabled"
-                    )}
-                  >
-                    Auto Scroll
-                  </Typography>
-                </Box>
-              </Tooltip>
-
-              {/* Scroll to Top */}
-              <Tooltip title="Scroll to top">
-                <Box onClick={scrollToTop} sx={menuRowSx()}>
-                  <IconButton size="small" sx={menuIconSx("primary.main")}>
-                    <VerticalAlignTopIcon />
-                  </IconButton>
-                  <Typography variant="body2" sx={menuLabelSx("primary.main")}>
-                    Top
-                  </Typography>
-                </Box>
-              </Tooltip>
-
-              {/* Auto Refresh - Toggles between disabled and 3s, also acts as refresh button */}
-              <Tooltip
-                title={
-                  logLoading
-                    ? "Loading logs..."
-                    : refreshInterval
-                    ? `Auto Refresh: ${refreshInterval}s (Click to disable or refresh)`
-                    : "Click to enable Auto Refresh (3s) or refresh now"
-                }
-              >
-                <Box
-                  onClick={() => {
-                    if (logLoading) return;
-
-                    // Always fetch logs when clicked
-                    fetchLogs();
-
-                    // Toggle between: null (disabled) <-> 3s
-                    if (refreshInterval === null) {
-                      setRefreshInterval(3);
-                    } else {
-                      setRefreshInterval(null);
-                    }
-                  }}
-                  sx={menuRowSx({
-                    cursor: logLoading ? "not-allowed" : "pointer",
-                    opacity: logLoading ? 0.6 : 1,
-                    "&:hover": logLoading
-                      ? {}
-                      : { opacity: 0.9, backgroundColor: "action.hover" },
-                  })}
-                >
-                  <IconButton
-                    size="small"
-                    sx={menuIconSx(
-                      refreshInterval ? "primary.main" : "text.disabled"
-                    )}
-                    disabled={logLoading}
-                  >
-                    <AutorenewIcon />
-                  </IconButton>
-                  <Typography
-                    variant="body2"
-                    sx={menuLabelSx(
-                      refreshInterval ? "primary.main" : "text.disabled"
-                    )}
-                  >
-                    {logLoading
-                      ? "Loading..."
-                      : `Auto Refresh${
-                          refreshInterval ? ` (${refreshInterval}s)` : ""
-                        }`}
-                  </Typography>
-                </Box>
-              </Tooltip>
-
-              {/* Log Level - Filter */}
-              <Tooltip title="Click to change log level">
-                <Box onClick={handleLogLevelMenuOpen} sx={menuRowSx()}>
-                  <IconButton size="small" sx={menuIconSx("primary.main")}>
-                    <FilterListIcon />
-                  </IconButton>
-                  <Typography
-                    variant="body2"
-                    sx={menuLabelSx("primary.main", {
-                      textTransform: "capitalize",
-                    })}
-                  >
-                    {logLevel}
-                  </Typography>
-                </Box>
-              </Tooltip>
-              <Menu
-                anchorEl={logLevelMenuAnchor}
-                open={Boolean(logLevelMenuAnchor)}
-                onClose={handleLogLevelMenuClose}
-              >
-                <MenuItem
-                  onClick={() => handleLogLevelChange("access")}
-                  selected={logLevel === "access"}
-                >
-                  Access
-                </MenuItem>
-                <MenuItem
-                  onClick={() => handleLogLevelChange("debug")}
-                  selected={logLevel === "debug"}
-                >
-                  Debug
-                </MenuItem>
-                <MenuItem
-                  onClick={() => handleLogLevelChange("info")}
-                  selected={logLevel === "info"}
-                >
-                  Info
-                </MenuItem>
-                <MenuItem
-                  onClick={() => handleLogLevelChange("warning")}
-                  selected={logLevel === "warning"}
-                >
-                  Warning
-                </MenuItem>
-                <MenuItem
-                  onClick={() => handleLogLevelChange("error")}
-                  selected={logLevel === "error"}
-                >
-                  Error
-                </MenuItem>
-              </Menu>
-
-              {/* Line Wrap */}
-              <Tooltip
-                title={
-                  lineWrap
-                    ? "Disable line wrap (enable horizontal scrolling)"
-                    : "Enable line wrap"
-                }
-              >
-                <Box onClick={() => setLineWrap((v) => !v)} sx={menuRowSx()}>
-                  <IconButton
-                    size="small"
-                    sx={menuIconSx(lineWrap ? "primary.main" : "text.disabled")}
-                  >
-                    {lineWrap ? <WrapTextIcon /> : <NotesIcon />}
-                  </IconButton>
-                  <Typography
-                    variant="body2"
-                    sx={menuLabelSx(
-                      lineWrap ? "primary.main" : "text.disabled"
-                    )}
-                  >
-                    Line Wrap
-                  </Typography>
-                </Box>
-              </Tooltip>
-
-              <Tooltip
-                title={
-                  onDashboard
-                    ? "Move logs back to the toolbar"
-                    : "Show logs on the dashboard"
-                }
-              >
-                <Box onClick={handlePlacement} sx={menuRowSx()}>
-                  <IconButton size="small" sx={menuIconSx("primary.main")}>
-                    {onDashboard ? <MenuOutlinedIcon /> : <DashboardOutlinedIcon />}
-                  </IconButton>
-                  <Typography variant="body2" sx={menuLabelSx("primary.main")}>
-                    {onDashboard ? "Move to Toolbar" : "Add to Dashboard"}
-                  </Typography>
-                </Box>
-              </Tooltip>
-            </Box>
-          </CardContent>
-        </Card>
-
-        {/* Log Viewer */}
-        <Card
-          sx={{
+            py: "calc(8px * var(--module-scale, 1))",
+            px: "calc(8px * var(--module-scale, 1))",
             flex: "1 1 auto",
-            alignSelf: "stretch",
-            minWidth: 0,
             minHeight: 0,
+            overflow: "auto",
             display: "flex",
             flexDirection: "column",
-            overflow: "hidden",
+            gap: 1,
+            ...moduleScrollbarSx,
+            "&:last-child": { paddingBottom: "calc(8px * var(--module-scale, 1))" },
           }}
         >
-          <CardContent
+          <Box
             sx={{
-              flex: "1 1 auto",
-              minHeight: 0,
               display: "flex",
               flexDirection: "column",
-              p: "calc(12px * var(--module-scale, 1))",
-              "&:last-child": {
-                paddingBottom: "calc(12px * var(--module-scale, 1))",
+              gap: 0.5,
+              "@container logs (max-width: 560px)": {
+                flexDirection: "row",
+                flexWrap: "wrap",
+                justifyContent: "space-evenly",
               },
             }}
           >
-            {logError && (
-              <Alert severity="error" sx={{ mb: 2 }}>
-                {logError}
-              </Alert>
+            <Tooltip title={follow ? "Stop following the newest lines" : "Follow the newest lines"}>
+              <Box role="button" aria-label={follow ? "Stop following" : "Follow"} onClick={() => setFollow((value) => !value)} sx={menuRowSx()}>
+                <IconButton size="small" sx={menuIconSx(follow ? "primary.main" : "text.disabled")}>
+                  {follow ? <VerticalAlignBottomIcon /> : <VerticalAlignBottomOutlinedIcon />}
+                </IconButton>
+                <Typography variant="body2" sx={menuLabelSx(follow ? "primary.main" : "text.disabled")}>
+                  Follow
+                </Typography>
+              </Box>
+            </Tooltip>
+
+            <Tooltip title="Scroll to the oldest line">
+              <Box role="button" aria-label="Top" onClick={scrollToTop} sx={menuRowSx()}>
+                <IconButton size="small" sx={menuIconSx("primary.main")}>
+                  <VerticalAlignTopIcon />
+                </IconButton>
+                <Typography variant="body2" sx={menuLabelSx("primary.main")}>
+                  Top
+                </Typography>
+              </Box>
+            </Tooltip>
+
+            <Tooltip title={auto ? "Stop auto refresh" : "Poll for new lines every 2 seconds"}>
+              <Box role="button" aria-label={auto ? "Stop auto refresh" : "Auto refresh"} onClick={() => setAuto((value) => !value)} sx={menuRowSx()}>
+                <IconButton size="small" sx={menuIconSx(auto ? "primary.main" : "text.disabled")}>
+                  <AutorenewIcon />
+                </IconButton>
+                <Typography variant="body2" sx={menuLabelSx(auto ? "primary.main" : "text.disabled")}>
+                  {auto ? "Auto (2s)" : "Auto refresh"}
+                </Typography>
+              </Box>
+            </Tooltip>
+
+            <Tooltip title={lineWrap ? "Turn wrapping off" : "Wrap long lines"}>
+              <Box role="button" aria-label="Line wrap" onClick={() => setLineWrap((value) => !value)} sx={menuRowSx()}>
+                <IconButton size="small" sx={menuIconSx(lineWrap ? "primary.main" : "text.disabled")}>
+                  {lineWrap ? <WrapTextIcon /> : <NotesIcon />}
+                </IconButton>
+                <Typography variant="body2" sx={menuLabelSx(lineWrap ? "primary.main" : "text.disabled")}>
+                  Line wrap
+                </Typography>
+              </Box>
+            </Tooltip>
+
+            {filtersActive && (
+              <Tooltip title="Clear search, levels, and field filters">
+                <Box role="button" aria-label="Clear filters" onClick={clearFilters} sx={menuRowSx()}>
+                  <IconButton size="small" sx={menuIconSx("primary.main")}>
+                    <FilterAltOffIcon />
+                  </IconButton>
+                  <Typography variant="body2" sx={menuLabelSx("primary.main")}>
+                    Clear filters
+                  </Typography>
+                </Box>
+              </Tooltip>
             )}
 
-            <Paper
-              ref={logContainerRef}
-              onScroll={handleLogScroll}
-              sx={{
-                flex: "1 1 auto",
-                p: "calc(12px * var(--module-scale, 1))",
-                bgcolor: "grey.900",
-                color: "grey.100",
-                fontFamily: "monospace",
-                fontSize:
-                  "clamp(0.7rem, 2.2cqw, calc(0.85rem * var(--module-scale, 1)))",
-                lineHeight: 1.35,
-                overflow: "auto",
-                ...moduleScrollbarSx,
-                whiteSpace: lineWrap ? "pre-wrap" : "pre",
-                wordBreak: lineWrap ? "break-word" : "normal",
-                minHeight: 0, // Important for flex children
-                textAlign: "left",
-                direction: "ltr",
-                position: "relative",
-              }}
-            >
-              {logLoading && logs === "" ? (
-                <Typography color="text.secondary">Loading logs...</Typography>
-              ) : logs === "" ? (
-                <Typography color="text.secondary">Loading logs...</Typography>
-              ) : (
-                <>
-                  {logs}
-                  {/* Invisible sentinel element for Intersection Observer */}
-                  <div
-                    ref={scrollSentinelRef}
-                    style={{ height: "1px", width: "100%" }}
-                  />
-                </>
-              )}
-            </Paper>
-          </CardContent>
-        </Card>
+            {!embedded && (
+              <Tooltip title="Show logs on the dashboard">
+                <Box role="button" aria-label="Add to dashboard" onClick={addToDashboard} sx={menuRowSx()}>
+                  <IconButton size="small" sx={menuIconSx("primary.main")}>
+                    <DashboardOutlinedIcon />
+                  </IconButton>
+                  <Typography variant="body2" sx={menuLabelSx("primary.main")}>
+                    Add to dashboard
+                  </Typography>
+                </Box>
+              </Tooltip>
+            )}
+          </Box>
+
+          <Box
+            role="button"
+            aria-expanded={fieldsOpen}
+            aria-label={fieldsOpen ? "Hide fields" : "Show fields"}
+            onClick={() => setFieldsOpen((value) => !value)}
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 0.5,
+              px: 0.5,
+              pt: 0.5,
+              cursor: "pointer",
+              color: "text.secondary",
+              "&:hover": { color: "text.primary" },
+            }}
+          >
+            {fieldsOpen ? <ExpandMoreIcon sx={{ fontSize: 18 }} /> : <ChevronRightIcon sx={{ fontSize: 18 }} />}
+            <Typography variant="caption">Fields</Typography>
+          </Box>
+          {fieldsOpen && stats.length === 0 ? (
+            <Typography variant="body2" sx={{ color: "text.disabled", px: 0.5 }}>
+              No fields yet
+            </Typography>
+          ) : fieldsOpen ? (
+            stats.map((field) => (
+              <Box key={field.key}>
+                <Box
+                  onClick={() => setOpenField((current) => (current === field.key ? "" : field.key))}
+                  sx={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 1,
+                    px: 0.5,
+                    py: 0.25,
+                    cursor: "pointer",
+                    borderRadius: 1,
+                    "&:hover": { backgroundColor: "action.hover" },
+                  }}
+                >
+                  <Typography noWrap sx={{ fontSize: "0.82rem" }}>
+                    {field.key}
+                  </Typography>
+                  <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", flex: "0 0 auto" }}>
+                    {field.percent}%
+                  </Typography>
+                </Box>
+                {openField === field.key &&
+                  field.values.map((item) => {
+                    const selected = filters.some(
+                      (filter) => filter.key === field.key && filter.value === item.value
+                    );
+                    return (
+                      <Box
+                        key={`${field.key}:${item.value}`}
+                        onClick={() => toggleFilter(field.key, item.value)}
+                        sx={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          gap: 1,
+                          pl: 1.5,
+                          pr: 0.5,
+                          py: 0.15,
+                          cursor: "pointer",
+                          borderRadius: 1,
+                          color: selected ? "primary.main" : "text.secondary",
+                          "&:hover": { backgroundColor: "action.hover" },
+                        }}
+                      >
+                        <Typography noWrap sx={{ fontSize: "0.75rem" }}>
+                          {item.value || "—"}
+                        </Typography>
+                        <Typography sx={{ fontSize: "0.7rem", flex: "0 0 auto" }}>
+                          {item.count}
+                        </Typography>
+                      </Box>
+                    );
+                  })}
+              </Box>
+            ))
+          ) : null}
+        </CardContent>
+      </Card>
+
+      <Card
+        sx={{
+          flex: "1 1 auto",
+          alignSelf: "stretch",
+          minWidth: 0,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+        }}
+      >
+        <CardContent
+          sx={{
+            flex: "1 1 auto",
+            minHeight: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 1,
+            p: "calc(12px * var(--module-scale, 1))",
+            "&:last-child": { paddingBottom: "calc(12px * var(--module-scale, 1))" },
+          }}
+        >
+          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center" }}>
+            <TextField
+              size="small"
+              placeholder="Search logs"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              sx={{ flex: "1 1 180px", minWidth: 140 }}
+            />
+            {LOG_LEVELS.map((level) => (
+              <Chip
+                key={level.key}
+                label={`${level.label} ${levelCounts[level.key]}`}
+                size="small"
+                onClick={() => toggleLevel(level.key)}
+                variant={levels[level.key] ? "filled" : "outlined"}
+                sx={{
+                  bgcolor: levels[level.key] ? LEVEL_COLOR[level.key] : "transparent",
+                  color: levels[level.key] ? "#102027" : LEVEL_COLOR[level.key],
+                  borderColor: LEVEL_COLOR[level.key],
+                  fontWeight: 700,
+                }}
+              />
+            ))}
+            <Typography variant="caption" sx={{ color: "text.secondary" }}>
+              {shown.length} {shown.length === 1 ? "line" : "lines"}
+            </Typography>
+          </Box>
+
+          {filtersActive && (
+            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, alignItems: "center", justifyContent: "flex-start" }}>
+              {filters.map((filter) => (
+                <Chip
+                  key={`${filter.key}=${filter.value}`}
+                  label={`${filter.key}=${filter.value}`}
+                  size="small"
+                  onDelete={() => toggleFilter(filter.key, filter.value)}
+                />
+              ))}
+              <Chip
+                label="Clear filters"
+                size="small"
+                variant="outlined"
+                onClick={clearFilters}
+              />
+            </Box>
+          )}
+
+          {logError && <Alert severity="error">{logError}</Alert>}
+
+          <Paper
+            ref={logContainerRef}
+            onScroll={handleLogScroll}
+            sx={{
+              flex: "1 1 auto",
+              minHeight: 0,
+              bgcolor: "grey.900",
+              color: "grey.100",
+              fontFamily: "monospace",
+              textAlign: "left",
+              overflow: "auto",
+              ...moduleScrollbarSx,
+              px: "calc(10px * var(--module-scale, 1))",
+              py: "calc(8px * var(--module-scale, 1))",
+            }}
+          >
+            {buckets.length > 0 && (
+              <Box sx={{ mb: 1 }}>
+                <Box sx={{ display: "flex", alignItems: "flex-end", gap: "2px", height: 52 }}>
+                  {buckets.map((bucket, index) => (
+                    <Box
+                      key={index}
+                      title={`${bucket.total} lines`}
+                      sx={{
+                        flex: "1 1 0",
+                        height: peak ? `${Math.max((bucket.total / peak) * 100, bucket.total ? 6 : 0)}%` : 0,
+                        display: "flex",
+                        flexDirection: "column",
+                        justifyContent: "flex-end",
+                        minWidth: 0,
+                      }}
+                    >
+                      {["debug", "info", "warn", "error"].map((name) =>
+                        bucket[name] ? (
+                          <Box
+                            key={name}
+                            sx={{
+                              height: `${(bucket[name] / bucket.total) * 100}%`,
+                              bgcolor: LEVEL_COLOR[name],
+                              minHeight: 1,
+                            }}
+                          />
+                        ) : null
+                      )}
+                    </Box>
+                  ))}
+                </Box>
+              </Box>
+            )}
+
+            {shown.length === 0 ? (
+              <Typography color="text.secondary">
+                {logLoading ? "Loading logs…" : "No log lines."}
+              </Typography>
+            ) : (
+              shown.map((line, index) => {
+                const key = levelKey(line.level);
+                const entries = Object.entries(line.fields || {});
+                return (
+                  <Box
+                    key={`${line.time}-${index}`}
+                    sx={{
+                      display: "flex",
+                      gap: 1,
+                      alignItems: "baseline",
+                      justifyContent: "flex-start",
+                      width: "100%",
+                      py: "1px",
+                      fontSize: "clamp(0.7rem, 2cqw, 0.82rem)",
+                      lineHeight: 1.45,
+                      textAlign: "left",
+                      whiteSpace: lineWrap ? "pre-wrap" : "pre",
+                      wordBreak: lineWrap ? "break-word" : "normal",
+                    }}
+                  >
+                    <Box sx={{ color: "grey.500", flex: "0 0 auto" }} title={line.time}>
+                      {formatLogTime(line.time) || "—"}
+                    </Box>
+                    <Box
+                      sx={{
+                        color: LEVEL_COLOR[key] || "grey.400",
+                        fontWeight: 700,
+                        flex: "0 0 3.4rem",
+                        textTransform: "uppercase",
+                      }}
+                    >
+                      {line.level || "log"}
+                    </Box>
+                    <Box sx={{ flex: "1 1 auto", minWidth: 0, textAlign: "left" }}>
+                      <Box component="span">{line.msg}</Box>
+                      {entries.map(([name, value]) => {
+                        const text = fieldText(value);
+                        const selected = filters.some(
+                          (filter) => filter.key === name && filter.value === text
+                        );
+                        return (
+                          <Box
+                            key={name}
+                            component="span"
+                            onClick={() => toggleFilter(name, text)}
+                            sx={{
+                              ml: 1,
+                              color: selected ? "primary.main" : "grey.500",
+                              cursor: "pointer",
+                              "&:hover": { color: "grey.300" },
+                            }}
+                            title={`${name}=${text}`}
+                          >
+                            {` ${name}=${text}`}
+                          </Box>
+                        );
+                      })}
+                    </Box>
+                  </Box>
+                );
+              })
+            )}
+          </Paper>
+        </CardContent>
+      </Card>
     </Box>
   );
 
@@ -916,15 +709,7 @@ export default function LogsSettingsModal({
       open={open}
       onClose={onClose}
       title={
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 1,
-            width: "100%",
-          }}
-        >
+        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 1, width: "100%" }}>
           <DescriptionIcon color="primary" />
           <span>Logs</span>
         </Box>

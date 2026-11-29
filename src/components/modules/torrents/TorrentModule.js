@@ -3,11 +3,14 @@ import {
   Box,
   Button,
   CircularProgress,
+  IconButton,
+  InputAdornment,
   List,
   ListItem,
   TextField,
   Typography,
 } from "@mui/material";
+import CloseIcon from "@mui/icons-material/Close";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
@@ -23,7 +26,14 @@ function bySeeders(a, b) {
   return (b.seeders || 0) - (a.seeders || 0);
 }
 
-export default function TorrentModule({ module, deviceOnline = true, onDelete, onUpdate, onOpenDownload }) {
+export default function TorrentModule({
+  module,
+  deviceOnline = true,
+  onDelete,
+  onUpdate,
+  onOpenDownload,
+  panel = false,
+}) {
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState(null);
   const [searching, setSearching] = useState(false);
@@ -95,7 +105,96 @@ export default function TorrentModule({ module, deviceOnline = true, onDelete, o
     }
   };
 
+  const clearSearch = () => {
+    setQuery("");
+    setSearch(null);
+    setError("");
+  };
+
   const results = search?.results || [];
+  const searchBox = (
+    <>
+      <Box component="form" onSubmit={runSearch} sx={{ display: "flex", gap: 1, mb: 1 }}>
+        <TextField
+          size="small"
+          fullWidth
+          placeholder="Search torrents"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          data-no-dnd="true"
+          InputProps={{
+            endAdornment: query ? (
+              <InputAdornment position="end">
+                <IconButton aria-label="Clear search" size="small" onClick={clearSearch}>
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              </InputAdornment>
+            ) : null,
+          }}
+        />
+        <Button type="submit" variant="contained" disabled={searching || !query.trim()}>
+          {searching ? "Searching" : "Search"}
+        </Button>
+      </Box>
+      {error ? (
+        <Typography variant="body2" color="error.main" sx={{ mb: 1 }}>
+          {error}
+        </Typography>
+      ) : null}
+      {!configured ? null : (
+        <Box
+          data-no-dnd="true"
+          sx={{ flex: "1 1 auto", minHeight: 0, overflow: "auto", ...moduleScrollbarSx }}
+        >
+          {search?.status === "Running" ? (
+            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 1, py: 1 }}>
+              <CircularProgress size={16} />
+              <Typography variant="body2" color="text.secondary">
+                Searching the web…
+              </Typography>
+            </Box>
+          ) : null}
+          {searching && !search ? (
+            <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
+              <CircularProgress size={20} />
+            </Box>
+          ) : null}
+          <List dense sx={{ py: 0 }}>
+            {results.map((hit) => (
+              <ListItem key={hit.url} sx={{ display: "block", px: 0 }}>
+                <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                      {resultName(hit.name)}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {bytesToHumanReadable(hit.size || 0)} · {hit.seeders || 0} seeders
+                    </Typography>
+                  </Box>
+                  <Button size="small" onClick={() => onOpenDownload?.(hit)}>
+                    Download
+                  </Button>
+                </Box>
+              </ListItem>
+            ))}
+          </List>
+          {search && search.status !== "Running" && results.length === 0 ? (
+            <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
+              No results
+            </Typography>
+          ) : null}
+        </Box>
+      )}
+    </>
+  );
+
+  if (panel) {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" }}>
+        {searchBox}
+      </Box>
+    );
+  }
 
   const customSize = module?.size === "custom" && Number(module.width) > 0;
 
@@ -121,72 +220,7 @@ export default function TorrentModule({ module, deviceOnline = true, onDelete, o
         title={SECTIONS.torrents.title}
         icon={SECTIONS.torrents.icon}
       >
-        <Box
-          component="form"
-          onSubmit={runSearch}
-          sx={{ display: "flex", gap: 1, mb: 1 }}
-        >
-          <TextField
-            size="small"
-            fullWidth
-            placeholder="Search torrents"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            data-no-dnd="true"
-          />
-          <Button type="submit" variant="contained" disabled={searching || !query.trim()}>
-            {searching ? "Searching" : "Search"}
-          </Button>
-        </Box>
-        {error ? (
-          <Typography variant="body2" color="error.main" sx={{ mb: 1 }}>
-            {error}
-          </Typography>
-        ) : null}
-        {!configured ? null : (
-          <Box
-            data-no-dnd="true"
-            sx={{ flex: "1 1 auto", minHeight: 0, maxHeight: 420, overflow: "auto", ...moduleScrollbarSx }}
-          >
-            {search?.status === "Running" ? (
-              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 1, py: 1 }}>
-                <CircularProgress size={16} />
-                <Typography variant="body2" color="text.secondary">
-                  Searching the web…
-                </Typography>
-              </Box>
-            ) : null}
-            {searching && !search ? (
-              <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
-                <CircularProgress size={20} />
-              </Box>
-            ) : null}
-            <List dense sx={{ py: 0 }}>
-              {results.map((hit) => (
-                <ListItem key={hit.url} sx={{ display: "block", px: 0 }}>
-                  <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                        {resultName(hit.name)}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        {bytesToHumanReadable(hit.size || 0)} · {hit.seeders || 0} seeders
-                      </Typography>
-                    </Box>
-                    <Button size="small" onClick={() => onOpenDownload?.(hit)}>
-                      Download
-                    </Button>
-                  </Box>
-                </ListItem>
-              ))}
-            </List>
-            {search && search.status !== "Running" && results.length === 0 ? (
-              <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
-                No results
-              </Typography>
-            ) : null}
-          </Box>
-        )}
+        {searchBox}
       </InfoCard>
     </Module>
   );

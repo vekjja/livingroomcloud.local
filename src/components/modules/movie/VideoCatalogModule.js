@@ -232,6 +232,7 @@ export default function VideoCatalogModule({
   onDelete,
   onPlay,
   deviceOnline = true,
+  panel = false,
 }) {
   const moduleKey = config?.key;
   const [movies, setMovies] = useState([]);
@@ -405,25 +406,37 @@ export default function VideoCatalogModule({
     }
   };
 
+  const Frame = panel ? Box : Module;
+  const frameProps = panel
+    ? {
+        sx: {
+          display: "flex",
+          flexDirection: "column",
+          minHeight: 0,
+          height: "100%",
+          overflow: "hidden",
+        },
+      }
+    : {
+        onResize: ({ width, height }) => onUpdate?.(moduleKey, { size: "custom", width, height }),
+        onToggleWide: () => onUpdate?.(moduleKey, { wide: !config?.wide }),
+        moduleConfig: config,
+        online: deviceOnline,
+        onDelete: () => onDelete?.(moduleKey),
+        onSettings: () => setSettingsOpen(true),
+        settingsDisabled: !deviceOnline,
+        settingsTooltip: "Settings",
+      };
+
   return (
     <>
-      <Module
-        onResize={({ width, height }) =>
-          onUpdate?.(moduleKey, { size: "custom", width, height })
-        }
-        onToggleWide={() => onUpdate?.(moduleKey, { wide: !config?.wide })}
-        moduleConfig={config}
-        online={deviceOnline}
-        onDelete={() => onDelete?.(moduleKey)}
-        onSettings={() => setSettingsOpen(true)}
-        settingsDisabled={!deviceOnline}
-        settingsTooltip="Settings"
-      >
+      <Frame {...frameProps}>
         <InfoCard
           embedded
           fluid
           title={SECTIONS.catalog.title}
           icon={SECTIONS.catalog.icon}
+          hideTitle={panel}
           headerActions={
             <Box component="span" sx={{ display: "inline-flex" }}>
               {grouped.series.length > 0 ? (
@@ -600,7 +613,7 @@ export default function VideoCatalogModule({
             )}
           </Box>
         </InfoCard>
-      </Module>
+      </Frame>
       <MoviePlayerSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

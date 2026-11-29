@@ -95,6 +95,7 @@ export default function VideoConversionsModule({
   deviceOnline = true,
   onDelete,
   onUpdate,
+  panel = false,
 }) {
   const [items, setItems] = useState(null);
   const [ffmpeg, setFfmpeg] = useState(true);
@@ -261,34 +262,38 @@ export default function VideoConversionsModule({
     );
   }
 
+  const Frame = panel ? Box : Module;
+  const frameProps = panel
+    ? { sx: { display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" } }
+    : {
+        moduleConfig: module,
+        online: deviceOnline,
+        onDelete: () => onDelete(module.key),
+        deleteTooltip: "Remove",
+        onResize: ({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height }),
+        onToggleWide: () => onUpdate?.(module.key, { wide: !module.wide }),
+        sx: {
+          ...(customSize
+            ? null
+            : { width: "calc(100% - 20px)", maxWidth: "calc(100% - 20px)", minWidth: 0 }),
+          boxSizing: "border-box",
+        },
+      };
+
   return (
-    <Module
-      moduleConfig={module}
-      online={deviceOnline}
-      onDelete={() => onDelete(module.key)}
-      deleteTooltip="Remove"
-      onResize={({ width, height }) =>
-        onUpdate?.(module.key, { size: "custom", width, height })
-      }
-      onToggleWide={() => onUpdate?.(module.key, { wide: !module.wide })}
-      sx={{
-        ...(customSize
-          ? null
-          : { width: "calc(100% - 20px)", maxWidth: "calc(100% - 20px)", minWidth: 0 }),
-        boxSizing: "border-box",
-      }}
-    >
+    <Frame {...frameProps}>
       <InfoCard
         embedded
         fluid
         minHeight="auto"
         title={SECTIONS.conversions.title}
         icon={SECTIONS.conversions.icon}
+        hideTitle={panel}
       >
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minHeight: 0, width: "100%" }}>
           {body}
         </Box>
       </InfoCard>
-    </Module>
+    </Frame>
   );
 }

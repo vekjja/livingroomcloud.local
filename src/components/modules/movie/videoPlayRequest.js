@@ -20,3 +20,25 @@ export function subscribeVideoPlay(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
+
+const playerListeners = new Set();
+
+export function requestPlayer() {
+  playerListeners.forEach((fn) => fn());
+}
+
+export function subscribePlayer(fn) {
+  playerListeners.add(fn);
+  return () => playerListeners.delete(fn);
+}
+
+const libraryListeners = new Set();
+
+export function requestLibrary() {
+  libraryListeners.forEach((fn) => fn());
+}
+
+export function subscribeLibrary(fn) {
+  libraryListeners.add(fn);
+  return () => libraryListeners.delete(fn);
+}

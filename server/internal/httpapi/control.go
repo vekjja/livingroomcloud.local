@@ -29,33 +29,33 @@ type controlMsg struct {
 
 func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	if !originAllowed(r) {
-		slog.Warn("🔌 control rejected", "reason", "origin", "origin", r.Header.Get("Origin"), "remote", r.RemoteAddr)
+		slog.Warn("🔌 control rejected", "reason", "origin", "origin", r.Header.Get("Origin"), "client", clientIP(r))
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
-		slog.Warn("🔌 control accept failed", "remote", r.RemoteAddr, "err", err)
+		slog.Warn("🔌 control accept failed", "client", clientIP(r), "err", err)
 		return
 	}
 	conn.SetReadLimit(1 << 20)
 	if !s.allowed(r) {
-		slog.Warn("🔌 control rejected", "reason", "unauthorized", "remote", r.RemoteAddr)
+		slog.Warn("🔌 control rejected", "reason", "unauthorized", "client", clientIP(r))
 		_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized")
 		return
 	}
-	slog.Info("🔌 control connected", "remote", r.RemoteAddr)
+	slog.Info("🔌 control connected", "client", clientIP(r))
 	defer conn.Close(websocket.StatusNormalClosure, "")
 	sock := &socket{conn: conn}
 	ctx := r.Context()
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
-			logSocketEnd("control", r.RemoteAddr, err)
+			logSocketEnd("control", clientIP(r), err)
 			return
 		}
 		if err := s.handleControl(ctx, sock, data); err != nil {
-			slog.Warn("🔌 control write failed", "remote", r.RemoteAddr, "err", err)
+			slog.Warn("🔌 control write failed", "client", clientIP(r), "err", err)
 			return
 		}
 	}
@@ -170,22 +170,22 @@ func (s *Server) wsCode(ctx context.Context, sock *socket, cmd string, err error
 
 func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 	if !originAllowed(r) {
-		slog.Warn("🔌 media rejected", "reason", "origin", "origin", r.Header.Get("Origin"), "remote", r.RemoteAddr)
+		slog.Warn("🔌 media rejected", "reason", "origin", "origin", r.Header.Get("Origin"), "client", clientIP(r))
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
-		slog.Warn("🔌 media accept failed", "remote", r.RemoteAddr, "err", err)
+		slog.Warn("🔌 media accept failed", "client", clientIP(r), "err", err)
 		return
 	}
 	conn.SetReadLimit(32 << 20)
 	if !s.allowed(r) {
-		slog.Warn("🔌 media rejected", "reason", "unauthorized", "remote", r.RemoteAddr)
+		slog.Warn("🔌 media rejected", "reason", "unauthorized", "client", clientIP(r))
 		_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized")
 		return
 	}
-	slog.Info("🔌 media connected", "remote", r.RemoteAddr)
+	slog.Info("🔌 media connected", "client", clientIP(r))
 	defer conn.Close(websocket.StatusNormalClosure, "")
 	sock := &socket{conn: conn}
 	session := media.NewSession(s.Files)
@@ -194,7 +194,7 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 	for {
 		kind, data, err := conn.Read(ctx)
 		if err != nil {
-			logSocketEnd("media", r.RemoteAddr, err)
+			logSocketEnd("media", clientIP(r), err)
 			return
 		}
 		var call error
@@ -204,19 +204,19 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 			call = session.HandleText(ctx, sock, data)
 		}
 		if call != nil {
-			slog.Warn("🔌 media write failed", "remote", r.RemoteAddr, "err", call)
+			slog.Warn("🔌 media write failed", "client", clientIP(r), "err", call)
 			return
 		}
 	}
 }
 
-func logSocketEnd(name, remote string, err error) {
+func logSocketEnd(name, client string, err error) {
 	status := websocket.CloseStatus(err)
 	if status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
-		slog.Info("🔌 "+name+" disconnected", "remote", remote)
+		slog.Info("🔌 "+name+" disconnected", "client", client)
 		return
 	}
-	slog.Warn("🔌 "+name+" disconnected", "remote", remote, "status", status, "err", err)
+	slog.Warn("🔌 "+name+" disconnected", "client", client, "status", status, "err", err)
 }
 
 func originAllowed(r *http.Request) bool {

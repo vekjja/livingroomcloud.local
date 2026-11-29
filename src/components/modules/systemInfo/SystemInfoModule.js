@@ -428,6 +428,7 @@ export default function SystemInfoModule({
   deviceOnline = true,
   onDelete,
   onUpdate,
+  panel = false,
 }) {
   const info = module?.info;
   const section = SECTIONS[info];
@@ -449,32 +450,35 @@ export default function SystemInfoModule({
     body = <SystemBody deviceInfo={deviceInfo} config={config} />;
   }
 
-  return (
-    <Module
-      moduleConfig={module}
-      online={deviceOnline}
-      onDelete={() => onDelete(module.key)}
-      deleteTooltip="Remove"
-      deletePlacement="start"
-      onResize={({ width, height }) =>
-        onUpdate?.(module.key, { size: "custom", width, height })
-      }
-      onToggleWide={() => onUpdate?.(module.key, { wide: !module.wide })}
-      sx={{
-        ...(customSize
-          ? null
-          : {
-              width: "calc(100% - 20px)",
-              maxWidth: "calc(100% - 20px)",
-              minWidth: 0,
-            }),
-        boxSizing: "border-box",
-        "& > .MuiCardContent-root": {
-          minHeight: "auto",
-          paddingBottom: "8px !important",
+  const Frame = panel ? Box : Module;
+  const frameProps = panel
+    ? { sx: { display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "auto" } }
+    : {
+        moduleConfig: module,
+        online: deviceOnline,
+        onDelete: () => onDelete(module.key),
+        deleteTooltip: "Remove",
+        deletePlacement: "start",
+        onResize: ({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height }),
+        onToggleWide: () => onUpdate?.(module.key, { wide: !module.wide }),
+        sx: {
+          ...(customSize
+            ? null
+            : {
+                width: "calc(100% - 20px)",
+                maxWidth: "calc(100% - 20px)",
+                minWidth: 0,
+              }),
+          boxSizing: "border-box",
+          "& > .MuiCardContent-root": {
+            minHeight: "auto",
+            paddingBottom: "8px !important",
+          },
         },
-      }}
-    >
+      };
+
+  return (
+    <Frame {...frameProps}>
       <InfoCard
         embedded
         fluid
@@ -485,9 +489,10 @@ export default function SystemInfoModule({
         minHeight="auto"
         title={title}
         icon={section?.icon}
+        hideTitle={panel}
       >
         {body}
       </InfoCard>
-    </Module>
+    </Frame>
   );
 }
