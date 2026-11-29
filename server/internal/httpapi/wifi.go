@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -66,6 +68,35 @@ func (s *Server) wifiJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, next)
+}
+
+func (s *Server) wifiAccessPoint(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Password string `json:"password"`
+	}
+	err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body)
+	if err != nil && !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Could not read that request"})
+		return
+	}
+	if err := system.ValidAPPassword(body.Password); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	// Starting the access point drops the current Wi-Fi connection, so this
+	// response has to leave before the radio switches.
+	writeJSON(w, http.StatusAccepted, map[string]any{"switching": true, "mode": "ap"})
+	password := body.Password
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		if err := system.WifiStartAP(ctx, password); err != nil {
+			slog.Warn("📶 could not start the access point", "err", err)
+			return
+		}
+		slog.Info("📶 access point started")
+	}()
 }
 
 func joinWifi(ssid, password string) {

@@ -2,8 +2,15 @@ package system
 
 import (
 	"bufio"
+	"fmt"
 	"strconv"
 	"strings"
+)
+
+const (
+	defaultAPConnection = "livingroom-ap"
+	defaultAPSSID       = "Living Room Cloud"
+	defaultAPAddress    = "10.0.0.10"
 )
 
 // WifiNetwork is one access point NetworkManager can see.
@@ -14,10 +21,12 @@ type WifiNetwork struct {
 	Active   bool   `json:"active,omitempty"`
 }
 
-// WifiAP is the network this machine is sharing.
+// WifiAP is the access point this machine can share.
+// Secured is true when that network asks for a password. The password itself stays on the host.
 type WifiAP struct {
 	SSID    string `json:"ssid"`
-	Address string `json:"address"`
+	Address string `json:"address,omitempty"`
+	Secured bool   `json:"secured"`
 }
 
 // WifiState is how the radio is being used.
@@ -28,7 +37,26 @@ type WifiState struct {
 	Mode       string      `json:"mode"`
 	Network    WifiNetwork `json:"network"`
 	AP         *WifiAP     `json:"ap,omitempty"`
+	Profile    *WifiAP     `json:"profile,omitempty"`
 	Connection string      `json:"-"`
+}
+
+// ValidAPPassword accepts a blank password for an open network.
+// A set password must fit the Wi-Fi passphrase limits.
+func ValidAPPassword(password string) error {
+	password = strings.TrimSpace(password)
+	if password == "" {
+		return nil
+	}
+	if len(password) < 8 || len(password) > 63 {
+		return fmt.Errorf("use 8 to 63 characters, or leave the password empty")
+	}
+	return nil
+}
+
+func apSecured(keyMgmt string) bool {
+	keyMgmt = strings.ToLower(strings.TrimSpace(keyMgmt))
+	return strings.Contains(keyMgmt, "wpa") || strings.Contains(keyMgmt, "sae")
 }
 
 // WifiDevice is one row of `nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device`.
@@ -49,7 +77,8 @@ func parseWifiList(text string) []WifiNetwork {
 			return
 		}
 		ssid := strings.TrimSpace(current.SSID)
-		if ssid == "" {
+		// nmcli prints "--" when a network hides its name.
+		if ssid == "" || ssid == "--" {
 			current = WifiNetwork{}
 			has = false
 			return
@@ -58,11 +87,19 @@ func parseWifiList(text string) []WifiNetwork {
 		if !seen {
 			order = append(order, ssid)
 			best[ssid] = current
-		} else if current.Active || (!previous.Active && current.Signal > previous.Signal) {
+			current = WifiNetwork{}
+			has = false
+			return
+		}
+		// Keep the strongest signal. Any radio that is in use stays marked connected.
+		if current.Signal > previous.Signal {
 			if previous.Active {
 				current.Active = true
 			}
 			best[ssid] = current
+		} else if current.Active {
+			previous.Active = true
+			best[ssid] = previous
 		}
 		current = WifiNetwork{}
 		has = false
@@ -78,9 +115,14 @@ func parseWifiList(text string) []WifiNetwork {
 		if !ok {
 			continue
 		}
-		has = true
 		key = strings.TrimSpace(key)
 		value = strings.TrimSpace(value)
+		// nmcli does not put a blank line between networks. A new IN-USE
+		// line is the start of the next one.
+		if strings.EqualFold(key, "IN-USE") && has && strings.TrimSpace(current.SSID) != "" {
+			flush()
+		}
+		has = true
 		switch strings.ToUpper(key) {
 		case "IN-USE":
 			current.Active = value == "*" || strings.EqualFold(value, "yes")

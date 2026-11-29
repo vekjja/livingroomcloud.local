@@ -194,6 +194,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/wifi", s.authed(s.wifiStatus))
 	mux.HandleFunc("POST /api/wifi/scan", s.authed(s.wifiScan))
 	mux.HandleFunc("POST /api/wifi/join", s.authed(s.wifiJoin))
+	mux.HandleFunc("POST /api/wifi/ap", s.authed(s.wifiAccessPoint))
 	mux.HandleFunc("GET /api/storage", s.authed(s.storage))
 	mux.HandleFunc("GET /api/files", s.authed(s.listFiles))
 	mux.HandleFunc("POST /api/files/mkdir", s.authed(s.mkdir))

@@ -13,12 +13,12 @@ band=bg
 channel={{ wifi.ap_channel }}
 powersave=2
 
-[wifi-security]
 {% if wifi.ap_password | length > 0 %}
+[wifi-security]
 key-mgmt=wpa-psk
 psk={{ wifi.ap_password }}
-{% else %}
-key-mgmt=none
+psk-flags=0
+wep-key-flags=4
 {% endif %}
 
 [ipv4]

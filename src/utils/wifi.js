@@ -17,6 +17,20 @@ export async function scanWifi() {
   return Array.isArray(body.networks) ? body.networks : [];
 }
 
+export async function startAccessPoint(password) {
+  const res = await fetch(
+    `${getApiUrl()}/api/wifi/ap`,
+    getFetchOptions({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not start the access point");
+  return body;
+}
+
 export async function joinWifi(ssid, password) {
   const res = await fetch(
     `${getApiUrl()}/api/wifi/join`,

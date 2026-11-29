@@ -36,6 +36,44 @@ SECURITY:                               WPA2
 	}
 }
 
+func TestParseWifiListWithoutBlankLines(t *testing.T) {
+	text := `
+IN-USE:                                  
+SSID:                                   Not Your iPhone
+SIGNAL:                                 100
+SECURITY:                               WPA2
+IN-USE:                                  
+SSID:                                   connectedness
+SIGNAL:                                 80
+SECURITY:                               WPA2
+IN-USE:                                  
+SSID:                                   --
+SIGNAL:                                 80
+SECURITY:                               WPA2
+IN-USE:                                 *
+SSID:                                   connectedness
+SIGNAL:                                 66
+SECURITY:                               WPA2
+IN-USE:                                  
+SSID:                                   connectedness5GHz
+SIGNAL:                                 42
+SECURITY:                               WPA2
+`
+	got := parseWifiList(text)
+	if len(got) != 3 {
+		t.Fatalf("networks = %#v", got)
+	}
+	if got[0].SSID != "Not Your iPhone" || got[0].Signal != 100 || got[0].Active {
+		t.Fatalf("first = %#v", got[0])
+	}
+	if got[1].SSID != "connectedness" || !got[1].Active || got[1].Signal != 80 {
+		t.Fatalf("connectedness = %#v", got[1])
+	}
+	if got[2].SSID != "connectedness5GHz" || got[2].Signal != 42 {
+		t.Fatalf("last = %#v", got[2])
+	}
+}
+
 func TestSplitTerseKeepsEscapedColons(t *testing.T) {
 	got := splitTerse(`wlan0:wifi:connected:Home\:Net`)
 	if len(got) != 4 || got[3] != "Home:Net" {
@@ -63,6 +101,21 @@ func TestChooseWifiDevicePrefersTheConnectedRadio(t *testing.T) {
 	dev, ok := chooseWifiDevice(parseDeviceLines(text))
 	if !ok || dev.Device != "wlan1" || dev.Connection != "Home" {
 		t.Fatalf("device = %#v ok=%v", dev, ok)
+	}
+}
+
+func TestValidAPPassword(t *testing.T) {
+	if err := ValidAPPassword("  "); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidAPPassword("correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidAPPassword("short"); err == nil {
+		t.Fatal("expected a short password to be rejected")
+	}
+	if !apSecured("wpa-psk") || apSecured("none") || !apSecured("sae") {
+		t.Fatal("security")
 	}
 }
 
