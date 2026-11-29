@@ -40,18 +40,44 @@ type Lookup func(ctx context.Context, title string, year, season, episode int) (
 
 func omdbLookup(key string) Lookup {
 	return func(ctx context.Context, title string, year, season, episode int) (MovieInfo, bool) {
-		show, ok := omdbFetch(ctx, key, title, year, 0, 0)
+		// A movie and a series can share a title. The file's season decides which
+		// one this is, and the year retry stays on that same kind.
+		kind := "movie"
+		if season > 0 {
+			kind = "series"
+		}
+		show, ok := omdbFetch(ctx, key, title, year, 0, 0, kind)
 		// A file year is often the festival year. OMDb keeps the wide-release
 		// year, and sending the wrong one hides the poster, plot, and IMDb page.
 		if !ok && year > 0 {
-			show, ok = omdbFetch(ctx, key, title, 0, 0, 0)
+			show, ok = omdbFetch(ctx, key, title, 0, 0, 0, kind)
+		}
+		// A cleaned filename can drop an apostrophe, which makes the show
+		// lookup miss and leaves the main thumbnail blank. TVMaze only knows
+		// series, so a movie with the same name keeps its own result.
+		if kind == "series" && (!ok || show.Poster == "") {
+			if name, image, found := tvmazeShow(ctx, title); found {
+				if !ok && name != "" && !strings.EqualFold(name, title) {
+					show, ok = omdbFetch(ctx, key, name, 0, 0, 0, kind)
+				}
+				if !ok && image != "" {
+					show = MovieInfo{Title: name, Poster: image}
+					ok = true
+				} else if ok && show.Poster == "" {
+					show.Poster = image
+				}
+			}
 		}
 		if !ok {
 			return MovieInfo{}, false
 		}
 		show.ShowPoster = show.Poster
+		lookupTitle := title
+		if show.Title != "" {
+			lookupTitle = show.Title
+		}
 		if season > 0 && episode > 0 {
-			if ep, ok := omdbFetch(ctx, key, title, 0, season, episode); ok {
+			if ep, ok := omdbFetch(ctx, key, lookupTitle, 0, season, episode, ""); ok {
 				if ep.Title != "" && !strings.EqualFold(ep.Title, show.Title) {
 					show.EpisodeTitle = ep.Title
 				}
@@ -79,7 +105,7 @@ func omdbLookup(key string) Lookup {
 	}
 }
 
-func omdbFetch(ctx context.Context, key, title string, year, season, episode int) (MovieInfo, bool) {
+func omdbFetch(ctx context.Context, key, title string, year, season, episode int, kind string) (MovieInfo, bool) {
 	if key == "" || title == "" {
 		return MovieInfo{}, false
 	}
@@ -89,6 +115,9 @@ func omdbFetch(ctx context.Context, key, title string, year, season, episode int
 	q.Set("plot", "short")
 	if year > 0 {
 		q.Set("y", strconv.Itoa(year))
+	}
+	if kind == "movie" || kind == "series" {
+		q.Set("type", kind)
 	}
 	if season > 0 && episode > 0 {
 		q.Set("Season", strconv.Itoa(season))
@@ -119,8 +148,12 @@ func omdbFetch(ctx context.Context, key, title string, year, season, episode int
 		Plot     string `json:"Plot"`
 		Genre    string `json:"Genre"`
 		Runtime  string `json:"Runtime"`
+		Type     string `json:"Type"`
 	}
 	if json.Unmarshal(body, &parsed) != nil || !strings.EqualFold(parsed.Response, "true") || parsed.Title == "" {
+		return MovieInfo{}, false
+	}
+	if kind != "" && parsed.Type != "" && !strings.EqualFold(parsed.Type, kind) {
 		return MovieInfo{}, false
 	}
 	info := MovieInfo{
@@ -155,6 +188,34 @@ func omdbRating(raw string) string {
 
 // tvmazeEndpoint serves season posters. Tests point it at a local server.
 var tvmazeEndpoint = "https://api.tvmaze.com"
+
+// tvmazeShow returns the listing title and main image for a show. The title
+// keeps punctuation a filename dropped, such as the apostrophe in Bob's Burgers.
+func tvmazeShow(ctx context.Context, title string) (string, string, bool) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return "", "", false
+	}
+	var show struct {
+		Name  string `json:"name"`
+		Image *struct {
+			Original string `json:"original"`
+			Medium   string `json:"medium"`
+		} `json:"image"`
+	}
+	status := getJSON(ctx, tvmazeEndpoint+"/singlesearch/shows?q="+url.QueryEscape(title), &show)
+	if status != http.StatusOK || show.Name == "" {
+		return "", "", false
+	}
+	image := ""
+	if show.Image != nil {
+		image = show.Image.Original
+		if image == "" {
+			image = show.Image.Medium
+		}
+	}
+	return show.Name, image, true
+}
 
 // seasonImages lists the poster for each season of a show. A season with no
 // picture is absent. The bool is false when the lookup itself failed.

@@ -88,6 +88,11 @@ function showThumb(show) {
       if (file.showPoster) return { path: file.showPoster, stamp: file.showPosterStamp };
     }
   }
+  for (const season of show.seasons) {
+    for (const file of season.episodes) {
+      if (file.seasonPoster) return { path: file.seasonPoster, stamp: file.seasonPosterStamp };
+    }
+  }
   return { path: "", stamp: 0 };
 }
 

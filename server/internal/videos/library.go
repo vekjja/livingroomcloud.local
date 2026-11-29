@@ -1061,7 +1061,7 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 		if tried {
 			continue
 		}
-		info, ok := l.Find(ctx, video.title, video.year, 0, 0)
+		info, ok := l.Find(ctx, video.title, video.year, video.season, 0)
 		poster := info.ShowPoster
 		if poster == "" {
 			poster = info.Poster
@@ -1391,9 +1391,9 @@ func (l *Library) identify(ctx context.Context, e *entry) release {
 	if rel.Title == "" {
 		rel.Title = e.Title
 	}
-	season, episode := 0, 0
+	season, episode := rel.Season, 0
 	if rel.Season > 0 && rel.Episode > 0 && (rel.EpisodeTo == 0 || rel.EpisodeTo == rel.Episode) {
-		season, episode = rel.Season, rel.Episode
+		episode = rel.Episode
 	}
 	if l.Find != nil && rel.Title != "" {
 		if info, ok := l.Find(ctx, rel.Title, rel.Year, season, episode); ok {
