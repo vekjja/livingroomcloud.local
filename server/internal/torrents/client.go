@@ -29,8 +29,12 @@ import (
 )
 
 // searchWindow is how long a web search may run before the remaining plugins
-// are stopped. A hung indexer would otherwise leave the search running.
-var searchWindow = 15 * time.Second
+// are stopped. Each index has its own job, so a slow one can still finish
+// while the others are already showing results.
+var searchWindow = 45 * time.Second
+
+// searchSlots is how many plugin searches qBittorrent will run at once.
+const searchSlots = 5
 
 // Result is one hit from qBittorrent's search plugins.
 type Result struct {
@@ -73,8 +77,9 @@ type Client struct {
 	queueReady  bool
 	listenReady bool
 
-	mu          sync.Mutex
-	searchStart map[int]time.Time
+	mu       sync.Mutex
+	searches map[int]*searchGroup
+	active   *searchGroup
 	// staged torrents are waiting for the user to press Download. They stay
 	// out of the download list until Begin.
 	staged map[string]bool
@@ -211,12 +216,17 @@ func lanIPv4() (name, ip string, ok bool) {
 	return "", "", false
 }
 
-// searchPluginFiles are the indexes a search may use. qBittorrent runs a few
-// engines at a time and waits on that batch. The other official engines sit
-// on dead or blocked sites, so a fresh install fills every slot with an
-// engine that never answers and the one that works never runs.
+// searchPluginFiles are the indexes a search asks. Each one runs as its own
+// job. qBittorrent otherwise runs a few in one batch, and the first engines
+// that stall keep the ones that answer from starting.
 var searchPluginFiles = []string{
 	"torrentscsv.py",
+	"limetorrents.py",
+	"eztv.py",
+	"piratebay.py",
+	"solidtorrents.py",
+	"torlock.py",
+	"torrentproject.py",
 }
 
 const searchPluginBase = "https://raw.githubusercontent.com/qbittorrent/search-plugins/master/nova3/engines/"
@@ -234,24 +244,32 @@ func (c *Client) StartSearch(ctx context.Context, query string) (Search, error) 
 	if err := c.ensurePlugins(ctx, qb); err != nil {
 		return Search{}, err
 	}
-	body, err := c.form(ctx, qb, http.MethodPost, "search/start", url.Values{
-		"pattern":  {query},
-		"plugins":  {strings.Join(searchPluginNames(), "|")},
-		"category": {"all"},
-	})
-	if err != nil {
+	c.stopActiveSearch(ctx, qb)
+	group := &searchGroup{query: query, waiting: searchPluginNames(), started: time.Now()}
+	if err := c.fillSearch(ctx, qb, group); err != nil || len(group.jobs) == 0 {
+		if err == nil {
+			err = fmt.Errorf("qBittorrent did not start the search")
+		}
 		return Search{}, err
 	}
-	var started struct {
-		ID int `json:"id"`
+	c.mu.Lock()
+	if c.searches == nil {
+		c.searches = map[int]*searchGroup{}
 	}
-	if err := json.Unmarshal(body, &started); err != nil || started.ID == 0 {
-		return Search{}, fmt.Errorf("qBittorrent did not start the search")
-	}
-	c.rememberSearch(started.ID)
-	c.stopOlderSearches(ctx, qb, started.ID)
-	slog.Info("🧲 torrent search", "query", query, "id", started.ID)
-	return c.Results(ctx, started.ID)
+	c.searches[group.jobs[0]] = group
+	c.active = group
+	c.mu.Unlock()
+	slog.Info("🧲 torrent search", "query", query, "id", group.jobs[0], "plugins", len(group.jobs))
+	return c.collect(ctx, qb, group.jobs[0], group)
+}
+
+// searchGroup is one user search spread across one qBittorrent job per index.
+// A stalled index stays in its own job, so the others can still return hits.
+type searchGroup struct {
+	query   string
+	waiting []string
+	jobs    []int
+	started time.Time
 }
 
 // Results reads the hits collected for a search.
@@ -260,12 +278,108 @@ func (c *Client) Results(ctx context.Context, id int) (Search, error) {
 	if err != nil {
 		return Search{}, err
 	}
-	q := url.Values{"id": {strconv.Itoa(id)}, "limit": {"50"}, "offset": {"0"}}
-	body, err := c.form(ctx, qb, http.MethodGet, "search/results", q)
+	c.mu.Lock()
+	group := c.searches[id]
+	c.mu.Unlock()
+	if group == nil {
+		return c.oneSearch(ctx, qb, id)
+	}
+	return c.collect(ctx, qb, id, group)
+}
+
+func (c *Client) fillSearch(ctx context.Context, qb *qbittorrent.Client, group *searchGroup) error {
+	running := 0
+	for _, id := range group.jobs {
+		found, err := c.readResults(ctx, qb, id)
+		if err != nil || searchRunning(found.Status) {
+			running++
+		}
+	}
+	for running < searchSlots && len(group.waiting) > 0 {
+		plugin := group.waiting[0]
+		id, started, err := c.startPlugin(ctx, qb, group.query, plugin)
+		if err != nil {
+			return err
+		}
+		if !started {
+			return nil
+		}
+		group.waiting = group.waiting[1:]
+		group.jobs = append(group.jobs, id)
+		found, err := c.readResults(ctx, qb, id)
+		if err != nil || searchRunning(found.Status) {
+			running++
+		}
+	}
+	return nil
+}
+
+func (c *Client) startPlugin(ctx context.Context, qb *qbittorrent.Client, query, plugin string) (int, bool, error) {
+	body, err := c.form(ctx, qb, http.MethodPost, "search/start", url.Values{
+		"pattern":  {query},
+		"plugins":  {plugin},
+		"category": {"all"},
+	})
+	if err != nil {
+		if strings.Contains(err.Error(), "409") {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	var started struct {
+		ID int `json:"id"`
+	}
+	if err := json.Unmarshal(body, &started); err != nil || started.ID == 0 {
+		return 0, false, fmt.Errorf("qBittorrent did not start the search")
+	}
+	return started.ID, true, nil
+}
+
+func (c *Client) collect(ctx context.Context, qb *qbittorrent.Client, id int, group *searchGroup) (Search, error) {
+	if err := c.fillSearch(ctx, qb, group); err != nil && len(group.jobs) == 0 {
+		return Search{}, err
+	}
+	known, err := c.knownHashes(ctx, qb)
 	if err != nil {
 		return Search{}, err
 	}
-	found, err := decodeResults(id, body)
+	merged := []Result{}
+	running := false
+	seenJob := map[int]bool{}
+	for _, job := range group.jobs {
+		if seenJob[job] {
+			continue
+		}
+		seenJob[job] = true
+		found, err := c.readResults(ctx, qb, job)
+		if err != nil {
+			running = true
+			continue
+		}
+		merged = append(merged, found.Results...)
+		if searchRunning(found.Status) {
+			running = true
+		}
+	}
+	status := "Stopped"
+	if running || len(group.waiting) > 0 {
+		status = "Running"
+	}
+	if time.Since(group.started) >= searchWindow {
+		c.stopGroup(ctx, qb, group)
+		group.waiting = nil
+		status = "Stopped"
+		slog.Info("🧲 torrent search finished", "id", id, "results", len(merged))
+	}
+	merged = dedupeResults(onlyNew(merged, known))
+	sort.SliceStable(merged, func(i, j int) bool {
+		return merged[i].Seeders > merged[j].Seeders
+	})
+	return Search{ID: id, Status: status, Results: merged}, nil
+}
+
+func (c *Client) oneSearch(ctx context.Context, qb *qbittorrent.Client, id int) (Search, error) {
+	found, err := c.readResults(ctx, qb, id)
 	if err != nil {
 		return Search{}, err
 	}
@@ -273,43 +387,62 @@ func (c *Client) Results(ctx context.Context, id int) (Search, error) {
 	if err != nil {
 		return Search{}, err
 	}
-	found.Results = onlyNew(found.Results, known)
+	found.Results = dedupeResults(onlyNew(found.Results, known))
 	sort.SliceStable(found.Results, func(i, j int) bool {
 		return found.Results[i].Seeders > found.Results[j].Seeders
 	})
-	c.rememberSearch(id)
-	if searchRunning(found.Status) && c.searchExpired(id) {
-		c.stopSearch(ctx, qb, id)
-		found.Status = "Stopped"
-		slog.Info("🧲 torrent search finished", "id", id, "results", len(found.Results))
-	}
 	return found, nil
 }
 
-func (c *Client) rememberSearch(id int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.searchStart == nil {
-		c.searchStart = map[int]time.Time{}
+func (c *Client) readResults(ctx context.Context, qb *qbittorrent.Client, id int) (Search, error) {
+	q := url.Values{"id": {strconv.Itoa(id)}, "limit": {"100"}, "offset": {"0"}}
+	body, err := c.form(ctx, qb, http.MethodGet, "search/results", q)
+	if err != nil {
+		return Search{}, err
 	}
-	if _, ok := c.searchStart[id]; !ok {
-		c.searchStart[id] = time.Now()
-	}
+	return decodeResults(id, body)
 }
 
-func (c *Client) searchExpired(id int) bool {
+func (c *Client) stopActiveSearch(ctx context.Context, qb *qbittorrent.Client) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	start, ok := c.searchStart[id]
-	return ok && time.Since(start) >= searchWindow
+	group := c.active
+	c.active = nil
+	c.mu.Unlock()
+	if group == nil {
+		return
+	}
+	c.stopGroup(ctx, qb, group)
 }
 
-// stopOlderSearches ends plugin jobs left running by an earlier search.
-// One hung indexer keeps the whole search marked running.
-func (c *Client) stopOlderSearches(ctx context.Context, qb *qbittorrent.Client, keep int) {
-	for id := keep - 1; id > 0 && id >= keep-10; id-- {
+func (c *Client) stopGroup(ctx context.Context, qb *qbittorrent.Client, group *searchGroup) {
+	seen := map[int]bool{}
+	for _, id := range group.jobs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
 		c.stopSearch(ctx, qb, id)
 	}
+}
+
+func dedupeResults(results []Result) []Result {
+	kept := make([]Result, 0, len(results))
+	seen := map[string]int{}
+	for _, hit := range results {
+		key := hit.URL
+		if key == "" {
+			key = hit.Name
+		}
+		if i, ok := seen[key]; ok {
+			if hit.Seeders > kept[i].Seeders {
+				kept[i] = hit
+			}
+			continue
+		}
+		seen[key] = len(kept)
+		kept = append(kept, hit)
+	}
+	return kept
 }
 
 func (c *Client) stopSearch(ctx context.Context, qb *qbittorrent.Client, id int) {
@@ -979,8 +1112,8 @@ func searchPluginNames() []string {
 	return names
 }
 
-// ensurePlugins installs the working indexes and turns the others off. A
-// plugin that never answers occupies a search slot for the whole query.
+// ensurePlugins installs every search index and turns it on. Each index is
+// searched on its own, so one that stalls does not block the others.
 func (c *Client) ensurePlugins(ctx context.Context, qb *qbittorrent.Client) error {
 	body, err := c.form(ctx, qb, http.MethodGet, "search/plugins", nil)
 	if err != nil {
@@ -995,20 +1128,14 @@ func (c *Client) ensurePlugins(ctx context.Context, qb *qbittorrent.Client) erro
 		wanted[name] = true
 	}
 	present := map[string]bool{}
-	var turnOn, turnOff []string
+	var turnOn []string
 	for _, plugin := range plugins {
 		if plugin.Name == "" {
 			continue
 		}
 		present[plugin.Name] = true
-		if wanted[plugin.Name] {
-			if !plugin.Enabled {
-				turnOn = append(turnOn, plugin.Name)
-			}
-			continue
-		}
-		if plugin.Enabled {
-			turnOff = append(turnOff, plugin.Name)
+		if wanted[plugin.Name] && !plugin.Enabled {
+			turnOn = append(turnOn, plugin.Name)
 		}
 	}
 	missing := false
@@ -1031,12 +1158,6 @@ func (c *Client) ensurePlugins(ctx context.Context, qb *qbittorrent.Client) erro
 		}
 		slog.Info("🧲 installed torrent search plugins", "count", len(sources))
 		turnOn = searchPluginNames()
-	}
-	if err = c.setPlugins(ctx, qb, turnOff, false); err != nil {
-		return err
-	}
-	if len(turnOff) > 0 {
-		slog.Info("🧲 disabled torrent search plugins that do not answer", "plugins", strings.Join(turnOff, ","))
 	}
 	if err = c.setPlugins(ctx, qb, turnOn, true); err != nil {
 		return err

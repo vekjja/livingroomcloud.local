@@ -2,12 +2,15 @@ package torrents
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -22,6 +25,8 @@ func TestSearchAndAdd(t *testing.T) {
 			_, _ = io.WriteString(w, "Ok.")
 		case r.URL.Path == "/api/v2/search/plugins":
 			_, _ = io.WriteString(w, `[{"name":"torrentscsv","enabled":true}]`)
+		case r.URL.Path == "/api/v2/search/installPlugin" || r.URL.Path == "/api/v2/search/enablePlugin":
+			_, _ = io.WriteString(w, "Ok.")
 		case r.URL.Path == "/api/v2/search/start":
 			_, _ = io.WriteString(w, `{"id":7}`)
 		case r.URL.Path == "/api/v2/search/results":
@@ -107,27 +112,47 @@ func TestInstallsWebSearchPlugins(t *testing.T) {
 	}
 }
 
-func TestSearchLeavesOutIndexesThatDoNotAnswer(t *testing.T) {
-	var disabled, started string
+func TestSearchRunsEachIndexOnItsOwn(t *testing.T) {
+	var mu sync.Mutex
+	var started []string
+	nextID := 0
+	pluginOf := map[int]string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v2/auth/login":
 			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
 			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/search/plugins":
-			_, _ = io.WriteString(w, `[{"name":"torrentscsv","enabled":true},{"name":"piratebay","enabled":true},{"name":"eztv","enabled":true}]`)
-		case "/api/v2/search/enablePlugin":
-			_ = r.ParseForm()
-			if r.PostForm.Get("enable") == "false" {
-				disabled = r.PostForm.Get("names")
-			}
+			_, _ = io.WriteString(w, `[
+				{"name":"torrentscsv","enabled":true},
+				{"name":"limetorrents","enabled":false},
+				{"name":"piratebay","enabled":true}
+			]`)
+		case "/api/v2/search/installPlugin", "/api/v2/search/enablePlugin":
 			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/search/start":
 			_ = r.ParseForm()
-			started = r.PostForm.Get("plugins")
-			_, _ = io.WriteString(w, `{"id":4}`)
+			plugin := r.PostForm.Get("plugins")
+			mu.Lock()
+			nextID++
+			id := nextID
+			started = append(started, plugin)
+			pluginOf[id] = plugin
+			mu.Unlock()
+			fmt.Fprintf(w, `{"id":%d}`, id)
 		case "/api/v2/search/results":
-			_, _ = io.WriteString(w, `{"status":"Stopped","results":[{"fileName":"Show","fileUrl":"magnet:?xt=urn:btih:abc","fileSize":10,"nbSeeders":2,"nbLeechers":0,"siteUrl":"https://torrents-csv.com"}]}`)
+			id, _ := strconv.Atoi(r.URL.Query().Get("id"))
+			mu.Lock()
+			plugin := pluginOf[id]
+			mu.Unlock()
+			switch plugin {
+			case "torrentscsv":
+				_, _ = io.WriteString(w, `{"status":"Stopped","results":[{"fileName":"From CSV","fileUrl":"magnet:?xt=urn:btih:csv","fileSize":10,"nbSeeders":2,"nbLeechers":0,"siteUrl":"https://torrents-csv.com"}]}`)
+			case "limetorrents":
+				_, _ = io.WriteString(w, `{"status":"Stopped","results":[{"fileName":"From Lime","fileUrl":"magnet:?xt=urn:btih:lime","fileSize":10,"nbSeeders":9,"nbLeechers":0,"siteUrl":"https://www.limetorrents.lol"}]}`)
+			default:
+				_, _ = io.WriteString(w, `{"status":"Running","results":[]}`)
+			}
 		case "/api/v2/torrents/info":
 			_, _ = io.WriteString(w, `[]`)
 		case "/api/v2/app/setPreferences":
@@ -142,13 +167,20 @@ func TestSearchLeavesOutIndexesThatDoNotAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(disabled, "piratebay") || !strings.Contains(disabled, "eztv") || strings.Contains(disabled, "torrentscsv") {
-		t.Fatalf("disabled = %q", disabled)
+	for _, plugin := range started {
+		if strings.Contains(plugin, "|") || plugin == "all" || plugin == "" {
+			t.Fatalf("plugins = %q", plugin)
+		}
 	}
-	if started != "torrentscsv" {
-		t.Fatalf("plugins = %q", started)
+	joined := strings.Join(started, ",")
+	if !strings.Contains(joined, "torrentscsv") || !strings.Contains(joined, "limetorrents") || !strings.Contains(joined, "piratebay") {
+		t.Fatalf("started = %v", started)
 	}
-	if found.ID != 4 || len(found.Results) != 1 {
+	names := map[string]bool{}
+	for _, hit := range found.Results {
+		names[hit.Name] = true
+	}
+	if !names["From CSV"] || !names["From Lime"] {
 		t.Fatalf("search = %+v", found)
 	}
 }
@@ -253,7 +285,7 @@ func TestFinishedTorrentDropsTheIncompleteSuffix(t *testing.T) {
 
 func TestSearchStopsWhenPluginsHang(t *testing.T) {
 	searchWindow = 0
-	t.Cleanup(func() { searchWindow = 15 * time.Second })
+	t.Cleanup(func() { searchWindow = 45 * time.Second })
 	var stopped string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -262,6 +294,8 @@ func TestSearchStopsWhenPluginsHang(t *testing.T) {
 			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/search/plugins":
 			_, _ = io.WriteString(w, `[{"name":"torrentscsv","enabled":true}]`)
+		case "/api/v2/search/installPlugin", "/api/v2/search/enablePlugin":
+			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/app/setPreferences":
 			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/torrents/info":

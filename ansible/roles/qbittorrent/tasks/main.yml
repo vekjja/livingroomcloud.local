@@ -26,6 +26,18 @@
   loop: "{{ livingroomcloud.qbit_search_plugins }}"
   notify: Restart qBittorrent
 
+- name: Leave every installed search plugin available
+  ansible.builtin.ini_file:
+    path: "{{ ansible_facts.user_dir }}/.config/qBittorrent/qBittorrent.conf"
+    owner: "{{ ansible_facts.user_id }}"
+    group: "{{ ansible_facts.user_id }}"
+    mode: "0600"
+    section: SearchEngines
+    option: disabledEngines
+    value: ""
+    no_extra_spaces: true
+  notify: Restart qBittorrent
+
 - name: Hash the qBittorrent WebUI password
   delegate_to: localhost
   become: false
