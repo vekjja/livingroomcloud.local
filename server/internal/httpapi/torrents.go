@@ -78,6 +78,77 @@ func (s *Server) torrentSearchResults(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, found)
 }
 
+func (s *Server) stageTorrent(w http.ResponseWriter, r *http.Request) {
+	if s.Torrents == nil || !s.Torrents.Configured() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})
+		return
+	}
+	var body struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing torrent"})
+		return
+	}
+	dir, err := s.downloadDir("/Videos")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "choose a folder in the library"})
+		return
+	}
+	staged, err := s.Torrents.Stage(r.Context(), body.URL, dir)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, staged)
+}
+
+func (s *Server) beginTorrent(w http.ResponseWriter, r *http.Request) {
+	if s.Torrents == nil || !s.Torrents.Configured() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})
+		return
+	}
+	var body struct {
+		Hash  string `json:"hash"`
+		Dir   string `json:"dir"`
+		Files []int  `json:"files"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing torrent"})
+		return
+	}
+	dir, err := s.downloadDir(body.Dir)
+	if err != nil {
+		slog.Warn("🧲 torrent folder rejected", "dir", body.Dir, "err", err)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "choose a folder in the library"})
+		return
+	}
+	if err := s.Torrents.Begin(r.Context(), body.Hash, dir, body.Files); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) discardTorrent(w http.ResponseWriter, r *http.Request) {
+	if s.Torrents == nil || !s.Torrents.Configured() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})
+		return
+	}
+	var body struct {
+		Hash string `json:"hash"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing torrent"})
+		return
+	}
+	if err := s.Torrents.Discard(r.Context(), body.Hash); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "could not cancel the download"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) addTorrent(w http.ResponseWriter, r *http.Request) {
 	if s.Torrents == nil || !s.Torrents.Configured() {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})
@@ -98,6 +169,40 @@ func (s *Server) addTorrent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Torrents.Add(r.Context(), body.URL, dir); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) controlTorrent(w http.ResponseWriter, r *http.Request) {
+	if s.Torrents == nil || !s.Torrents.Configured() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})
+		return
+	}
+	var body struct {
+		Hash   string `json:"hash"`
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing torrent"})
+		return
+	}
+	var err error
+	switch body.Action {
+	case "pause":
+		err = s.Torrents.Pause(r.Context(), body.Hash)
+	case "resume":
+		err = s.Torrents.Resume(r.Context(), body.Hash)
+	case "stop":
+		err = s.Torrents.Stop(r.Context(), body.Hash)
+	case "remove":
+		err = s.Torrents.Remove(r.Context(), body.Hash)
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing torrent"})
+		return
+	}
+	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}

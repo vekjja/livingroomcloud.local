@@ -12,6 +12,7 @@ import {
 import SettingsModal from "../common/SettingsModal";
 import LibraryMusicIcon from "@mui/icons-material/LibraryMusic";
 import MovieIcon from "@mui/icons-material/Movie";
+import VideoLibraryIcon from "@mui/icons-material/VideoLibrary";
 import { SECTIONS } from "../common/SectionTitle";
 import AddIcon from "@mui/icons-material/Add";
 import SettingsIcon from "@mui/icons-material/Settings";
@@ -119,7 +120,7 @@ export default function AddModuleModal({
     const videoDir = raw.trim().startsWith("/") ? raw.trim() : "/" + raw.trim();
     const newMovie = {
       type: "moviePlayer",
-      name: "Videos",
+      name: "Video Player",
       videoDir,
       key: generateUniqueKey(existingModules),
     };
@@ -132,6 +133,26 @@ export default function AddModuleModal({
     onClose();
   };
 
+  const handleAddCatalog = () => {
+    const existingModules = config?.modules || [];
+    if (existingModules.some((mod) => mod.type === "videoCatalog")) return;
+    const player = existingModules.find((mod) => mod.type === "moviePlayer");
+    const configToSave = {
+      modules: [
+        ...existingModules,
+        {
+          type: "videoCatalog",
+          name: "Video Catalog",
+          videoDir: player?.videoDir || "/Videos",
+          key: generateUniqueKey(existingModules),
+        },
+      ],
+    };
+    saveConfig(configToSave);
+    saveConfigToDevice(configToSave);
+    onClose();
+  };
+
   const handleAddTorrents = () => {
     const existingModules = config?.modules || [];
     if (existingModules.some((mod) => mod.type === "torrents")) return;
@@ -141,7 +162,24 @@ export default function AddModuleModal({
         {
           type: "torrents",
           name: SECTIONS.torrents.title,
-          dir: "/Videos",
+          key: generateUniqueKey(existingModules),
+        },
+      ],
+    };
+    saveConfig(configToSave);
+    saveConfigToDevice(configToSave);
+    onClose();
+  };
+
+  const handleAddDownloads = () => {
+    const existingModules = config?.modules || [];
+    if (existingModules.some((mod) => mod.type === "torrentDownloads")) return;
+    const configToSave = {
+      modules: [
+        ...existingModules,
+        {
+          type: "torrentDownloads",
+          name: SECTIONS.downloads.title,
           key: generateUniqueKey(existingModules),
         },
       ],
@@ -199,11 +237,13 @@ export default function AddModuleModal({
   const hasModule = (type) =>
     (config?.modules || []).some((mod) => mod.type === type);
 
+  const CpuIcon = SECTIONS.cpu.icon;
   const MemoryIcon = SECTIONS.memory.icon;
   const NetworkIcon = SECTIONS.network.icon;
   const StorageIcon = SECTIONS.storage.icon;
   const ConversionsIcon = SECTIONS.conversions.icon;
   const TorrentsIcon = SECTIONS.torrents.icon;
+  const DownloadsIcon = SECTIONS.downloads.icon;
 
   return (
     <>
@@ -255,8 +295,23 @@ export default function AddModuleModal({
                 <MovieIcon />
               </ListItemIcon>
               <ListItemText
-                primary="Videos"
-                secondary="Play videos from the media library"
+                primary="Video Player"
+                secondary="Play a video chosen from the catalog"
+              />
+            </ListItemButton>
+          </ListItem>
+
+          <ListItem disablePadding>
+            <ListItemButton
+              onClick={handleAddCatalog}
+              disabled={hasModule("videoCatalog")}
+            >
+              <ListItemIcon>
+                <VideoLibraryIcon />
+              </ListItemIcon>
+              <ListItemText
+                primary="Video Catalog"
+                secondary="Browse videos and open them in the player"
               />
             </ListItemButton>
           </ListItem>
@@ -271,7 +326,22 @@ export default function AddModuleModal({
               </ListItemIcon>
               <ListItemText
                 primary={SECTIONS.torrents.title}
-                secondary="Search and download into a library folder"
+                secondary="Search the web for new torrents"
+              />
+            </ListItemButton>
+          </ListItem>
+
+          <ListItem disablePadding>
+            <ListItemButton
+              onClick={handleAddDownloads}
+              disabled={hasModule("torrentDownloads")}
+            >
+              <ListItemIcon>
+                <DownloadsIcon />
+              </ListItemIcon>
+              <ListItemText
+                primary={SECTIONS.downloads.title}
+                secondary="Queued and active torrents, in download order"
               />
             </ListItemButton>
           </ListItem>
@@ -295,8 +365,22 @@ export default function AddModuleModal({
           <ListItem>
             <ListItemText
               primary="System Info"
-              secondary="Live memory, network, and storage"
+              secondary="Live CPU, memory, network, and storage"
             />
+          </ListItem>
+          <ListItem disablePadding>
+            <ListItemButton
+              onClick={() => handleAddSystemInfo("cpu")}
+              disabled={hasSystemInfo("cpu")}
+            >
+              <ListItemIcon>
+                <CpuIcon />
+              </ListItemIcon>
+              <ListItemText
+                primary={SECTIONS.cpu.title}
+                secondary="Usage, cores, and load"
+              />
+            </ListItemButton>
           </ListItem>
           <ListItem disablePadding>
             <ListItemButton

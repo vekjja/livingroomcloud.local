@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Fab, Tooltip } from "@mui/material";
 import SettingsIcon from "@mui/icons-material/Settings";
 import DeviceSettingsModal from "./DeviceSettingsModal";
@@ -10,6 +10,7 @@ export default function DeviceSettingsButton({
   saveConfigToDevice,
   deviceInfoOverride = null,
   onRefreshConfig, // Add callback to refresh config
+  onSystemInfoWatch,
 }) {
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -27,6 +28,11 @@ export default function DeviceSettingsButton({
   const handleCloseModal = () => {
     setModalOpen(false);
   };
+
+  useEffect(() => {
+    onSystemInfoWatch?.(modalOpen);
+    return () => onSystemInfoWatch?.(false);
+  }, [modalOpen, onSystemInfoWatch]);
 
   return (
     <>

@@ -18,6 +18,8 @@ export default function MoviePlayerSettingsModal({
   onDelete,
   movieData,
   onMovieDataChange,
+  title = "Video Player",
+  deleteTooltip = "Delete Video Player",
 }) {
   const handleChange = (field, value) => {
     onMovieDataChange({
@@ -52,7 +54,7 @@ export default function MoviePlayerSettingsModal({
           }}
         >
           <MovieIcon color="primary" />
-          Videos
+          {title}
         </span>
       }
       actions={
@@ -98,7 +100,7 @@ export default function MoviePlayerSettingsModal({
             <Divider sx={{ marginTop: 2, marginBottom: 1 }} />
             <FormControl fullWidth>
               <Box sx={{ display: "flex", justifyContent: "center" }}>
-                <DeleteButton onClick={onDelete} tooltip="Delete Videos" />
+                <DeleteButton onClick={onDelete} tooltip={deleteTooltip} />
               </Box>
             </FormControl>
           </>

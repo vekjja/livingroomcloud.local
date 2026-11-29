@@ -10,11 +10,9 @@ import React from "react";
 import { Box, Alert, Typography, Grid, Skeleton } from "@mui/material";
 import NetworkInfoCard from "./NetworkInfoCard";
 import ChipInfoCard from "./ChipInfoCard";
-import WifiConfigInfoCard from "./WifiConfigInfoCard";
 import AuthInfoCard from "./AuthInfoCard";
 import MemoryInfoCard from "./MemoryInfoCard";
 import StorageInfoCard from "./StorageInfoCard";
-import WifiPowerInfoCard from "./WifiPowerInfoCard";
 import JsonConfigCard from "./JsonConfigCard";
 
 /**
@@ -101,21 +99,11 @@ export default function DeviceSettingsInfoTab({
         onSave={saveConfigToDevice}
       />
 
-      {/* WiFi Configuration */}
-      <WifiConfigInfoCard config={config} onSave={saveConfigToDevice} />
-
       {/* Authentication */}
       <AuthInfoCard config={config} onSave={saveConfigToDevice} />
 
       {/* Memory */}
       <MemoryInfoCard deviceInfo={deviceInfo} loading={infoLoading} />
-
-      {/* WiFi Power */}
-      <WifiPowerInfoCard
-        config={config}
-        deviceInfo={deviceInfo}
-        onSave={saveConfigToDevice}
-      />
 
       {/* Storage */}
       <StorageInfoCard deviceInfo={deviceInfo} loading={infoLoading} />

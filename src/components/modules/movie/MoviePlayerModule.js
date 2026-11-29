@@ -1,6 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Module from "../Module";
-import { moduleScrollbarSx } from "../moduleConfig";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
 import {
@@ -8,12 +7,6 @@ import {
   Typography,
   IconButton,
   Tooltip,
-  TextField,
-  InputAdornment,
-  List,
-  ListItem,
-  ListItemText,
-  ListItemButton,
   CircularProgress,
   Slider,
 } from "@mui/material";
@@ -22,14 +15,13 @@ import PauseIcon from "@mui/icons-material/Pause";
 import StopIcon from "@mui/icons-material/Stop";
 import SkipNextIcon from "@mui/icons-material/SkipNext";
 import SkipPreviousIcon from "@mui/icons-material/SkipPrevious";
-import SearchIcon from "@mui/icons-material/Search";
-import CloseIcon from "@mui/icons-material/Close";
 import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import MoviePlayerSettingsModal from "./MoviePlayerSettingsModal";
 import { libraryLabel } from "../../../utils/libraryFiles";
-import { fetchVideos, underRoot, videoPosterUrl, videoStreamUrl } from "../../../utils/videoLibrary";
+import { episodeCode, fetchVideos, underRoot, videoStreamUrl } from "../../../utils/videoLibrary";
 import { createVideoPlayback } from "./videoPlayback";
+import { subscribeVideoPlay, takeVideoPlay } from "./videoPlayRequest";
 
 const REFRESH_MS = 15000;
 
@@ -38,9 +30,12 @@ function stripExtension(name) {
 }
 
 function movieLabel(file, root) {
-  if (file?.episodeTitle) return file.episodeTitle;
-  if (file?.title) return file.year ? `${file.title} (${file.year})` : file.title;
-  return stripExtension(libraryLabel(file, root));
+  const title = file?.title || stripExtension(libraryLabel(file, root));
+  const code = episodeCode(file);
+  if (code) {
+    return file.episodeTitle ? `${title} · ${code} ${file.episodeTitle}` : `${title} · ${code}`;
+  }
+  return file?.year ? `${title} (${file.year})` : title;
 }
 
 function formatClock(seconds) {
@@ -70,15 +65,11 @@ export default function MoviePlayerModule({
 }) {
   const moduleKey = config?.key;
   const [movies, setMovies] = useState([]);
-  const [pendingCount, setPendingCount] = useState(0);
   const [current, setCurrent] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [opening, setOpening] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [showSearch, setShowSearch] = useState(false);
   const [settingsData, setSettingsData] = useState({
     videoDir: videoRoot(config),
   });
@@ -96,16 +87,6 @@ export default function MoviePlayerModule({
   const durationRef = useRef(0);
   const seekingRef = useRef(false);
   const listedRef = useRef(null);
-
-  const filtered = useMemo(() => {
-    const q = (searchQuery || "").trim().toLowerCase();
-    if (!q) return movies;
-    return movies.filter((file) => {
-      const label = movieLabel(file, videoRoot(config)).toLowerCase();
-      const title = `${file.title || ""} ${file.episodeTitle || ""}`.toLowerCase();
-      return label.includes(q) || title.includes(q);
-    });
-  }, [movies, searchQuery, config?.videoDir, config?.movieDir]);
 
   const currentIndex = current
     ? movies.findIndex((file) => file.path === current.path)
@@ -171,27 +152,19 @@ export default function MoviePlayerModule({
   useEffect(() => {
     if (!deviceOnline) return undefined;
     let cancelled = false;
-    let first = true;
     const root = videoRoot(config);
     const load = async () => {
-      if (first) setLoading(true);
       try {
         const { items } = await fetchVideos();
         if (cancelled) return;
-        const mine = items.filter((item) => underRoot(item, root));
-        const ready = mine.filter((item) => item.status === "ready");
+        const ready = items.filter((item) => underRoot(item, root) && item.status === "ready");
         const listed = ready.map((item) => item.path).join("\n");
         if (listed !== listedRef.current) {
           listedRef.current = listed;
-          console.log(`🎬 ${ready.length} videos ready to stream, ${mine.length - ready.length} still converting`);
           setMovies(ready);
         }
-        setPendingCount(mine.length - ready.length);
       } catch (err) {
         if (!cancelled) console.warn("🎬 Error loading videos:", err.message || err);
-      } finally {
-        if (first && !cancelled) setLoading(false);
-        first = false;
       }
     };
     load();
@@ -235,14 +208,26 @@ export default function MoviePlayerModule({
     }
   };
 
+  const playMovieRef = useRef(playMovie);
+  playMovieRef.current = playMovie;
+
+  useEffect(() => {
+    const play = (req) => {
+      if (!req?.file) return;
+      stageRef.current?.closest("[data-module-key]")?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+      playMovieRef.current(req.file);
+    };
+    const waiting = takeVideoPlay();
+    if (waiting) play(waiting);
+    return subscribeVideoPlay(play);
+  }, []);
+
   const handlePlayPause = () => {
     const player = playerRef.current;
-    if (!player || opening) return;
-    if (!current && filtered.length > 0) {
-      playMovie(filtered[0]);
-      return;
-    }
-    if (!current) return;
+    if (!player || opening || !current) return;
     if (player.isPlaying()) {
       player.pause();
       setIsPaused(true);
@@ -327,61 +312,6 @@ export default function MoviePlayerModule({
           fluid
           title={SECTIONS.movie.title}
           icon={SECTIONS.movie.icon}
-          headerActions={
-            <Box component="span" sx={{ display: "inline-flex" }}>
-              {showSearch ? (
-                <Box sx={{ width: 34, height: 34 }} />
-              ) : (
-                <Tooltip title="Search videos">
-                  <span>
-                    <IconButton
-                      onClick={() => setShowSearch(true)}
-                      size="small"
-                      sx={{ color: searchQuery ? "secondary.main" : "primary.main" }}
-                    >
-                      <SearchIcon />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              )}
-              <Box
-                component="span"
-                sx={{
-                  position: "absolute",
-                  right: 0,
-                  top: "50%",
-                  transform: "translateY(-50%)",
-                  zIndex: 2,
-                  display: showSearch ? "block" : "none",
-                  width: "min(100%, 360px)",
-                }}
-              >
-                <TextField
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search…"
-                  size="small"
-                  autoFocus={showSearch}
-                  sx={{
-                    width: "100%",
-                    "& .MuiInputBase-root": {
-                      height: 36,
-                      backgroundColor: "background.paper",
-                    },
-                  }}
-                  InputProps={{
-                    endAdornment: (
-                      <InputAdornment position="end">
-                        <IconButton size="small" onClick={() => setShowSearch(false)}>
-                          <CloseIcon fontSize="small" />
-                        </IconButton>
-                      </InputAdornment>
-                    ),
-                  }}
-                />
-              </Box>
-            </Box>
-          }
         >
           <Box
             ref={stageRef}
@@ -427,6 +357,12 @@ export default function MoviePlayerModule({
               </Box>
             )}
           </Box>
+
+          {current ? (
+            <Typography variant="body2" sx={{ mt: 1, overflowWrap: "anywhere" }}>
+              {movieLabel(current, videoRoot(config))}
+            </Typography>
+          ) : null}
 
           {warning ? (
             <Typography variant="caption" color="warning.main" sx={{ mt: 0.5 }}>
@@ -479,7 +415,7 @@ export default function MoviePlayerModule({
                       size="small"
                       onClick={handlePlayPause}
                       sx={{
-                        color: movies.length === 0 ? "text.disabled" : "primary.main",
+                        color: !current ? "text.disabled" : "primary.main",
                       }}
                     >
                       {isPlaying && !isPaused ? <PauseIcon /> : <PlayArrowIcon />}
@@ -538,73 +474,6 @@ export default function MoviePlayerModule({
               </Box>
             </Box>
           </Box>
-
-          <Box
-            data-no-dnd="true"
-            sx={{
-              width: "100%",
-              overflow: "auto",
-              touchAction: "pan-y",
-              backgroundColor: "rgba(0, 0, 0, 0.1)",
-              borderRadius: 1,
-              flex: "1 1 auto",
-              minHeight: 0,
-              mt: 1,
-              ...moduleScrollbarSx,
-            }}
-          >
-            {loading ? (
-              <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
-                <CircularProgress size={20} />
-              </Box>
-            ) : filtered.length === 0 ? (
-              <Box sx={{ p: 2, textAlign: "center" }}>
-                <Typography variant="body2" color="text.secondary">
-                  {movies.length > 0
-                    ? "No matches"
-                    : pendingCount > 0
-                    ? `${pendingCount} ${pendingCount === 1 ? "video is" : "videos are"} being prepared for streaming`
-                    : `No videos found in ${videoRoot(config)}`}
-                </Typography>
-              </Box>
-            ) : (
-              <List dense sx={{ py: 0.5, width: "100%" }}>
-                {filtered.map((file) => {
-                  const selected = current?.path === file.path;
-                  return (
-                    <ListItem key={file.path || file.name} disablePadding>
-                      <ListItemButton
-                        selected={selected}
-                        onClick={() => playMovie(file)}
-                      >
-                        {file.poster ? (
-                          <Box
-                            component="img"
-                            src={videoPosterUrl(file.poster)}
-                            alt=""
-                            sx={{ width: 42, height: 62, objectFit: "cover", borderRadius: 0.5, mr: 1.5, flex: "0 0 auto" }}
-                          />
-                        ) : null}
-                        <ListItemText
-                          primary={movieLabel(file, videoRoot(config))}
-                          primaryTypographyProps={{
-                            sx: {
-                              fontSize: "0.85rem",
-                              overflowWrap: "anywhere",
-                              display: "-webkit-box",
-                              WebkitLineClamp: 2,
-                              WebkitBoxOrient: "vertical",
-                              overflow: "hidden",
-                            },
-                          }}
-                        />
-                      </ListItemButton>
-                    </ListItem>
-                  );
-                })}
-              </List>
-            )}
-          </Box>
         </InfoCard>
       </Module>
       <MoviePlayerSettingsModal
@@ -613,6 +482,8 @@ export default function MoviePlayerModule({
         onSave={handleSaveSettings}
         movieData={settingsData}
         onMovieDataChange={setSettingsData}
+        title="Video Player"
+        deleteTooltip="Delete Video Player"
       />
     </>
   );

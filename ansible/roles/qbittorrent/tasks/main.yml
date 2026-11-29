@@ -64,13 +64,29 @@
     - { section: Preferences, option: 'WebUI\Username', value: "{{ livingroomcloud.qbit_user }}" }
     - { section: Preferences, option: 'WebUI\LocalHostAuth', value: "false" }
     - { section: Preferences, option: 'Session\DefaultSavePath', value: "{{ livingroomcloud.videos | replace('~', ansible_facts.user_dir) }}" }
-    - { section: Preferences, option: 'Queueing\QueueingEnabled', value: "true" }
-    - { section: Preferences, option: 'Queueing\MaxActiveDownloads', value: "1" }
-    - { section: Preferences, option: 'Queueing\MaxActiveUploads', value: "0" }
-    - { section: Preferences, option: 'Queueing\MaxActiveTorrents', value: "1" }
-    - { section: Preferences, option: 'Session\MaxRatioEnabled', value: "true" }
-    - { section: Preferences, option: 'Session\MaxRatio', value: "0" }
-    - { section: Preferences, option: 'Session\MaxRatioAction', value: "1" }
+    - { section: BitTorrent, option: 'Session\QueueingSystemEnabled', value: "true" }
+    - { section: BitTorrent, option: 'Session\MaxActiveDownloads', value: "1" }
+    - { section: BitTorrent, option: 'Session\MaxActiveUploads', value: "0" }
+    - { section: BitTorrent, option: 'Session\MaxActiveTorrents', value: "1" }
+    - { section: BitTorrent, option: 'Session\GlobalMaxRatio', value: "0" }
+    - { section: BitTorrent, option: 'Session\ShareLimitAction', value: "Remove" }
+  notify: Restart qBittorrent
+
+- name: Listen for peers on the LAN address
+  ansible.builtin.ini_file:
+    path: "{{ ansible_facts.user_dir }}/.config/qBittorrent/qBittorrent.conf"
+    owner: "{{ ansible_facts.user_id }}"
+    group: "{{ ansible_facts.user_id }}"
+    mode: "0600"
+    section: BitTorrent
+    option: "{{ item.option }}"
+    value: "{{ item.value }}"
+    no_extra_spaces: true
+  loop:
+    - { option: 'Session\Interface', value: "{{ ansible_facts.default_ipv4.interface }}" }
+    - { option: 'Session\InterfaceName', value: "{{ ansible_facts.default_ipv4.interface }}" }
+    - { option: 'Session\InterfaceAddress', value: "{{ ansible_facts.default_ipv4.address }}" }
+  when: (ansible_facts.default_ipv4.address | default('')) | length > 0
   notify: Restart qBittorrent
 
 - name: Set the qBittorrent WebUI password

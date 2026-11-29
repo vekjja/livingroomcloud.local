@@ -17,10 +17,10 @@ func TestOMDBLooksUpASeriesEpisode(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if q.Get("Season") == "1" && q.Get("Episode") == "1" {
-			_, _ = w.Write([]byte(`{"Response":"True","Title":"A Night at the Katz Motel","Year":"1999","imdbID":"tt0757091","Plot":"Katz runs a motel.","Runtime":"11 min","Genre":"Animation","Poster":"N/A"}`))
+			_, _ = w.Write([]byte(`{"Response":"True","Title":"A Night at the Katz Motel","Year":"1999","imdbID":"tt0757091","imdbRating":"8.2","Plot":"Katz runs a motel.","Runtime":"11 min","Genre":"Animation","Poster":"N/A"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"Response":"True","Title":"Courage the Cowardly Dog","Year":"1999–2002","imdbID":"tt0220880","Plot":"A dog gets scared.","Genre":"Animation","Runtime":"30 min","Poster":"https://example.test/poster.jpg"}`))
+		_, _ = w.Write([]byte(`{"Response":"True","Title":"Courage the Cowardly Dog","Year":"1999–2002","imdbID":"tt0220880","imdbRating":"8.2","Plot":"A dog gets scared.","Genre":"Animation","Runtime":"30 min","Poster":"https://example.test/poster.jpg"}`))
 	}))
 	defer srv.Close()
 	previous := omdbEndpoint
@@ -34,7 +34,7 @@ func TestOMDBLooksUpASeriesEpisode(t *testing.T) {
 	if info.Title != "Courage the Cowardly Dog" || info.Year != 1999 || info.EpisodeTitle != "A Night at the Katz Motel" {
 		t.Fatalf("info = %+v", info)
 	}
-	if info.IMDbID != "tt0757091" || info.Plot != "Katz runs a motel." || info.Poster != "https://example.test/poster.jpg" {
+	if info.IMDbID != "tt0757091" || info.Rating != "8.2" || info.Plot != "Katz runs a motel." || info.Poster != "https://example.test/poster.jpg" {
 		t.Fatalf("episode details = %+v", info)
 	}
 }

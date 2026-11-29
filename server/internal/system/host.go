@@ -30,23 +30,34 @@ const Version = "0.1.0"
 
 // Snapshot is the device-info object the dashboard already renders.
 type Snapshot struct {
-	Hostname   string `json:"hostname"`
-	MDNS       string `json:"mdns"`
-	IP         string `json:"ip"`
-	MAC        string `json:"mac"`
-	Chip       string `json:"chip"`
-	FWVersion  string `json:"fw_version"`
-	SDKVersion string `json:"sdk_version"`
-	FreeHeap   uint64 `json:"free_heap"`
-	TotalHeap  uint64 `json:"total_heap"`
-	UsedHeap   uint64 `json:"used_heap"`
-	LFSTotal   uint64 `json:"lfs_total"`
-	LFSUsed    uint64 `json:"lfs_used"`
-	SDTotal    uint64 `json:"sd_total"`
-	SDUsed     uint64 `json:"sd_used"`
-	Disks      []Disk `json:"disks"`
-	RSSI       *int   `json:"rssi"`
-	Uptime     int64  `json:"uptime"`
+	Hostname   string  `json:"hostname"`
+	MDNS       string  `json:"mdns"`
+	IP         string  `json:"ip"`
+	MAC        string  `json:"mac"`
+	Chip       string  `json:"chip"`
+	FWVersion  string  `json:"fw_version"`
+	SDKVersion string  `json:"sdk_version"`
+	FreeHeap   uint64  `json:"free_heap"`
+	TotalHeap  uint64  `json:"total_heap"`
+	UsedHeap   uint64  `json:"used_heap"`
+	LFSTotal   uint64  `json:"lfs_total"`
+	LFSUsed    uint64  `json:"lfs_used"`
+	SDTotal    uint64  `json:"sd_total"`
+	SDUsed     uint64  `json:"sd_used"`
+	Disks      []Disk  `json:"disks"`
+	RSSI       *int    `json:"rssi"`
+	Uptime     int64   `json:"uptime"`
+	CPUPercent float64 `json:"cpu_percent"`
+	CPUCores   int     `json:"cpu_cores"`
+	Load1      float64 `json:"load1"`
+	Load5      float64 `json:"load5"`
+	Load15     float64 `json:"load15"`
+}
+
+type cpuSample struct {
+	idle  uint64
+	total uint64
+	at    time.Time
 }
 
 // Host caches a short-lived snapshot so the control socket can poll it.
@@ -59,6 +70,7 @@ type Host struct {
 	rssiOK   bool
 	rssi     int
 	iface    string
+	cpuPrev  cpuSample
 }
 
 // Collect returns memory, disk, and network details.
@@ -76,6 +88,7 @@ func (h *Host) Collect(dataRoot string, mediaPaths []string) Snapshot {
 	host, _ := hostname()
 	ip, mac, iface := primaryInterface()
 	total, used, free := memory()
+	cpuPercent, cpuCores, load1, load5, load15 := h.cpuUsage()
 	lfsTotal, lfsUsed, _ := DiskUsage(systemDisk(dataRoot))
 	sdTotal, sdUsed, _ := MediaUsage(mediaPaths)
 
@@ -113,12 +126,48 @@ func (h *Host) Collect(dataRoot string, mediaPaths []string) Snapshot {
 		Disks:      Discover(Home()),
 		RSSI:       rssi,
 		Uptime:     uptimeSeconds(),
+		CPUPercent: cpuPercent,
+		CPUCores:   cpuCores,
+		Load1:      load1,
+		Load5:      load5,
+		Load15:     load15,
 	}
 	h.mu.Lock()
 	h.snap = snap
 	h.snapAt = time.Now()
 	h.mu.Unlock()
 	return snap
+}
+
+// cpuUsage is the percent of busy time since the previous sample.
+// A gap longer than a few seconds is discarded so the first look after
+// the module was closed is not an average of the whole idle period.
+func (h *Host) cpuUsage() (percent float64, cores int, load1, load5, load15 float64) {
+	idle, total, cores, load1, load5, load15 := readCPU()
+	now := time.Now()
+	h.mu.Lock()
+	prev := h.cpuPrev
+	h.cpuPrev = cpuSample{idle: idle, total: total, at: now}
+	h.mu.Unlock()
+	if prev.total == 0 || total <= prev.total || now.Sub(prev.at) > 5*time.Second {
+		return 0, cores, load1, load5, load15
+	}
+	return cpuPercent(prev.idle, prev.total, idle, total), cores, load1, load5, load15
+}
+
+func cpuPercent(prevIdle, prevTotal, idle, total uint64) float64 {
+	if total <= prevTotal {
+		return 0
+	}
+	dt := total - prevTotal
+	var di uint64
+	if idle > prevIdle {
+		di = idle - prevIdle
+	}
+	if di > dt {
+		di = dt
+	}
+	return float64(dt-di) / float64(dt) * 100
 }
 
 func (h *Host) refreshRSSI(iface string) {

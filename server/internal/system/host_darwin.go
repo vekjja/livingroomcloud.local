@@ -25,6 +25,10 @@ func sameDevice(a, b string) bool {
 	return sa.Dev == sb.Dev
 }
 
+func readCPU() (idle, total uint64, cores int, load1, load5, load15 float64) {
+	return 0, 0, 0, 0, 0, 0
+}
+
 func memory() (total, used, free uint64) {
 	total, err := unix.SysctlUint64("hw.memsize")
 	if err != nil || total == 0 {

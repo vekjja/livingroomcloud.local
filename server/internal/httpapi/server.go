@@ -183,10 +183,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/torrents", s.authed(s.listTorrents))
 	mux.HandleFunc("POST /api/torrents/search", s.authed(s.startTorrentSearch))
 	mux.HandleFunc("GET /api/torrents/search", s.authed(s.torrentSearchResults))
+	mux.HandleFunc("POST /api/torrents/stage", s.authed(s.stageTorrent))
+	mux.HandleFunc("POST /api/torrents/begin", s.authed(s.beginTorrent))
+	mux.HandleFunc("POST /api/torrents/discard", s.authed(s.discardTorrent))
 	mux.HandleFunc("POST /api/torrents/add", s.authed(s.addTorrent))
 	mux.HandleFunc("POST /api/torrents/priority", s.authed(s.prioritizeTorrent))
+	mux.HandleFunc("POST /api/torrents/control", s.authed(s.controlTorrent))
 	mux.HandleFunc("POST /api/restart", s.authed(s.restart))
-	mux.HandleFunc("POST /api/gpio", s.authed(s.gpio))
 	mux.HandleFunc("GET /sd/", s.authed(s.serveDisk("sd", "/sd")))
 	mux.HandleFunc("GET /lfs/", s.authed(s.serveDisk("lfs", "/lfs")))
 	mux.HandleFunc("GET /ws/control", s.control)
@@ -270,13 +273,6 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) restart(w http.ResponseWriter, _ *http.Request) {
 	slog.Info("🔄 restart requested; this process keeps running")
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (s *Server) gpio(w http.ResponseWriter, r *http.Request) {
-	// Host GPIO is not wired in local development. Accept the call so a pin
-	// card can update its own state without a transport error.
-	io.Copy(io.Discard, io.LimitReader(r.Body, 1<<20))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

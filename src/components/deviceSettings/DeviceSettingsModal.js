@@ -39,19 +39,6 @@ export default function DeviceSettingsModal({
   }, [config]);
 
   /**
-   * Handle modal open - fetch device info
-   */
-  const handleOpenModal = useCallback(() => {
-    if (deviceInfoOverride) {
-      setDeviceInfo(deviceInfoOverride || null);
-      setInfoError("");
-      setInfoLoading(false);
-      return;
-    }
-    fetchDeviceInfo();
-  }, [deviceInfoOverride]);
-
-  /**
    * Handle modal close
    */
   const handleCloseModal = useCallback(() => {
@@ -153,11 +140,11 @@ export default function DeviceSettingsModal({
    * Update JSON config when modal opens
    */
   useEffect(() => {
-    if (open) {
-      handleOpenModal();
-      // Don't fetch device info here - only fetch when switching to Info tab
-    }
-  }, [open]);
+    if (!open || !deviceInfoOverride) return;
+    setDeviceInfo(deviceInfoOverride);
+    setInfoError("");
+    setInfoLoading(false);
+  }, [open, deviceInfoOverride]);
 
   return (
     <SettingsModal

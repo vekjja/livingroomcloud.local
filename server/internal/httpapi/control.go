@@ -90,10 +90,6 @@ func (s *Server) handleControl(ctx context.Context, sock *socket, data []byte) e
 		return s.wsCode(ctx, sock, "rename_file", s.Files.Rename(msg.FS, msg.OldPath, msg.NewName))
 	case "delete_file":
 		return s.wsCode(ctx, sock, "delete_file", s.Files.Delete(msg.FS, msg.Path))
-	case "set_gpio", "set_pwm":
-		return sock.Text(ctx, map[string]any{"cmd": msg.Cmd, "ok": true})
-	case "take_snapshot":
-		return sock.Text(ctx, map[string]any{"cmd": msg.Cmd, "ok": false, "error": "camera_unavailable"})
 	default:
 		slog.Warn("🎛️ control unknown", "cmd", msg.Cmd)
 		return sock.Text(ctx, map[string]any{"cmd": msg.Cmd, "ok": false, "error": "unknown_cmd"})

@@ -85,6 +85,21 @@ function InfoPanel({ label, minBlock = false, children }) {
   );
 }
 
+function CpuBody({ deviceInfo }) {
+  const cores = Number(deviceInfo?.cpu_cores) || 0;
+  if (!cores) return <EmptyNote>No CPU information available</EmptyNote>;
+  const load = [deviceInfo?.load1, deviceInfo?.load5, deviceInfo?.load15]
+    .map((n) => (Number.isFinite(Number(n)) ? Number(n).toFixed(2) : "0.00"))
+    .join("  ");
+  return (
+    <InfoPanel>
+      <UsageBar label="Usage" percent={Number(deviceInfo?.cpu_percent) || 0} />
+      <InfoRow inline label="Cores:" value={String(cores)} />
+      <InfoRow inline label="Load:" value={load} />
+    </InfoPanel>
+  );
+}
+
 function MemoryBody({ deviceInfo }) {
   const free = deviceInfo?.free_heap;
   const total = deviceInfo?.total_heap;
@@ -214,6 +229,8 @@ export default function SystemInfoModule({
   let body = <EmptyNote>Unknown system info</EmptyNote>;
   if (!deviceInfo && deviceOnline) {
     body = <EmptyNote>Waiting for device info</EmptyNote>;
+  } else if (info === "cpu") {
+    body = <CpuBody deviceInfo={deviceInfo} />;
   } else if (info === "memory") {
     body = <MemoryBody deviceInfo={deviceInfo} />;
   } else if (info === "network") {

@@ -13,10 +13,12 @@ import {
 import { useSortable } from "@dnd-kit/sortable";
 import MusicPlayerModule from "./music/MusicPlayerModule";
 import MoviePlayerModule from "./movie/MoviePlayerModule";
+import VideoCatalogModule from "./movie/VideoCatalogModule";
 import SystemInfoModule from "./systemInfo/SystemInfoModule";
 import LogsModule from "./logs/LogsModule";
 import VideoConversionsModule from "./conversions/VideoConversionsModule";
 import TorrentModule from "./torrents/TorrentModule";
+import TorrentDownloadsModule from "./torrents/TorrentDownloadsModule";
 import { ModuleLayoutContext } from "./Module";
 import {
   MODULE_GUTTER,
@@ -409,6 +411,25 @@ export default function Modules({
     saveConfig({ modules: next });
   };
 
+  const openVideoPlayer = (_file, videoDir) => {
+    if (modules.some((module) => module.type === "moviePlayer")) return;
+    const maxKey = modules.reduce(
+      (max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1),
+      -1
+    );
+    const next = [
+      ...modules,
+      {
+        type: "moviePlayer",
+        name: "Video Player",
+        videoDir: videoDir || "/Videos",
+        key: maxKey + 1,
+      },
+    ];
+    setModules(next);
+    saveConfig({ modules: next });
+  };
+
   const updateModule = (moduleKey, moduleState) => {
     // Update local state immediately
     const updatedModules = modules.map((module) => {
@@ -518,6 +539,16 @@ export default function Modules({
           onVideoPlaybackChange={onVideoPlaybackChange}
         />
       );
+    } else if (module.type === "videoCatalog") {
+      child = (
+        <VideoCatalogModule
+          config={module}
+          onUpdate={updateModule}
+          onDelete={deleteModule}
+          onPlay={openVideoPlayer}
+          deviceOnline={deviceOnline}
+        />
+      );
     } else if (module.type === "videoConversions") {
       child = (
         <VideoConversionsModule
@@ -530,6 +561,15 @@ export default function Modules({
     } else if (module.type === "torrents") {
       child = (
         <TorrentModule
+          module={module}
+          deviceOnline={deviceOnline}
+          onUpdate={updateModule}
+          onDelete={deleteModule}
+        />
+      );
+    } else if (module.type === "torrentDownloads") {
+      child = (
+        <TorrentDownloadsModule
           module={module}
           deviceOnline={deviceOnline}
           onUpdate={updateModule}

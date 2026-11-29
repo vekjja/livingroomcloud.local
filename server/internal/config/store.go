@@ -46,8 +46,9 @@ func (s *Store) Merge(patch map[string]any) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(patch, "modules")
-	delete(patch, "apiURL")
+	for _, key := range []string{"modules", "apiURL", "wifi", "sd", "log"} {
+		delete(patch, key)
+	}
 	for k, v := range patch {
 		s.data[k] = v
 	}
@@ -86,10 +87,28 @@ func (s *Store) load() error {
 	if s.data == nil {
 		s.data = map[string]any{}
 	}
-	if fillDefaults(s.data, s.defaults()) {
+	changed := fillDefaults(s.data, s.defaults())
+	if pruneUnused(s.data) {
+		changed = true
+	}
+	if changed {
 		return s.saveLocked()
 	}
 	return nil
+}
+
+// pruneUnused drops settings left over from the original device.
+// The dashboard keeps its module layout in the browser, and this host does
+// not configure Wi-Fi, an SD card flag, or a separate log path.
+func pruneUnused(data map[string]any) bool {
+	removed := false
+	for _, key := range []string{"modules", "wifi", "sd", "log", "apiURL"} {
+		if _, ok := data[key]; ok {
+			delete(data, key)
+			removed = true
+		}
+	}
+	return removed
 }
 
 func (s *Store) saveLocked() error {
@@ -117,34 +136,10 @@ func (s *Store) defaults() map[string]any {
 		"deviceName": "Living Room Cloud",
 		"musicDir":   music,
 		"movieDir":   movies,
-		"sd":         map[string]any{"initialized": true},
 		"auth": map[string]any{
 			"enabled":  false,
 			"username": "admin",
 			"password": "",
-		},
-		"log": map[string]any{
-			"file":  "/livingroom.log",
-			"useSD": false,
-		},
-		"wifi": map[string]any{
-			"mode": "client",
-			"client": map[string]any{
-				"ssid":     "",
-				"password": "",
-			},
-			"accessPoint": map[string]any{
-				"ssid":     "livingroom",
-				"password": "",
-			},
-			"power": map[string]any{
-				"txPower":   19.5,
-				"powerSave": "none",
-			},
-		},
-		"modules": []any{
-			map[string]any{"type": "musicPlayer", "name": "Music", "musicDir": music, "key": 1},
-			map[string]any{"type": "moviePlayer", "name": "Videos", "videoDir": movies, "movieDir": movies, "key": 2},
 		},
 	}
 }

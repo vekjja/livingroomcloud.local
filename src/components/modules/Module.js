@@ -6,12 +6,13 @@ import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import SettingsIcon from "@mui/icons-material/Settings";
 import PhotoSizeSelectSmallIcon from "@mui/icons-material/PhotoSizeSelectSmall";
 import VrpanoIcon from "@mui/icons-material/Vrpano";
-import { chromeForModule, frameSxForModule, moduleScrollbarSx } from "./moduleConfig";
+import { MODULE_SIZES, chromeForModule, frameSxForModule, moduleScrollbarSx } from "./moduleConfig";
 import SectionTitle from "../common/SectionTitle";
 
-const MIN_MODULE_WIDTH = 220;
-const MIN_MODULE_HEIGHT = 160;
+const MIN_MODULE_WIDTH = 120;
+const MIN_MODULE_HEIGHT = 88;
 const SCALE_BASIS = 340;
+const MIN_SCALE = 0.45;
 
 // The board publishes how wide a card can grow and a live size preview so
 // neighbors move while the corner is dragged, before the size is saved.
@@ -20,12 +21,27 @@ export const ModuleLayoutContext = React.createContext({
   previewResize: () => {},
 });
 
-function moduleScale(width, height) {
-  const w = Number(width);
-  const h = Number(height);
-  if (!w || !h) return 1;
-  const basis = Math.min(w, h) / SCALE_BASIS;
-  return Math.round(Math.max(1, Math.min(2.4, basis)) * 100) / 100;
+function moduleScale(width, height, grow) {
+  const parts = [Number(width), Number(height)].filter((n) => n > 0);
+  if (!parts.length) return 1;
+  const basis = Math.min(...parts) / SCALE_BASIS;
+  const capped = grow ? Math.min(2.4, basis) : Math.min(1, basis);
+  return Math.round(Math.max(MIN_SCALE, capped) * 100) / 100;
+}
+
+function explicitSize(moduleConfig, liveSize) {
+  if (liveSize?.width > 0 && liveSize?.height > 0) return liveSize;
+  if (!moduleConfig) return null;
+  if (moduleConfig.size === "custom" && Number(moduleConfig.width) > 0) {
+    return {
+      width: Number(moduleConfig.width),
+      height: Number(moduleConfig.height) || Number(moduleConfig.width),
+    };
+  }
+  if (moduleConfig.size && MODULE_SIZES[moduleConfig.size]) {
+    return MODULE_SIZES[moduleConfig.size];
+  }
+  return null;
 }
 
 export default function Module({
@@ -60,13 +76,13 @@ export default function Module({
   const [touchTick, setTouchTick] = useState(0);
   const wide = !!moduleConfig?.wide;
   const frame = moduleConfig ? frameSxForModule(moduleConfig) : null;
-  const savedScale =
-    moduleConfig?.size === "custom"
-      ? moduleScale(moduleConfig.width, moduleConfig.height)
+  const [measuredWidth, setMeasuredWidth] = useState(0);
+  const chosen = explicitSize(moduleConfig, liveSize);
+  const sizeScale = chosen
+    ? moduleScale(chosen.width, chosen.height, moduleConfig?.size === "custom" || !!liveSize)
+    : measuredWidth > 0
+      ? moduleScale(measuredWidth, 0, false)
       : 1;
-  const sizeScale = liveSize
-    ? moduleScale(liveSize.width, liveSize.height)
-    : savedScale;
   const [fitScale, setFitScale] = useState(null);
   const [contentFloor, setContentFloor] = useState(0);
   const contentFloorRef = useRef(0);
@@ -107,7 +123,7 @@ export default function Module({
         ? Math.min(limit, Math.max(Math.min(MIN_MODULE_WIDTH, limit), rawWidth))
         : Math.max(MIN_MODULE_WIDTH, rawWidth);
     const height = Math.max(
-      contentFloorRef.current || MIN_MODULE_HEIGHT,
+      MIN_MODULE_HEIGHT,
       Math.round(drag.height + event.clientY - drag.y)
     );
     drag.size = { width, height };
@@ -133,6 +149,20 @@ export default function Module({
   useLayoutEffect(() => {
     setFitScale(null);
   }, [sizeScale]);
+
+  const hasExplicitSize = Boolean(chosen);
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    if (!card || hasExplicitSize) return undefined;
+    const measure = () => {
+      const width = card.getBoundingClientRect().width;
+      setMeasuredWidth((prev) => (Math.abs(prev - width) < 2 ? prev : width));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(card);
+    return () => ro.disconnect();
+  }, [hasExplicitSize]);
 
   // Memory and network grow to their content. Storage's floor is one volume
   // so the card can scroll between system storage and the media library.
@@ -183,7 +213,7 @@ export default function Module({
         let next = current;
         if (needed > available + 1) {
           next = Math.max(
-            1,
+            MIN_SCALE,
             Math.round(current * (available / needed) * 100) / 100
           );
         } else if (current < sizeScale - 0.02 && needed < available - 4) {
@@ -238,11 +268,16 @@ export default function Module({
     setTouchTick((tick) => tick + 1);
   };
 
+  const userSized =
+    liveSize != null ||
+    (moduleConfig?.size === "custom" && Number(moduleConfig?.height) > 0);
   const configuredHeight =
     liveSize?.height ||
     (Number(moduleConfig?.height) > 0 ? Number(moduleConfig.height) : 0);
   const flooredHeight =
-    contentFloor > 0 ? Math.max(configuredHeight, contentFloor) : 0;
+    !userSized && contentFloor > 0 ? Math.max(configuredHeight, contentFloor) : 0;
+  const zoom = scale < 1 ? scale : 1;
+  const grow = scale > 1 ? scale : 1;
   const liveFrame = liveSize
     ? {
         height: liveSize.height,
@@ -279,7 +314,11 @@ export default function Module({
         boxSizing: "border-box",
         overflow: "hidden",
         ...moduleScrollbarSx,
-        "--module-scale": String(scale),
+        "--module-scale": String(grow),
+        "--module-zoom": String(zoom),
+        "& > .MuiCardContent-root, & > .module-footer": {
+          zoom: "var(--module-zoom)",
+        },
         "&:active": {
           cursor: "grabbing",
         },
@@ -350,6 +389,7 @@ export default function Module({
       </CardContent>
       {/* Stack bottomContent and action buttons in a flex column at the bottom */}
       <div
+        className="module-footer"
         style={{
           width: "100%",
           display: "flex",

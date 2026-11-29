@@ -37,6 +37,19 @@ export async function torrentSearchResults(id) {
   return body;
 }
 
+export async function controlTorrent(hash, action) {
+  const res = await fetch(
+    `${getApiUrl()}/api/torrents/control`,
+    getFetchOptions({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hash, action }),
+    })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not update the download");
+}
+
 export async function prioritizeTorrent(hash, direction) {
   const res = await fetch(
     `${getApiUrl()}/api/torrents/priority`,
@@ -48,6 +61,48 @@ export async function prioritizeTorrent(hash, direction) {
   );
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || "Could not change the download order");
+}
+
+export async function stageTorrent(url) {
+  const res = await fetch(
+    `${getApiUrl()}/api/torrents/stage`,
+    getFetchOptions({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not read the torrent");
+  return body;
+}
+
+export async function beginTorrent(hash, dir, files) {
+  const res = await fetch(
+    `${getApiUrl()}/api/torrents/begin`,
+    getFetchOptions({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hash, dir, files }),
+    })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not start the download");
+}
+
+export async function discardTorrent(hash) {
+  const res = await fetch(
+    `${getApiUrl()}/api/torrents/discard`,
+    getFetchOptions({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hash }),
+    })
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || "Could not cancel the download");
+  }
 }
 
 export async function addTorrent(url, dir) {

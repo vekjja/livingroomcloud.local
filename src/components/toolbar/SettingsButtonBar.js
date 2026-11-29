@@ -203,6 +203,7 @@ export default function SettingsButtonBar({
   saveConfig,
   saveConfigToDevice,
   onRefreshConfig,
+  onSystemInfoWatch,
   logsText = "",
   logsError = "",
   onRequestLogs = null,
@@ -237,6 +238,7 @@ export default function SettingsButtonBar({
           offlineTitle={offlineTitle}
           saveConfigToDevice={saveConfigToDevice}
           onRefreshConfig={onRefreshConfig}
+          onSystemInfoWatch={onSystemInfoWatch}
           deviceInfoOverride={deviceInfoOverride}
         />
       ),
@@ -299,6 +301,7 @@ export default function SettingsButtonBar({
     saveConfig,
     saveConfigToDevice,
     onRefreshConfig,
+    onSystemInfoWatch,
     logsText,
     logsError,
     onRequestLogs,

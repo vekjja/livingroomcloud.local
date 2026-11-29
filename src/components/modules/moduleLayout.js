@@ -19,8 +19,48 @@ function writeJson(key, value) {
 
 const DEFAULT_MODULES = [
   { type: "musicPlayer", name: "Music", musicDir: "/Music", key: 1 },
-  { type: "moviePlayer", name: "Videos", videoDir: "/Videos", key: 2 },
+  { type: "moviePlayer", name: "Video Player", videoDir: "/Videos", key: 2 },
+  { type: "videoCatalog", name: "Video Catalog", videoDir: "/Videos", key: 3 },
 ];
+
+const CATALOG_SPLIT_KEY = "livingroom.videoCatalogSplit";
+
+function withCatalog(modules) {
+  if (modules.some((module) => module.type === "videoCatalog")) {
+    try {
+      localStorage.setItem(CATALOG_SPLIT_KEY, "1");
+    } catch {
+      // The catalog is already in the list.
+    }
+    return modules;
+  }
+  let already = false;
+  try {
+    already = localStorage.getItem(CATALOG_SPLIT_KEY) === "1";
+  } catch {
+    already = false;
+  }
+  if (already) return modules;
+  const player = modules.find((module) => module.type === "moviePlayer");
+  const maxKey = modules.reduce(
+    (max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1),
+    -1
+  );
+  try {
+    localStorage.setItem(CATALOG_SPLIT_KEY, "1");
+  } catch {
+    // The added module is still remembered with the list below.
+  }
+  return [
+    ...modules,
+    {
+      type: "videoCatalog",
+      name: "Video Catalog",
+      videoDir: player?.videoDir || "/Videos",
+      key: maxKey + 1,
+    },
+  ];
+}
 
 export function readBrowserModules() {
   const stored = readJson(MODULES_KEY);
@@ -31,11 +71,16 @@ export function rememberBrowserModules(modules) {
   writeJson(MODULES_KEY, { modules: Array.isArray(modules) ? modules : [] });
 }
 
-// A browser with nothing saved starts with Music and Videos. After that, the
-// browser copy wins.
+// A browser with nothing saved starts with Music, the video player, and the
+// catalog. After that, the browser copy wins. An existing board gets the
+// catalog once, so removing it later stays removed.
 export function adoptBrowserModules() {
   const stored = readBrowserModules();
-  if (stored) return stored;
+  if (stored) {
+    const modules = withCatalog(stored);
+    if (modules !== stored) rememberBrowserModules(modules);
+    return modules;
+  }
   const seeded = DEFAULT_MODULES.map((module) => ({ ...module }));
   rememberBrowserModules(seeded);
   return seeded;

@@ -39,3 +39,25 @@ export function underRoot(item, root) {
   const base = String(root || "").replace(/\/+$/, "").toLowerCase();
   return !base || String(item?.path || "").toLowerCase().startsWith(`${base}/`);
 }
+
+export function episodeCode(file) {
+  const season = Number(file?.season) || 0;
+  const episode = Number(file?.episode) || 0;
+  if (season <= 0 || episode <= 0) return "";
+  const code = `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
+  const end = Number(file?.episodeTo) || 0;
+  if (end > episode) return `${code}–E${String(end).padStart(2, "0")}`;
+  return code;
+}
+
+export function shownRating(file) {
+  const rating = String(file?.rating || "").trim();
+  if (!rating || rating.toUpperCase() === "N/A") return "";
+  return rating;
+}
+
+export function imdbUrl(id) {
+  const imdb = String(id || "").trim();
+  if (!/^tt\d+$/.test(imdb)) return "";
+  return `https://www.imdb.com/title/${imdb}/`;
+}

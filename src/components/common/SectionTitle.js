@@ -1,25 +1,31 @@
 import React from "react";
 import { Box, Typography } from "@mui/material";
 import MemoryIcon from "@mui/icons-material/Memory";
+import SpeedIcon from "@mui/icons-material/Speed";
 import LeakAddIcon from "@mui/icons-material/LeakAdd";
 import StorageIcon from "@mui/icons-material/Storage";
 import SdCardIcon from "@mui/icons-material/SdCard";
 import LibraryMusicIcon from "@mui/icons-material/LibraryMusic";
 import MovieIcon from "@mui/icons-material/Movie";
+import VideoLibraryIcon from "@mui/icons-material/VideoLibrary";
 import AutorenewIcon from "@mui/icons-material/Autorenew";
 import DownloadIcon from "@mui/icons-material/Download";
+import DownloadingIcon from "@mui/icons-material/Downloading";
 
 /** Names and icons shared by settings sections and dashboard modules. */
 export const SECTIONS = {
   memory: { title: "Memory", icon: MemoryIcon },
+  cpu: { title: "CPU", icon: SpeedIcon },
   network: { title: "Network", icon: LeakAddIcon },
   storage: { title: "Storage", icon: StorageIcon },
   littlefs: { title: "System", icon: StorageIcon },
   sd: { title: "Media", icon: SdCardIcon },
   music: { title: "Music", icon: LibraryMusicIcon },
-  movie: { title: "Videos", icon: MovieIcon },
+  movie: { title: "Video Player", icon: MovieIcon },
+  catalog: { title: "Video Catalog", icon: VideoLibraryIcon },
   conversions: { title: "Video Conversions", icon: AutorenewIcon },
   torrents: { title: "Torrents", icon: DownloadIcon },
+  downloads: { title: "Downloads", icon: DownloadingIcon },
 };
 
 /**

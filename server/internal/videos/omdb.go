@@ -22,6 +22,7 @@ type MovieInfo struct {
 	EpisodeTitle string
 	Year         int
 	IMDbID       string
+	Rating       string
 	Poster       string
 	Plot         string
 	Genre        string
@@ -55,6 +56,9 @@ func omdbLookup(key string) Lookup {
 				}
 				if ep.IMDbID != "" {
 					show.IMDbID = ep.IMDbID
+				}
+				if ep.Rating != "" {
+					show.Rating = ep.Rating
 				}
 				if show.Poster == "" {
 					show.Poster = ep.Poster
@@ -103,6 +107,7 @@ func omdbFetch(ctx context.Context, key, title string, year, season, episode int
 		Title    string `json:"Title"`
 		Year     string `json:"Year"`
 		ImdbID   string `json:"imdbID"`
+		Rating   string `json:"imdbRating"`
 		Poster   string `json:"Poster"`
 		Plot     string `json:"Plot"`
 		Genre    string `json:"Genre"`
@@ -114,6 +119,7 @@ func omdbFetch(ctx context.Context, key, title string, year, season, episode int
 	info := MovieInfo{
 		Title: parsed.Title, IMDbID: parsed.ImdbID, Plot: parsed.Plot,
 		Genre: parsed.Genre, Runtime: parsed.Runtime, Year: omdbYear(parsed.Year),
+		Rating: omdbRating(parsed.Rating),
 	}
 	if strings.HasPrefix(parsed.Poster, "http") {
 		info.Poster = parsed.Poster
@@ -130,6 +136,14 @@ func omdbYear(raw string) int {
 		}
 	}
 	return 0
+}
+
+func omdbRating(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.EqualFold(raw, "N/A") {
+		return ""
+	}
+	return raw
 }
 
 func downloadPoster(ctx context.Context, from, to string) error {

@@ -60,6 +60,7 @@ type Item struct {
 	EpisodeTo    int      `json:"episodeTo,omitempty"`
 	EpisodeTitle string   `json:"episodeTitle,omitempty"`
 	IMDbID       string   `json:"imdbId,omitempty"`
+	Rating       string   `json:"rating,omitempty"`
 	Plot         string   `json:"plot,omitempty"`
 	Genre        string   `json:"genre,omitempty"`
 	Runtime      string   `json:"runtime,omitempty"`
@@ -412,6 +413,9 @@ func (l *Library) applyCatalog(ctx context.Context) {
 		if rec.IMDbID != "" {
 			e.IMDbID = rec.IMDbID
 		}
+		if rec.Rating != "" {
+			e.Rating = rec.Rating
+		}
 		if rec.Plot != "" {
 			e.Plot = rec.Plot
 		}
@@ -456,6 +460,7 @@ func (l *Library) catalogOne(ctx context.Context) {
 	}
 	l.mu.Unlock()
 	if pick == nil {
+		l.fillOneRating(ctx, rows)
 		return
 	}
 	l.identify(ctx, pick)
@@ -463,6 +468,44 @@ func (l *Library) catalogOne(ctx context.Context) {
 		return
 	}
 	l.remember(ctx, pick)
+}
+
+// fillOneRating stores an IMDb rating for one movie the catalog saved before
+// that field existed. One lookup per pass stays out of the way of conversion.
+func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
+	if l.Find == nil || len(rows) == 0 {
+		return
+	}
+	l.mu.Lock()
+	var pick *entry
+	var rec Record
+	for _, e := range l.entries {
+		row, ok := rows[e.Path]
+		if !ok || e.Status != Ready || e.Season > 0 || e.Title == "" || row.Rating != "" {
+			continue
+		}
+		pick = e
+		rec = row
+		break
+	}
+	l.mu.Unlock()
+	if pick == nil {
+		return
+	}
+	info, ok := l.Find(ctx, pick.Title, pick.Year, 0, 0)
+	rating := "N/A"
+	if ok && info.Rating != "" {
+		rating = info.Rating
+	}
+	rec.Rating = rating
+	if err := l.Catalog.Save(ctx, rec); err != nil {
+		return
+	}
+	l.mu.Lock()
+	if current, ok := l.entries[pick.Path]; ok {
+		current.Rating = rating
+	}
+	l.mu.Unlock()
 }
 
 // scanShelf lists movies already saved in the organized library.
@@ -744,7 +787,7 @@ func (l *Library) identify(ctx context.Context, e *entry) release {
 			if info.EpisodeTitle != "" && season > 0 {
 				rel.EpisodeTitle = info.EpisodeTitle
 			}
-			e.IMDbID, e.Plot, e.Genre, e.Runtime = info.IMDbID, info.Plot, info.Genre, info.Runtime
+			e.IMDbID, e.Rating, e.Plot, e.Genre, e.Runtime = info.IMDbID, info.Rating, info.Plot, info.Genre, info.Runtime
 			slog.Info("🎨 found the movie", "title", info.Title, "year", info.Year, "imdb", info.IMDbID)
 		}
 	}
@@ -783,7 +826,7 @@ func (l *Library) remember(ctx context.Context, e *entry) {
 	if err := l.Catalog.Save(ctx, Record{
 		Path: l.virtualOf(file), Title: e.Title, Year: e.Year,
 		Season: e.Season, Episode: e.Episode, EpisodeTo: e.EpisodeTo, EpisodeTitle: e.EpisodeTitle,
-		IMDbID: e.IMDbID, Poster: e.Poster, Plot: e.Plot, Genre: e.Genre, Runtime: e.Runtime,
+		IMDbID: e.IMDbID, Rating: e.Rating, Poster: e.Poster, Plot: e.Plot, Genre: e.Genre, Runtime: e.Runtime,
 	}); err != nil {
 		slog.Warn("🗄️ movie was saved on disk but not in the catalog", "path", file, "err", err)
 	}

@@ -21,6 +21,7 @@ type Record struct {
 	EpisodeTo    int
 	EpisodeTitle string
 	IMDbID       string
+	Rating       string
 	Poster       string
 	Plot         string
 	Genre        string
@@ -46,8 +47,8 @@ func (p *Postgres) Save(ctx context.Context, rec Record) error {
 		return err
 	}
 	_, err := p.pool.Exec(ctx, `
-		INSERT INTO movies (path, title, year, season, episode, episode_to, episode_title, imdb_id, poster, plot, genre, runtime)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO movies (path, title, year, season, episode, episode_to, episode_title, imdb_id, rating, poster, plot, genre, runtime)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT (path) DO UPDATE SET
 			title = EXCLUDED.title,
 			year = EXCLUDED.year,
@@ -56,11 +57,12 @@ func (p *Postgres) Save(ctx context.Context, rec Record) error {
 			episode_to = EXCLUDED.episode_to,
 			episode_title = EXCLUDED.episode_title,
 			imdb_id = EXCLUDED.imdb_id,
+			rating = EXCLUDED.rating,
 			poster = EXCLUDED.poster,
 			plot = EXCLUDED.plot,
 			genre = EXCLUDED.genre,
 			runtime = EXCLUDED.runtime
-	`, rec.Path, rec.Title, rec.Year, rec.Season, rec.Episode, rec.EpisodeTo, rec.EpisodeTitle, rec.IMDbID, rec.Poster, rec.Plot, rec.Genre, rec.Runtime)
+	`, rec.Path, rec.Title, rec.Year, rec.Season, rec.Episode, rec.EpisodeTo, rec.EpisodeTitle, rec.IMDbID, rec.Rating, rec.Poster, rec.Plot, rec.Genre, rec.Runtime)
 	if err != nil {
 		slog.Warn("🗄️ could not save the movie", "path", rec.Path, "err", err)
 		return err
@@ -74,7 +76,7 @@ func (p *Postgres) Load(ctx context.Context) (map[string]Record, error) {
 		return nil, err
 	}
 	rows, err := p.pool.Query(ctx, `
-		SELECT path, title, year, season, episode, episode_to, episode_title, imdb_id, poster, plot, genre, runtime
+		SELECT path, title, year, season, episode, episode_to, episode_title, imdb_id, rating, poster, plot, genre, runtime
 		FROM movies`)
 	if err != nil {
 		return nil, err
@@ -83,7 +85,7 @@ func (p *Postgres) Load(ctx context.Context) (map[string]Record, error) {
 	out := map[string]Record{}
 	for rows.Next() {
 		var rec Record
-		if err := rows.Scan(&rec.Path, &rec.Title, &rec.Year, &rec.Season, &rec.Episode, &rec.EpisodeTo, &rec.EpisodeTitle, &rec.IMDbID, &rec.Poster, &rec.Plot, &rec.Genre, &rec.Runtime); err != nil {
+		if err := rows.Scan(&rec.Path, &rec.Title, &rec.Year, &rec.Season, &rec.Episode, &rec.EpisodeTo, &rec.EpisodeTitle, &rec.IMDbID, &rec.Rating, &rec.Poster, &rec.Plot, &rec.Genre, &rec.Runtime); err != nil {
 			return nil, err
 		}
 		out[rec.Path] = rec
@@ -137,6 +139,7 @@ func (p *Postgres) connect(ctx context.Context) error {
 	if _, err := pool.Exec(ctx, `
 		ALTER TABLE movies ADD COLUMN IF NOT EXISTS episode_to int NOT NULL DEFAULT 0;
 		ALTER TABLE movies ADD COLUMN IF NOT EXISTS episode_title text NOT NULL DEFAULT '';
+		ALTER TABLE movies ADD COLUMN IF NOT EXISTS rating text NOT NULL DEFAULT '';
 	`); err != nil {
 		pool.Close()
 		return err

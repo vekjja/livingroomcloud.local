@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,36 @@ func sameDevice(a, b string) bool {
 		return true
 	}
 	return sa.Dev == sb.Dev
+}
+
+func readCPU() (idle, total uint64, cores int, load1, load5, load15 float64) {
+	cores = runtime.NumCPU()
+	b, err := os.ReadFile("/proc/stat")
+	if err == nil {
+		line, _, _ := strings.Cut(string(b), "\n")
+		fields := strings.Fields(line)
+		if len(fields) > 4 && fields[0] == "cpu" {
+			for i := 1; i < len(fields); i++ {
+				n, err := strconv.ParseUint(fields[i], 10, 64)
+				if err != nil {
+					continue
+				}
+				total += n
+				if i == 4 || i == 5 {
+					idle += n
+				}
+			}
+		}
+	}
+	if load, err := os.ReadFile("/proc/loadavg"); err == nil {
+		fields := strings.Fields(string(load))
+		if len(fields) >= 3 {
+			load1, _ = strconv.ParseFloat(fields[0], 64)
+			load5, _ = strconv.ParseFloat(fields[1], 64)
+			load15, _ = strconv.ParseFloat(fields[2], 64)
+		}
+	}
+	return idle, total, cores, load1, load5, load15
 }
 
 func memory() (total, used, free uint64) {

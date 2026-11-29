@@ -5,10 +5,13 @@ package torrents
 
 import (
 	"context"
+	"encoding/base32"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,10 +19,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/autobrr/go-qbittorrent"
 )
+
+// searchWindow is how long a web search may run before the remaining plugins
+// are stopped. A hung indexer would otherwise leave the search running.
+var searchWindow = 15 * time.Second
 
 // Result is one hit from qBittorrent's search plugins.
 type Result struct {
@@ -47,17 +55,23 @@ type Download struct {
 	State    string  `json:"state"`
 	Size     int64   `json:"size"`
 	Speed    int64   `json:"speed"`
+	ETA      int64   `json:"eta"`
 	Priority int64   `json:"priority"`
 	Active   bool    `json:"active"`
+	Paused   bool    `json:"paused"`
 }
 
 // Client talks to one qBittorrent WebUI.
 type Client struct {
-	host       string
-	user       string
-	pass       string
-	qb         *qbittorrent.Client
-	queueReady bool
+	host        string
+	user        string
+	pass        string
+	qb          *qbittorrent.Client
+	queueReady  bool
+	listenReady bool
+
+	mu          sync.Mutex
+	searchStart map[int]time.Time
 }
 
 func New(host, user, pass string) *Client {
@@ -90,6 +104,9 @@ func (c *Client) session(ctx context.Context) (*qbittorrent.Client, error) {
 	if err := c.prepareQueue(ctx, c.qb); err != nil {
 		slog.Warn("🧲 could not set the download queue", "err", err)
 	}
+	if err := c.ensureListen(ctx, c.qb); err != nil {
+		slog.Warn("🧲 could not set the listen address", "err", err)
+	}
 	return c.qb, nil
 }
 
@@ -113,6 +130,74 @@ func (c *Client) prepareQueue(ctx context.Context, qb *qbittorrent.Client) error
 	}
 	c.queueReady = true
 	return nil
+}
+
+// ensureListen points qBittorrent at this computer's LAN address.
+// Left on the default, it binds the torrent port to localhost, so magnet
+// links never reach a tracker and the file list stays empty.
+func (c *Client) ensureListen(ctx context.Context, qb *qbittorrent.Client) error {
+	if c.listenReady {
+		return nil
+	}
+	name, ip, ok := lanIPv4()
+	if !ok {
+		c.listenReady = true
+		return nil
+	}
+	body, err := c.form(ctx, qb, http.MethodGet, "app/preferences", nil)
+	if err != nil {
+		return err
+	}
+	var prefs struct {
+		Iface string `json:"current_network_interface"`
+		Addr  string `json:"current_interface_address"`
+	}
+	if err := json.Unmarshal(body, &prefs); err != nil {
+		return err
+	}
+	if prefs.Iface == name && prefs.Addr == ip {
+		c.listenReady = true
+		return nil
+	}
+	payload, err := json.Marshal(map[string]string{
+		"current_network_interface": name,
+		"current_interface_address": ip,
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := c.form(ctx, qb, http.MethodPost, "app/setPreferences", url.Values{
+		"json": {string(payload)},
+	}); err != nil {
+		return err
+	}
+	c.listenReady = true
+	slog.Info("🧲 qBittorrent listening", "iface", name, "addr", ip)
+	return nil
+}
+
+func lanIPv4() (name, ip string, ok bool) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return "", "", false
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			ipnet, isNet := addr.(*net.IPNet)
+			if !isNet || ipnet.IP.To4() == nil || ipnet.IP.IsLoopback() {
+				continue
+			}
+			return iface.Name, ipnet.IP.String(), true
+		}
+	}
+	return "", "", false
 }
 
 // searchPluginFiles are the official qBittorrent engines. Each one queries a
@@ -156,6 +241,8 @@ func (c *Client) StartSearch(ctx context.Context, query string) (Search, error) 
 	if err := json.Unmarshal(body, &started); err != nil || started.ID == 0 {
 		return Search{}, fmt.Errorf("qBittorrent did not start the search")
 	}
+	c.rememberSearch(started.ID)
+	c.stopOlderSearches(ctx, qb, started.ID)
 	slog.Info("🧲 torrent search", "query", query, "id", started.ID)
 	return c.Results(ctx, started.ID)
 }
@@ -180,7 +267,71 @@ func (c *Client) Results(ctx context.Context, id int) (Search, error) {
 		return Search{}, err
 	}
 	found.Results = onlyNew(found.Results, known)
+	sort.SliceStable(found.Results, func(i, j int) bool {
+		return found.Results[i].Seeders > found.Results[j].Seeders
+	})
+	c.rememberSearch(id)
+	if searchRunning(found.Status) && c.searchExpired(id) {
+		c.stopSearch(ctx, qb, id)
+		found.Status = "Stopped"
+		slog.Info("🧲 torrent search finished", "id", id, "results", len(found.Results))
+	}
 	return found, nil
+}
+
+func (c *Client) rememberSearch(id int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.searchStart == nil {
+		c.searchStart = map[int]time.Time{}
+	}
+	if _, ok := c.searchStart[id]; !ok {
+		c.searchStart[id] = time.Now()
+	}
+}
+
+func (c *Client) searchExpired(id int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	start, ok := c.searchStart[id]
+	return ok && time.Since(start) >= searchWindow
+}
+
+// stopOlderSearches ends plugin jobs left running by an earlier search.
+// One hung indexer keeps the whole search marked running.
+func (c *Client) stopOlderSearches(ctx context.Context, qb *qbittorrent.Client, keep int) {
+	for id := keep - 1; id > 0 && id >= keep-10; id-- {
+		c.stopSearch(ctx, qb, id)
+	}
+}
+
+func (c *Client) stopSearch(ctx context.Context, qb *qbittorrent.Client, id int) {
+	if id <= 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	endpoint := c.host + "/api/v2/search/stop"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(url.Values{
+		"id": {strconv.Itoa(id)},
+	}.Encode()))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Referer", c.host+"/")
+	req.Header.Set("Origin", c.host)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	res, err := qb.GetHTTPClient().Do(req)
+	if err != nil {
+		slog.Warn("🧲 could not stop torrent search", "id", id, "err", err)
+		return
+	}
+	io.Copy(io.Discard, res.Body)
+	res.Body.Close()
+}
+
+func searchRunning(status string) bool {
+	return strings.EqualFold(strings.TrimSpace(status), "Running")
 }
 
 // Add starts a magnet or torrent URL into dir, which must already exist.
@@ -209,6 +360,289 @@ func (c *Client) Add(ctx context.Context, rawURL, dir string) error {
 	return nil
 }
 
+// File is one file inside a torrent.
+type File struct {
+	Index int    `json:"index"`
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+}
+
+// Staged is a torrent added stopped, waiting for the user to choose files.
+type Staged struct {
+	Hash  string `json:"hash"`
+	Name  string `json:"name"`
+	Files []File `json:"files"`
+}
+
+// Stage adds the torrent without downloading so its file list can be shown.
+// dir is only a holding folder until Begin moves it.
+func (c *Client) Stage(ctx context.Context, rawURL, dir string) (Staged, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	if err := allowedURL(rawURL); err != nil {
+		return Staged{}, err
+	}
+	dir = filepath.Clean(dir)
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return Staged{}, fmt.Errorf("download folder is not available")
+	}
+	qb, err := c.session(ctx)
+	if err != nil {
+		return Staged{}, err
+	}
+	before, err := c.knownHashes(ctx, qb)
+	if err != nil {
+		return Staged{}, err
+	}
+	if _, err := qb.AddTorrentFromUrlCtx(ctx, rawURL, map[string]string{
+		"savepath": dir,
+		"autoTMM":  "false",
+		"stopped":  "true",
+		"paused":   "true",
+	}); err != nil {
+		slog.Warn("🧲 torrent add failed", "err", err)
+		return Staged{}, fmt.Errorf("could not add the torrent")
+	}
+	hash, err := c.addedHash(ctx, qb, before, rawURL)
+	if err != nil {
+		return Staged{}, err
+	}
+	files, err := c.waitFiles(ctx, qb, hash)
+	if err != nil {
+		_ = qb.DeleteTorrentsCtx(ctx, []string{hash}, false)
+		return Staged{}, err
+	}
+	name := files[0].Name
+	if i := strings.Index(name, "/"); i > 0 {
+		name = name[:i]
+	}
+	slog.Info("🧲 torrent staged", "hash", hash, "files", len(files))
+	return Staged{Hash: hash, Name: name, Files: files}, nil
+}
+
+// Begin saves the chosen files into dir and starts the download.
+func (c *Client) Begin(ctx context.Context, hash, dir string, indexes []int) error {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	if hash == "" {
+		return fmt.Errorf("missing torrent")
+	}
+	if len(indexes) == 0 {
+		return fmt.Errorf("choose a file")
+	}
+	dir = filepath.Clean(dir)
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("download folder is not available")
+	}
+	qb, err := c.session(ctx)
+	if err != nil {
+		return err
+	}
+	files, err := c.torrentFiles(ctx, qb, hash)
+	if err != nil || len(files) == 0 {
+		return fmt.Errorf("could not read the torrent files")
+	}
+	want := map[int]bool{}
+	for _, index := range indexes {
+		want[index] = true
+	}
+	var keep, skip []string
+	for _, file := range files {
+		id := strconv.Itoa(file.Index)
+		if want[file.Index] {
+			keep = append(keep, id)
+		} else {
+			skip = append(skip, id)
+		}
+	}
+	if len(keep) == 0 {
+		return fmt.Errorf("choose a file")
+	}
+	if len(skip) > 0 {
+		if _, err := c.form(ctx, qb, http.MethodPost, "torrents/filePrio", url.Values{
+			"hash": {hash}, "id": {strings.Join(skip, "|")}, "priority": {"0"},
+		}); err != nil {
+			return fmt.Errorf("could not choose the files")
+		}
+	}
+	if _, err := c.form(ctx, qb, http.MethodPost, "torrents/setLocation", url.Values{
+		"hashes": {hash}, "location": {dir},
+	}); err != nil {
+		return fmt.Errorf("could not choose the folder")
+	}
+	c.releaseForce(ctx, qb, hash)
+	if err := c.postAny(ctx, qb, []string{"torrents/start", "torrents/resume"}, url.Values{
+		"hashes": {hash},
+	}); err != nil {
+		slog.Warn("🧲 could not start torrent", "hash", hash, "err", err)
+		return fmt.Errorf("could not start the download")
+	}
+	slog.Info("🧲 torrent download started", "hash", hash, "dir", dir, "files", len(keep))
+	return nil
+}
+
+// Discard removes a staged torrent. Nothing has been downloaded yet.
+func (c *Client) Discard(ctx context.Context, hash string) error {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	if hash == "" {
+		return nil
+	}
+	qb, err := c.session(ctx)
+	if err != nil {
+		return err
+	}
+	if err := qb.DeleteTorrentsCtx(ctx, []string{hash}, false); err != nil {
+		slog.Warn("🧲 could not discard torrent", "hash", hash, "err", err)
+		return err
+	}
+	return nil
+}
+
+func (c *Client) addedHash(ctx context.Context, qb *qbittorrent.Client, before map[string]bool, rawURL string) (string, error) {
+	want := hexHash(rawURL)
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		list, err := qb.GetTorrentsCtx(ctx, qbittorrent.TorrentFilterOptions{})
+		if err != nil {
+			return "", err
+		}
+		for _, t := range list {
+			hash := strings.ToLower(strings.TrimSpace(t.Hash))
+			if hash == "" {
+				continue
+			}
+			if want != "" && hash == want {
+				return hash, nil
+			}
+			if want == "" && !before[hash] {
+				return hash, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("could not add the torrent")
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+}
+
+func (c *Client) waitFiles(ctx context.Context, qb *qbittorrent.Client, hash string) ([]File, error) {
+	deadline := time.Now().Add(40 * time.Second)
+	started := false
+	for {
+		files, err := c.torrentFiles(ctx, qb, hash)
+		if err == nil && len(files) > 0 {
+			if started {
+				c.holdDownload(ctx, qb, hash)
+			}
+			return files, nil
+		}
+		if !started {
+			if err := c.wakeForMetadata(ctx, qb, hash); err != nil {
+				slog.Warn("🧲 could not read torrent files", "hash", hash, "err", err)
+				return nil, fmt.Errorf("could not read the torrent files")
+			}
+			started = true
+		}
+		if time.Now().After(deadline) {
+			slog.Warn("🧲 torrent file list timed out", "hash", hash)
+			return nil, fmt.Errorf("could not read the torrent files")
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(400 * time.Millisecond):
+		}
+	}
+}
+
+// wakeForMetadata starts a stopped torrent so qBittorrent will fetch its
+// file list. Older WebUI builds use resume instead of start. Force start
+// lets this happen while another download already has the single queue slot.
+func (c *Client) wakeForMetadata(ctx context.Context, qb *qbittorrent.Client, hash string) error {
+	_, _ = c.form(ctx, qb, http.MethodPost, "torrents/setForceStart", url.Values{
+		"hashes": {hash}, "value": {"true"},
+	})
+	return c.postAny(ctx, qb, []string{"torrents/start", "torrents/resume"}, url.Values{
+		"hashes": {hash},
+	})
+}
+
+func (c *Client) holdDownload(ctx context.Context, qb *qbittorrent.Client, hash string) {
+	c.releaseForce(ctx, qb, hash)
+	_ = c.postAny(ctx, qb, []string{"torrents/stop", "torrents/pause"}, url.Values{
+		"hashes": {hash},
+	})
+}
+
+func (c *Client) releaseForce(ctx context.Context, qb *qbittorrent.Client, hash string) {
+	_, _ = c.form(ctx, qb, http.MethodPost, "torrents/setForceStart", url.Values{
+		"hashes": {hash}, "value": {"false"},
+	})
+}
+
+func (c *Client) postAny(ctx context.Context, qb *qbittorrent.Client, paths []string, values url.Values) error {
+	var err error
+	for _, path := range paths {
+		if _, err = c.form(ctx, qb, http.MethodPost, path, values); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+func (c *Client) torrentFiles(ctx context.Context, qb *qbittorrent.Client, hash string) ([]File, error) {
+	body, err := c.form(ctx, qb, http.MethodGet, "torrents/files", url.Values{"hash": {hash}})
+	if err != nil {
+		return nil, err
+	}
+	var parsed []struct {
+		Index int    `json:"index"`
+		Name  string `json:"name"`
+		Size  int64  `json:"size"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, err
+	}
+	files := make([]File, 0, len(parsed))
+	for _, file := range parsed {
+		if file.Name == "" {
+			continue
+		}
+		files = append(files, File{Index: file.Index, Name: file.Name, Size: file.Size})
+	}
+	return files, nil
+}
+
+func hexHash(raw string) string {
+	sum := infoHash(raw)
+	if len(sum) == 40 && isHex(sum) {
+		return sum
+	}
+	if len(sum) == 32 {
+		raw32 := strings.ToUpper(sum)
+		decoded, err := base32.StdEncoding.DecodeString(raw32)
+		if err == nil && len(decoded) == 20 {
+			return hex.EncodeToString(decoded)
+		}
+	}
+	return ""
+}
+
+func isHex(s string) bool {
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'f':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // Prioritize moves a queued torrent earlier ("up") or later ("down").
 func (c *Client) Prioritize(ctx context.Context, hash, direction string) error {
 	hash = strings.ToLower(strings.TrimSpace(hash))
@@ -232,6 +666,69 @@ func (c *Client) Prioritize(ctx context.Context, hash, direction string) error {
 		return fmt.Errorf("could not change the download order")
 	}
 	return nil
+}
+
+// Pause halts a download and leaves it in the list so it can be resumed.
+func (c *Client) Pause(ctx context.Context, hash string) error {
+	qb, hash, err := c.ready(ctx, hash)
+	if err != nil {
+		return err
+	}
+	if err := c.postAny(ctx, qb, []string{"torrents/stop", "torrents/pause"}, url.Values{"hashes": {hash}}); err != nil {
+		slog.Warn("🧲 could not pause torrent", "hash", hash, "err", err)
+		return fmt.Errorf("could not pause the download")
+	}
+	return nil
+}
+
+// Resume continues a paused download.
+func (c *Client) Resume(ctx context.Context, hash string) error {
+	qb, hash, err := c.ready(ctx, hash)
+	if err != nil {
+		return err
+	}
+	if err := c.postAny(ctx, qb, []string{"torrents/start", "torrents/resume"}, url.Values{"hashes": {hash}}); err != nil {
+		slog.Warn("🧲 could not resume torrent", "hash", hash, "err", err)
+		return fmt.Errorf("could not resume the download")
+	}
+	return nil
+}
+
+// Stop takes a download out of the queue and keeps the files already saved.
+func (c *Client) Stop(ctx context.Context, hash string) error {
+	return c.drop(ctx, hash, false)
+}
+
+// Remove takes a download out of the queue and deletes its files.
+func (c *Client) Remove(ctx context.Context, hash string) error {
+	return c.drop(ctx, hash, true)
+}
+
+func (c *Client) drop(ctx context.Context, hash string, deleteFiles bool) error {
+	qb, hash, err := c.ready(ctx, hash)
+	if err != nil {
+		return err
+	}
+	if err := qb.DeleteTorrentsCtx(ctx, []string{hash}, deleteFiles); err != nil {
+		slog.Warn("🧲 could not remove torrent", "hash", hash, "files", deleteFiles, "err", err)
+		if deleteFiles {
+			return fmt.Errorf("could not remove the download")
+		}
+		return fmt.Errorf("could not stop the download")
+	}
+	return nil
+}
+
+func (c *Client) ready(ctx context.Context, hash string) (*qbittorrent.Client, string, error) {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	if hash == "" {
+		return nil, "", fmt.Errorf("missing torrent")
+	}
+	qb, err := c.session(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	return qb, hash, nil
 }
 
 // Settle removes finished torrents and keeps the one-at-a-time queue.
@@ -272,8 +769,8 @@ func (c *Client) Downloads(ctx context.Context, dir string) ([]Download, error) 
 		}
 		out = append(out, Download{
 			Hash: t.Hash, Name: t.Name, Progress: t.Progress,
-			State: state, Size: t.Size, Speed: t.DlSpeed,
-			Priority: t.Priority, Active: activeState(state),
+			State: state, Size: t.Size, Speed: t.DlSpeed, ETA: t.ETA,
+			Priority: t.Priority, Active: activeState(state), Paused: pausedState(state),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -483,6 +980,15 @@ func finished(state string, progress float64) bool {
 		return true
 	case "downloading", "stalledDL", "forcedDL", "queuedDL", "pausedDL", "stoppedDL":
 		return progress >= 1
+	default:
+		return false
+	}
+}
+
+func pausedState(state string) bool {
+	switch state {
+	case "pausedDL", "stoppedDL", "pausedUP", "stoppedUP":
+		return true
 	default:
 		return false
 	}

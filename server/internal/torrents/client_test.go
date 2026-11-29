@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSearchAndAdd(t *testing.T) {
@@ -34,7 +35,7 @@ func TestSearchAndAdd(t *testing.T) {
 			}
 			_, _ = io.WriteString(w, "Ok.")
 		case r.URL.Path == "/api/v2/torrents/info":
-			_, _ = io.WriteString(w, `[{"hash":"abc","name":"Courage","progress":0.4,"state":"downloading","size":10,"dlspeed":5,"save_path":"`+filepath.ToSlash(dir)+`"}]`)
+			_, _ = io.WriteString(w, `[{"hash":"abc","name":"Courage","progress":0.4,"state":"downloading","size":10,"dlspeed":5,"eta":90,"save_path":"`+filepath.ToSlash(dir)+`"}]`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -56,7 +57,7 @@ func TestSearchAndAdd(t *testing.T) {
 		t.Fatalf("save path = %q", added)
 	}
 	items, err := c.Downloads(context.Background(), dir)
-	if err != nil || len(items) != 1 || items[0].Name != "Courage" || items[0].Progress != 0.4 {
+	if err != nil || len(items) != 1 || items[0].Name != "Courage" || items[0].Progress != 0.4 || items[0].Speed != 5 || items[0].ETA != 90 {
 		t.Fatalf("downloads = %+v %v", items, err)
 	}
 	if err := c.Add(context.Background(), "file:///etc/passwd", dir); err == nil {
@@ -156,6 +157,235 @@ func TestQueueRemovesFinishedAndKeepsOrder(t *testing.T) {
 	}
 	if moved != "later" {
 		t.Fatalf("moved = %q", moved)
+	}
+}
+
+func TestSearchStopsWhenPluginsHang(t *testing.T) {
+	searchWindow = 0
+	t.Cleanup(func() { searchWindow = 15 * time.Second })
+	var stopped string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/search/plugins":
+			_, _ = io.WriteString(w, `[{"name":"torrentscsv","enabled":true}]`)
+		case "/api/v2/app/setPreferences":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[]`)
+		case "/api/v2/search/start":
+			_, _ = io.WriteString(w, `{"id":4}`)
+		case "/api/v2/search/stop":
+			_ = r.ParseForm()
+			stopped = r.PostForm.Get("id")
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/search/results":
+			_, _ = io.WriteString(w, `{"status":"Running","results":[{"fileName":"New","fileUrl":"magnet:?xt=urn:btih:fff","fileSize":10,"nbSeeders":9,"nbLeechers":0,"siteUrl":"https://example.test"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	found, err := New(srv.URL, "admin", "secret").StartSearch(context.Background(), "noah")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stopped != "4" || found.Status != "Stopped" || len(found.Results) != 1 {
+		t.Fatalf("stopped=%q search=%+v", stopped, found)
+	}
+}
+
+func TestStageListsFilesAndBeginsTheOnesChosen(t *testing.T) {
+	dir := t.TempDir()
+	const hash = "0123456789abcdef0123456789abcdef01234567"
+	var skipped, location, started string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/setPreferences":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[{"hash":"`+hash+`","name":"Show"}]`)
+		case "/api/v2/torrents/add":
+			_ = r.ParseForm()
+			if r.PostForm.Get("stopped") != "true" {
+				t.Errorf("stopped = %q", r.PostForm.Get("stopped"))
+			}
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/files":
+			_, _ = io.WriteString(w, `[{"index":0,"name":"Show/skip.mkv","size":10},{"index":1,"name":"Show/keep.mkv","size":20}]`)
+		case "/api/v2/torrents/filePrio":
+			_ = r.ParseForm()
+			skipped = r.PostForm.Get("id") + ":" + r.PostForm.Get("priority")
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/setLocation":
+			_ = r.ParseForm()
+			location = r.PostForm.Get("location")
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/start":
+			_ = r.ParseForm()
+			started = r.PostForm.Get("hashes")
+			_, _ = io.WriteString(w, "Ok.")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "admin", "secret")
+	staged, err := c.Stage(context.Background(), "magnet:?xt=urn:btih:"+hash, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if staged.Hash != hash || len(staged.Files) != 2 || staged.Files[1].Name != "Show/keep.mkv" {
+		t.Fatalf("staged = %+v", staged)
+	}
+	if err := c.Begin(context.Background(), hash, dir, []int{1}); err != nil {
+		t.Fatal(err)
+	}
+	if skipped != "0:0" || location != dir || started != hash {
+		t.Fatalf("skipped=%q location=%q started=%q", skipped, location, started)
+	}
+}
+
+func TestStageReadsFilesAfterResume(t *testing.T) {
+	dir := t.TempDir()
+	const hash = "abcdefabcdefabcdefabcdefabcdefabcdefabcd"
+	ready := false
+	resumed := false
+	paused := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/setPreferences":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[{"hash":"`+hash+`","name":"Show"}]`)
+		case "/api/v2/torrents/add":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/files":
+			if !ready {
+				_, _ = io.WriteString(w, `[]`)
+				return
+			}
+			_, _ = io.WriteString(w, `[{"index":0,"name":"episode.mkv","size":20}]`)
+		case "/api/v2/torrents/setForceStart":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/start":
+			http.NotFound(w, r)
+		case "/api/v2/torrents/resume":
+			ready = true
+			resumed = true
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/stop":
+			http.NotFound(w, r)
+		case "/api/v2/torrents/pause":
+			paused = true
+			_, _ = io.WriteString(w, "Ok.")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	staged, err := New(srv.URL, "admin", "secret").Stage(context.Background(), "magnet:?xt=urn:btih:"+hash, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resumed || !paused || len(staged.Files) != 1 || staged.Files[0].Name != "episode.mkv" {
+		t.Fatalf("resumed=%v paused=%v staged=%+v", resumed, paused, staged)
+	}
+}
+
+func TestEnsureListenMovesOffLoopback(t *testing.T) {
+	name, ip, ok := lanIPv4()
+	if !ok {
+		t.Skip("no LAN address")
+	}
+	var posted string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/preferences":
+			_, _ = io.WriteString(w, `{"current_network_interface":"lo","current_interface_address":"127.0.0.1"}`)
+		case "/api/v2/app/setPreferences":
+			_ = r.ParseForm()
+			if strings.Contains(r.PostForm.Get("json"), "current_network_interface") {
+				posted = r.PostForm.Get("json")
+			}
+			_, _ = io.WriteString(w, "Ok.")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	if _, err := New(srv.URL, "admin", "secret").session(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(posted, name) || !strings.Contains(posted, ip) {
+		t.Fatalf("posted = %s", posted)
+	}
+}
+
+func TestPauseResumeStopAndRemove(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/setPreferences":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/preferences":
+			_, _ = io.WriteString(w, `{"current_network_interface":"lo","current_interface_address":"127.0.0.1"}`)
+		case "/api/v2/torrents/stop", "/api/v2/torrents/start":
+			_ = r.ParseForm()
+			got = r.URL.Path + ":" + r.PostForm.Get("hashes")
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/delete":
+			_ = r.ParseForm()
+			got = "delete:" + r.PostForm.Get("deleteFiles")
+			_, _ = io.WriteString(w, "Ok.")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "admin", "secret")
+	if err := c.Pause(context.Background(), "AbC"); err != nil {
+		t.Fatal(err)
+	}
+	if got != "/api/v2/torrents/stop:abc" {
+		t.Fatalf("pause = %s", got)
+	}
+	if err := c.Resume(context.Background(), "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if got != "/api/v2/torrents/start:abc" {
+		t.Fatalf("resume = %s", got)
+	}
+	if err := c.Stop(context.Background(), "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if got != "delete:false" {
+		t.Fatalf("stop = %s", got)
+	}
+	if err := c.Remove(context.Background(), "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if got != "delete:true" {
+		t.Fatalf("remove = %s", got)
 	}
 }
 

@@ -180,6 +180,12 @@ function App() {
   const [networkEnabled, setNetworkEnabled] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const controlWsRef = useRef(null);
+  const watchSystemInfoRef = useRef(false);
+  const wasWatchingSystemInfo = useRef(false);
+  const [settingsWantInfo, setSettingsWantInfo] = useState(false);
+  const onSystemInfoWatch = useCallback((open) => {
+    setSettingsWantInfo(Boolean(open));
+  }, []);
   const controlSessionRef = useRef(null);
   const logsFetchRef = useRef({
     inProgress: false,
@@ -504,9 +510,9 @@ function App() {
         deviceAddress ? ADDRESS_CONNECT_TIMEOUT_MS : NAME_CONNECT_TIMEOUT_MS,
       heartbeat: () => {
         infoBeat += 1;
-        // Memory and storage change while the page is open. Refresh device
-        // info on every other heartbeat so those modules stay current.
-        if (infoBeat % 2 === 0) {
+        // CPU, memory, and storage only move while a module or the system
+        // settings are actually showing them.
+        if (infoBeat % 2 === 0 && watchSystemInfoRef.current) {
           const socket = controlWsRef.current;
           if (socket && socket.readyState === WebSocket.OPEN) {
             try {
@@ -571,7 +577,9 @@ function App() {
         try {
           ws.send(JSON.stringify({ cmd: "ping" }));
           ws.send(JSON.stringify({ cmd: "get_config" }));
-          ws.send(JSON.stringify({ cmd: "get_info" }));
+          if (watchSystemInfoRef.current) {
+            ws.send(JSON.stringify({ cmd: "get_info" }));
+          }
         } catch {
           // ignore
         }
@@ -663,7 +671,9 @@ function App() {
         setTimeout(() => {
           try {
             ws.send(JSON.stringify({ cmd: "get_config" }));
-            ws.send(JSON.stringify({ cmd: "get_info" }));
+            if (watchSystemInfoRef.current) {
+              ws.send(JSON.stringify({ cmd: "get_info" }));
+            }
           } catch {
             // ignore
           }
@@ -697,6 +707,25 @@ function App() {
   }, []);
 
   const effectiveConfig = cloudDeviceConfig || localConfig;
+  const modulesWantInfo = (effectiveConfig?.modules || []).some(
+    (mod) => mod.type === "systemInfo"
+  );
+  watchSystemInfoRef.current = modulesWantInfo || settingsWantInfo;
+
+  useEffect(() => {
+    const watching = modulesWantInfo || settingsWantInfo;
+    if (watching && !wasWatchingSystemInfo.current) {
+      const ws = controlWsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ cmd: "get_info" }));
+        } catch {
+          // ignore
+        }
+      }
+    }
+    wasWatchingSystemInfo.current = watching;
+  }, [modulesWantInfo, settingsWantInfo]);
 
   return (
     <ThemeProvider theme={theme}>
@@ -771,6 +800,7 @@ function App() {
           saveConfig={updateLocalConfig}
           saveConfigToDevice={saveConfigFromButton}
           onRefreshConfig={refreshConfigFromDevice}
+          onSystemInfoWatch={onSystemInfoWatch}
           logsText={cloudLogs}
           logsError={cloudLogsError}
           onRequestLogs={() => {
