@@ -64,7 +64,7 @@ export function moduleCardWidth(module) {
   if (module.type === "systemInfo") return 360;
   if (module.type === "logs") return 720;
   if (module.type === "videoConversions") return 440;
-  if (module.type === "torrents" || module.type === "torrentDownloads") return 480;
+  if (module.type === "torrents" || module.type === "torrentDownloads" || module.type === "downloadOptions") return 480;
   return 320;
 }
 
@@ -160,6 +160,19 @@ export function frameSxForModule(moduleConfig) {
       };
     }
     return fixedFrame(moduleCardWidth(moduleConfig) || 520, height);
+  }
+
+  if (moduleConfig.type === "downloadOptions" && !customHeight) {
+    const height = 560;
+    if (moduleConfig.wide) {
+      return {
+        ...fluidFrame(),
+        height,
+        minHeight: height,
+        maxHeight: height,
+      };
+    }
+    return fixedFrame(moduleCardWidth(moduleConfig) || 480, height);
   }
 
   if (moduleConfig.type === "moviePlayer" && !customHeight) {

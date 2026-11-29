@@ -220,16 +220,18 @@ export default function TorrentDownloadsModule({ module, deviceOnline = true, on
                         <ArrowDownwardIcon fontSize="small" />
                       </IconButton>
                     </Box>
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                      <LinearProgress
-                        variant="determinate"
-                        value={Math.round((item.progress || 0) * 100)}
-                        sx={{ flex: 1, height: 6, borderRadius: 1 }}
-                      />
-                      <Typography variant="caption">
-                        {Math.round((item.progress || 0) * 100)}%
-                      </Typography>
-                    </Box>
+                    {item.active ? (
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                        <LinearProgress
+                          variant="determinate"
+                          value={Math.round((item.progress || 0) * 100)}
+                          sx={{ flex: 1, height: 6, borderRadius: 1 }}
+                        />
+                        <Typography variant="caption">
+                          {Math.round((item.progress || 0) * 100)}%
+                        </Typography>
+                      </Box>
+                    ) : null}
                   </ListItem>
                 ))}
               </List>

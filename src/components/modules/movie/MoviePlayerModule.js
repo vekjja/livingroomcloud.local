@@ -70,9 +70,8 @@ export default function MoviePlayerModule({
   const [isPaused, setIsPaused] = useState(false);
   const [opening, setOpening] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsData, setSettingsData] = useState({
-    videoDir: videoRoot(config),
-  });
+  const [fullscreen, setFullscreen] = useState(false);
+  const [controlsOn, setControlsOn] = useState(false);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [volume, setVolume] = useState(0.7);
@@ -87,14 +86,33 @@ export default function MoviePlayerModule({
   const durationRef = useRef(0);
   const seekingRef = useRef(false);
   const listedRef = useRef(null);
+  const hideControlsRef = useRef(null);
 
   const currentIndex = current
     ? movies.findIndex((file) => file.path === current.path)
     : -1;
 
   useEffect(() => {
-    setSettingsData({ videoDir: videoRoot(config) });
-  }, [config?.videoDir, config?.movieDir]);
+    const onChange = () => {
+      const on = document.fullscreenElement === stageRef.current;
+      setFullscreen(on);
+      setControlsOn(on);
+      clearTimeout(hideControlsRef.current);
+      if (on) hideControlsRef.current = setTimeout(() => setControlsOn(false), 2500);
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      clearTimeout(hideControlsRef.current);
+    };
+  }, []);
+
+  const revealControls = () => {
+    if (document.fullscreenElement !== stageRef.current) return;
+    setControlsOn(true);
+    clearTimeout(hideControlsRef.current);
+    hideControlsRef.current = setTimeout(() => setControlsOn(false), 2500);
+  };
 
   useEffect(() => {
     const video = videoRef.current;
@@ -283,12 +301,112 @@ export default function MoviePlayerModule({
     node.requestFullscreen?.();
   };
 
-  const handleSaveSettings = (updated) => {
-    if (onUpdate && moduleKey && updated) {
-      onUpdate(moduleKey, { videoDir: updated.videoDir || updated.movieDir });
-    }
-    setSettingsOpen(false);
-  };
+  const playbackControls = (
+    <Box
+      data-no-dnd="true"
+      onClick={(event) => event.stopPropagation()}
+      sx={{ display: "flex", flexDirection: "column", gap: 0.5, mt: fullscreen ? 0 : 1 }}
+    >
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <Typography variant="caption" sx={{ minWidth: 36, color: fullscreen ? "common.white" : "text.primary" }}>
+          {formatClock(currentTime)}
+        </Typography>
+        <Slider
+          size="small"
+          min={0}
+          max={duration > 0 ? duration : 0}
+          step={0.1}
+          value={Math.min(currentTime, duration || 0)}
+          disabled={!current || duration <= 0}
+          onChange={(_, value) => {
+            seekingRef.current = true;
+            setCurrentTime(value);
+          }}
+          onChangeCommitted={(_, value) => handleSeek(value)}
+          sx={{ flex: 1, py: 0.5 }}
+        />
+        <Typography variant="caption" sx={{ minWidth: 36, textAlign: "right", color: fullscreen ? "common.white" : "text.primary" }}>
+          {formatClock(duration)}
+        </Typography>
+      </Box>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <Box sx={{ display: "flex", alignItems: "center" }}>
+          <Tooltip title="Previous">
+            <span>
+              <IconButton
+                size="small"
+                onClick={() => stepMovie(-1)}
+                disabled={currentIndex <= 0}
+                sx={{ color: currentIndex <= 0 ? "text.disabled" : "primary.main" }}
+              >
+                <SkipPreviousIcon />
+              </IconButton>
+            </span>
+          </Tooltip>
+          <Tooltip title={isPlaying && !isPaused ? "Pause" : "Play"}>
+            <span>
+              <IconButton
+                size="small"
+                onClick={handlePlayPause}
+                sx={{ color: !current ? "text.disabled" : "primary.main" }}
+              >
+                {isPlaying && !isPaused ? <PauseIcon /> : <PlayArrowIcon />}
+              </IconButton>
+            </span>
+          </Tooltip>
+          <Tooltip title="Stop">
+            <span>
+              <IconButton
+                size="small"
+                onClick={handleStop}
+                disabled={!isPlaying}
+                sx={{ color: !isPlaying ? "text.disabled" : "error.main" }}
+              >
+                <StopIcon />
+              </IconButton>
+            </span>
+          </Tooltip>
+          <Tooltip title="Next">
+            <span>
+              <IconButton
+                size="small"
+                onClick={() => stepMovie(1)}
+                disabled={currentIndex < 0 || currentIndex >= movies.length - 1}
+                sx={{
+                  color:
+                    currentIndex < 0 || currentIndex >= movies.length - 1
+                      ? "text.disabled"
+                      : "primary.main",
+                }}
+              >
+                <SkipNextIcon />
+              </IconButton>
+            </span>
+          </Tooltip>
+        </Box>
+        <Box sx={{ display: "flex", alignItems: "center", minWidth: 0, flex: "1 1 120px", maxWidth: 180 }}>
+          <VolumeUpIcon sx={{ fontSize: 18, color: "primary.main", mr: 0.5 }} />
+          <Slider
+            size="small"
+            min={0}
+            max={1}
+            step={0.01}
+            value={volume}
+            onChange={(_, value) => {
+              setVolume(value);
+              playerRef.current?.setVolume(value);
+            }}
+            sx={{ py: 0.5 }}
+          />
+          <Tooltip title="Fullscreen">
+            <IconButton size="small" onClick={handleFullscreen} sx={{ color: "primary.main" }}>
+              <FullscreenIcon />
+            </IconButton>
+          </Tooltip>
+        </Box>
+      </Box>
+    </Box>
+  );
 
   return (
     <>
@@ -317,6 +435,10 @@ export default function MoviePlayerModule({
             ref={stageRef}
             data-no-dnd="true"
             onClick={handlePlayPause}
+            onMouseMove={revealControls}
+            onMouseLeave={() => {
+              if (document.fullscreenElement === stageRef.current) setControlsOn(false);
+            }}
             sx={{
               position: "relative",
               width: "100%",
@@ -356,6 +478,25 @@ export default function MoviePlayerModule({
                 )}
               </Box>
             )}
+            {fullscreen ? (
+              <Box
+                onClick={(event) => event.stopPropagation()}
+                sx={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  px: 1,
+                  pb: 1,
+                  background: "linear-gradient(transparent, rgba(0,0,0,0.78))",
+                  opacity: controlsOn ? 1 : 0,
+                  transition: "opacity 160ms ease",
+                  pointerEvents: controlsOn ? "auto" : "none",
+                }}
+              >
+                {playbackControls}
+              </Box>
+            ) : null}
           </Box>
 
           {current ? (
@@ -370,118 +511,12 @@ export default function MoviePlayerModule({
             </Typography>
           ) : null}
 
-          <Box data-no-dnd="true" sx={{ display: "flex", flexDirection: "column", gap: 0.5, mt: 1 }}>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              <Typography variant="caption" sx={{ minWidth: 36 }}>
-                {formatClock(currentTime)}
-              </Typography>
-              <Slider
-                size="small"
-                min={0}
-                max={duration > 0 ? duration : 0}
-                step={0.1}
-                value={Math.min(currentTime, duration || 0)}
-                disabled={!current || duration <= 0}
-                onChange={(_, value) => {
-                  seekingRef.current = true;
-                  setCurrentTime(value);
-                }}
-                onChangeCommitted={(_, value) => handleSeek(value)}
-                sx={{ flex: 1, py: 0.5 }}
-              />
-              <Typography variant="caption" sx={{ minWidth: 36, textAlign: "right" }}>
-                {formatClock(duration)}
-              </Typography>
-            </Box>
-            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <Box sx={{ display: "flex", alignItems: "center" }}>
-                <Tooltip title="Previous">
-                  <span>
-                    <IconButton
-                      size="small"
-                      onClick={() => stepMovie(-1)}
-                      disabled={currentIndex <= 0}
-                      sx={{
-                        color: currentIndex <= 0 ? "text.disabled" : "primary.main",
-                      }}
-                    >
-                      <SkipPreviousIcon />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-                <Tooltip title={isPlaying && !isPaused ? "Pause" : "Play"}>
-                  <span>
-                    <IconButton
-                      size="small"
-                      onClick={handlePlayPause}
-                      sx={{
-                        color: !current ? "text.disabled" : "primary.main",
-                      }}
-                    >
-                      {isPlaying && !isPaused ? <PauseIcon /> : <PlayArrowIcon />}
-                    </IconButton>
-                  </span>
-                </Tooltip>
-                <Tooltip title="Stop">
-                  <span>
-                    <IconButton
-                      size="small"
-                      onClick={handleStop}
-                      disabled={!isPlaying}
-                      sx={{ color: !isPlaying ? "text.disabled" : "error.main" }}
-                    >
-                      <StopIcon />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-                <Tooltip title="Next">
-                  <span>
-                    <IconButton
-                      size="small"
-                      onClick={() => stepMovie(1)}
-                      disabled={currentIndex < 0 || currentIndex >= movies.length - 1}
-                      sx={{
-                        color:
-                          currentIndex < 0 || currentIndex >= movies.length - 1
-                            ? "text.disabled"
-                            : "primary.main",
-                      }}
-                    >
-                      <SkipNextIcon />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              </Box>
-              <Box sx={{ display: "flex", alignItems: "center", minWidth: 0, flex: "1 1 120px", maxWidth: 180 }}>
-                <VolumeUpIcon sx={{ fontSize: 18, color: "primary.main", mr: 0.5 }} />
-                <Slider
-                  size="small"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={volume}
-                  onChange={(_, value) => {
-                    setVolume(value);
-                    playerRef.current?.setVolume(value);
-                  }}
-                  sx={{ py: 0.5 }}
-                />
-                <Tooltip title="Fullscreen">
-                  <IconButton size="small" onClick={handleFullscreen} sx={{ color: "primary.main" }}>
-                    <FullscreenIcon />
-                  </IconButton>
-                </Tooltip>
-              </Box>
-            </Box>
-          </Box>
+          {fullscreen ? null : playbackControls}
         </InfoCard>
       </Module>
       <MoviePlayerSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        onSave={handleSaveSettings}
-        movieData={settingsData}
-        onMovieDataChange={setSettingsData}
         title="Video Player"
         deleteTooltip="Delete Video Player"
       />

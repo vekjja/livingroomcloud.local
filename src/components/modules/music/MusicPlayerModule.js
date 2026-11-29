@@ -26,7 +26,6 @@ import CastIcon from "@mui/icons-material/Cast";
 import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
 import VolumeUpIcon from "@mui/icons-material/VolumeUp";
-import MusicPlayerSettingsModal from "./MusicPlayerSettingsModal";
 import { buildWebSocketUrl } from "../../../utils/api";
 import { libraryLabel, listLibraryFiles } from "../../../utils/libraryFiles";
 import {
@@ -44,7 +43,6 @@ export default function MusicPlayerModule({
   onUpdate,
   onDelete,
   deviceOnline = true,
-  saveConfigToDevice,
   controlWs,
   onMusicPlaybackChange,
 }) {
@@ -55,11 +53,7 @@ export default function MusicPlayerModule({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [settingsData, setSettingsData] = useState({
-    musicDir: config?.musicDir || "/music",
-  });
   const [duration, setDuration] = useState(0); // seconds
   const [trackMeta, setTrackMeta] = useState(null);
   const [currentTime, setCurrentTime] = useState(0); // seconds
@@ -110,13 +104,6 @@ export default function MusicPlayerModule({
   }, [musicFiles, searchQuery, config?.musicDir]);
 
   const hasSearchFilter = Boolean((searchQuery || "").trim());
-
-  // Update settings data when config changes
-  useEffect(() => {
-    setSettingsData({
-      musicDir: config?.musicDir || "/music",
-    });
-  }, [config?.musicDir]);
 
   // Initialize audio element
   useEffect(() => {
@@ -890,35 +877,9 @@ export default function MusicPlayerModule({
     }
   };
 
-  // Handle settings
-  const handleOpenSettings = () => {
-    if (!globalConfig || !saveConfigToDevice) {
-      console.warn("🎵 Cannot open music player settings - config not loaded yet");
-      return;
-    }
-    setSettingsModalOpen(true);
-  };
-
-  const handleCloseSettings = () => {
-    setSettingsModalOpen(false);
-  };
-
-  const handleSaveSettings = (updatedData) => {
-    if (onUpdate && moduleKey && updatedData) {
-      onUpdate(moduleKey, {
-        name: updatedData.name,
-        musicDir: updatedData.musicDir,
-      });
-      // Reload music files with new directory
-      loadMusicFiles();
-    }
-    handleCloseSettings();
-  };
-
   const handleDeleteModule = () => {
     console.log("🗑️ Music player module delete initiated", { moduleKey });
     handleStop();
-    handleCloseSettings();
     if (onDelete && moduleKey !== null && moduleKey !== undefined) {
       onDelete(moduleKey);
     }
@@ -988,9 +949,6 @@ export default function MusicPlayerModule({
           isPlaying ? (isPaused ? "paused" : "playing") : undefined
         }
         onDelete={handleDeleteModule}
-        onSettings={handleOpenSettings}
-        settingsDisabled={!deviceOnline}
-        settingsTooltip="Settings"
       >
         <InfoCard
           embedded
@@ -1509,19 +1467,6 @@ export default function MusicPlayerModule({
         </Box>
         </InfoCard>
       </Module>
-
-      <MusicPlayerSettingsModal
-        open={settingsModalOpen && globalConfig && saveConfigToDevice}
-        onClose={handleCloseSettings}
-        onSave={handleSaveSettings}
-        onDelete={handleDeleteModule}
-        musicPlayerData={settingsData}
-        onMusicPlayerDataChange={setSettingsData}
-        config={globalConfig}
-        saveConfigToDevice={saveConfigToDevice}
-        moduleConfig={config}
-        onModuleUpdate={onUpdate}
-      />
     </>
   );
 }

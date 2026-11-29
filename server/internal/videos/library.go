@@ -176,6 +176,58 @@ func (l *Library) Source(virtual string) (string, error) {
 	return e.full, nil
 }
 
+// Delete removes a video file, its poster when nothing else in that folder
+// needs it, and the catalog row. The file is gone for good.
+func (l *Library) Delete(ctx context.Context, virtual string) error {
+	virtual = strings.TrimSpace(virtual)
+	l.mu.Lock()
+	e, ok := l.entries[virtual]
+	if !ok || e.full == "" {
+		l.mu.Unlock()
+		return fs.ErrNotExist
+	}
+	full := e.full
+	l.mu.Unlock()
+
+	if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+		slog.Warn("🗑️ could not delete the video", "path", virtual, "err", err)
+		return err
+	}
+	l.mu.Lock()
+	delete(l.entries, virtual)
+	l.mu.Unlock()
+	l.removeLibraryFolder(filepath.Dir(full))
+	if l.Catalog != nil {
+		if err := l.Catalog.Delete(ctx, virtual); err != nil {
+			return err
+		}
+	}
+	slog.Info("🗑️ video deleted", "path", virtual)
+	return nil
+}
+
+func (l *Library) removeLibraryFolder(dir string) {
+	root := filepath.Clean(l.Shelf)
+	if root == "" || root == "." {
+		root = filepath.Clean(l.Root)
+	}
+	for {
+		dir = filepath.Clean(dir)
+		if dir == root || !strings.HasPrefix(dir, root+string(os.PathSeparator)) {
+			return
+		}
+		if directoryHasVideo(dir) {
+			return
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			slog.Warn("🗑️ could not remove the video folder", "dir", dir, "err", err)
+			return
+		}
+		slog.Info("🗑️ removed video folder", "dir", dir)
+		dir = filepath.Dir(dir)
+	}
+}
+
 // Retry queues a failed video again.
 func (l *Library) Retry(virtual string) bool {
 	l.mu.Lock()

@@ -19,6 +19,7 @@ import LogsModule from "./logs/LogsModule";
 import VideoConversionsModule from "./conversions/VideoConversionsModule";
 import TorrentModule from "./torrents/TorrentModule";
 import TorrentDownloadsModule from "./torrents/TorrentDownloadsModule";
+import DownloadOptionsModule from "./torrents/DownloadOptionsModule";
 import { ModuleLayoutContext } from "./Module";
 import {
   MODULE_GUTTER,
@@ -411,6 +412,30 @@ export default function Modules({
     saveConfig({ modules: next });
   };
 
+  const openDownloadOptions = (hit) => {
+    if (!hit?.url) return;
+    const rest = modules.filter((item) => item.type !== "downloadOptions");
+    const current = modules.find((item) => item.type === "downloadOptions");
+    const maxKey = modules.reduce(
+      (max, item) => Math.max(max, typeof item.key === "number" ? item.key : -1),
+      -1
+    );
+    const next = [
+      ...rest,
+      {
+        type: "downloadOptions",
+        name: "Download",
+        key: current?.key ?? maxKey + 1,
+        url: hit.url,
+        torrentName: hit.name || "",
+        x: current?.x,
+        y: current?.y,
+      },
+    ];
+    setModules(next);
+    saveConfig({ modules: next });
+  };
+
   const openVideoPlayer = (_file, videoDir) => {
     if (modules.some((module) => module.type === "moviePlayer")) return;
     const maxKey = modules.reduce(
@@ -563,6 +588,15 @@ export default function Modules({
         <TorrentModule
           module={module}
           deviceOnline={deviceOnline}
+          onUpdate={updateModule}
+          onDelete={deleteModule}
+          onOpenDownload={openDownloadOptions}
+        />
+      );
+    } else if (module.type === "downloadOptions") {
+      child = (
+        <DownloadOptionsModule
+          module={module}
           onUpdate={updateModule}
           onDelete={deleteModule}
         />

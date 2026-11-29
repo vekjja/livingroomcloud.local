@@ -1,11 +1,10 @@
 import React from "react";
 import {
   Button,
-  TextField,
-  FormControl,
   InputLabel,
   Divider,
   Box,
+  FormControl,
 } from "@mui/material";
 import SettingsModal from "../../common/SettingsModal";
 import MovieIcon from "@mui/icons-material/Movie";
@@ -14,31 +13,10 @@ import DeleteButton from "../../common/DeleteButton";
 export default function MoviePlayerSettingsModal({
   open,
   onClose,
-  onSave,
   onDelete,
-  movieData,
-  onMovieDataChange,
   title = "Video Player",
   deleteTooltip = "Delete Video Player",
 }) {
-  const handleChange = (field, value) => {
-    onMovieDataChange({
-      ...movieData,
-      [field]: value,
-    });
-  };
-
-  const handleSave = () => {
-    const raw = movieData.videoDir || movieData.movieDir || "";
-    if (!raw.trim()) {
-      alert("Please enter a video directory path");
-      return;
-    }
-    let videoDir = raw.trim();
-    if (!videoDir.startsWith("/")) videoDir = "/" + videoDir;
-    onSave({ ...movieData, videoDir });
-  };
-
   return (
     <SettingsModal
       open={open}
@@ -58,25 +36,12 @@ export default function MoviePlayerSettingsModal({
         </span>
       }
       actions={
-        <>
-          <Button onClick={onClose} color="inherit">
-            Cancel
-          </Button>
-          <Button onClick={handleSave} color="primary" variant="contained">
-            Save
-          </Button>
-        </>
+        <Button onClick={onClose} color="inherit">
+          Close
+        </Button>
       }
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-        <TextField
-          label="Video directory"
-          value={movieData.videoDir || movieData.movieDir || ""}
-          onChange={(e) => handleChange("videoDir", e.target.value)}
-          fullWidth
-          placeholder="/Videos"
-          helperText="Path to the video folder in the media library (for example, /Videos)"
-        />
         <Box
           sx={{
             padding: 2,

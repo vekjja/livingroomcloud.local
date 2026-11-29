@@ -213,8 +213,8 @@ func TestStageListsFilesAndBeginsTheOnesChosen(t *testing.T) {
 			_, _ = io.WriteString(w, `[{"hash":"`+hash+`","name":"Show"}]`)
 		case "/api/v2/torrents/add":
 			_ = r.ParseForm()
-			if r.PostForm.Get("stopped") != "true" {
-				t.Errorf("stopped = %q", r.PostForm.Get("stopped"))
+			if r.PostForm.Get("stopped") != "true" || r.PostForm.Get("tags") != "staged" {
+				t.Errorf("stopped = %q tags = %q", r.PostForm.Get("stopped"), r.PostForm.Get("tags"))
 			}
 			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/torrents/files":
@@ -231,6 +231,8 @@ func TestStageListsFilesAndBeginsTheOnesChosen(t *testing.T) {
 			_ = r.ParseForm()
 			started = r.PostForm.Get("hashes")
 			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/removeTags":
+			_, _ = io.WriteString(w, "Ok.")
 		default:
 			http.NotFound(w, r)
 		}
@@ -244,6 +246,10 @@ func TestStageListsFilesAndBeginsTheOnesChosen(t *testing.T) {
 	}
 	if staged.Hash != hash || len(staged.Files) != 2 || staged.Files[1].Name != "Show/keep.mkv" {
 		t.Fatalf("staged = %+v", staged)
+	}
+	queued, err := c.Downloads(context.Background(), dir)
+	if err != nil || len(queued) != 0 {
+		t.Fatalf("staged torrent listed: %+v %v", queued, err)
 	}
 	if err := c.Begin(context.Background(), hash, dir, []int{1}); err != nil {
 		t.Fatal(err)

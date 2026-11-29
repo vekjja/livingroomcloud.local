@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import {
   Button,
   Divider,
@@ -16,8 +16,6 @@ import VideoLibraryIcon from "@mui/icons-material/VideoLibrary";
 import { SECTIONS } from "../common/SectionTitle";
 import AddIcon from "@mui/icons-material/Add";
 import SettingsIcon from "@mui/icons-material/Settings";
-import MusicPlayerSettingsModal from "./music/MusicPlayerSettingsModal";
-import MoviePlayerSettingsModal from "./movie/MoviePlayerSettingsModal";
 
 export default function AddModuleModal({
   config,
@@ -28,45 +26,6 @@ export default function AddModuleModal({
   missingSettingsButtons = [],
   onAddSettingsButton,
 }) {
-  const [musicPlayerModalOpen, setMusicPlayerModalOpen] = useState(false);
-  const [movieModalOpen, setMovieModalOpen] = useState(false);
-
-  const [musicPlayerData, setMusicPlayerData] = useState({
-    musicDir: "/music",
-  });
-
-  const [movieData, setMovieData] = useState({
-    videoDir: "/Videos",
-  });
-
-  const handleOpenMusicPlayerModal = () => {
-    setMusicPlayerData({
-      name: "",
-      musicDir: "/music",
-    });
-    setMusicPlayerModalOpen(true);
-  };
-
-  const handleCloseMusicPlayerModal = () => {
-    setMusicPlayerModalOpen(false);
-  };
-
-  const handleOpenMovieModal = () => {
-    setMovieData({
-      name: "",
-      videoDir: "/Videos",
-    });
-    setMovieModalOpen(true);
-  };
-
-  const handleCloseMovieModal = () => {
-    setMovieModalOpen(false);
-  };
-
-  const handleMovieDataChange = (changes) => {
-    setMovieData((prev) => ({ ...prev, ...changes }));
-  };
-
   // Helper function to generate unique key
   const generateUniqueKey = (existingModules) => {
     if (!existingModules || existingModules.length === 0) {
@@ -78,59 +37,23 @@ export default function AddModuleModal({
     return maxKey + 1;
   };
 
-  const handleMusicPlayerDataChange = (changes) => {
-    setMusicPlayerData((prev) => ({ ...prev, ...changes }));
-  };
-
-  const handleSaveMusicPlayer = () => {
-    // Validate required fields
-    if (!musicPlayerData.musicDir || musicPlayerData.musicDir.trim() === "") {
-      alert("Please enter a music directory path");
-      return;
-    }
-
-    const existingModules = config.modules || [];
-    if (existingModules.some((mod) => mod.type === "musicPlayer")) return;
-    const newMusicPlayer = {
-      type: "musicPlayer",
-      name: "Music",
-      musicDir: musicPlayerData.musicDir.trim().startsWith("/")
-        ? musicPlayerData.musicDir.trim()
-        : "/" + musicPlayerData.musicDir.trim(),
-      key: generateUniqueKey(existingModules),
+  const addModule = (module) => {
+    const existingModules = config?.modules || [];
+    if (existingModules.some((mod) => mod.type === module.type)) return;
+    const configToSave = {
+      modules: [...existingModules, { ...module, key: generateUniqueKey(existingModules) }],
     };
-
-    const updatedModules = [...existingModules, newMusicPlayer];
-    const configToSave = { modules: updatedModules };
     saveConfig(configToSave);
     saveConfigToDevice(configToSave);
-    handleCloseMusicPlayerModal();
     onClose();
   };
 
-  const handleSaveMovie = () => {
-    const raw = movieData.videoDir || movieData.movieDir || "";
-    if (!raw.trim()) {
-      alert("Please enter a video directory path");
-      return;
-    }
+  const handleAddMusic = () => {
+    addModule({ type: "musicPlayer", name: "Music", musicDir: "/Music" });
+  };
 
-    const existingModules = config.modules || [];
-    if (existingModules.some((mod) => mod.type === "moviePlayer")) return;
-    const videoDir = raw.trim().startsWith("/") ? raw.trim() : "/" + raw.trim();
-    const newMovie = {
-      type: "moviePlayer",
-      name: "Video Player",
-      videoDir,
-      key: generateUniqueKey(existingModules),
-    };
-
-    const updatedModules = [...existingModules, newMovie];
-    const configToSave = { modules: updatedModules };
-    saveConfig(configToSave);
-    saveConfigToDevice(configToSave);
-    handleCloseMovieModal();
-    onClose();
+  const handleAddMovie = () => {
+    addModule({ type: "moviePlayer", name: "Video Player", videoDir: "/Videos" });
   };
 
   const handleAddCatalog = () => {
@@ -273,7 +196,7 @@ export default function AddModuleModal({
         <List>
           <ListItem disablePadding>
             <ListItemButton
-              onClick={handleOpenMusicPlayerModal}
+              onClick={handleAddMusic}
               disabled={hasModule("musicPlayer")}
             >
               <ListItemIcon>
@@ -288,7 +211,7 @@ export default function AddModuleModal({
 
           <ListItem disablePadding>
             <ListItemButton
-              onClick={handleOpenMovieModal}
+              onClick={handleAddMovie}
               disabled={hasModule("moviePlayer")}
             >
               <ListItemIcon>
@@ -463,22 +386,6 @@ export default function AddModuleModal({
           the browser cache resets that layout.
         </Typography>
       </SettingsModal>
-
-      <MusicPlayerSettingsModal
-        open={musicPlayerModalOpen}
-        onClose={handleCloseMusicPlayerModal}
-        onSave={handleSaveMusicPlayer}
-        musicPlayerData={musicPlayerData}
-        onMusicPlayerDataChange={handleMusicPlayerDataChange}
-      />
-
-      <MoviePlayerSettingsModal
-        open={movieModalOpen}
-        onClose={handleCloseMovieModal}
-        onSave={handleSaveMovie}
-        movieData={movieData}
-        onMovieDataChange={handleMovieDataChange}
-      />
     </>
   );
 }

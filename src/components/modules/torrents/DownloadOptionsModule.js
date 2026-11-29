@@ -1,13 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Box,
   Button,
   Checkbox,
   CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   FormControlLabel,
   List,
   ListItem,
@@ -15,6 +11,10 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import Module from "../Module";
+import InfoCard from "../../common/InfoCard";
+import { SECTIONS } from "../../common/SectionTitle";
+import { moduleScrollbarSx } from "../moduleConfig";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { beginTorrent, discardTorrent, stageTorrent } from "../../../utils/torrents";
 
@@ -28,23 +28,30 @@ function fileLabel(name) {
   return parts[parts.length - 1] || name;
 }
 
-export default function DownloadDialog({ hit, onClose, onStarted }) {
+export default function DownloadOptionsModule({ module, onDelete, onUpdate }) {
   const [staged, setStaged] = useState(null);
   const [selected, setSelected] = useState([]);
   const [place, setPlace] = useState("/Videos");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const kept = useRef(false);
+  const hashRef = useRef("");
 
   useEffect(() => {
     let cancelled = false;
-    stageTorrent(hit.url)
+    hashRef.current = "";
+    setLoading(true);
+    setError("");
+    setStaged(null);
+    stageTorrent(module.url)
       .then((next) => {
-        if (cancelled) {
+        if (cancelled || kept.current) {
           if (next?.hash) discardTorrent(next.hash).catch(() => {});
           return;
         }
         const files = Array.isArray(next.files) ? next.files : [];
+        hashRef.current = next.hash || "";
         setStaged({ ...next, files });
         setSelected(files.map((file) => file.index));
       })
@@ -56,12 +63,14 @@ export default function DownloadDialog({ hit, onClose, onStarted }) {
       });
     return () => {
       cancelled = true;
+      const hash = hashRef.current;
+      hashRef.current = "";
+      if (!kept.current && hash) discardTorrent(hash).catch(() => {});
     };
-  }, [hit.url]);
+  }, [module.url]);
 
   const close = () => {
-    if (staged?.hash && !saving) discardTorrent(staged.hash).catch(() => {});
-    onClose();
+    onDelete?.(module.key);
   };
 
   const toggle = (index) => {
@@ -76,7 +85,10 @@ export default function DownloadDialog({ hit, onClose, onStarted }) {
     setError("");
     try {
       await beginTorrent(staged.hash, place, selected);
-      onStarted();
+      kept.current = true;
+      hashRef.current = "";
+      console.log("🧲 download started:", module.torrentName || module.url);
+      onDelete?.(module.key);
     } catch (err) {
       setError(err?.message || "Could not start the download");
       setSaving(false);
@@ -84,11 +96,26 @@ export default function DownloadDialog({ hit, onClose, onStarted }) {
   };
 
   const files = staged?.files || [];
+  const customSize = module?.size === "custom" && Number(module.width) > 0;
 
   return (
-    <Dialog open onClose={close} fullWidth maxWidth="sm">
-      <DialogTitle>{hit.name}</DialogTitle>
-      <DialogContent>
+    <Module
+      moduleConfig={module}
+      onDelete={close}
+      deleteTooltip="Cancel"
+      onResize={({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height })}
+      onToggleWide={() => onUpdate?.(module.key, { wide: !module.wide })}
+      sx={{
+        ...(customSize
+          ? null
+          : { width: "calc(100% - 20px)", maxWidth: "calc(100% - 20px)", minWidth: 0 }),
+        boxSizing: "border-box",
+      }}
+    >
+      <InfoCard embedded fluid minHeight="auto" title={SECTIONS.downloadOptions.title} icon={SECTIONS.downloadOptions.icon}>
+        <Typography variant="body2" sx={{ overflowWrap: "anywhere", mb: 1 }}>
+          {module.torrentName || module.name}
+        </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
           Save to
         </Typography>
@@ -97,7 +124,7 @@ export default function DownloadDialog({ hit, onClose, onStarted }) {
           value={place}
           onChange={(_, next) => next && setPlace(next)}
           size="small"
-          sx={{ mb: 2 }}
+          sx={{ mb: 1 }}
         >
           {places.map((item) => (
             <ToggleButton key={item.id} value={item.id}>
@@ -119,7 +146,7 @@ export default function DownloadDialog({ hit, onClose, onStarted }) {
           </Typography>
         ) : null}
         {files.length > 0 ? (
-          <>
+          <Box data-no-dnd="true" sx={{ flex: "1 1 auto", minHeight: 0, maxHeight: 320, overflow: "auto", ...moduleScrollbarSx }}>
             <FormControlLabel
               control={
                 <Checkbox
@@ -132,7 +159,7 @@ export default function DownloadDialog({ hit, onClose, onStarted }) {
               }
               label="All files"
             />
-            <List dense sx={{ maxHeight: 320, overflow: "auto" }}>
+            <List dense sx={{ py: 0 }}>
               {files.map((file) => (
                 <ListItem key={file.index} disablePadding>
                   <FormControlLabel
@@ -157,21 +184,17 @@ export default function DownloadDialog({ hit, onClose, onStarted }) {
                 </ListItem>
               ))}
             </List>
-          </>
+          </Box>
         ) : null}
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={close} disabled={saving}>
-          Cancel
-        </Button>
-        <Button
-          variant="contained"
-          onClick={start}
-          disabled={loading || saving || selected.length === 0}
-        >
-          {saving ? "Starting" : "Download"}
-        </Button>
-      </DialogActions>
-    </Dialog>
+        <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, mt: 1 }}>
+          <Button onClick={close} disabled={saving}>
+            Cancel
+          </Button>
+          <Button variant="contained" onClick={start} disabled={loading || saving || selected.length === 0}>
+            {saving ? "Starting" : "Download"}
+          </Button>
+        </Box>
+      </InfoCard>
+    </Module>
   );
 }

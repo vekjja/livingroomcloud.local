@@ -14,7 +14,6 @@ import { SECTIONS } from "../../common/SectionTitle";
 import { moduleScrollbarSx } from "../moduleConfig";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { fetchTorrents, searchTorrents, torrentSearchResults } from "../../../utils/torrents";
-import DownloadDialog from "./DownloadDialog";
 
 function resultName(name) {
   return String(name || "").replace(/\.[^./]+$/, "");
@@ -24,13 +23,12 @@ function bySeeders(a, b) {
   return (b.seeders || 0) - (a.seeders || 0);
 }
 
-export default function TorrentModule({ module, deviceOnline = true, onDelete, onUpdate }) {
+export default function TorrentModule({ module, deviceOnline = true, onDelete, onUpdate, onOpenDownload }) {
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState(null);
   const [searching, setSearching] = useState(false);
   const [configured, setConfigured] = useState(true);
   const [error, setError] = useState("");
-  const [picked, setPicked] = useState(null);
 
   useEffect(() => {
     if (!deviceOnline) return undefined;
@@ -175,7 +173,7 @@ export default function TorrentModule({ module, deviceOnline = true, onDelete, o
                         {bytesToHumanReadable(hit.size || 0)} · {hit.seeders || 0} seeders
                       </Typography>
                     </Box>
-                    <Button size="small" onClick={() => setPicked(hit)} disabled={Boolean(picked)}>
+                    <Button size="small" onClick={() => onOpenDownload?.(hit)}>
                       Download
                     </Button>
                   </Box>
@@ -189,22 +187,6 @@ export default function TorrentModule({ module, deviceOnline = true, onDelete, o
             ) : null}
           </Box>
         )}
-        {picked ? (
-          <DownloadDialog
-            hit={picked}
-            onClose={() => setPicked(null)}
-            onStarted={() => {
-              const url = picked.url;
-              console.log("🧲 download started:", resultName(picked.name));
-              setPicked(null);
-              setSearch((current) =>
-                current
-                  ? { ...current, results: (current.results || []).filter((item) => item.url !== url) }
-                  : current
-              );
-            }}
-          />
-        ) : null}
       </InfoCard>
     </Module>
   );

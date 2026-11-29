@@ -11,6 +11,16 @@ export async function fetchVideos() {
   return { items: Array.isArray(body?.items) ? body.items : [], ffmpeg: Boolean(body?.ffmpeg) };
 }
 
+export async function deleteVideo(path) {
+  const query = new URLSearchParams({ path });
+  const res = await fetch(
+    `${getApiUrl()}/api/videos/delete?${query}`,
+    getFetchOptions({ method: "POST" })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not delete the video");
+}
+
 export async function retryVideo(path) {
   const query = new URLSearchParams({ path });
   const res = await fetch(

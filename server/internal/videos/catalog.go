@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -33,6 +34,7 @@ type Record struct {
 type Catalog interface {
 	Save(context.Context, Record) error
 	Load(context.Context) (map[string]Record, error)
+	Delete(context.Context, string) error
 }
 
 // Postgres is the movie catalog. The pool connects on the first save.
@@ -91,6 +93,23 @@ func (p *Postgres) Load(ctx context.Context) (map[string]Record, error) {
 		out[rec.Path] = rec
 	}
 	return out, rows.Err()
+}
+
+func (p *Postgres) Delete(ctx context.Context, path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return errNoDatabase
+	}
+	if err := p.connect(ctx); err != nil {
+		slog.Warn("🗄️ movie catalog unavailable", "err", err)
+		return err
+	}
+	if _, err := p.pool.Exec(ctx, `DELETE FROM movies WHERE path = $1`, path); err != nil {
+		slog.Warn("🗄️ could not delete the movie", "path", path, "err", err)
+		return err
+	}
+	slog.Info("🗄️ movie deleted", "path", path)
+	return nil
 }
 
 func (p *Postgres) Close() {

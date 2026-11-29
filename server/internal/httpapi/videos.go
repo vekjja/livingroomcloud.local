@@ -62,6 +62,20 @@ func (s *Server) videoPoster(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, full)
 }
 
+func (s *Server) deleteVideo(w http.ResponseWriter, r *http.Request) {
+	virtual := r.URL.Query().Get("path")
+	if err := s.Videos.Delete(r.Context(), virtual); err != nil {
+		slog.Warn("🗑️ video delete failed", "path", virtual, "err", err)
+		status := http.StatusBadGateway
+		if errors.Is(err, fs.ErrNotExist) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": "Could not delete the video"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) retryVideo(w http.ResponseWriter, r *http.Request) {
 	virtual := r.URL.Query().Get("path")
 	if !s.Videos.Retry(virtual) {

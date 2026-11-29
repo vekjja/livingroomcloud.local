@@ -6,6 +6,11 @@ import { SECTIONS } from "../../common/SectionTitle";
 import {
   Box,
   Typography,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   IconButton,
   Tooltip,
   TextField,
@@ -16,11 +21,13 @@ import {
   ListItemButton,
   CircularProgress,
 } from "@mui/material";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
 import MoviePlayerSettingsModal from "./MoviePlayerSettingsModal";
 import { libraryLabel } from "../../../utils/libraryFiles";
 import {
+  deleteVideo,
   episodeCode,
   fetchVideos,
   imdbUrl,
@@ -70,9 +77,9 @@ export default function VideoCatalogModule({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showSearch, setShowSearch] = useState(false);
-  const [settingsData, setSettingsData] = useState({
-    videoDir: videoRoot(config),
-  });
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const listedRef = useRef(null);
   const root = videoRoot(config);
 
@@ -98,10 +105,6 @@ export default function VideoCatalogModule({
       return blob.includes(q);
     });
   }, [movies, searchQuery, root]);
-
-  useEffect(() => {
-    setSettingsData({ videoDir: root });
-  }, [root]);
 
   useEffect(() => {
     if (!deviceOnline) return undefined;
@@ -144,11 +147,22 @@ export default function VideoCatalogModule({
     requestVideoPlay(file);
   };
 
-  const handleSaveSettings = (updated) => {
-    if (onUpdate && moduleKey && updated) {
-      onUpdate(moduleKey, { videoDir: updated.videoDir || updated.movieDir });
+  const confirmDelete = async () => {
+    const file = pendingDelete;
+    if (!file?.path) return;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await deleteVideo(file.path);
+      console.log("🗑️ video deleted:", file.path);
+      setMovies((current) => current.filter((item) => item.path !== file.path));
+      setPendingDelete(null);
+    } catch (err) {
+      console.error("🗑️ could not delete video:", err);
+      setDeleteError(err?.message || "Could not delete the video");
+    } finally {
+      setDeleting(false);
     }
-    setSettingsOpen(false);
   };
 
   return (
@@ -226,6 +240,11 @@ export default function VideoCatalogModule({
             </Box>
           }
         >
+          {deleteError ? (
+            <Typography variant="body2" color="error.main" sx={{ mb: 1 }}>
+              {deleteError}
+            </Typography>
+          ) : null}
           <Box
             data-no-dnd="true"
             sx={{
@@ -259,8 +278,20 @@ export default function VideoCatalogModule({
                   const detail = catalogDetail(file);
                   const link = imdbUrl(file.imdbId);
                   return (
-                    <ListItem key={file.path || file.name} disablePadding>
-                      <ListItemButton onClick={() => openVideo(file)}>
+                    <ListItem
+                      key={file.path || file.name}
+                      disablePadding
+                      secondaryAction={
+                        <IconButton
+                          edge="end"
+                          aria-label="Delete video"
+                          onClick={() => setPendingDelete(file)}
+                        >
+                          <DeleteOutlineIcon fontSize="small" />
+                        </IconButton>
+                      }
+                    >
+                      <ListItemButton onClick={() => openVideo(file)} sx={{ pr: 6 }}>
                         {file.poster ? (
                           <Box
                             component="img"
@@ -317,11 +348,26 @@ export default function VideoCatalogModule({
       <MoviePlayerSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        onSave={handleSaveSettings}
-        movieData={settingsData}
-        onMovieDataChange={setSettingsData}
         title="Video Catalog"
+        deleteTooltip="Delete Video Catalog"
+        onDelete={() => onDelete?.(moduleKey)}
       />
+      <Dialog open={Boolean(pendingDelete)} onClose={() => (deleting ? null : setPendingDelete(null))}>
+        <DialogTitle>Delete video</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">
+            Delete {pendingDelete ? catalogTitle(pendingDelete, root) : "this video"}? This removes the video file and its catalog entry.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPendingDelete(null)} disabled={deleting}>
+            Cancel
+          </Button>
+          <Button color="error" onClick={confirmDelete} disabled={deleting}>
+            {deleting ? "Deleting" : "Delete"}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </>
   );
 }

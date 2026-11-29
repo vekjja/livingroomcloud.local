@@ -119,7 +119,6 @@ export default function VideoConversionsModule({
     setTick((n) => n + 1);
   };
 
-  const readyCount = (items || []).length - pending.length;
   const customSize = module?.size === "custom" && Number(module.width) > 0;
 
   let body;
@@ -144,8 +143,8 @@ export default function VideoConversionsModule({
         ) : null}
         <Typography variant="caption" color="text.secondary">
           {pending.length === 0
-            ? `All ${readyCount} ${readyCount === 1 ? "video is" : "videos are"} ready to stream`
-            : `${pending.length} to convert · ${readyCount} ready to stream`}
+            ? "Nothing left to convert"
+            : `${pending.length} left to convert`}
         </Typography>
         {pending.length > 0 ? (
           <Box

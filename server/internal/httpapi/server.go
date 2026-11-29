@@ -180,6 +180,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/videos/stream", s.authed(s.streamVideo))
 	mux.HandleFunc("GET /api/videos/poster", s.authed(s.videoPoster))
 	mux.HandleFunc("POST /api/videos/retry", s.authed(s.retryVideo))
+	mux.HandleFunc("POST /api/videos/delete", s.authed(s.deleteVideo))
 	mux.HandleFunc("GET /api/torrents", s.authed(s.listTorrents))
 	mux.HandleFunc("POST /api/torrents/search", s.authed(s.startTorrentSearch))
 	mux.HandleFunc("GET /api/torrents/search", s.authed(s.torrentSearchResults))

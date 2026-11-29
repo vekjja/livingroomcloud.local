@@ -72,6 +72,9 @@ type Client struct {
 
 	mu          sync.Mutex
 	searchStart map[int]time.Time
+	// staged torrents are waiting for the user to press Download. They stay
+	// out of the download list until Begin.
+	staged map[string]bool
 }
 
 func New(host, user, pass string) *Client {
@@ -399,14 +402,17 @@ func (c *Client) Stage(ctx context.Context, rawURL, dir string) (Staged, error) 
 		"autoTMM":  "false",
 		"stopped":  "true",
 		"paused":   "true",
+		"tags":     stagingTag,
 	}); err != nil {
 		slog.Warn("🧲 torrent add failed", "err", err)
-		return Staged{}, fmt.Errorf("could not add the torrent")
 	}
 	hash, err := c.addedHash(ctx, qb, before, rawURL)
 	if err != nil {
-		return Staged{}, err
+		return Staged{}, fmt.Errorf("could not add the torrent")
 	}
+	_, _ = c.form(ctx, qb, http.MethodPost, "torrents/addTags", url.Values{
+		"hashes": {hash}, "tags": {stagingTag},
+	})
 	files, err := c.waitFiles(ctx, qb, hash)
 	if err != nil {
 		_ = qb.DeleteTorrentsCtx(ctx, []string{hash}, false)
@@ -416,6 +422,7 @@ func (c *Client) Stage(ctx context.Context, rawURL, dir string) (Staged, error) 
 	if i := strings.Index(name, "/"); i > 0 {
 		name = name[:i]
 	}
+	c.markStaged(hash, true)
 	slog.Info("🧲 torrent staged", "hash", hash, "files", len(files))
 	return Staged{Hash: hash, Name: name, Files: files}, nil
 }
@@ -471,6 +478,13 @@ func (c *Client) Begin(ctx context.Context, hash, dir string, indexes []int) err
 		return fmt.Errorf("could not choose the folder")
 	}
 	c.releaseForce(ctx, qb, hash)
+	if _, err := c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
+		"hashes": {hash}, "tags": {stagingTag},
+	}); err != nil {
+		slog.Warn("🧲 could not clear the staging tag", "hash", hash, "err", err)
+		return fmt.Errorf("could not start the download")
+	}
+	c.markStaged(hash, false)
 	if err := c.postAny(ctx, qb, []string{"torrents/start", "torrents/resume"}, url.Values{
 		"hashes": {hash},
 	}); err != nil {
@@ -495,7 +509,42 @@ func (c *Client) Discard(ctx context.Context, hash string) error {
 		slog.Warn("🧲 could not discard torrent", "hash", hash, "err", err)
 		return err
 	}
+	c.markStaged(hash, false)
 	return nil
+}
+
+const stagingTag = "staged"
+
+func (c *Client) markStaged(hash string, on bool) {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	if hash == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.staged == nil {
+		c.staged = map[string]bool{}
+	}
+	if on {
+		c.staged[hash] = true
+		return
+	}
+	delete(c.staged, hash)
+}
+
+func (c *Client) isStaged(hash, tags string) bool {
+	c.mu.Lock()
+	on := c.staged[strings.ToLower(strings.TrimSpace(hash))]
+	c.mu.Unlock()
+	if on {
+		return true
+	}
+	for _, tag := range strings.Split(tags, ",") {
+		if strings.EqualFold(strings.TrimSpace(tag), stagingTag) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) addedHash(ctx context.Context, qb *qbittorrent.Client, before map[string]bool, rawURL string) (string, error) {
@@ -764,7 +813,7 @@ func (c *Client) Downloads(ctx context.Context, dir string) ([]Download, error) 
 	var out []Download
 	for _, t := range list {
 		state := string(t.State)
-		if finished(state, t.Progress) {
+		if c.isStaged(t.Hash, t.Tags) || finished(state, t.Progress) {
 			continue
 		}
 		out = append(out, Download{
@@ -789,7 +838,7 @@ func (c *Client) removeFinished(ctx context.Context, qb *qbittorrent.Client) err
 	}
 	var hashes []string
 	for _, t := range list {
-		if t.Hash != "" && finished(string(t.State), t.Progress) {
+		if t.Hash != "" && !c.isStaged(t.Hash, t.Tags) && finished(string(t.State), t.Progress) {
 			hashes = append(hashes, t.Hash)
 		}
 	}

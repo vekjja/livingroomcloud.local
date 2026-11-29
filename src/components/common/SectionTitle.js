@@ -25,6 +25,7 @@ export const SECTIONS = {
   catalog: { title: "Video Catalog", icon: VideoLibraryIcon },
   conversions: { title: "Video Conversions", icon: AutorenewIcon },
   torrents: { title: "Torrents", icon: DownloadIcon },
+  downloadOptions: { title: "Download", icon: DownloadIcon },
   downloads: { title: "Downloads", icon: DownloadingIcon },
 };
 

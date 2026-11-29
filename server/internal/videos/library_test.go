@@ -135,6 +135,7 @@ func TestDeletesTheTorrentFolderAfterSaving(t *testing.T) {
 
 type recordList struct {
 	save func(Record)
+	del  func(string)
 	rows map[string]Record
 }
 
@@ -147,6 +148,50 @@ func (r recordList) Save(_ context.Context, rec Record) error {
 
 func (r recordList) Load(context.Context) (map[string]Record, error) {
 	return r.rows, nil
+}
+
+func (r recordList) Delete(_ context.Context, path string) error {
+	if r.del != nil {
+		r.del(path)
+	}
+	return nil
+}
+
+func TestDeleteRemovesTheVideoAndCatalogRow(t *testing.T) {
+	root := t.TempDir()
+	shelf := t.TempDir()
+	dir := filepath.Join(shelf, "Film")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	video := filepath.Join(dir, "Film.mp4")
+	if err := os.WriteFile(video, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "poster.jpg"), []byte("poster"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	virtual := lib.virtualOf(video)
+	lib.entries[virtual] = &entry{Item: Item{Path: virtual, Status: Ready}, full: video}
+	var deleted string
+	lib.Catalog = recordList{del: func(path string) { deleted = path }}
+	if err := lib.Delete(context.Background(), virtual); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(video); !os.IsNotExist(err) {
+		t.Fatal("video file still exists")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("video folder still exists")
+	}
+	if deleted != virtual {
+		t.Fatalf("catalog delete = %q", deleted)
+	}
+	if _, ok := lib.entries[virtual]; ok {
+		t.Fatal("video still listed")
+	}
 }
 
 func TestReplacesTheOriginalAndKeepsItsTracks(t *testing.T) {
