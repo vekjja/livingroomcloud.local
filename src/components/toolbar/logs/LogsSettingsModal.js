@@ -224,18 +224,19 @@ export default function LogsSettingsModal({
       // to see ECONNRESET mid-stream). Ask for the last ~64KB.
       const tailBytes = 256 * 1024;
 
-      // Determine filesystem preference from config
-      const useSD = config?.log?.useSD !== false; // Default to SD if not specified
+      // The log file lives in the data directory. A media-folder path is only
+      // used when a device config still asks for it, and a 400 there is the
+      // same as a missing file: try the other place.
+      const useSD = config?.log?.useSD === true;
 
-      // Build candidates list based on filesystem preference
       const candidates = useSD
         ? [
             `/sd${logFilePath}?tail=${tailBytes}`,
-            `/lfs${logFilePath}?tail=${tailBytes}`, // Fallback to LFS
+            `/lfs${logFilePath}?tail=${tailBytes}`,
           ]
         : [
             `/lfs${logFilePath}?tail=${tailBytes}`,
-            `/sd${logFilePath}?tail=${tailBytes}`, // Fallback to SD
+            `/sd${logFilePath}?tail=${tailBytes}`,
           ];
       let lastResponse = null;
 
@@ -267,7 +268,7 @@ export default function LogsSettingsModal({
         }
 
         // If SD isn't mounted or file doesn't exist there, fall back to LFS.
-        if (response.status === 404 || response.status === 503) {
+        if (response.status === 400 || response.status === 404 || response.status === 503) {
           continue;
         }
 
