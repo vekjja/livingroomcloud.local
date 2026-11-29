@@ -92,7 +92,16 @@ type entry struct {
 	probe    probe
 	started  time.Time
 	proc     *os.Process
+	part     string
+	held     bool
+	waiting  bool
+	done     chan error
+	yield    chan struct{}
 }
+
+// errSuspended means the encode was stopped so another video can go first.
+// The ffmpeg process and the partial file stay in place.
+var errSuspended = errors.New("conversion suspended")
 
 // Library scans Root and converts what the browser cannot play in place.
 type Library struct {
@@ -266,8 +275,9 @@ func (l *Library) Retry(virtual string) bool {
 	return ok
 }
 
-// Prioritize moves a queued conversion earlier ("up") or later ("down").
-// The encode that is already running stays where it is.
+// Prioritize moves a conversion earlier ("up") or later ("down").
+// Moving another video ahead of the one being encoded pauses that encode.
+// It continues from the same place when it is first in line again.
 func (l *Library) Prioritize(virtual, direction string) bool {
 	virtual = strings.TrimSpace(virtual)
 	if direction != "up" && direction != "down" {
@@ -275,10 +285,10 @@ func (l *Library) Prioritize(virtual, direction string) bool {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	queued := l.queuedLocked()
-	l.numberQueue(queued)
+	line := l.lineLocked()
+	l.numberQueue(line)
 	idx := -1
-	for i, e := range queued {
+	for i, e := range line {
 		if e.Path == virtual {
 			idx = i
 			break
@@ -291,25 +301,59 @@ func (l *Library) Prioritize(virtual, direction string) bool {
 	if direction == "down" {
 		swap = idx + 1
 	}
-	if swap < 0 || swap >= len(queued) {
+	if swap < 0 || swap >= len(line) {
 		return true
 	}
-	queued[idx].Order, queued[swap].Order = queued[swap].Order, queued[idx].Order
+	line[idx].Order, line[swap].Order = line[swap].Order, line[idx].Order
+	sort.Slice(line, func(i, j int) bool {
+		return before(line[i], line[j])
+	})
+	l.yieldIfBehindLocked(line)
 	slog.Info("🎬 conversion order changed", "path", virtual, "direction", direction)
+	l.poke()
 	return true
 }
 
-func (l *Library) queuedLocked() []*entry {
-	queued := make([]*entry, 0)
+// lineLocked is the conversion queue: the encode in progress, paused encodes
+// that still have their process, and videos waiting to start.
+func (l *Library) lineLocked() []*entry {
+	line := make([]*entry, 0)
 	for _, e := range l.entries {
-		if e.Status == Queued {
-			queued = append(queued, e)
+		switch e.Status {
+		case Queued, Converting, Paused:
+			line = append(line, e)
 		}
 	}
-	sort.Slice(queued, func(i, j int) bool {
-		return before(queued[i], queued[j])
+	sort.Slice(line, func(i, j int) bool {
+		return before(line[i], line[j])
 	})
-	return queued
+	return line
+}
+
+// yieldIfBehindLocked pauses the running encode when a different video is now
+// first. The stopped process keeps the bytes it has already written.
+func (l *Library) yieldIfBehindLocked(line []*entry) {
+	if len(line) == 0 {
+		return
+	}
+	var runner *entry
+	for _, e := range line {
+		if e.waiting && e.proc != nil {
+			runner = e
+			break
+		}
+	}
+	if runner == nil || line[0] == runner {
+		return
+	}
+	runner.held = false
+	if runner.yield == nil {
+		return
+	}
+	select {
+	case runner.yield <- struct{}{}:
+	default:
+	}
 }
 
 // numberQueue gives every queued video a unique order when some still share
@@ -374,25 +418,53 @@ func (l *Library) signal(virtual string, pause bool) bool {
 	if !ok || e.proc == nil {
 		return false
 	}
-	sig := syscall.SIGCONT
-	next := Converting
-	verb := "resumed"
 	if pause {
 		if e.Status != Converting {
 			return false
 		}
-		sig = syscall.SIGSTOP
-		next = Paused
-		verb = "paused"
-	} else if e.Status != Paused {
+		if err := e.proc.Signal(syscall.SIGSTOP); err != nil {
+			slog.Warn("🎬 could not pause conversion", "path", virtual, "err", err)
+			return false
+		}
+		e.Status = Paused
+		e.held = true
+		slog.Info("🎬 video convert paused", "path", virtual, "progress", e.Progress)
+		return true
+	}
+	if e.Status != Paused {
 		return false
 	}
-	if err := e.proc.Signal(sig); err != nil {
-		slog.Warn("🎬 could not "+verb+" conversion", "path", virtual, "err", err)
-		return false
+	e.held = false
+	if e.waiting {
+		if err := e.proc.Signal(syscall.SIGCONT); err != nil {
+			slog.Warn("🎬 could not resume conversion", "path", virtual, "err", err)
+			return false
+		}
+		e.Status = Converting
+		slog.Info("🎬 video convert resumed", "path", virtual, "progress", e.Progress)
+		return true
 	}
-	e.Status = next
-	slog.Info("🎬 video convert "+verb, "path", virtual, "progress", e.Progress)
+	// The encode was set aside for another video. Bring it back to the front
+	// and continue the same process, with the progress it already reached.
+	line := l.lineLocked()
+	if len(line) > 0 {
+		front := line[0].Order
+		if front < 1 {
+			front = 1
+		}
+		for _, other := range line {
+			if other != e && other.Order <= e.Order {
+				other.Order++
+			}
+		}
+		e.Order = front
+		sort.Slice(line, func(i, j int) bool {
+			return before(line[i], line[j])
+		})
+		l.yieldIfBehindLocked(line)
+	}
+	slog.Info("🎬 video convert resumed", "path", virtual, "progress", e.Progress)
+	l.poke()
 	return true
 }
 
@@ -449,8 +521,19 @@ func (l *Library) sweepParts(root string) {
 	if root == "" {
 		return
 	}
+	l.mu.Lock()
+	keep := map[string]bool{}
+	for _, e := range l.entries {
+		if e.part != "" {
+			keep[e.part] = true
+		}
+	}
+	l.mu.Unlock()
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d == nil || d.IsDir() {
+			return nil
+		}
+		if keep[path] {
 			return nil
 		}
 		name := d.Name()
@@ -952,16 +1035,28 @@ func (l *Library) check(ctx context.Context, full, virtual, stamp string) *entry
 func (l *Library) next() *entry {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	var pick *entry
-	for _, e := range l.entries {
-		if e.Status == Queued && (pick == nil || before(e, pick)) {
-			pick = e
+	line := l.lineLocked()
+	l.numberQueue(line)
+	if len(line) == 0 || line[0].held {
+		return nil
+	}
+	pick := line[0]
+	switch pick.Status {
+	case Converting:
+		return nil
+	case Paused:
+		if pick.proc == nil {
+			return nil
 		}
-	}
-	if pick != nil {
+		// Same ffmpeg process, same partial file, same progress.
+		pick.Status = Converting
+		return pick
+	case Queued:
 		pick.Status, pick.Progress, pick.started = Converting, 0, time.Now()
+		return pick
+	default:
+		return nil
 	}
-	return pick
 }
 
 func (l *Library) convert(ctx context.Context, e *entry) {
@@ -990,8 +1085,10 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 		}
 		e.legacy = ""
 	}
-	rel := l.identify(ctx, e)
-	e.target = l.destination(e.full, rel)
+	if e.proc == nil {
+		rel := l.identify(ctx, e)
+		e.target = l.destination(e.full, rel)
+	}
 	if e.moveOnly {
 		slog.Info("📚 moving video into the library", "path", e.Path, "to", e.target)
 		if mkErr := os.MkdirAll(filepath.Dir(e.target), 0o755); mkErr != nil {
@@ -999,17 +1096,39 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 		} else if err = moveFile(e.full, e.target); err == nil {
 			l.removeDownload(e.full)
 		}
+	} else if e.proc != nil && e.part != "" {
+		tmp = e.part
+		slog.Info("🎬 video convert resumed", "path", e.Path, "progress", e.Progress)
+		err = l.transcode(ctx, e, tmp)
+		if err == nil {
+			err = verify(ctx, tmp, e.Duration)
+		}
 	} else if tmp == "" {
 		if mkErr := os.MkdirAll(filepath.Dir(e.target), 0o755); mkErr != nil {
 			err = mkErr
 		} else {
 			tmp = filepath.Join(filepath.Dir(e.target), "."+filepath.Base(e.target)+".part")
+			l.mu.Lock()
+			e.part = tmp
+			l.mu.Unlock()
 			slog.Info("🎬 video convert", "path", e.Path, "to", e.target, "changes", strings.Join(e.Changes, ", "))
 			err = l.transcode(ctx, e, tmp)
 			if err == nil {
 				err = verify(ctx, tmp, e.Duration)
 			}
 		}
+	}
+	if errors.Is(err, errSuspended) {
+		l.mu.Lock()
+		e.Status = Paused
+		e.held = false
+		if tmp != "" {
+			e.part = tmp
+		}
+		progress := e.Progress
+		l.mu.Unlock()
+		slog.Info("🎬 video convert paused for a higher priority", "path", e.Path, "progress", progress)
+		return
 	}
 	// A paused download can resume while ffmpeg reads it. That copy is incomplete.
 	// A plain move has already taken the file, so there is nothing to recheck.
@@ -1023,8 +1142,13 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 	} else if err == nil {
 		info, err = os.Stat(e.target)
 	}
-	if err != nil && tmp != "" && !reused {
+	if err != nil && tmp != "" && !reused && !errors.Is(err, errSuspended) {
 		_ = os.Remove(tmp)
+		l.mu.Lock()
+		if e.part == tmp {
+			e.part = ""
+		}
+		l.mu.Unlock()
 	}
 	if err == nil {
 		l.remember(ctx, e)
@@ -1462,6 +1586,9 @@ func (l *Library) onShelf(full string) bool {
 }
 
 func (l *Library) transcode(ctx context.Context, e *entry, out string) error {
+	if e.proc != nil {
+		return l.waitEncode(ctx, e, true)
+	}
 	cmd := exec.CommandContext(ctx, "ffmpeg", ffmpegArgs(e.full, out, e.probe, planFor(e.probe))...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -1472,39 +1599,117 @@ func (l *Library) transcode(ctx context.Context, e *entry, out string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	done := make(chan error, 1)
+	yield := make(chan struct{}, 1)
 	l.mu.Lock()
 	e.proc = cmd.Process
+	e.part = out
+	e.done = done
+	e.yield = yield
 	l.mu.Unlock()
-	defer func() {
-		l.mu.Lock()
-		e.proc = nil
-		l.mu.Unlock()
+	go func() {
+		lines := bufio.NewScanner(stdout)
+		for lines.Scan() {
+			key, value, ok := strings.Cut(lines.Text(), "=")
+			if !ok || e.Duration <= 0 {
+				continue
+			}
+			seconds := 0.0
+			switch key {
+			case "out_time_us", "out_time_ms":
+				// Both are microseconds. out_time_ms keeps the old name.
+				us, err := strconv.ParseFloat(value, 64)
+				if err != nil {
+					continue
+				}
+				seconds = us / 1e6
+			case "out_time":
+				seconds = clockSeconds(value)
+			default:
+				continue
+			}
+			if seconds <= 0 {
+				continue
+			}
+			progress := min(max(seconds/e.Duration, 0), 0.99)
+			l.mu.Lock()
+			if progress > e.Progress {
+				e.Progress = progress
+			}
+			l.mu.Unlock()
+		}
+		err := cmd.Wait()
+		if err != nil {
+			if msg := stderr.lastLine(); msg != "" {
+				err = errors.New(msg)
+			}
+		}
+		done <- err
 	}()
 	// Leave the CPU to the dashboard and playback while a long encode runs.
 	_ = syscall.Setpriority(syscall.PRIO_PROCESS, cmd.Process.Pid, 10)
+	return l.waitEncode(ctx, e, false)
+}
 
-	lines := bufio.NewScanner(stdout)
-	for lines.Scan() {
-		key, value, ok := strings.Cut(lines.Text(), "=")
-		if !ok || (key != "out_time_us" && key != "out_time_ms") || e.Duration <= 0 {
-			continue
-		}
-		us, err := strconv.ParseFloat(value, 64)
-		if err != nil {
-			continue
-		}
-		progress := min(max(us/1e6/e.Duration, 0), 0.99)
+// waitEncode blocks until ffmpeg finishes, the server stops, or another video
+// is moved ahead of this one. A pause keeps the process, so continuing it
+// writes the rest of the same partial file.
+func (l *Library) waitEncode(ctx context.Context, e *entry, resume bool) error {
+	l.mu.Lock()
+	proc, done, yield := e.proc, e.done, e.yield
+	e.waiting = true
+	l.mu.Unlock()
+	if resume && proc != nil {
+		_ = proc.Signal(syscall.SIGCONT)
+	}
+	defer func() {
 		l.mu.Lock()
-		e.Progress = progress
+		e.waiting = false
 		l.mu.Unlock()
+	}()
+	if done == nil {
+		return errors.New("conversion is not running")
 	}
-	if err := cmd.Wait(); err != nil {
-		if msg := stderr.lastLine(); msg != "" {
-			return errors.New(msg)
-		}
+	select {
+	case err := <-done:
+		l.mu.Lock()
+		e.proc = nil
+		e.done = nil
+		e.yield = nil
+		e.part = ""
+		l.mu.Unlock()
 		return err
+	case <-yield:
+		if proc != nil {
+			_ = proc.Signal(syscall.SIGSTOP)
+		}
+		return errSuspended
+	case <-ctx.Done():
+		if proc != nil {
+			_ = proc.Kill()
+		}
+		<-done
+		l.mu.Lock()
+		e.proc = nil
+		e.done = nil
+		e.yield = nil
+		l.mu.Unlock()
+		return ctx.Err()
 	}
-	return nil
+}
+
+func clockSeconds(value string) float64 {
+	parts := strings.Split(value, ":")
+	if len(parts) != 3 {
+		return 0
+	}
+	hours, errH := strconv.ParseFloat(parts[0], 64)
+	mins, errM := strconv.ParseFloat(parts[1], 64)
+	secs, errS := strconv.ParseFloat(parts[2], 64)
+	if errH != nil || errM != nil || errS != nil {
+		return 0
+	}
+	return hours*3600 + mins*60 + secs
 }
 
 // sourceChanged puts a video back to copying when its file is not the one

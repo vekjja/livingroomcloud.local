@@ -483,14 +483,19 @@ func TestPauseAndResumeHoldTheEncoder(t *testing.T) {
 	lib := New(t.TempDir(), "/Videos", t.TempDir())
 	const path = "/Videos/show.mkv"
 	lib.entries[path] = &entry{
-		Item: Item{Path: path, Status: Converting, Progress: 0.4},
-		proc: cmd.Process,
+		Item:    Item{Path: path, Status: Converting, Progress: 0.4},
+		proc:    cmd.Process,
+		waiting: true,
+		yield:   make(chan struct{}, 1),
 	}
 	if lib.Pause("/Videos/missing.mkv") || !lib.Pause(path) || lib.Pause(path) {
 		t.Fatal("pause did not freeze the running encode once")
 	}
 	if got := statuses(lib)[path]; got != Paused {
 		t.Fatalf("status = %s", got)
+	}
+	if got := lib.entries[path].Progress; got != 0.4 {
+		t.Fatalf("progress after pause = %v", got)
 	}
 	state, err := exec.Command("ps", "-o", "state=", "-p", strconv.Itoa(cmd.Process.Pid)).Output()
 	if err != nil {
@@ -504,6 +509,60 @@ func TestPauseAndResumeHoldTheEncoder(t *testing.T) {
 	}
 	if got := statuses(lib)[path]; got != Converting {
 		t.Fatalf("status = %s", got)
+	}
+	if got := lib.entries[path].Progress; got != 0.4 {
+		t.Fatalf("progress after resume = %v", got)
+	}
+}
+
+func TestPriorityPausesTheRunningEncode(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	yield := make(chan struct{}, 1)
+	const running = "/Videos/now.mkv"
+	const waiting = "/Videos/later.mkv"
+	lib.entries = map[string]*entry{
+		running: {
+			Item:    Item{Path: running, Status: Converting, Progress: 0.35, Order: 1},
+			proc:    cmd.Process,
+			waiting: true,
+			part:    filepath.Join(t.TempDir(), "partial.mp4.part"),
+			yield:   yield,
+		},
+		waiting: {Item: Item{Path: waiting, Status: Queued, Order: 2}},
+	}
+	if !lib.Prioritize(waiting, "up") {
+		t.Fatal("up did not move the queued video ahead")
+	}
+	select {
+	case <-yield:
+	default:
+		t.Fatal("the running encode was not asked to pause")
+	}
+	if lib.entries[waiting].Order >= lib.entries[running].Order {
+		t.Fatalf("orders running=%d waiting=%d", lib.entries[running].Order, lib.entries[waiting].Order)
+	}
+	lib.entries[running].Status = Paused
+	lib.entries[running].waiting = false
+	next := lib.next()
+	if next == nil || next.Path != waiting {
+		t.Fatalf("next = %+v", next)
+	}
+	lib.entries[waiting].Status = Ready
+	lib.entries[running].Status = Paused
+	resumed := lib.next()
+	if resumed == nil || resumed.Path != running {
+		t.Fatalf("resumed = %+v", resumed)
+	}
+	if resumed.Progress != 0.35 {
+		t.Fatalf("progress = %v", resumed.Progress)
 	}
 }
 
@@ -555,9 +614,6 @@ func TestConversionOrderPicksTheEarlierFile(t *testing.T) {
 	}
 	if got := lib.entries["/Videos/a.mkv"].Order; got != 2 {
 		t.Fatalf("a order after down = %d", got)
-	}
-	if lib.Prioritize("/Videos/c.mkv", "up") {
-		t.Fatal("the running encode was reordered")
 	}
 	// a is back at the end, so b still runs first.
 	next := lib.next()

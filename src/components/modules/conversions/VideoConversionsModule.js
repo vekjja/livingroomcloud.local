@@ -26,11 +26,10 @@ function label(item) {
 }
 
 function queueRank(status) {
-  if (status === "converting" || status === "paused") return 0;
-  if (status === "queued") return 1;
-  if (status === "copying") return 2;
-  if (status === "failed") return 3;
-  return 4;
+  if (status === "converting" || status === "paused" || status === "queued") return 0;
+  if (status === "copying") return 1;
+  if (status === "failed") return 2;
+  return 3;
 }
 
 function byQueue(a, b) {
@@ -103,8 +102,10 @@ export default function VideoConversionsModule({
   const [tick, setTick] = useState(0);
 
   const pending = (items || []).filter((item) => item.status !== "ready").sort(byQueue);
-  const queued = pending.filter((item) => item.status === "queued");
-  const queuedPlace = new Map(queued.map((item, index) => [item.path, index]));
+  const line = pending.filter((item) =>
+    ["queued", "converting", "paused"].includes(item.status)
+  );
+  const linePlace = new Map(line.map((item, index) => [item.path, index]));
   const busy = pending.some((item) =>
     ["converting", "paused", "queued", "copying"].includes(item.status)
   );
@@ -224,12 +225,12 @@ export default function VideoConversionsModule({
                         </Typography>
                       ) : null}
                     </Box>
-                    {item.status === "queued" ? (
+                    {["queued", "converting", "paused"].includes(item.status) ? (
                       <>
                         <IconButton
                           size="small"
                           aria-label="Convert sooner"
-                          disabled={queuedPlace.get(item.path) === 0}
+                          disabled={linePlace.get(item.path) === 0}
                           onClick={() => handlePriority(item.path, "up")}
                         >
                           <ArrowUpwardIcon fontSize="small" />
@@ -237,7 +238,7 @@ export default function VideoConversionsModule({
                         <IconButton
                           size="small"
                           aria-label="Convert later"
-                          disabled={queuedPlace.get(item.path) === queued.length - 1}
+                          disabled={linePlace.get(item.path) === line.length - 1}
                           onClick={() => handlePriority(item.path, "down")}
                         >
                           <ArrowDownwardIcon fontSize="small" />
