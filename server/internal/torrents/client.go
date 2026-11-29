@@ -4,11 +4,13 @@
 package torrents
 
 import (
+	"bytes"
 	"context"
 	"encoding/base32"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net"
@@ -16,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -113,8 +116,10 @@ func (c *Client) session(ctx context.Context) (*qbittorrent.Client, error) {
 	return c.qb, nil
 }
 
-// prepareQueue keeps a single download running and drops a torrent once it
-// has finished, leaving the files in place.
+// prepareQueue keeps a single download running. A finished torrent is removed
+// later by removeFinished, after qBittorrent has renamed the files. A share
+// ratio of 0 is reached as soon as a torrent has uploaded nothing, so that
+// limit would delete it while the files were still incomplete.
 func (c *Client) prepareQueue(ctx context.Context, qb *qbittorrent.Client) error {
 	if c.queueReady {
 		return nil
@@ -124,9 +129,8 @@ func (c *Client) prepareQueue(ctx context.Context, qb *qbittorrent.Client) error
 		"max_active_downloads": 1,
 		"max_active_uploads":   0,
 		"max_active_torrents":  1,
-		"max_ratio_enabled":    true,
-		"max_ratio":            0,
-		"max_ratio_act":        1,
+		"max_ratio_enabled":    false,
+		"max_ratio":            -1,
 		// A partial file keeps a .!qB suffix, so a pause cannot look like a
 		// finished video to the converter.
 		"incomplete_files_ext": true,
@@ -342,8 +346,8 @@ func searchRunning(status string) bool {
 
 // Add starts a magnet or torrent URL into dir, which must already exist.
 func (c *Client) Add(ctx context.Context, rawURL, dir string) error {
-	rawURL = strings.TrimSpace(rawURL)
-	if err := allowedURL(rawURL); err != nil {
+	rawURL, err := resolveTorrentURL(ctx, rawURL)
+	if err != nil {
 		return err
 	}
 	dir = filepath.Clean(dir)
@@ -383,8 +387,8 @@ type Staged struct {
 // Stage adds the torrent without downloading so its file list can be shown.
 // dir is only a holding folder until Begin moves it.
 func (c *Client) Stage(ctx context.Context, rawURL, dir string) (Staged, error) {
-	rawURL = strings.TrimSpace(rawURL)
-	if err := allowedURL(rawURL); err != nil {
+	rawURL, err := resolveTorrentURL(ctx, rawURL)
+	if err != nil {
 		return Staged{}, err
 	}
 	dir = filepath.Clean(dir)
@@ -1066,6 +1070,70 @@ func infoHash(raw string) string {
 	return ""
 }
 
+var magnetHref = regexp.MustCompile(`(?i)href\s*=\s*["'](magnet:[^"']+)["']`)
+
+// resolveTorrentURL turns a listing page into the magnet it points at.
+// Search plugins such as LimeTorrents put the episode page in the result,
+// and qBittorrent cannot read that page as a torrent file. The page itself
+// holds the magnet link.
+func resolveTorrentURL(ctx context.Context, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if err := allowedURL(raw); err != nil {
+		return "", err
+	}
+	u, err := url.Parse(raw)
+	if err != nil || strings.EqualFold(u.Scheme, "magnet") {
+		return raw, nil
+	}
+	if strings.HasSuffix(strings.ToLower(u.Path), ".torrent") {
+		return raw, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return "", fmt.Errorf("could not read the torrent")
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		slog.Warn("🧲 could not open torrent page", "host", u.Host, "err", oneLine(err))
+		return "", fmt.Errorf("could not read the torrent")
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil || res.StatusCode != http.StatusOK {
+		slog.Warn("🧲 could not open torrent page", "host", u.Host, "status", res.StatusCode)
+		return "", fmt.Errorf("could not read the torrent")
+	}
+	if torrentFile(res.Header.Get("Content-Type"), body) {
+		return raw, nil
+	}
+	match := magnetHref.FindSubmatch(body)
+	if match == nil {
+		slog.Warn("🧲 torrent page has no magnet", "host", u.Host)
+		return "", fmt.Errorf("that listing has no torrent link")
+	}
+	magnet := html.UnescapeString(string(match[1]))
+	if err := allowedURL(magnet); err != nil {
+		return "", err
+	}
+	slog.Info("🧲 using the magnet from the torrent page", "host", u.Host)
+	return magnet, nil
+}
+
+func torrentFile(contentType string, body []byte) bool {
+	kind := strings.ToLower(contentType)
+	if strings.Contains(kind, "bittorrent") || strings.Contains(kind, "octet-stream") {
+		return len(body) > 0 && body[0] == 'd'
+	}
+	window := body
+	if len(window) > 4096 {
+		window = window[:4096]
+	}
+	return len(window) > 11 && window[0] == 'd' && bytes.Contains(window, []byte("4:info"))
+}
+
 func allowedURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" {
@@ -1080,11 +1148,13 @@ func allowedURL(raw string) error {
 }
 
 func finished(state string, progress float64) bool {
+	if progress < 1 {
+		return false
+	}
 	switch state {
-	case "uploading", "pausedUP", "stoppedUP", "queuedUP", "stalledUP", "checkingUP", "forcedUP":
+	case "uploading", "pausedUP", "stoppedUP", "queuedUP", "stalledUP", "checkingUP", "forcedUP",
+		"downloading", "stalledDL", "forcedDL", "queuedDL", "pausedDL", "stoppedDL":
 		return true
-	case "downloading", "stalledDL", "forcedDL", "queuedDL", "pausedDL", "stoppedDL":
-		return progress >= 1
 	default:
 		return false
 	}

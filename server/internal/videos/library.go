@@ -39,14 +39,57 @@ const (
 )
 
 // Download folders that hold a file until it is complete, like Safari's
-// name.mkv.download/. Incomplete single files (.part, .crdownload, .!qB) are
-// already skipped because their extension is not a video.
+// name.mkv.download/. A single file that is still downloading keeps a suffix
+// such as .part, .crdownload, or .!qB, so the walk skips it. A .!qB file whose
+// torrent is gone and whose bytes are a real video is renamed back.
 var partialDirs = []string{".download", ".crdownload", ".part"}
 
 var extensions = map[string]bool{
 	".mp4": true, ".m4v": true, ".mov": true, ".mkv": true, ".webm": true,
 	".avi": true, ".wmv": true, ".flv": true, ".ts": true, ".m2ts": true,
 	".mpg": true, ".mpeg": true, ".3gp": true,
+}
+
+// videoStem reports the real filename under qBittorrent's incomplete suffix.
+func videoStem(name string) (string, bool) {
+	const suffix = ".!qB"
+	if !strings.HasSuffix(name, suffix) {
+		return "", false
+	}
+	stem := strings.TrimSuffix(name, suffix)
+	if !extensions[strings.ToLower(filepath.Ext(stem))] || isSample(stem) {
+		return "", false
+	}
+	return stem, true
+}
+
+// looksLikeVideo recognizes a finished Matroska or MP4 file. qBittorrent
+// preallocates the full size and writes the header first, so a file that is
+// still zeros after the header stays out of the converter.
+func looksLikeVideo(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, 12)
+	n, _ := f.Read(buf)
+	header := n >= 4 && bytes.Equal(buf[:4], []byte{0x1a, 0x45, 0xdf, 0xa3})
+	if !header {
+		header = n >= 8 && bytes.Equal(buf[4:8], []byte("ftyp"))
+	}
+	if !header {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil || info.Size() <= 64*1024 {
+		return err == nil
+	}
+	tail := make([]byte, 64*1024)
+	if _, err := f.ReadAt(tail, info.Size()-int64(len(tail))); err != nil {
+		return false
+	}
+	return bytes.IndexFunc(tail, func(r rune) bool { return r != 0 }) >= 0
 }
 
 // ErrNotReady is returned for a video that is still waiting to be converted.
@@ -565,6 +608,7 @@ func (l *Library) scan(ctx context.Context) {
 		mod                  time.Time
 	}
 	var files []found
+	var leftovers []string
 	l.sweepParts(l.Root)
 	l.sweepParts(l.Shelf)
 	err := filepath.WalkDir(l.Root, func(path string, d fs.DirEntry, err error) error {
@@ -581,7 +625,13 @@ func (l *Library) scan(ctx context.Context) {
 			}
 			return nil
 		}
-		if d.IsDir() || !extensions[strings.ToLower(filepath.Ext(path))] || isSample(name) {
+		if d.IsDir() || isSample(name) {
+			return nil
+		}
+		if !extensions[strings.ToLower(filepath.Ext(path))] {
+			if _, ok := videoStem(name); ok {
+				leftovers = append(leftovers, path)
+			}
 			return nil
 		}
 		info, err := d.Info()
@@ -613,6 +663,28 @@ func (l *Library) scan(ctx context.Context) {
 	held, holdErr := l.downloadHold(ctx)
 	if holdErr != nil {
 		slog.Warn("🎬 could not check unfinished downloads", "err", oneLine(holdErr))
+	}
+	for _, full := range leftovers {
+		dest := strings.TrimSuffix(full, ".!qB")
+		if l.blocked(held, holdErr, full) || l.blocked(held, holdErr, dest) || !looksLikeVideo(full) {
+			continue
+		}
+		if _, err := os.Stat(dest); err == nil {
+			continue
+		}
+		if err := os.Rename(full, dest); err != nil {
+			slog.Warn("📥 could not finish the download name", "path", full, "err", err)
+			continue
+		}
+		info, err := os.Stat(dest)
+		if err != nil {
+			continue
+		}
+		slog.Info("📥 download finished", "path", l.virtualOf(dest), "size", info.Size())
+		files = append(files, found{
+			full: dest, virtual: l.virtualOf(dest), stamp: stampOf(info),
+			size: info.Size(), mod: info.ModTime(),
+		})
 	}
 
 	seen := make(map[string]bool, len(files))

@@ -1,6 +1,7 @@
 package videos
 
 import (
+	"bytes"
 	"context"
 	"image"
 	"image/color"
@@ -796,6 +797,72 @@ func TestSamePictureMatchesARecompressedPoster(t *testing.T) {
 	}
 	if samePicture(scene, poster) {
 		t.Fatal("an episode frame should not match the show poster")
+	}
+}
+
+func TestFinishedDownloadDropsTheIncompleteSuffix(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "Show")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	done := filepath.Join(dir, "Episode.mkv.!qB")
+	empty := filepath.Join(dir, "Missing.mkv.!qB")
+	partial := filepath.Join(dir, "Partial.mkv.!qB")
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.WriteFile(done, append([]byte{0x1a, 0x45, 0xdf, 0xa3}, bytes.Repeat([]byte{1}, 32)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(empty, bytes.Repeat([]byte{0}, 64), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	padded := append([]byte{0x1a, 0x45, 0xdf, 0xa3}, bytes.Repeat([]byte{0}, 80*1024)...)
+	if err := os.WriteFile(partial, padded, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{done, empty, partial} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Settle = 0
+	lib.Unfinished = func(context.Context) ([]string, error) { return nil, nil }
+	lib.scan(context.Background())
+	if _, err := os.Stat(filepath.Join(dir, "Episode.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(empty); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(partial); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := statuses(lib)["/Videos/Show/Episode.mkv"]; !ok {
+		t.Fatalf("finished download was not queued: %v", statuses(lib))
+	}
+	if _, ok := statuses(lib)["/Videos/Show/Missing.mkv"]; ok {
+		t.Fatal("an empty download was queued")
+	}
+}
+
+func TestActiveDownloadKeepsTheIncompleteSuffix(t *testing.T) {
+	root := t.TempDir()
+	full := filepath.Join(root, "paused.mkv.!qB")
+	if err := os.WriteFile(full, []byte{0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Settle = 0
+	lib.Unfinished = func(context.Context) ([]string, error) {
+		return []string{strings.TrimSuffix(full, ".!qB")}, nil
+	}
+	lib.scan(context.Background())
+	if _, err := os.Stat(full); err != nil {
+		t.Fatal(err)
+	}
+	if len(statuses(lib)) != 0 {
+		t.Fatalf("active download was adopted: %v", statuses(lib))
 	}
 }
 

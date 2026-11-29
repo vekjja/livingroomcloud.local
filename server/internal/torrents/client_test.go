@@ -116,8 +116,9 @@ func TestQueueRemovesFinishedAndKeepsOrder(t *testing.T) {
 			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/app/setPreferences":
 			_ = r.ParseForm()
-			if !strings.Contains(r.PostForm.Get("json"), `"max_active_downloads":1`) {
-				t.Errorf("queue = %s", r.PostForm.Get("json"))
+			prefs := r.PostForm.Get("json")
+			if !strings.Contains(prefs, `"max_active_downloads":1`) || !strings.Contains(prefs, `"max_ratio_enabled":false`) {
+				t.Errorf("queue = %s", prefs)
 			}
 			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/torrents/delete":
@@ -434,6 +435,38 @@ func TestUnfinishedPathsKeepsPausedFiles(t *testing.T) {
 		if !want[path] {
 			t.Fatalf("paths = %v", paths)
 		}
+	}
+}
+
+func TestTorrentPageUsesItsMagnet(t *testing.T) {
+	const magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&amp;dn=Bob"
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		if strings.HasSuffix(r.URL.Path, "empty.html") {
+			_, _ = io.WriteString(w, `<html>nothing here</html>`)
+			return
+		}
+		_, _ = io.WriteString(w, `<a href="`+magnet+`">download</a>`)
+	}))
+	defer page.Close()
+	got, err := resolveTorrentURL(context.Background(), page.URL+"/Bob-s-Burgers-torrent-1.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Bob" {
+		t.Fatalf("link = %q", got)
+	}
+	if _, err := resolveTorrentURL(context.Background(), page.URL+"/empty.html"); err == nil {
+		t.Fatal("a page without a magnet was accepted")
+	}
+}
+
+func TestFinishedWaitsUntilTheDownloadIsComplete(t *testing.T) {
+	if finished("stalledUP", 0) || finished("uploading", 0.4) || finished("downloading", 0.99) {
+		t.Fatal("an unfinished torrent was treated as done")
+	}
+	if !finished("stalledUP", 1) || !finished("uploading", 1) {
+		t.Fatal("a completed torrent was kept")
 	}
 }
 
