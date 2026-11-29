@@ -211,15 +211,11 @@ func lanIPv4() (name, ip string, ok bool) {
 	return "", "", false
 }
 
-// searchPluginFiles are the official qBittorrent engines. Each one queries a
-// public torrent index, which is how a search reaches the web.
+// searchPluginFiles are the indexes a search may use. qBittorrent runs a few
+// engines at a time and waits on that batch. The other official engines sit
+// on dead or blocked sites, so a fresh install fills every slot with an
+// engine that never answers and the one that works never runs.
 var searchPluginFiles = []string{
-	"eztv.py",
-	"limetorrents.py",
-	"piratebay.py",
-	"solidtorrents.py",
-	"torlock.py",
-	"torrentproject.py",
 	"torrentscsv.py",
 }
 
@@ -240,7 +236,7 @@ func (c *Client) StartSearch(ctx context.Context, query string) (Search, error) 
 	}
 	body, err := c.form(ctx, qb, http.MethodPost, "search/start", url.Values{
 		"pattern":  {query},
-		"plugins":  {"all"},
+		"plugins":  {strings.Join(searchPluginNames(), "|")},
 		"category": {"all"},
 	})
 	if err != nil {
@@ -975,8 +971,16 @@ type searchPlugin struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// ensurePlugins turns on web search. qBittorrent ships with no indexes, so the
-// first search installs the official plugins and enables any that are present.
+func searchPluginNames() []string {
+	names := make([]string, len(searchPluginFiles))
+	for i, file := range searchPluginFiles {
+		names[i] = strings.TrimSuffix(file, ".py")
+	}
+	return names
+}
+
+// ensurePlugins installs the working indexes and turns the others off. A
+// plugin that never answers occupies a search slot for the whole query.
 func (c *Client) ensurePlugins(ctx context.Context, qb *qbittorrent.Client) error {
 	body, err := c.form(ctx, qb, http.MethodGet, "search/plugins", nil)
 	if err != nil {
@@ -986,33 +990,73 @@ func (c *Client) ensurePlugins(ctx context.Context, qb *qbittorrent.Client) erro
 	if err := json.Unmarshal(body, &plugins); err != nil {
 		return fmt.Errorf("qBittorrent could not search the web")
 	}
-	var disabled []string
+	wanted := map[string]bool{}
+	for _, name := range searchPluginNames() {
+		wanted[name] = true
+	}
+	present := map[string]bool{}
+	var turnOn, turnOff []string
 	for _, plugin := range plugins {
-		if plugin.Enabled {
-			return nil
+		if plugin.Name == "" {
+			continue
 		}
-		if plugin.Name != "" {
-			disabled = append(disabled, plugin.Name)
+		present[plugin.Name] = true
+		if wanted[plugin.Name] {
+			if !plugin.Enabled {
+				turnOn = append(turnOn, plugin.Name)
+			}
+			continue
+		}
+		if plugin.Enabled {
+			turnOff = append(turnOff, plugin.Name)
 		}
 	}
-	if len(disabled) > 0 {
-		_, err = c.form(ctx, qb, http.MethodPost, "search/enablePlugin", url.Values{
-			"names": {strings.Join(disabled, "|")},
-		})
+	missing := false
+	for name := range wanted {
+		if !present[name] {
+			missing = true
+			break
+		}
+	}
+	if missing {
+		sources := make([]string, len(searchPluginFiles))
+		for i, name := range searchPluginFiles {
+			sources[i] = searchPluginBase + name
+		}
+		if _, err = c.formTimeout(ctx, qb, http.MethodPost, "search/installPlugin", url.Values{
+			"sources": {strings.Join(sources, "|")},
+		}, 2*time.Minute); err != nil {
+			slog.Warn("🧲 could not install search plugins", "err", err)
+			return fmt.Errorf("qBittorrent could not search the web")
+		}
+		slog.Info("🧲 installed torrent search plugins", "count", len(sources))
+		turnOn = searchPluginNames()
+	}
+	if err = c.setPlugins(ctx, qb, turnOff, false); err != nil {
 		return err
 	}
-	sources := make([]string, len(searchPluginFiles))
-	for i, name := range searchPluginFiles {
-		sources[i] = searchPluginBase + name
+	if len(turnOff) > 0 {
+		slog.Info("🧲 disabled torrent search plugins that do not answer", "plugins", strings.Join(turnOff, ","))
 	}
-	if _, err = c.formTimeout(ctx, qb, http.MethodPost, "search/installPlugin", url.Values{
-		"sources": {strings.Join(sources, "|")},
-	}, 2*time.Minute); err != nil {
-		slog.Warn("🧲 could not install search plugins", "err", err)
-		return fmt.Errorf("qBittorrent could not search the web")
+	if err = c.setPlugins(ctx, qb, turnOn, true); err != nil {
+		return err
 	}
-	slog.Info("🧲 installed torrent search plugins", "count", len(sources))
 	return nil
+}
+
+func (c *Client) setPlugins(ctx context.Context, qb *qbittorrent.Client, names []string, enabled bool) error {
+	if len(names) == 0 {
+		return nil
+	}
+	flag := "false"
+	if enabled {
+		flag = "true"
+	}
+	_, err := c.form(ctx, qb, http.MethodPost, "search/enablePlugin", url.Values{
+		"names":  {strings.Join(names, "|")},
+		"enable": {flag},
+	})
+	return err
 }
 
 func (c *Client) form(ctx context.Context, qb *qbittorrent.Client, method, path string, values url.Values) ([]byte, error) {

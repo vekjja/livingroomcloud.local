@@ -79,6 +79,8 @@ func TestInstallsWebSearchPlugins(t *testing.T) {
 			_ = r.ParseForm()
 			sources = r.PostForm.Get("sources")
 			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/search/enablePlugin":
+			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/search/start":
 			_, _ = io.WriteString(w, `{"id":3}`)
 		case "/api/v2/search/results":
@@ -101,6 +103,52 @@ func TestInstallsWebSearchPlugins(t *testing.T) {
 		t.Fatalf("sources = %q", sources)
 	}
 	if found.ID != 3 || len(found.Results) != 1 || found.Results[0].URL == "" {
+		t.Fatalf("search = %+v", found)
+	}
+}
+
+func TestSearchLeavesOutIndexesThatDoNotAnswer(t *testing.T) {
+	var disabled, started string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/search/plugins":
+			_, _ = io.WriteString(w, `[{"name":"torrentscsv","enabled":true},{"name":"piratebay","enabled":true},{"name":"eztv","enabled":true}]`)
+		case "/api/v2/search/enablePlugin":
+			_ = r.ParseForm()
+			if r.PostForm.Get("enable") == "false" {
+				disabled = r.PostForm.Get("names")
+			}
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/search/start":
+			_ = r.ParseForm()
+			started = r.PostForm.Get("plugins")
+			_, _ = io.WriteString(w, `{"id":4}`)
+		case "/api/v2/search/results":
+			_, _ = io.WriteString(w, `{"status":"Stopped","results":[{"fileName":"Show","fileUrl":"magnet:?xt=urn:btih:abc","fileSize":10,"nbSeeders":2,"nbLeechers":0,"siteUrl":"https://torrents-csv.com"}]}`)
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[]`)
+		case "/api/v2/app/setPreferences":
+			_, _ = io.WriteString(w, "Ok.")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	found, err := New(srv.URL, "admin", "secret").StartSearch(context.Background(), "show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(disabled, "piratebay") || !strings.Contains(disabled, "eztv") || strings.Contains(disabled, "torrentscsv") {
+		t.Fatalf("disabled = %q", disabled)
+	}
+	if started != "torrentscsv" {
+		t.Fatalf("plugins = %q", started)
+	}
+	if found.ID != 4 || len(found.Results) != 1 {
 		t.Fatalf("search = %+v", found)
 	}
 }

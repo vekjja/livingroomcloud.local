@@ -12,12 +12,6 @@ livingroomcloud:
   qbit_user: admin
   qbit_url: "http://127.0.0.1:8080"
   qbit_search_plugins:
-    - eztv.py
-    - limetorrents.py
-    - piratebay.py
-    - solidtorrents.py
-    - torlock.py
-    - torrentproject.py
     - torrentscsv.py
   qbit_password: !vault |
             $ANSIBLE_VAULT;1.1;AES256
