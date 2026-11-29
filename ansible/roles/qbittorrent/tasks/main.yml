@@ -1,0 +1,72 @@
+- name: Install qBittorrent
+  become: true
+  ansible.builtin.apt:
+    name: qbittorrent-nox
+    state: present
+
+- name: Create the qBittorrent config directory
+  ansible.builtin.file:
+    path: "{{ ansible_facts.user_dir }}/.config/qBittorrent"
+    state: directory
+    mode: "0755"
+
+- name: Hash the qBittorrent WebUI password
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import base64, hashlib, os
+        password = os.environ["QBIT_PASSWORD"].encode()
+        salt = hashlib.sha256(b"livingroomcloud-qbittorrent-webui").digest()[:16]
+        key = hashlib.pbkdf2_hmac("sha512", password, salt, 100000, 64)
+        print("@ByteArray(" + base64.b64encode(salt).decode() + ":" + base64.b64encode(key).decode() + ")")
+  environment:
+    QBIT_PASSWORD: "{{ livingroomcloud.qbit_password }}"
+  register: qbit_password_hash
+  changed_when: false
+  no_log: true
+  when: livingroomcloud.qbit_password | length > 0
+
+- name: Configure qBittorrent
+  ansible.builtin.ini_file:
+    path: "{{ ansible_facts.user_dir }}/.config/qBittorrent/qBittorrent.conf"
+    owner: "{{ ansible_facts.user_id }}"
+    group: "{{ ansible_facts.user_id }}"
+    mode: "0600"
+    section: "{{ item.section }}"
+    option: "{{ item.option }}"
+    value: "{{ item.value }}"
+    no_extra_spaces: true
+  loop:
+    - { section: LegalNotice, option: Accepted, value: "true" }
+    - { section: Preferences, option: 'WebUI\Enabled', value: "true" }
+    - { section: Preferences, option: 'WebUI\Address', value: "{{ livingroomcloud.qbit_url | urlsplit('hostname') }}" }
+    - { section: Preferences, option: 'WebUI\Port', value: "{{ livingroomcloud.qbit_url | urlsplit('port') }}" }
+    - { section: Preferences, option: 'WebUI\Username', value: "{{ livingroomcloud.qbit_user }}" }
+    - { section: Preferences, option: 'WebUI\LocalHostAuth', value: "false" }
+    - { section: Preferences, option: 'Session\DefaultSavePath', value: "{{ livingroomcloud.videos | replace('~', ansible_facts.user_dir) }}" }
+  notify: Restart qBittorrent
+
+- name: Set the qBittorrent WebUI password
+  ansible.builtin.ini_file:
+    path: "{{ ansible_facts.user_dir }}/.config/qBittorrent/qBittorrent.conf"
+    owner: "{{ ansible_facts.user_id }}"
+    group: "{{ ansible_facts.user_id }}"
+    mode: "0600"
+    section: Preferences
+    option: 'WebUI\Password_PBKDF2'
+    value: '"{{ qbit_password_hash.stdout }}"'
+    no_extra_spaces: true
+  when: livingroomcloud.qbit_password | length > 0
+  notify: Restart qBittorrent
+
+- name: Start qBittorrent
+  become: true
+  ansible.builtin.systemd:
+    name: "qbittorrent-nox@{{ ansible_facts.user_id }}"
+    enabled: true
+    state: started
+    daemon_reload: true

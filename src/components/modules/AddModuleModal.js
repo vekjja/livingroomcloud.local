@@ -132,6 +132,25 @@ export default function AddModuleModal({
     onClose();
   };
 
+  const handleAddTorrents = () => {
+    const existingModules = config?.modules || [];
+    if (existingModules.some((mod) => mod.type === "torrents")) return;
+    const configToSave = {
+      modules: [
+        ...existingModules,
+        {
+          type: "torrents",
+          name: SECTIONS.torrents.title,
+          dir: "/Videos",
+          key: generateUniqueKey(existingModules),
+        },
+      ],
+    };
+    saveConfig(configToSave);
+    saveConfigToDevice(configToSave);
+    onClose();
+  };
+
   const handleAddConversions = () => {
     const existingModules = config?.modules || [];
     if (existingModules.some((mod) => mod.type === "videoConversions")) return;
@@ -184,6 +203,7 @@ export default function AddModuleModal({
   const NetworkIcon = SECTIONS.network.icon;
   const StorageIcon = SECTIONS.storage.icon;
   const ConversionsIcon = SECTIONS.conversions.icon;
+  const TorrentsIcon = SECTIONS.torrents.icon;
 
   return (
     <>
@@ -237,6 +257,21 @@ export default function AddModuleModal({
               <ListItemText
                 primary="Videos"
                 secondary="Play videos from the media library"
+              />
+            </ListItemButton>
+          </ListItem>
+
+          <ListItem disablePadding>
+            <ListItemButton
+              onClick={handleAddTorrents}
+              disabled={hasModule("torrents")}
+            >
+              <ListItemIcon>
+                <TorrentsIcon />
+              </ListItemIcon>
+              <ListItemText
+                primary={SECTIONS.torrents.title}
+                secondary="Search and download into a library folder"
               />
             </ListItemButton>
           </ListItem>

@@ -1,0 +1,129 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+
+	"livingroom.cloud/server/internal/torrents"
+)
+
+func (s *Server) listTorrents(w http.ResponseWriter, r *http.Request) {
+	if s.Torrents == nil || !s.Torrents.Configured() {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"configured": false,
+			"items":      []torrents.Download{},
+			"error":      "qBittorrent is not configured",
+		})
+		return
+	}
+	dir, err := s.downloadDir(r.URL.Query().Get("dir"))
+	if err != nil {
+		slog.Warn("🧲 torrent folder rejected", "dir", r.URL.Query().Get("dir"), "err", err)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "choose a folder in the library"})
+		return
+	}
+	items, err := s.Torrents.Downloads(r.Context(), dir)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"configured": true,
+			"items":      []torrents.Download{},
+			"error":      "qBittorrent is not available",
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "items": items})
+}
+
+func (s *Server) startTorrentSearch(w http.ResponseWriter, r *http.Request) {
+	if s.Torrents == nil || !s.Torrents.Configured() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})
+		return
+	}
+	var body struct {
+		Query string `json:"query"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "enter a search"})
+		return
+	}
+	found, err := s.Torrents.StartSearch(r.Context(), body.Query)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "qBittorrent could not search"})
+		return
+	}
+	writeJSON(w, http.StatusOK, found)
+}
+
+func (s *Server) torrentSearchResults(w http.ResponseWriter, r *http.Request) {
+	if s.Torrents == nil || !s.Torrents.Configured() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})
+		return
+	}
+	id, err := strconv.Atoi(r.URL.Query().Get("id"))
+	if err != nil || id <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing search"})
+		return
+	}
+	found, err := s.Torrents.Results(r.Context(), id)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "qBittorrent could not search"})
+		return
+	}
+	writeJSON(w, http.StatusOK, found)
+}
+
+func (s *Server) addTorrent(w http.ResponseWriter, r *http.Request) {
+	if s.Torrents == nil || !s.Torrents.Configured() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})
+		return
+	}
+	var body struct {
+		URL string `json:"url"`
+		Dir string `json:"dir"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing torrent"})
+		return
+	}
+	dir, err := s.downloadDir(body.Dir)
+	if err != nil {
+		slog.Warn("🧲 torrent folder rejected", "dir", body.Dir, "err", err)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "choose a folder in the library"})
+		return
+	}
+	if err := s.Torrents.Add(r.Context(), body.URL, dir); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// downloadDir turns a library path such as /Videos into a folder qBittorrent
+// can write. The video scanner watches that tree, so a finished download is
+// converted and cataloged with the files already there.
+func (s *Server) downloadDir(virtual string) (string, error) {
+	virtual = strings.TrimSpace(virtual)
+	if virtual == "" && s.Videos != nil {
+		virtual = s.Videos.Virtual
+	}
+	if virtual == "" {
+		return "", errors.New("missing folder")
+	}
+	if !strings.HasPrefix(virtual, "/") {
+		virtual = "/" + virtual
+	}
+	full, err := s.Files.Resolve("sd", virtual)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(full, 0o755); err != nil {
+		return "", err
+	}
+	return full, nil
+}

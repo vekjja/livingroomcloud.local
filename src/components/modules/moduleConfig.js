@@ -64,6 +64,7 @@ export function moduleCardWidth(module) {
   if (module.type === "systemInfo") return 360;
   if (module.type === "logs") return 720;
   if (module.type === "videoConversions") return 440;
+  if (module.type === "torrents") return 480;
   return 320;
 }
 

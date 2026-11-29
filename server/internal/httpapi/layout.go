@@ -12,13 +12,16 @@ import (
 
 // Layout is where this host keeps its dashboard, settings, and libraries.
 type Layout struct {
-	Data      string
-	Dashboard string
-	Log       string
-	Database  string
-	OMDBKey   string
-	Music     fsys.Library
-	Videos    fsys.Library
+	Data         string
+	Dashboard    string
+	Log          string
+	Database     string
+	OMDBKey      string
+	QbitURL      string
+	QbitUser     string
+	QbitPassword string
+	Music        fsys.Library
+	Videos       fsys.Library
 }
 
 // DefaultLayout follows the host home directory.
@@ -63,6 +66,15 @@ func ApplyHost(layout Layout, host config.Host) Layout {
 	}
 	if host.OMDBKey != "" {
 		layout.OMDBKey = host.OMDBKey
+	}
+	if host.QbitURL != "" {
+		layout.QbitURL = host.QbitURL
+	}
+	if host.QbitUser != "" {
+		layout.QbitUser = host.QbitUser
+	}
+	if host.QbitPassword != "" {
+		layout.QbitPassword = host.QbitPassword
 	}
 	return layout
 }

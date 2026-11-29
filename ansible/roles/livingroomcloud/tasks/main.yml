@@ -62,7 +62,10 @@
         "data": "{{ livingroomcloud.data_dir }}",
         "log": "{{ livingroomcloud.log }}",
         "database": "{{ livingroomcloud.database }}",
-        "omdbKey": "{{ livingroomcloud.omdb_key }}"
+        "omdbKey": "{{ livingroomcloud.omdb_key }}",
+        "qbitUrl": "{{ livingroomcloud.qbit_url }}",
+        "qbitUser": "{{ livingroomcloud.qbit_user }}",
+        "qbitPassword": "{{ livingroomcloud.qbit_password }}"
       }
 
 - name: Install the systemd unit

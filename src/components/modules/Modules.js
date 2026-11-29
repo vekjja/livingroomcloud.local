@@ -16,6 +16,7 @@ import MoviePlayerModule from "./movie/MoviePlayerModule";
 import SystemInfoModule from "./systemInfo/SystemInfoModule";
 import LogsModule from "./logs/LogsModule";
 import VideoConversionsModule from "./conversions/VideoConversionsModule";
+import TorrentModule from "./torrents/TorrentModule";
 import { ModuleLayoutContext } from "./Module";
 import {
   MODULE_GUTTER,
@@ -520,6 +521,15 @@ export default function Modules({
     } else if (module.type === "videoConversions") {
       child = (
         <VideoConversionsModule
+          module={module}
+          deviceOnline={deviceOnline}
+          onUpdate={updateModule}
+          onDelete={deleteModule}
+        />
+      );
+    } else if (module.type === "torrents") {
+      child = (
+        <TorrentModule
           module={module}
           deviceOnline={deviceOnline}
           onUpdate={updateModule}

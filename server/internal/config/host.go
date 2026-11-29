@@ -17,15 +17,18 @@ const HomeName = ".livingroomcloud.config"
 // Host is the server config read once at startup.
 // Empty fields keep the built-in location for that setting.
 type Host struct {
-	Listen    string `json:"listen"`
-	Music     string `json:"music"`
-	Videos    string `json:"videos"`
-	Movies    string `json:"movies"`
-	Dashboard string `json:"dashboard"`
-	Data      string `json:"data"`
-	Log       string `json:"log"`
-	Database  string `json:"database"`
-	OMDBKey   string `json:"omdbKey"`
+	Listen       string `json:"listen"`
+	Music        string `json:"music"`
+	Videos       string `json:"videos"`
+	Movies       string `json:"movies"`
+	Dashboard    string `json:"dashboard"`
+	Data         string `json:"data"`
+	Log          string `json:"log"`
+	Database     string `json:"database"`
+	OMDBKey      string `json:"omdbKey"`
+	QbitURL      string `json:"qbitUrl"`
+	QbitUser     string `json:"qbitUser"`
+	QbitPassword string `json:"qbitPassword"`
 }
 
 // Resolve finds the config file.
@@ -87,6 +90,9 @@ func Read(path string) (Host, error) {
 	host.Log = resolvePath(base, host.Log)
 	host.Database = strings.TrimSpace(host.Database)
 	host.OMDBKey = strings.TrimSpace(host.OMDBKey)
+	host.QbitURL = strings.TrimSpace(host.QbitURL)
+	host.QbitUser = strings.TrimSpace(host.QbitUser)
+	host.QbitPassword = host.QbitPassword
 	return host, nil
 }
 

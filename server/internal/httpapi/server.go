@@ -21,6 +21,7 @@ import (
 	"livingroom.cloud/server/internal/config"
 	"livingroom.cloud/server/internal/fsys"
 	"livingroom.cloud/server/internal/system"
+	"livingroom.cloud/server/internal/torrents"
 	"livingroom.cloud/server/internal/videos"
 )
 
@@ -44,6 +45,7 @@ type Server struct {
 	Files     *fsys.Roots
 	Host      *system.Host
 	Videos    *videos.Library
+	Torrents  *torrents.Client
 	LogFile   string
 	Dashboard string
 
@@ -91,6 +93,7 @@ func New(layout Layout) (*Server, error) {
 		Files:     roots,
 		Host:      &system.Host{},
 		Videos:    newVideoLibrary(videoRoot, layout.videoVirtual(), dataAbs, layout),
+		Torrents:  torrents.New(layout.QbitURL, layout.QbitUser, layout.QbitPassword),
 		LogFile:   logFile,
 		Dashboard: dash,
 		stop:      stop,
@@ -158,6 +161,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/videos/stream", s.authed(s.streamVideo))
 	mux.HandleFunc("GET /api/videos/poster", s.authed(s.videoPoster))
 	mux.HandleFunc("POST /api/videos/retry", s.authed(s.retryVideo))
+	mux.HandleFunc("GET /api/torrents", s.authed(s.listTorrents))
+	mux.HandleFunc("POST /api/torrents/search", s.authed(s.startTorrentSearch))
+	mux.HandleFunc("GET /api/torrents/search", s.authed(s.torrentSearchResults))
+	mux.HandleFunc("POST /api/torrents/add", s.authed(s.addTorrent))
 	mux.HandleFunc("POST /api/restart", s.authed(s.restart))
 	mux.HandleFunc("POST /api/gpio", s.authed(s.gpio))
 	mux.HandleFunc("GET /sd/", s.authed(s.serveDisk("sd", "/sd")))

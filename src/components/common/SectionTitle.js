@@ -7,6 +7,7 @@ import SdCardIcon from "@mui/icons-material/SdCard";
 import LibraryMusicIcon from "@mui/icons-material/LibraryMusic";
 import MovieIcon from "@mui/icons-material/Movie";
 import AutorenewIcon from "@mui/icons-material/Autorenew";
+import DownloadIcon from "@mui/icons-material/Download";
 
 /** Names and icons shared by settings sections and dashboard modules. */
 export const SECTIONS = {
@@ -18,6 +19,7 @@ export const SECTIONS = {
   music: { title: "Music", icon: LibraryMusicIcon },
   movie: { title: "Videos", icon: MovieIcon },
   conversions: { title: "Video Conversions", icon: AutorenewIcon },
+  torrents: { title: "Torrents", icon: DownloadIcon },
 };
 
 /**
