@@ -127,6 +127,9 @@ func (c *Client) prepareQueue(ctx context.Context, qb *qbittorrent.Client) error
 		"max_ratio_enabled":    true,
 		"max_ratio":            0,
 		"max_ratio_act":        1,
+		// A partial file keeps a .!qB suffix, so a pause cannot look like a
+		// finished video to the converter.
+		"incomplete_files_ext": true,
 	})
 	if err != nil {
 		return err
@@ -850,6 +853,48 @@ func (c *Client) removeFinished(ctx context.Context, qb *qbittorrent.Client) err
 	}
 	slog.Info("🧲 removed finished torrents", "count", len(hashes))
 	return nil
+}
+
+// UnfinishedPaths lists files that still belong to a torrent that has not
+// finished. A paused download is included, because its bytes are on disk but
+// the file is not complete.
+func (c *Client) UnfinishedPaths(ctx context.Context) ([]string, error) {
+	if !c.Configured() {
+		return nil, nil
+	}
+	qb, err := c.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list, err := qb.GetTorrentsCtx(ctx, qbittorrent.TorrentFilterOptions{})
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, t := range list {
+		if t.Hash == "" || finished(string(t.State), t.Progress) {
+			continue
+		}
+		save := strings.TrimSpace(t.SavePath)
+		files, err := c.torrentFiles(ctx, qb, t.Hash)
+		if err != nil || len(files) == 0 {
+			if path := strings.TrimSpace(t.ContentPath); path != "" {
+				paths = append(paths, filepath.Clean(path))
+			}
+			continue
+		}
+		for _, file := range files {
+			name := strings.TrimSpace(file.Name)
+			if name == "" {
+				continue
+			}
+			paths = append(paths, filepath.Clean(filepath.Join(save, filepath.FromSlash(name))))
+		}
+		if path := strings.TrimSpace(t.ContentPath); path != "" {
+			paths = append(paths, filepath.Clean(path))
+		}
+	}
+	return paths, nil
 }
 
 func (c *Client) knownHashes(ctx context.Context, qb *qbittorrent.Client) (map[string]bool, error) {

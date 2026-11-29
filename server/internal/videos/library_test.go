@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +94,60 @@ func TestWaitsUntilACopyFinishes(t *testing.T) {
 	lib.scan(ctx)
 	if got := statuses(lib); got["/Videos/new.mkv"] == Copying {
 		t.Fatalf("after settling = %v", got)
+	}
+}
+
+func TestPausedDownloadStaysOutOfTheConverter(t *testing.T) {
+	root := t.TempDir()
+	paused := filepath.Join(root, "paused.mkv")
+	done := filepath.Join(root, "done.mkv")
+	old := time.Now().Add(-2 * time.Hour)
+	for _, path := range []string{paused, done} {
+		if err := os.WriteFile(path, []byte("partial"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Settle = 0
+	lib.Unfinished = func(context.Context) ([]string, error) {
+		return []string{paused}, nil
+	}
+	lib.scan(context.Background())
+	got := statuses(lib)
+	if got["/Videos/paused.mkv"] != Copying {
+		t.Fatalf("paused download = %v", got)
+	}
+	if got["/Videos/done.mkv"] == Copying {
+		t.Fatalf("finished file was held: %v", got)
+	}
+	for {
+		next := lib.next()
+		if next == nil {
+			break
+		}
+		if next.full == paused {
+			t.Fatal("converter started on the paused download")
+		}
+		next.Status = Ready
+	}
+	if statuses(lib)["/Videos/paused.mkv"] != Copying {
+		t.Fatalf("paused status = %v", statuses(lib))
+	}
+}
+
+func TestPathHeldMatchesATorrentFolder(t *testing.T) {
+	held := map[string]struct{}{"/Videos/Show": {}}
+	if !pathHeld("/Videos/Show/episode.mkv", held) {
+		t.Fatal("episode was not held")
+	}
+	if pathHeld("/Videos/ShowExtra/episode.mkv", held) {
+		t.Fatal("a different folder was held")
+	}
+	if pathHeld("/Videos/done.mkv", held) {
+		t.Fatal("a finished file was held")
 	}
 }
 
@@ -414,6 +469,42 @@ func TestLeavesAFileWhoseNewNameIsTaken(t *testing.T) {
 		}
 	}
 	t.Fatalf("clip.mkv not listed: %+v", lib.Items())
+}
+
+func TestPauseAndResumeHoldTheEncoder(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	const path = "/Videos/show.mkv"
+	lib.entries[path] = &entry{
+		Item: Item{Path: path, Status: Converting, Progress: 0.4},
+		proc: cmd.Process,
+	}
+	if lib.Pause("/Videos/missing.mkv") || !lib.Pause(path) || lib.Pause(path) {
+		t.Fatal("pause did not freeze the running encode once")
+	}
+	if got := statuses(lib)[path]; got != Paused {
+		t.Fatalf("status = %s", got)
+	}
+	state, err := exec.Command("ps", "-o", "state=", "-p", strconv.Itoa(cmd.Process.Pid)).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(state), "T") {
+		t.Fatalf("process state = %q", state)
+	}
+	if !lib.Resume(path) || lib.Resume(path) {
+		t.Fatal("resume did not continue the paused encode once")
+	}
+	if got := statuses(lib)[path]; got != Converting {
+		t.Fatalf("status = %s", got)
+	}
 }
 
 func statuses(lib *Library) map[string]string {

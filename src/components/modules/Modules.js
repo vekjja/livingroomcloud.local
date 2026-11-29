@@ -168,18 +168,37 @@ function queueAction(ids, seenRef) {
   return "keep";
 }
 
-function applyQueue(modules, type, name, action) {
-  const has = modules.some((module) => module.type === type);
+function conversionAction(ids, seenRef) {
+  const list = (ids || []).filter(Boolean);
+  const first = seenRef.current == null;
+  const prev = seenRef.current || new Set();
+  const added = list.some((id) => !prev.has(id));
+  seenRef.current = new Set(list);
+  if (added) return "add";
+  if (!first && prev.size > 0 && list.length === 0) return "remove";
+  return "keep";
+}
+
+function applyQueue(modules, type, name, action, keepManual = false) {
+  const found = modules.filter((module) => module.type === type);
   if (action === "remove") {
-    if (!has) return modules;
+    if (!found.length) return modules;
+    // A card the user added has no auto flag, so an empty queue leaves it up.
+    if (keepManual) {
+      if (!found.some((module) => module.auto)) return modules;
+      return modules.filter((module) => module.type !== type || !module.auto);
+    }
     return modules.filter((module) => module.type !== type);
   }
-  if (action === "add" && !has) {
+  if (action === "add" && !found.length) {
     const maxKey = modules.reduce(
       (max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1),
       -1
     );
-    return [...modules, { type, name, key: maxKey + 1 }];
+    return [
+      ...modules,
+      { type, name, key: maxKey + 1, ...(keepManual ? { auto: true } : {}) },
+    ];
   }
   return modules;
 }
@@ -312,8 +331,9 @@ export default function Modules({
     saveConfig({ modules: next });
   }, [modules, boardWidth, heights, saveConfig]);
 
-  // Downloads and conversions are on the board only while they have work.
-  // Closing the card leaves the transfer or encode running.
+  // A download card opened by a transfer closes when the queue is empty. One
+  // the user added stays open. The converter opens only while a conversion
+  // is running, and stays closed for a queue.
   useEffect(() => {
     if (!deviceOnline) return undefined;
     let cancelled = false;
@@ -335,8 +355,10 @@ export default function Modules({
       try {
         const videos = await fetchVideos();
         if (cancelled) return;
-        convertAction = queueAction(
-          (videos.items || []).filter((item) => item.status && item.status !== "ready").map((item) => item.path),
+        convertAction = conversionAction(
+          (videos.items || [])
+            .filter((item) => item.status === "converting" || item.status === "paused")
+            .map((item) => item.path),
           convertIDsRef
         );
       } catch (err) {
@@ -345,7 +367,7 @@ export default function Modules({
       if (cancelled || (downloadAction === "keep" && convertAction === "keep")) return;
       setModules((current) => {
         const next = applyQueue(
-          applyQueue(current, "torrentDownloads", SECTIONS.downloads.title, downloadAction),
+          applyQueue(current, "torrentDownloads", SECTIONS.downloads.title, downloadAction, true),
           "videoConversions",
           SECTIONS.conversions.title,
           convertAction
@@ -501,6 +523,32 @@ export default function Modules({
     saveConfig({ modules: next });
   };
 
+  const openVideoCatalog = (videoDir) => {
+    const existing = modules.find((module) => module.type === "videoCatalog");
+    if (existing) {
+      setFrontKey(existing.key);
+      boardRef.current
+        ?.querySelector(`[data-module-key="${existing.key}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    const maxKey = modules.reduce(
+      (max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1),
+      -1
+    );
+    const next = [
+      ...modules,
+      {
+        type: "videoCatalog",
+        name: SECTIONS.catalog.title,
+        videoDir: videoDir || "/Videos",
+        key: maxKey + 1,
+      },
+    ];
+    setModules(next);
+    saveConfig({ modules: next });
+  };
+
   const openVideoPlayer = (_file, videoDir) => {
     if (modules.some((module) => module.type === "moviePlayer")) return;
     const maxKey = modules.reduce(
@@ -632,6 +680,7 @@ export default function Modules({
           config={module}
           onUpdate={updateModule}
           onDelete={deleteModule}
+          onOpenCatalog={() => openVideoCatalog(module.videoDir || module.movieDir)}
           deviceOnline={deviceOnline}
           onVideoPlaybackChange={onVideoPlaybackChange}
         />

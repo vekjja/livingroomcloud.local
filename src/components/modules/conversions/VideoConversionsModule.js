@@ -12,7 +12,7 @@ import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
 import { moduleScrollbarSx } from "../moduleConfig";
-import { fetchVideos, retryVideo } from "../../../utils/videoLibrary";
+import { fetchVideos, pauseVideo, resumeVideo, retryVideo } from "../../../utils/videoLibrary";
 import { bytesToHumanReadable } from "../../../utils/format";
 
 const BUSY_MS = 2000;
@@ -22,9 +22,10 @@ function label(item) {
   return String(item.path || item.name).replace(/^\/[^/]+\//, "");
 }
 
-function StatusLine({ item, onRetry }) {
-  if (item.status === "converting") {
+function StatusLine({ item, onRetry, onPause, onResume }) {
+  if (item.status === "converting" || item.status === "paused") {
     const percent = Math.round((item.progress || 0) * 100);
+    const paused = item.status === "paused";
     return (
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
         <LinearProgress
@@ -35,6 +36,9 @@ function StatusLine({ item, onRetry }) {
         <Typography variant="caption" sx={{ minWidth: 34, textAlign: "right" }}>
           {percent}%
         </Typography>
+        <Button size="small" onClick={paused ? onResume : onPause}>
+          {paused ? "Resume" : "Pause"}
+        </Button>
       </Box>
     );
   }
@@ -81,7 +85,7 @@ export default function VideoConversionsModule({
 
   const pending = (items || []).filter((item) => item.status !== "ready");
   const busy = pending.some((item) =>
-    ["converting", "queued", "copying"].includes(item.status)
+    ["converting", "paused", "queued", "copying"].includes(item.status)
   );
 
   useEffect(() => {
@@ -107,6 +111,18 @@ export default function VideoConversionsModule({
       clearInterval(timer);
     };
   }, [deviceOnline, busy, tick]);
+
+  const handleControl = async (path, action) => {
+    try {
+      if (action === "pause") await pauseVideo(path);
+      else await resumeVideo(path);
+      console.log(action === "pause" ? "🎬 Paused conversion:" : "🎬 Resumed conversion:", path);
+    } catch (err) {
+      console.error("🎬 Could not", action, "conversion:", path, err);
+      setError(err?.message || `Could not ${action}`);
+    }
+    setTick((n) => n + 1);
+  };
 
   const handleRetry = async (path) => {
     try {
@@ -174,7 +190,12 @@ export default function VideoConversionsModule({
                       {item.changes.join(" · ")}
                     </Typography>
                   ) : null}
-                  <StatusLine item={item} onRetry={() => handleRetry(item.path)} />
+                  <StatusLine
+                    item={item}
+                    onRetry={() => handleRetry(item.path)}
+                    onPause={() => handleControl(item.path, "pause")}
+                    onResume={() => handleControl(item.path, "resume")}
+                  />
                 </ListItem>
               ))}
             </List>

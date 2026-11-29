@@ -30,6 +30,24 @@ export async function retryVideo(path) {
   if (!res.ok) throw new Error(`Could not retry (${res.status})`);
 }
 
+export async function pauseVideo(path) {
+  return controlConversion(path, "pause");
+}
+
+export async function resumeVideo(path) {
+  return controlConversion(path, "resume");
+}
+
+async function controlConversion(path, action) {
+  const query = new URLSearchParams({ path });
+  const res = await fetch(
+    `${getApiUrl()}/api/videos/${action}?${query}`,
+    getFetchOptions({ method: "POST" })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Could not ${action}`);
+}
+
 // A <video> element cannot send headers, so the token rides in the query.
 export function videoPosterUrl(path) {
   const query = new URLSearchParams({ path });

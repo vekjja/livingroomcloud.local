@@ -11,9 +11,7 @@ import { Box, Alert, Typography, Grid, Skeleton } from "@mui/material";
 import NetworkInfoCard from "./NetworkInfoCard";
 import ChipInfoCard from "./ChipInfoCard";
 import AuthInfoCard from "./AuthInfoCard";
-import MemoryInfoCard from "./MemoryInfoCard";
-import StorageInfoCard from "./StorageInfoCard";
-import JsonConfigCard from "./JsonConfigCard";
+import WifiCard from "./WifiCard";
 
 /**
  * DeviceSettingsInfoTab Component
@@ -99,20 +97,13 @@ export default function DeviceSettingsInfoTab({
         onSave={saveConfigToDevice}
       />
 
+      <WifiCard />
+
       {/* Authentication */}
       <AuthInfoCard config={config} onSave={saveConfigToDevice} />
 
-      {/* Memory */}
-      <MemoryInfoCard deviceInfo={deviceInfo} loading={infoLoading} />
-
-      {/* Storage */}
-      <StorageInfoCard deviceInfo={deviceInfo} loading={infoLoading} />
-
       {/* Chip */}
       <ChipInfoCard deviceInfo={deviceInfo} />
-
-      {/* JSON Configuration Editor */}
-      <JsonConfigCard config={config} onSave={saveConfigToDevice} />
     </Grid>
   );
 }

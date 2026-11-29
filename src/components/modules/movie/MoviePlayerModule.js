@@ -61,6 +61,7 @@ export default function MoviePlayerModule({
   config,
   onUpdate,
   onDelete,
+  onOpenCatalog,
   deviceOnline = true,
   onVideoPlaybackChange,
 }) {
@@ -271,8 +272,12 @@ export default function MoviePlayerModule({
   }, []);
 
   const handlePlayPause = () => {
+    if (!current) {
+      onOpenCatalog?.();
+      return;
+    }
     const player = playerRef.current;
-    if (!player || opening || !current) return;
+    if (!player || opening) return;
     if (player.isPlaying()) {
       rememberWatch(false);
       player.pause();
@@ -340,10 +345,22 @@ export default function MoviePlayerModule({
     <Box
       data-no-dnd="true"
       onClick={(event) => event.stopPropagation()}
-      sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 0.25,
+        minWidth: 0,
+        "& .MuiIconButton-root": { p: 0.5 },
+        "& .MuiSvgIcon-root": { fontSize: 22 },
+        "@container (max-width: 260px)": {
+          "& .player-volume": { display: "none" },
+          "& .MuiIconButton-root": { p: 0.25 },
+          "& .MuiSvgIcon-root": { fontSize: 18 },
+        },
+      }}
     >
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-        <Typography variant="caption" sx={{ minWidth: 36, color: "common.white" }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
+        <Typography variant="caption" sx={{ flex: "0 0 auto", color: "common.white" }}>
           {formatClock(currentTime)}
         </Typography>
         <Slider
@@ -358,14 +375,14 @@ export default function MoviePlayerModule({
             setCurrentTime(value);
           }}
           onChangeCommitted={(_, value) => handleSeek(value)}
-          sx={{ flex: 1, py: 0.5 }}
+          sx={{ flex: "1 1 auto", minWidth: 0, py: 0.5, mx: 0 }}
         />
-        <Typography variant="caption" sx={{ minWidth: 36, textAlign: "right", color: "common.white" }}>
+        <Typography variant="caption" sx={{ flex: "0 0 auto", color: "common.white" }}>
           {formatClock(duration)}
         </Typography>
       </Box>
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <Box sx={{ display: "flex", alignItems: "center" }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, minWidth: 0 }}>
+        <Box sx={{ display: "flex", alignItems: "center", flex: "0 0 auto" }}>
           <Tooltip title="Previous">
             <span>
               <IconButton
@@ -419,8 +436,17 @@ export default function MoviePlayerModule({
             </span>
           </Tooltip>
         </Box>
-        <Box sx={{ display: "flex", alignItems: "center", minWidth: 0, flex: "1 1 120px", maxWidth: 180 }}>
-          <VolumeUpIcon sx={{ fontSize: 18, color: "primary.main", mr: 0.5 }} />
+        <Box
+          className="player-volume"
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            flex: "0 0 auto",
+            width: 96,
+            ml: "auto",
+          }}
+        >
+          <VolumeUpIcon sx={{ fontSize: 18, color: "primary.main", mr: 0.5, flex: "0 0 auto" }} />
           <Slider
             size="small"
             min={0}
@@ -431,14 +457,14 @@ export default function MoviePlayerModule({
               setVolume(value);
               playerRef.current?.setVolume(value);
             }}
-            sx={{ py: 0.5 }}
+            sx={{ width: 72, flex: "0 0 72px", py: 0.5, mx: 0 }}
           />
-          <Tooltip title="Fullscreen">
-            <IconButton size="small" onClick={handleFullscreen} sx={{ color: "primary.main" }}>
-              <FullscreenIcon />
-            </IconButton>
-          </Tooltip>
         </Box>
+        <Tooltip title="Fullscreen">
+          <IconButton size="small" onClick={handleFullscreen} sx={{ color: "primary.main", flex: "0 0 auto" }}>
+            <FullscreenIcon />
+          </IconButton>
+        </Tooltip>
       </Box>
     </Box>
   );
@@ -479,19 +505,29 @@ export default function MoviePlayerModule({
             sx={{
               position: "relative",
               width: "100%",
-              aspectRatio: "16 / 9",
-              flex: "0 0 auto",
+              flex: "1 1 0",
+              minHeight: 0,
+              minWidth: 0,
+              containerType: "size",
               bgcolor: "black",
               borderRadius: 1,
               overflow: "hidden",
               cursor: fullscreen && !controlsOn ? "none" : "pointer",
+              "&:fullscreen": { borderRadius: 0 },
             }}
           >
             <video
               ref={videoRef}
               playsInline
               preload="metadata"
-              style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                objectFit: "contain",
+                display: "block",
+              }}
             />
             {(opening || error || (!current && !opening)) && (
               <Box
@@ -522,16 +558,25 @@ export default function MoviePlayerModule({
                 left: 0,
                 right: 0,
                 bottom: 0,
+                maxHeight: "100%",
+                boxSizing: "border-box",
+                overflow: "hidden",
                 px: 1,
-                pb: 1,
+                pb: 0.5,
                 background: "linear-gradient(transparent, rgba(0,0,0,0.78))",
                 opacity: controlsOn ? 1 : 0,
                 transition: "opacity 160ms ease",
                 pointerEvents: controlsOn ? "auto" : "none",
+                "@container (max-height: 150px)": {
+                  "& .player-title": { display: "none" },
+                  "& .MuiIconButton-root": { p: 0 },
+                  "& .MuiSvgIcon-root": { fontSize: 16 },
+                },
               }}
             >
               {current ? (
                 <Typography
+                  className="player-title"
                   variant="body2"
                   sx={{ color: "common.white", mb: 0.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                 >

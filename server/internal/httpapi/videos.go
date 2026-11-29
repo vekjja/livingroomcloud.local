@@ -78,10 +78,22 @@ func (s *Server) deleteVideo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) retryVideo(w http.ResponseWriter, r *http.Request) {
+	s.videoAction(w, r, "retry", http.StatusNotFound, s.Videos.Retry)
+}
+
+func (s *Server) pauseVideo(w http.ResponseWriter, r *http.Request) {
+	s.videoAction(w, r, "pause", http.StatusConflict, s.Videos.Pause)
+}
+
+func (s *Server) resumeVideo(w http.ResponseWriter, r *http.Request) {
+	s.videoAction(w, r, "resume", http.StatusConflict, s.Videos.Resume)
+}
+
+func (s *Server) videoAction(w http.ResponseWriter, r *http.Request, verb string, status int, act func(string) bool) {
 	virtual := r.URL.Query().Get("path")
-	if !s.Videos.Retry(virtual) {
-		slog.Warn("🎬 video retry failed", "path", virtual, "err", "not_found")
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": fs.ErrNotExist.Error()})
+	if !act(virtual) {
+		slog.Warn("🎬 video "+verb+" failed", "path", virtual, "err", "not_found")
+		writeJSON(w, status, map[string]string{"error": "Could not " + verb + " that conversion"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

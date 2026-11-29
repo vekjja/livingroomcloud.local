@@ -100,6 +100,9 @@ func New(layout Layout) (*Server, error) {
 		stopped:   make(chan struct{}),
 	}
 	s.Auth = auth.New(store.Auth)
+	if s.Torrents != nil && s.Videos != nil {
+		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
+	}
 	go func() {
 		defer close(s.stopped)
 		go s.maintainTorrents(ctx)
@@ -188,6 +191,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("GET /api/info", s.authed(s.info))
+	mux.HandleFunc("GET /api/wifi", s.authed(s.wifiStatus))
+	mux.HandleFunc("POST /api/wifi/scan", s.authed(s.wifiScan))
+	mux.HandleFunc("POST /api/wifi/join", s.authed(s.wifiJoin))
 	mux.HandleFunc("GET /api/storage", s.authed(s.storage))
 	mux.HandleFunc("GET /api/files", s.authed(s.listFiles))
 	mux.HandleFunc("POST /api/files/mkdir", s.authed(s.mkdir))
@@ -198,6 +204,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/videos/stream", s.authed(s.streamVideo))
 	mux.HandleFunc("GET /api/videos/poster", s.authed(s.videoPoster))
 	mux.HandleFunc("POST /api/videos/retry", s.authed(s.retryVideo))
+	mux.HandleFunc("POST /api/videos/pause", s.authed(s.pauseVideo))
+	mux.HandleFunc("POST /api/videos/resume", s.authed(s.resumeVideo))
 	mux.HandleFunc("POST /api/videos/delete", s.authed(s.deleteVideo))
 	mux.HandleFunc("GET /api/torrents", s.authed(s.listTorrents))
 	mux.HandleFunc("POST /api/torrents/search", s.authed(s.startTorrentSearch))

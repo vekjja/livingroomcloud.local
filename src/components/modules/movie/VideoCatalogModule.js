@@ -87,6 +87,7 @@ function showThumb(show) {
 function CatalogRow({ file, primary, depth, onOpen, onDelete }) {
   const detail = file?.season > 0 ? "" : catalogDetail(file);
   const link = imdbUrl(file.imdbId);
+  const plot = String(file?.plot || "").trim();
   return (
     <ListItem
       disablePadding
@@ -108,23 +109,41 @@ function CatalogRow({ file, primary, depth, onOpen, onDelete }) {
         <ListItemText
           primary={primary}
           secondary={
-            detail || link ? (
+            detail || link || plot ? (
               <Box component="span" sx={{ display: "block" }}>
-                {detail ? <span>{detail}</span> : null}
-                {link ? (
-                  <>
-                    {detail ? " · " : null}
-                    <Box
-                      component="span"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        window.open(link, "_blank", "noopener,noreferrer");
-                      }}
-                      sx={{ color: "primary.main", textDecoration: "underline" }}
-                    >
-                      IMDb
-                    </Box>
-                  </>
+                {detail || link ? (
+                  <Box component="span" sx={{ display: "block" }}>
+                    {detail ? <span>{detail}</span> : null}
+                    {link ? (
+                      <>
+                        {detail ? " · " : null}
+                        <Box
+                          component="span"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            window.open(link, "_blank", "noopener,noreferrer");
+                          }}
+                          sx={{ color: "primary.main", textDecoration: "underline" }}
+                        >
+                          IMDb
+                        </Box>
+                      </>
+                    ) : null}
+                  </Box>
+                ) : null}
+                {plot ? (
+                  <Box
+                    component="span"
+                    sx={{
+                      display: "-webkit-box",
+                      WebkitLineClamp: 3,
+                      WebkitBoxOrient: "vertical",
+                      overflow: "hidden",
+                      mt: detail || link ? 0.25 : 0,
+                    }}
+                  >
+                    {plot}
+                  </Box>
                 ) : null}
               </Box>
             ) : null
@@ -306,7 +325,7 @@ export default function VideoCatalogModule({
         const ready = mine.filter((item) => item.status === "ready");
         const listed = ready
           .map((item) =>
-            [item.path, item.poster, item.posterStamp, item.showPoster, item.showPosterStamp, item.year, item.season, item.episode, item.episodeTo, item.rating, item.imdbId, item.episodeTitle, item.title].join("\t")
+            [item.path, item.poster, item.posterStamp, item.showPoster, item.showPosterStamp, item.year, item.season, item.episode, item.episodeTo, item.rating, item.imdbId, item.episodeTitle, item.title, item.plot].join("\t")
           )
           .join("\n");
         if (listed !== listedRef.current) {

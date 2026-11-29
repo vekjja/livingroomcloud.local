@@ -70,6 +70,7 @@
     - { section: BitTorrent, option: 'Session\MaxActiveTorrents', value: "1" }
     - { section: BitTorrent, option: 'Session\GlobalMaxRatio', value: "0" }
     - { section: BitTorrent, option: 'Session\ShareLimitAction', value: "Remove" }
+    - { section: BitTorrent, option: 'Session\AddExtensionToIncompleteFiles', value: "true" }
   notify: Restart qBittorrent
 
 - name: Listen for peers on the LAN address

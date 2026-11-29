@@ -395,6 +395,48 @@ func TestPauseResumeStopAndRemove(t *testing.T) {
 	}
 }
 
+func TestUnfinishedPathsKeepsPausedFiles(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/setPreferences":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[
+				{"hash":"paused","name":"Show","progress":0.4,"state":"pausedDL","save_path":"/Videos","content_path":"/Videos/Show"},
+				{"hash":"done","name":"Movie","progress":1,"state":"uploading","save_path":"/Videos","content_path":"/Videos/Movie.mkv"}
+			]`)
+		case "/api/v2/torrents/files":
+			if r.URL.Query().Get("hash") != "paused" {
+				t.Errorf("files hash = %s", r.URL.Query().Get("hash"))
+			}
+			_, _ = io.WriteString(w, `[{"index":0,"name":"Show/episode.mkv","size":10,"progress":0.4}]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	paths, err := New(srv.URL, "admin", "secret").UnfinishedPaths(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		filepath.Join("/Videos", "Show", "episode.mkv"): true,
+		filepath.Clean("/Videos/Show"):                  true,
+	}
+	if len(paths) != len(want) {
+		t.Fatalf("paths = %v", paths)
+	}
+	for _, path := range paths {
+		if !want[path] {
+			t.Fatalf("paths = %v", paths)
+		}
+	}
+}
+
 func TestNotConfigured(t *testing.T) {
 	c := New("", "", "")
 	if c.Configured() {

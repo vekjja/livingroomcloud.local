@@ -114,12 +114,13 @@ export default function DeviceSettingsModal({
    */
   const getActions = useCallback(() => {
     return (
-      <>
+      <Box sx={{ display: "flex", alignItems: "center", width: "100%", flex: "1 1 auto" }}>
         <IButton
           Icon={CloseIcon}
           onClick={handleCloseModal}
           tooltip={"Close Settings"}
         />
+        <Box sx={{ flex: 1 }} />
         <IButton
           Icon={RestartIcon}
           onClick={handleRestart}
@@ -132,7 +133,7 @@ export default function DeviceSettingsModal({
             tooltip={"Logout"}
           />
         )}
-      </>
+      </Box>
     );
   }, [config, handleRestart, handleLogout, handleCloseModal]);
 

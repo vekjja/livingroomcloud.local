@@ -32,6 +32,7 @@ const (
 	Ready      = "ready"
 	Queued     = "queued"
 	Converting = "converting"
+	Paused     = "paused"
 	Failed     = "failed"
 )
 
@@ -87,6 +88,7 @@ type entry struct {
 	info     MovieInfo
 	probe    probe
 	started  time.Time
+	proc     *os.Process
 }
 
 // Library scans Root and converts what the browser cannot play in place.
@@ -106,6 +108,10 @@ type Library struct {
 	// Settle is how long a file's size and modified time must stay the same
 	// before it counts as fully copied or downloaded.
 	Settle time.Duration
+	// Unfinished lists absolute paths that still belong to a download.
+	// A paused or partial download stays out of the converter until it is gone
+	// from this list. Nil means the library has no download client to ask.
+	Unfinished func(context.Context) ([]string, error)
 
 	mu          sync.Mutex
 	entries     map[string]*entry
@@ -254,6 +260,45 @@ func (l *Library) Retry(virtual string) bool {
 	return ok
 }
 
+// Pause freezes the encode that is running. The partial file stays where it is.
+func (l *Library) Pause(virtual string) bool {
+	return l.signal(virtual, true)
+}
+
+// Resume continues an encode that was paused.
+func (l *Library) Resume(virtual string) bool {
+	return l.signal(virtual, false)
+}
+
+func (l *Library) signal(virtual string, pause bool) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.entries[virtual]
+	if !ok || e.proc == nil {
+		return false
+	}
+	sig := syscall.SIGCONT
+	next := Converting
+	verb := "resumed"
+	if pause {
+		if e.Status != Converting {
+			return false
+		}
+		sig = syscall.SIGSTOP
+		next = Paused
+		verb = "paused"
+	} else if e.Status != Paused {
+		return false
+	}
+	if err := e.proc.Signal(sig); err != nil {
+		slog.Warn("🎬 could not "+verb+" conversion", "path", virtual, "err", err)
+		return false
+	}
+	e.Status = next
+	slog.Info("🎬 video convert "+verb, "path", virtual, "progress", e.Progress)
+	return true
+}
+
 func (l *Library) poke() {
 	select {
 	case l.wake <- struct{}{}:
@@ -358,6 +403,11 @@ func (l *Library) scan(ctx context.Context) {
 		}
 	}
 
+	held, holdErr := l.downloadHold(ctx)
+	if holdErr != nil {
+		slog.Warn("🎬 could not check unfinished downloads", "err", holdErr)
+	}
+
 	seen := make(map[string]bool, len(files))
 	for _, f := range files {
 		if ctx.Err() != nil {
@@ -367,6 +417,23 @@ func (l *Library) scan(ctx context.Context) {
 		l.mu.Lock()
 		old, ok := l.entries[f.virtual]
 		l.mu.Unlock()
+		// A paused download stops changing size, so the settle timer alone
+		// would treat a partial file as ready. Hold it until the download
+		// client says it is finished.
+		if !l.onShelf(f.full) && l.blocked(held, holdErr, f.full) {
+			if !ok || old.Status != Copying {
+				slog.Info("📥 video still downloading", "path", f.virtual, "size", f.size)
+			}
+			l.mu.Lock()
+			l.entries[f.virtual] = &entry{
+				Item:  Item{Path: f.virtual, Name: filepath.Base(f.full), Status: Copying, Size: f.size},
+				full:  f.full,
+				stamp: f.stamp,
+				since: time.Now(),
+			}
+			l.mu.Unlock()
+			continue
+		}
 		if ok && old.stamp == f.stamp && old.Status != Copying {
 			continue
 		}
@@ -784,6 +851,14 @@ func (l *Library) next() *entry {
 }
 
 func (l *Library) convert(ctx context.Context, e *entry) {
+	if !l.onShelf(e.full) && l.stillDownloading(ctx, e.full) {
+		l.mu.Lock()
+		e.Status, e.Progress = Copying, 0
+		e.since = time.Now()
+		l.mu.Unlock()
+		slog.Info("📥 video is still downloading; conversion is waiting", "path", e.Path)
+		return
+	}
 	if l.sourceChanged(e, "before converting") {
 		return
 	}
@@ -1280,6 +1355,14 @@ func (l *Library) transcode(ctx context.Context, e *entry, out string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	l.mu.Lock()
+	e.proc = cmd.Process
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		e.proc = nil
+		l.mu.Unlock()
+	}()
 	// Leave the CPU to the dashboard and playback while a long encode runs.
 	_ = syscall.Setpriority(syscall.PRIO_PROCESS, cmd.Process.Pid, 10)
 
@@ -1400,6 +1483,58 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+func (l *Library) downloadHold(ctx context.Context) (map[string]struct{}, error) {
+	if l.Unfinished == nil {
+		return nil, nil
+	}
+	paths, err := l.Unfinished(ctx)
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]struct{}, len(paths))
+	for _, path := range paths {
+		path = filepath.Clean(path)
+		if path == "" || path == "." {
+			continue
+		}
+		held[path] = struct{}{}
+	}
+	return held, nil
+}
+
+// blocked keeps a download-root file out of the converter while it still
+// belongs to an unfinished torrent, and also when that check could not be made.
+func (l *Library) blocked(held map[string]struct{}, holdErr error, full string) bool {
+	if l.Unfinished == nil {
+		return false
+	}
+	if holdErr != nil {
+		return true
+	}
+	return pathHeld(full, held)
+}
+
+func (l *Library) stillDownloading(ctx context.Context, full string) bool {
+	held, err := l.downloadHold(ctx)
+	return l.blocked(held, err, full)
+}
+
+func pathHeld(full string, held map[string]struct{}) bool {
+	if len(held) == 0 {
+		return false
+	}
+	full = filepath.Clean(full)
+	if _, ok := held[full]; ok {
+		return true
+	}
+	for path := range held {
+		if strings.HasPrefix(full, path+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func stampOf(info fs.FileInfo) string {
