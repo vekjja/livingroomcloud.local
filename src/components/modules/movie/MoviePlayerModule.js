@@ -57,6 +57,20 @@ function videoRoot(config) {
   return trimmed;
 }
 
+function videoSnapshot(file) {
+  if (!file?.path) return null;
+  return {
+    path: file.path,
+    name: file.name || "",
+    title: file.title || "",
+    year: file.year || "",
+    season: Number(file.season) || 0,
+    episode: Number(file.episode) || 0,
+    episodeTo: Number(file.episodeTo) || 0,
+    episodeTitle: file.episodeTitle || "",
+  };
+}
+
 export default function MoviePlayerModule({
   config,
   front = false,
@@ -92,6 +106,9 @@ export default function MoviePlayerModule({
   const hideControlsRef = useRef(null);
   const watchPathRef = useRef("");
   const watchTimeRef = useRef(0);
+  const restoredRef = useRef(false);
+  const lastVideoRef = useRef(config?.lastVideo);
+  lastVideoRef.current = config?.lastVideo;
 
   const rememberWatch = (finished) => {
     const path = watchPathRef.current;
@@ -230,6 +247,8 @@ export default function MoviePlayerModule({
     rememberWatch(false);
     watchPathRef.current = file.path || "";
     watchTimeRef.current = 0;
+    const snapshot = videoSnapshot(file);
+    if (snapshot) onUpdate?.(moduleKey, { lastVideo: snapshot });
     const seq = ++seqRef.current;
     setCurrent(file);
     setError("");
@@ -268,12 +287,56 @@ export default function MoviePlayerModule({
     }
   };
 
+  const restoreMovie = async (file) => {
+    const player = playerRef.current;
+    if (!player || !file?.path) return;
+    watchPathRef.current = file.path;
+    watchTimeRef.current = 0;
+    const seq = ++seqRef.current;
+    setCurrent(file);
+    setError("");
+    setWarning("");
+    setOpening(true);
+    setIsPlaying(false);
+    setIsPaused(false);
+    setCurrentTime(0);
+    setDuration(0);
+    durationRef.current = 0;
+    shownSecondRef.current = -1;
+    try {
+      await player.load(videoStreamUrl(file.path));
+      if (seq !== seqRef.current) return;
+      const at = resumeAt(file.path);
+      if (at > 0) {
+        await player.seek(at);
+        if (seq !== seqRef.current) return;
+        watchTimeRef.current = at;
+        setCurrentTime(at);
+        shownSecondRef.current = Math.floor(at);
+      }
+      setIsPlaying(true);
+      setIsPaused(true);
+    } catch (err) {
+      if (seq !== seqRef.current) return;
+      console.error("🎬 Could not restore the video:", err);
+      setError(err?.message || "Playback failed");
+      setIsPlaying(false);
+      setIsPaused(false);
+    } finally {
+      if (seq === seqRef.current) setOpening(false);
+    }
+  };
+
   const playMovieRef = useRef(playMovie);
   playMovieRef.current = playMovie;
+  const restoreMovieRef = useRef(restoreMovie);
+  restoreMovieRef.current = restoreMovie;
 
   useEffect(() => {
+    if (!deviceOnline) return undefined;
     const play = (req) => {
       if (!req?.file) return;
+      restoredRef.current = true;
       stageRef.current?.closest("[data-module-key]")?.scrollIntoView({
         behavior: "smooth",
         block: "nearest",
@@ -281,9 +344,15 @@ export default function MoviePlayerModule({
       playMovieRef.current(req.file);
     };
     const waiting = takeVideoPlay();
-    if (waiting) play(waiting);
+    if (waiting) {
+      play(waiting);
+    } else if (!restoredRef.current) {
+      restoredRef.current = true;
+      const last = lastVideoRef.current;
+      if (last?.path) restoreMovieRef.current(last);
+    }
     return subscribeVideoPlay(play);
-  }, []);
+  }, [deviceOnline]);
 
   const handlePlayPause = () => {
     if (!current) {
@@ -307,6 +376,7 @@ export default function MoviePlayerModule({
     watchPathRef.current = "";
     watchTimeRef.current = 0;
     clearWatchPosition(path);
+    onUpdate?.(moduleKey, { lastVideo: null });
     seqRef.current += 1;
     playerRef.current?.stop();
     setIsPlaying(false);

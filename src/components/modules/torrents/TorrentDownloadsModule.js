@@ -165,12 +165,17 @@ export default function TorrentDownloadsModule({
         hideTitle={panel}
       >
         <Box
-          data-dnd-scroll={panel ? "true" : undefined}
-          sx={
-            panel
-              ? { flex: "1 1 auto", minHeight: 0, overflow: "auto", ...moduleScrollbarSx }
-              : { flex: "0 0 auto", width: "max-content", minWidth: "100%", overflow: "visible" }
-          }
+          data-dnd-scroll="true"
+          data-fit-scroll={panel ? undefined : ""}
+          sx={{
+            flex: "1 1 auto",
+            height: 0,
+            minHeight: 0,
+            width: "100%",
+            overflow: "auto",
+            touchAction: "pan-y",
+            ...moduleScrollbarSx,
+          }}
         >
         {error ? (
           <Typography variant="body2" color="error.main" sx={{ mb: 1 }}>

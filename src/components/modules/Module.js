@@ -26,9 +26,25 @@ function moduleScale(width, height, grow) {
   return Math.round(Math.max(MIN_SCALE, capped) * 100) / 100;
 }
 
+// A scrolling list keeps its own overflow. Extra rows should not shrink the
+// text; the scrollbar takes them.
+function fittedSize(content, availableH, availableW) {
+  const scroll = content.hasAttribute("data-fit-scroll")
+    ? content
+    : content.querySelector("[data-fit-scroll]");
+  let naturalH = content.offsetHeight;
+  let naturalW = content.scrollWidth;
+  if (!scroll) return { naturalH, naturalW };
+  const visibleH = Math.min(scroll.clientHeight || availableH, availableH);
+  const visibleW = Math.min(scroll.clientWidth || availableW, availableW);
+  naturalH = Math.max(8, content.offsetHeight - Math.max(0, scroll.scrollHeight - visibleH));
+  naturalW = Math.max(8, content.scrollWidth - Math.max(0, scroll.scrollWidth - visibleW));
+  return { naturalH, naturalW };
+}
+
 // Scale the fitted body to the card. Transform leaves the layout box at its
 // natural height, so the extra space is pulled back with a negative margin
-// and the card does not scroll.
+// and the card does not scroll. A data-fit-scroll region is left to scroll.
 function scaleFittedContent(node) {
   const content = node.firstElementChild;
   if (!content) return;
@@ -38,8 +54,7 @@ function scaleFittedContent(node) {
   }
   const availableH = node.clientHeight;
   const availableW = node.clientWidth;
-  const naturalH = content.offsetHeight;
-  const naturalW = content.scrollWidth;
+  const { naturalH, naturalW } = fittedSize(content, availableH, availableW);
   if (availableH < 8 || naturalH < 8 || availableW < 8) return;
   const ratioH = naturalH > availableH + 1 ? availableH / naturalH : 1;
   const ratioW = naturalW > availableW + 1 ? availableW / naturalW : 1;
