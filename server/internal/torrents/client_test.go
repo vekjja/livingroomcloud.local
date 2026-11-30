@@ -211,6 +211,8 @@ func TestQueueRemovesFinishedAndKeepsOrder(t *testing.T) {
 			_ = r.ParseForm()
 			moved = r.PostForm.Get("hashes")
 			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/stop", "/api/v2/torrents/start", "/api/v2/torrents/addTags", "/api/v2/torrents/removeTags":
+			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/torrents/info":
 			_, _ = io.WriteString(w, `[
 				{"hash":"done","name":"Finished","progress":1,"state":"uploading","priority":0,"save_path":"`+filepath.ToSlash(dir)+`"},
@@ -623,6 +625,67 @@ func TestPriorityMovesQueuedAheadOfPaused(t *testing.T) {
 	}
 	if strings.Join(tops, ",") != "queued,paused" {
 		t.Fatalf("top after down = %v", tops)
+	}
+}
+
+func TestMovingToTheTopStartsIt(t *testing.T) {
+	var actions []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/setPreferences":
+			_ = r.ParseForm()
+			if strings.Contains(r.PostForm.Get("json"), `"max_active_downloads":0`) {
+				t.Errorf("zero means unlimited in qBittorrent: %s", r.PostForm.Get("json"))
+			}
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[
+				{"hash":"active","name":"Active","progress":0.4,"state":"downloading","priority":0},
+				{"hash":"queued","name":"Queued","progress":0.3,"state":"queuedDL","priority":1},
+				{"hash":"paused","name":"Paused","progress":0.2,"state":"pausedDL","priority":2}
+			]`)
+		case "/api/v2/torrents/topPrio", "/api/v2/torrents/stop", "/api/v2/torrents/start", "/api/v2/torrents/addTags", "/api/v2/torrents/removeTags":
+			_ = r.ParseForm()
+			actions = append(actions, r.URL.Path+":"+r.PostForm.Get("hashes")+r.PostForm.Get("tags"))
+			_, _ = io.WriteString(w, "Ok.")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "admin", "secret")
+	if err := c.Prioritize(context.Background(), "paused", "up"); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(actions, ",")
+	if strings.Contains(joined, "/api/v2/torrents/start") || strings.Contains(joined, "/api/v2/torrents/stop") {
+		t.Fatalf("a download that is not first was started: %s", joined)
+	}
+	actions = nil
+	if err := c.Prioritize(context.Background(), "paused", "up"); err != nil {
+		t.Fatal(err)
+	}
+	joined = strings.Join(actions, ",")
+	if !strings.Contains(joined, "/api/v2/torrents/start:paused") {
+		t.Fatalf("top download was not started: %s", joined)
+	}
+	if !strings.Contains(joined, "/api/v2/torrents/stop:active") || !strings.Contains(joined, "/api/v2/torrents/stop:queued") {
+		t.Fatalf("the other downloads kept the slot: %s", joined)
+	}
+	if strings.Contains(joined, "/api/v2/torrents/stop:paused") || strings.Contains(joined, "/api/v2/torrents/start:active") || strings.Contains(joined, "/api/v2/torrents/start:queued") {
+		t.Fatalf("start reached the wrong download: %s", joined)
+	}
+	actions = nil
+	if _, err := c.Downloads(context.Background(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	joined = strings.Join(actions, ",")
+	if strings.Contains(joined, "/api/v2/torrents/start") || strings.Contains(joined, "/api/v2/torrents/stop:paused") {
+		t.Fatalf("refresh started another download: %s", joined)
 	}
 }
 
