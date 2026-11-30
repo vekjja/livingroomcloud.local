@@ -160,6 +160,19 @@ export function frameSxForModule(moduleConfig) {
     return fixedFrame(moduleCardWidth(moduleConfig) || 440, height);
   }
 
+  if (moduleConfig.type === "videoConversions" && !customHeight) {
+    const height = viewableCardHeight();
+    if (moduleConfig.wide) {
+      return {
+        ...fluidFrame(),
+        height,
+        minHeight: height,
+        maxHeight: height,
+      };
+    }
+    return fixedFrame(moduleCardWidth(moduleConfig) || 440, height);
+  }
+
   if (moduleConfig.type === "videoCatalog" && !customHeight) {
     const height = viewableCardHeight();
     if (moduleConfig.wide) {

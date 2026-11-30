@@ -32,7 +32,8 @@ function estimateHeight(module) {
   } else if (
     module.type === "musicPlayer" ||
     module.type === "moviePlayer" ||
-    module.type === "videoCatalog"
+    module.type === "videoCatalog" ||
+    module.type === "videoConversions"
   ) {
     height = viewableCardHeight();
   } else if (module.type === "logs") {
@@ -47,6 +48,11 @@ function moduleHeight(item, heights) {
     item.size === "custom" && Number(item.height) > 0
       ? Math.round(Number(item.height) + MODULE_GUTTER * 2)
       : 0;
+  // The queue can be taller than the screen. Keep the opening card at the
+  // visible dashboard instead of measuring every file into the slot.
+  if (item.type === "videoConversions" && !customHeight && !item.maximized) {
+    return viewableCardHeight() + MODULE_GUTTER * 2;
+  }
   const presetHeight =
     !customHeight && item.size && MODULE_SIZES[item.size] && !item.wide
       ? MODULE_SIZES[item.size].height + MODULE_GUTTER * 2
@@ -191,12 +197,17 @@ function PlacedModule({ module, box, front, onSelect, onMoveStart, children }) {
     node.style.transform = "translate3d(0, 0, 0)";
   });
 
+  const lockHeight =
+    module.maximized ||
+    (module.type === "videoConversions" &&
+      !(module.size === "custom" && Number(module.height) > 0));
   const style = {
     position: "absolute",
     left: box.x,
     top: box.y,
     width: box.w,
-    ...(module.maximized ? { height: box.h, zIndex: 8 } : { zIndex: front ? 5 : 1 }),
+    ...(lockHeight ? { height: box.h, overflow: "hidden" } : null),
+    zIndex: module.maximized ? 8 : front ? 5 : 1,
     isolation: "isolate",
     boxSizing: "border-box",
     display: "flow-root",

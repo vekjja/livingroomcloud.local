@@ -184,96 +184,69 @@ export default function VideoConversionsModule({
 
   const customSize = module?.size === "custom" && Number(module.width) > 0;
 
-  let body;
-  if (items === null && !error) {
-    body = (
-      <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
-        <CircularProgress size={20} />
-      </Box>
-    );
-  } else {
-    body = (
-      <>
-        {error ? (
-          <Typography variant="body2" color="error.main">
-            {error}
-          </Typography>
-        ) : null}
-        {!ffmpeg ? (
-          <Typography variant="body2" color="warning.main">
-            ffmpeg is not installed on the server, so these videos cannot be converted.
-          </Typography>
-        ) : null}
-        <Typography variant="caption" color="text.secondary">
-          {pending.length === 0
-            ? "Nothing left to convert"
-            : `${pending.length} left to convert`}
-        </Typography>
-        {pending.length > 0 ? (
-          <Box
-            data-dnd-scroll="true"
-            sx={{
-              flex: "1 1 auto",
-              minHeight: 0,
-              overflow: "auto",
-              touchAction: "pan-y",
-              backgroundColor: "rgba(0, 0, 0, 0.1)",
-              borderRadius: 1,
-              ...moduleScrollbarSx,
-            }}
+  const queue = pending.length > 0 ? (
+    <Box
+      data-dnd-scroll="true"
+      sx={{
+        flex: "1 1 auto",
+        height: 0,
+        minHeight: 0,
+        overflow: "auto",
+        touchAction: "pan-y",
+        backgroundColor: "rgba(0, 0, 0, 0.1)",
+        borderRadius: 1,
+        ...moduleScrollbarSx,
+      }}
+    >
+      <List dense sx={{ py: 0.5 }}>
+        {pending.map((item) => (
+          <ListItem
+            key={item.path}
+            sx={{ display: "block", px: 1 }}
           >
-            <List dense sx={{ py: 0.5 }}>
-              {pending.map((item) => (
-                <ListItem
-                  key={item.path}
-                  sx={{ display: "block", px: 1 }}
-                >
-                  <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                        {label(item)}
-                      </Typography>
-                      {item.changes?.length ? (
-                        <Typography variant="caption" color="text.secondary">
-                          {item.changes.join(" · ")}
-                        </Typography>
-                      ) : null}
-                    </Box>
-                    {["queued", "converting", "paused", "copying"].includes(item.status) ? (
-                      <>
-                        <IconButton
-                          size="small"
-                          aria-label="Convert sooner"
-                          disabled={linePlace.get(item.path) === 0}
-                          onClick={() => handlePriority(item.path, "up")}
-                        >
-                          <ArrowUpwardIcon fontSize="small" />
-                        </IconButton>
-                        <IconButton
-                          size="small"
-                          aria-label="Convert later"
-                          disabled={linePlace.get(item.path) === line.length - 1}
-                          onClick={() => handlePriority(item.path, "down")}
-                        >
-                          <ArrowDownwardIcon fontSize="small" />
-                        </IconButton>
-                      </>
-                    ) : null}
-                  </Box>
-                  <StatusLine
-                    item={item}
-                    onRetry={() => handleRetry(item.path)}
-                    onPause={() => handleControl(item.path, "pause")}
-                    onResume={() => handleControl(item.path, "resume")}
-                  />
-                </ListItem>
-              ))}
-            </List>
-          </Box>
-        ) : null}
-      </>
-    );
-  }
+            <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                  {label(item)}
+                </Typography>
+                {item.changes?.length ? (
+                  <Typography variant="caption" color="text.secondary">
+                    {item.changes.join(" · ")}
+                  </Typography>
+                ) : null}
+              </Box>
+              {["queued", "converting", "paused", "copying"].includes(item.status) ? (
+                <>
+                  <IconButton
+                    size="small"
+                    aria-label="Convert sooner"
+                    disabled={linePlace.get(item.path) === 0}
+                    onClick={() => handlePriority(item.path, "up")}
+                  >
+                    <ArrowUpwardIcon fontSize="small" />
+                  </IconButton>
+                  <IconButton
+                    size="small"
+                    aria-label="Convert later"
+                    disabled={linePlace.get(item.path) === line.length - 1}
+                    onClick={() => handlePriority(item.path, "down")}
+                  >
+                    <ArrowDownwardIcon fontSize="small" />
+                  </IconButton>
+                </>
+              ) : null}
+            </Box>
+            <StatusLine
+              item={item}
+              onRetry={() => handleRetry(item.path)}
+              onPause={() => handleControl(item.path, "pause")}
+              onResume={() => handleControl(item.path, "resume")}
+            />
+          </ListItem>
+        ))}
+      </List>
+    </Box>
+  ) : null;
 
   const Frame = panel ? Box : Module;
   const frameProps = panel
@@ -295,6 +268,14 @@ export default function VideoConversionsModule({
           ...(customSize
             ? null
             : { width: "calc(100% - 20px)", maxWidth: "calc(100% - 20px)", minWidth: 0 }),
+          ...(module?.size === "custom" && Number(module.height) > 0
+            ? null
+            : {
+                height: "calc(100% - 20px)",
+                maxHeight: "calc(100% - 20px)",
+                minHeight: 0,
+              }),
+          overflow: "hidden",
           boxSizing: "border-box",
         },
       };
@@ -309,8 +290,42 @@ export default function VideoConversionsModule({
         icon={SECTIONS.conversions.icon}
         hideTitle={panel}
       >
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minHeight: 0, width: "100%" }}>
-          {body}
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 1,
+            flex: "1 1 auto",
+            height: "100%",
+            minHeight: 0,
+            width: "100%",
+            overflow: "hidden",
+          }}
+        >
+          {items === null && !error ? (
+            <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
+              <CircularProgress size={20} />
+            </Box>
+          ) : (
+            <>
+              {error ? (
+                <Typography variant="body2" color="error.main">
+                  {error}
+                </Typography>
+              ) : null}
+              {!ffmpeg ? (
+                <Typography variant="body2" color="warning.main">
+                  ffmpeg is not installed on the server, so these videos cannot be converted.
+                </Typography>
+              ) : null}
+              <Typography variant="caption" color="text.secondary">
+                {pending.length === 0
+                  ? "Nothing left to convert"
+                  : `${pending.length} left to convert`}
+              </Typography>
+              {queue}
+            </>
+          )}
         </Box>
       </InfoCard>
     </Frame>
