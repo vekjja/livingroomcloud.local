@@ -36,6 +36,7 @@ import {
   primeAudioElement,
   unlockContext,
 } from "./streamAudio";
+import { useSessionState } from "../moduleSession";
 
 // The toolbar window and the dashboard card are separate mounts. Playback
 // lives here so moving the player does not pause the song.
@@ -108,7 +109,7 @@ export default function MusicPlayerModule({
     () => !!musicHandoff.snapshot?.isPaused
   );
   const [loading, setLoading] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useSessionState("music", "searchQuery", "");
   const [duration, setDuration] = useState(
     () => musicHandoff.snapshot?.duration ?? 0
   );
@@ -123,7 +124,7 @@ export default function MusicPlayerModule({
   const [isCasting, setIsCasting] = useState(
     () => !!musicHandoff.snapshot?.isCasting
   );
-  const [showSearch, setShowSearch] = useState(false);
+  const [showSearch, setShowSearch] = useSessionState("music", "showSearch", false);
   const searchInputRef = useRef(null);
 
   useEffect(() => {
@@ -1035,7 +1036,7 @@ export default function MusicPlayerModule({
       }
     : {
         onResize: ({ width, height }) => onUpdate?.(moduleKey, { size: "custom", width, height }),
-        onToggleWide: () => onUpdate?.(moduleKey, { wide: !config?.wide }),
+        onToggleWide: () => onUpdate?.(moduleKey, { maximized: !config?.maximized }),
         moduleConfig: config,
         online: deviceOnline,
         playback: isPlaying ? (isPaused ? "paused" : "playing") : undefined,

@@ -59,6 +59,7 @@ function videoRoot(config) {
 
 export default function MoviePlayerModule({
   config,
+  front = false,
   onUpdate,
   onDelete,
   onOpenCatalog,
@@ -538,7 +539,7 @@ export default function MoviePlayerModule({
         onResize={({ width, height }) =>
           onUpdate?.(moduleKey, { size: "custom", width, height })
         }
-        onToggleWide={() => onUpdate?.(moduleKey, { wide: !config?.wide })}
+        onToggleWide={() => onUpdate?.(moduleKey, { maximized: !config?.maximized })}
         moduleConfig={config}
         online={deviceOnline}
         playback={
@@ -590,6 +591,11 @@ export default function MoviePlayerModule({
                 height: "100%",
                 objectFit: "contain",
                 display: "block",
+                // A hardware video plane ignores z-index. While this card is
+                // behind another module, keep the frame in the page layer so
+                // the selected card can cover it. Fullscreen still uses the
+                // element itself, which leaves this filter behind.
+                ...(front ? null : { filter: "saturate(1)" }),
               }}
             />
             {(opening || error || (!current && !opening)) && (

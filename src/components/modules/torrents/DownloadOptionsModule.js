@@ -195,7 +195,7 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate, over
       <SettingsModal
         open
         docked
-        zIndex={950}
+        zIndex={1400}
         onClose={close}
         title={module.torrentName || SECTIONS.downloadOptions.title}
       >
@@ -210,7 +210,7 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate, over
       onDelete={close}
       deleteTooltip="Cancel"
       onResize={({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height })}
-      onToggleWide={() => onUpdate?.(module.key, { wide: !module.wide })}
+      onToggleWide={() => onUpdate?.(module.key, { maximized: !module.maximized })}
       sx={{
         ...(customSize
           ? null

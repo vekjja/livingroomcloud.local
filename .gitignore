@@ -13,6 +13,7 @@
 
 # local release copied to the host by pnpm deploy
 /ansible/.dist
+/ansible/.ansible/become_pass
 /ansible/.ansible/vault_password
 
 # misc

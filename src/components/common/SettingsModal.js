@@ -86,9 +86,10 @@ export default function SettingsModal({
         },
       }}
       sx={{
+        ...(zIndex != null && !sheet ? { zIndex } : null),
         ...(sheet
             ? {
-              zIndex: zIndex ?? 900,
+              zIndex: Math.min(zIndex ?? 900, 990),
               pointerEvents: "none",
               "& .MuiDialog-container": {
                 pointerEvents: "none",

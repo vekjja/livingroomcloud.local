@@ -5,7 +5,7 @@ import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import InfoRow from "../../common/InfoRow";
 import { SECTIONS } from "../../common/SectionTitle";
-import { bytesToHumanReadable, formatUptime } from "../../../utils/format";
+import { bytesToHumanReadable } from "../../../utils/format";
 import { moduleScrollbarSx } from "../moduleConfig";
 
 const usageCaptionSx = {
@@ -386,14 +386,6 @@ function SystemBody({ deviceInfo, config }) {
   const used = Number(deviceInfo.used_heap) || 0;
   const disks = Array.isArray(deviceInfo.disks) ? deviceInfo.disks : [];
   const name = config?.deviceName || deviceInfo.hostname || "This computer";
-  const host = deviceInfo.mdns || deviceInfo.hostname || "";
-  const uptime = formatUptime(deviceInfo.uptime);
-  const identity = [
-    host && host !== name ? host : "",
-    deviceInfo.ip || "",
-    uptime && uptime !== "N/A" ? `up ${uptime}` : "",
-    deviceInfo.chip || "",
-  ].filter(Boolean);
 
   return (
     <Box
@@ -409,15 +401,6 @@ function SystemBody({ deviceInfo, config }) {
     >
       <Box sx={{ textAlign: "center", flex: "0 0 auto" }}>
         <Typography variant="body1">{name}</Typography>
-        {identity.length > 0 ? (
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{ overflowWrap: "anywhere", lineHeight: 1.45, px: 0.5 }}
-          >
-            {identity.join(" · ")}
-          </Typography>
-        ) : null}
       </Box>
       <Box
         sx={{
@@ -535,7 +518,7 @@ export default function SystemInfoModule({
         deleteTooltip: "Remove",
         deletePlacement: "start",
         onResize: ({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height }),
-        onToggleWide: () => onUpdate?.(module.key, { wide: !module.wide }),
+        onToggleWide: () => onUpdate?.(module.key, { maximized: !module.maximized }),
         sx: {
           ...(customSize
             ? null

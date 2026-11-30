@@ -49,7 +49,7 @@ export default function LogsModule({
       onResize={({ width, height }) =>
         onUpdate?.(module.key, { size: "custom", width, height })
       }
-      onToggleWide={() => onUpdate?.(module.key, { wide: !module.wide })}
+      onToggleWide={() => onUpdate?.(module.key, { maximized: !module.maximized })}
       sx={{ boxSizing: "border-box" }}
     >
       <LogsSettingsModal

@@ -25,6 +25,7 @@ import FilterAltOffIcon from "@mui/icons-material/FilterAltOff";
 import SettingsModal from "../../common/SettingsModal";
 import { moduleScrollbarSx } from "../../modules/moduleConfig";
 import { withRememberedLayout } from "../../modules/moduleLayout";
+import { useSessionState } from "../../modules/moduleSession";
 import { buildApiUrl, getFetchOptions } from "../../../utils/api";
 import {
   LOG_LEVELS,
@@ -55,12 +56,12 @@ export default function LogsSettingsModal({
   const [lines, setLines] = useState([]);
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState("");
-  const [auto, setAuto] = useState(false);
-  const [follow, setFollow] = useState(false);
-  const [lineWrap, setLineWrap] = useState(true);
-  const [query, setQuery] = useState("");
-  const [levels, setLevels] = useState(emptyLevels);
-  const [filters, setFilters] = useState([]);
+  const [auto, setAuto] = useSessionState("logs", "auto", false);
+  const [follow, setFollow] = useSessionState("logs", "follow", false);
+  const [lineWrap, setLineWrap] = useSessionState("logs", "lineWrap", true);
+  const [query, setQuery] = useSessionState("logs", "query", "");
+  const [levels, setLevels] = useSessionState("logs", "levels", emptyLevels());
+  const [filters, setFilters] = useSessionState("logs", "filters", []);
   const [fieldsOpen, setFieldsOpen] = useState(false);
   const [openField, setOpenField] = useState("");
   const logContainerRef = useRef(null);

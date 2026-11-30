@@ -207,7 +207,7 @@ func TestQueueRemovesFinishedAndKeepsOrder(t *testing.T) {
 			deleted = strings.Split(r.PostForm.Get("hashes"), "|")
 			deleteFiles = r.PostForm.Get("deleteFiles")
 			_, _ = io.WriteString(w, "Ok.")
-		case "/api/v2/torrents/increasePrio":
+		case "/api/v2/torrents/topPrio":
 			_ = r.ParseForm()
 			moved = r.PostForm.Get("hashes")
 			_, _ = io.WriteString(w, "Ok.")
@@ -506,17 +506,179 @@ func TestPauseResumeStopAndRemove(t *testing.T) {
 	if got != "/api/v2/torrents/start:abc" {
 		t.Fatalf("resume = %s", got)
 	}
-	if err := c.Stop(context.Background(), "abc"); err != nil {
-		t.Fatal(err)
-	}
-	if got != "delete:false" {
-		t.Fatalf("stop = %s", got)
-	}
 	if err := c.Remove(context.Background(), "abc"); err != nil {
 		t.Fatal(err)
 	}
 	if got != "delete:true" {
 		t.Fatalf("remove = %s", got)
+	}
+}
+
+func TestStopDeletesFilesAndKeepsTheTorrent(t *testing.T) {
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "Show")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	video := filepath.Join(folder, "episode.mkv")
+	partial := video + ".!qB"
+	if err := os.WriteFile(video, []byte("part"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(partial, []byte("part"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var actions []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/setPreferences":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[{"hash":"abc","name":"Show","progress":0.4,"state":"downloading","save_path":"`+filepath.ToSlash(dir)+`","content_path":"`+filepath.ToSlash(folder)+`"}]`)
+		case "/api/v2/torrents/files":
+			_, _ = io.WriteString(w, `[{"index":0,"name":"Show/episode.mkv","size":10}]`)
+		case "/api/v2/torrents/addTags", "/api/v2/torrents/stop", "/api/v2/torrents/recheck", "/api/v2/torrents/delete":
+			_ = r.ParseForm()
+			actions = append(actions, r.URL.Path+":"+r.PostForm.Get("hashes")+r.PostForm.Get("tags"))
+			_, _ = io.WriteString(w, "Ok.")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "admin", "secret")
+	if err := c.Stop(context.Background(), "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(video); !os.IsNotExist(err) {
+		t.Fatalf("downloaded file still present: %v", err)
+	}
+	if _, err := os.Stat(partial); !os.IsNotExist(err) {
+		t.Fatalf("partial file still present: %v", err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("download folder still present: %v", err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("save folder was removed: %v", err)
+	}
+	joined := strings.Join(actions, ",")
+	if !strings.Contains(joined, "/api/v2/torrents/stop:abc") || !strings.Contains(joined, "stopped") || strings.Contains(joined, "/api/v2/torrents/delete") {
+		t.Fatalf("actions = %s", joined)
+	}
+	items, err := c.Downloads(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || !items[0].Stopped || items[0].Paused || items[0].Hash != "abc" {
+		t.Fatalf("queue = %+v", items)
+	}
+}
+
+func TestPriorityMovesQueuedAheadOfPaused(t *testing.T) {
+	var tops []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/setPreferences":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[
+				{"hash":"paused","name":"Paused","progress":0.4,"state":"pausedDL","priority":0},
+				{"hash":"queued","name":"Queued","progress":0,"state":"queuedDL","priority":1}
+			]`)
+		case "/api/v2/torrents/topPrio":
+			_ = r.ParseForm()
+			tops = append(tops, r.PostForm.Get("hashes"))
+			_, _ = io.WriteString(w, "Ok.")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "admin", "secret")
+	if err := c.Prioritize(context.Background(), "paused", "down"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(tops, ",") != "paused,queued" {
+		t.Fatalf("top = %v", tops)
+	}
+	items, err := c.Downloads(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 || items[0].Hash != "queued" || items[1].Hash != "paused" {
+		t.Fatalf("queue = %+v", items)
+	}
+	tops = nil
+	if err := c.Prioritize(context.Background(), "queued", "down"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(tops, ",") != "queued,paused" {
+		t.Fatalf("top after down = %v", tops)
+	}
+}
+
+func TestPausedDownloadHoldsTheQueue(t *testing.T) {
+	var prefs []string
+	var actions []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/setPreferences":
+			_ = r.ParseForm()
+			prefs = append(prefs, r.PostForm.Get("json"))
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[
+				{"hash":"paused","name":"Paused","progress":0.2,"state":"pausedDL","priority":1},
+				{"hash":"active","name":"Active","progress":0.4,"state":"downloading","priority":2},
+				{"hash":"queued","name":"Queued","progress":0,"state":"queuedDL","priority":3}
+			]`)
+		case "/api/v2/torrents/stop", "/api/v2/torrents/start", "/api/v2/torrents/addTags":
+			_ = r.ParseForm()
+			actions = append(actions, r.URL.Path+":"+r.PostForm.Get("hashes")+r.PostForm.Get("tags"))
+			_, _ = io.WriteString(w, "Ok.")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "admin", "secret")
+	if err := c.Pause(context.Background(), "active"); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(actions, ",")
+	if strings.Contains(joined, "/api/v2/torrents/start") {
+		t.Fatalf("pause started another download: %s", joined)
+	}
+	if !strings.Contains(joined, "/api/v2/torrents/stop:queued") || !strings.Contains(joined, "/api/v2/torrents/stop:active") {
+		t.Fatalf("actions = %s", joined)
+	}
+	if strings.Contains(joined, "/api/v2/torrents/stop:paused") {
+		t.Fatalf("pause changed the other paused download: %s", joined)
+	}
+	for _, pref := range prefs {
+		if strings.Contains(pref, `"max_active_downloads":0`) {
+			t.Fatalf("zero means unlimited in qBittorrent: %s", pref)
+		}
+	}
+	actions = nil
+	if err := c.Resume(context.Background(), "active"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(actions, ",") != "/api/v2/torrents/start:active" {
+		t.Fatalf("resume actions = %v", actions)
 	}
 }
 

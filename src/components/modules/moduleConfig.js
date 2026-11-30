@@ -130,6 +130,17 @@ function fluidFrame() {
  */
 export function frameSxForModule(moduleConfig) {
   if (!moduleConfig) return fluidFrame();
+  if (moduleConfig.maximized) {
+    return {
+      width: "100%",
+      maxWidth: "100%",
+      minWidth: 0,
+      height: "100%",
+      minHeight: 0,
+      maxHeight: "100%",
+      margin: 0,
+    };
+  }
 
   const customHeight =
     moduleConfig.size === "custom" && Number(moduleConfig.height) > 0

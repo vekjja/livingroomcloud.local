@@ -337,7 +337,7 @@ func (l *Library) Prioritize(virtual, direction string) bool {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	line := l.lineLocked()
+	line := l.priorityLineLocked()
 	l.numberQueue(line)
 	idx := -1
 	for i, e := range line {
@@ -357,10 +357,9 @@ func (l *Library) Prioritize(virtual, direction string) bool {
 		return true
 	}
 	line[idx].Order, line[swap].Order = line[swap].Order, line[idx].Order
-	sort.Slice(line, func(i, j int) bool {
-		return before(line[i], line[j])
-	})
-	l.yieldIfBehindLocked(line)
+	// A file still copying can move ahead in line, but it cannot start until
+	// the copy finishes, so only a ready video yields the running encode.
+	l.yieldIfBehindLocked(l.lineLocked())
 	slog.Info("🎬 conversion order changed", "path", virtual, "direction", direction)
 	l.poke()
 	return true
@@ -369,11 +368,33 @@ func (l *Library) Prioritize(virtual, direction string) bool {
 // lineLocked is the conversion queue: the encode in progress, paused encodes
 // that still have their process, and videos waiting to start.
 func (l *Library) lineLocked() []*entry {
+	return l.collectLineLocked(false)
+}
+
+// priorityLineLocked is the same queue plus files still copying or downloading.
+// Their order is kept for when they become ready to convert.
+func (l *Library) priorityLineLocked() []*entry {
+	return l.collectLineLocked(true)
+}
+
+func copyingItem(full, virtual string, size int64, current *entry) Item {
+	order := 0
+	if current != nil {
+		order = current.Order
+	}
+	return Item{Path: virtual, Name: filepath.Base(full), Status: Copying, Size: size, Order: order}
+}
+
+func (l *Library) collectLineLocked(includeCopying bool) []*entry {
 	line := make([]*entry, 0)
 	for _, e := range l.entries {
 		switch e.Status {
 		case Queued, Converting, Paused:
 			line = append(line, e)
+		case Copying:
+			if includeCopying {
+				line = append(line, e)
+			}
 		}
 	}
 	sort.Slice(line, func(i, j int) bool {
@@ -716,7 +737,7 @@ func (l *Library) scan(ctx context.Context) {
 			}
 			l.mu.Lock()
 			l.entries[f.virtual] = &entry{
-				Item:  Item{Path: f.virtual, Name: filepath.Base(f.full), Status: Copying, Size: f.size},
+				Item:  copyingItem(f.full, f.virtual, f.size, l.entries[f.virtual]),
 				full:  f.full,
 				stamp: f.stamp,
 				since: time.Now(),
@@ -744,7 +765,7 @@ func (l *Library) scan(ctx context.Context) {
 			}
 			l.mu.Lock()
 			l.entries[f.virtual] = &entry{
-				Item:  Item{Path: f.virtual, Name: filepath.Base(f.full), Status: Copying, Size: f.size},
+				Item:  copyingItem(f.full, f.virtual, f.size, l.entries[f.virtual]),
 				full:  f.full,
 				stamp: f.stamp,
 				since: since,
@@ -765,10 +786,19 @@ func (l *Library) scan(ctx context.Context) {
 			slog.Warn("🎬 video check failed", "path", e.Path, "err", e.Error)
 		}
 		l.mu.Lock()
+		current := l.entries[f.virtual]
 		if e.Status == Queued && e.Order == 0 {
-			e.Order = l.highestOrder() + 1
+			if current != nil && current.Order > 0 {
+				e.Order = current.Order
+			} else {
+				e.Order = l.highestOrder() + 1
+			}
 		}
+		wasCopying := current != nil && current.Status == Copying
 		l.entries[f.virtual] = e
+		if wasCopying && e.Status == Queued {
+			l.yieldIfBehindLocked(l.lineLocked())
+		}
 		l.mu.Unlock()
 	}
 

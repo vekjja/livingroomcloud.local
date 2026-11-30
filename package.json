@@ -5,8 +5,8 @@
   "homepage": "/",
   "scripts": {
     "build": "node scripts/react-scripts.js build",
-    "start": "BROWSER=none node scripts/react-scripts.js start",
     "server": "cd server && go run ./cmd/livingroom",
+    "start": "BROWSER=none node scripts/react-scripts.js start",
     "deploy": "cd ./ansible && ansible-playbook playbooks/provision.yml --tags deploy",
     "provision": "cd ./ansible && ansible-playbook playbooks/provision.yml --tags config"
   },

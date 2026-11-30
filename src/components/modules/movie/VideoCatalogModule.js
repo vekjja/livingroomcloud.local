@@ -37,6 +37,7 @@ import {
   videoPosterUrl,
 } from "../../../utils/videoLibrary";
 import { requestVideoPlay } from "./videoPlayRequest";
+import { useSessionState } from "../moduleSession";
 
 const REFRESH_MS = 2000;
 
@@ -255,10 +256,10 @@ export default function VideoCatalogModule({
   const [pendingCount, setPendingCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [showSearch, setShowSearch] = useState(false);
-  const [openShows, setOpenShows] = useState({});
-  const [openSeasons, setOpenSeasons] = useState({});
+  const [searchQuery, setSearchQuery] = useSessionState("videoCatalog", "searchQuery", "");
+  const [showSearch, setShowSearch] = useSessionState("videoCatalog", "showSearch", false);
+  const [openShows, setOpenShows] = useSessionState("videoCatalog", "openShows", {});
+  const [openSeasons, setOpenSeasons] = useSessionState("videoCatalog", "openSeasons", {});
   const [foldSearch, setFoldSearch] = useState(false);
   const searchInputRef = useRef(null);
   const [pendingDelete, setPendingDelete] = useState(null);
@@ -435,7 +436,7 @@ export default function VideoCatalogModule({
       }
     : {
         onResize: ({ width, height }) => onUpdate?.(moduleKey, { size: "custom", width, height }),
-        onToggleWide: () => onUpdate?.(moduleKey, { wide: !config?.wide }),
+        onToggleWide: () => onUpdate?.(moduleKey, { maximized: !config?.maximized }),
         moduleConfig: config,
         online: deviceOnline,
         onDelete: () => onDelete?.(moduleKey),

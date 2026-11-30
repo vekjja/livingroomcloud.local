@@ -876,6 +876,60 @@ func TestConversionOrderPicksTheEarlierFile(t *testing.T) {
 	}
 }
 
+func TestPriorityMovesAQueuedFileThatHasNoOrder(t *testing.T) {
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	const running = "/Videos/now.mkv"
+	const waiting = "/Videos/later.mkv"
+	lib.entries = map[string]*entry{
+		running: {Item: Item{Path: running, Status: Converting, Order: 1}},
+		waiting: {Item: Item{Path: waiting, Status: Queued}},
+	}
+	if !lib.Prioritize(waiting, "up") {
+		t.Fatal("up did not move the queued video")
+	}
+	if lib.entries[waiting].Order >= lib.entries[running].Order {
+		t.Fatalf("orders running=%d waiting=%d", lib.entries[running].Order, lib.entries[waiting].Order)
+	}
+}
+
+func TestPriorityOrdersAFileStillCopying(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	yield := make(chan struct{}, 1)
+	const running = "/Videos/now.mkv"
+	const copying = "/Videos/partial.mkv"
+	lib.entries = map[string]*entry{
+		running: {
+			Item:    Item{Path: running, Status: Converting, Order: 1},
+			proc:    cmd.Process,
+			waiting: true,
+			yield:   yield,
+		},
+		copying: {Item: Item{Path: copying, Status: Copying, Order: 2}},
+	}
+	if !lib.Prioritize(copying, "up") {
+		t.Fatal("up did not move the copying video")
+	}
+	if lib.entries[copying].Order >= lib.entries[running].Order {
+		t.Fatalf("orders running=%d copying=%d", lib.entries[running].Order, lib.entries[copying].Order)
+	}
+	select {
+	case <-yield:
+		t.Fatal("a file that is still copying paused the encode")
+	default:
+	}
+	if next := lib.next(); next != nil {
+		t.Fatalf("next = %+v, want the encode already running", next)
+	}
+}
+
 func statuses(lib *Library) map[string]string {
 	got := map[string]string{}
 	for _, item := range lib.Items() {

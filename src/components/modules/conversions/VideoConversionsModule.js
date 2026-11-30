@@ -27,16 +27,29 @@ function label(item) {
 }
 
 function queueRank(status) {
-  if (status === "converting" || status === "paused" || status === "queued") return 0;
-  if (status === "copying") return 1;
-  if (status === "failed") return 2;
-  return 3;
+  if (
+    status === "converting" ||
+    status === "paused" ||
+    status === "queued" ||
+    status === "copying"
+  ) {
+    return 0;
+  }
+  if (status === "failed") return 1;
+  return 2;
+}
+
+// An unset order is last, matching the server. Treating it as 0 put a
+// waiting file above the one being converted and made "sooner" a no-op.
+function orderKey(item) {
+  const n = Number(item.order) || 0;
+  return n > 0 ? n : Number.MAX_SAFE_INTEGER;
 }
 
 function byQueue(a, b) {
   const rank = queueRank(a.status) - queueRank(b.status);
   if (rank) return rank;
-  const order = (a.order || 0) - (b.order || 0);
+  const order = orderKey(a) - orderKey(b);
   if (order) return order;
   return label(a).localeCompare(label(b));
 }
@@ -105,7 +118,7 @@ export default function VideoConversionsModule({
 
   const pending = (items || []).filter((item) => item.status !== "ready").sort(byQueue);
   const line = pending.filter((item) =>
-    ["queued", "converting", "paused"].includes(item.status)
+    ["queued", "converting", "paused", "copying"].includes(item.status)
   );
   const linePlace = new Map(line.map((item, index) => [item.path, index]));
   const busy = pending.some((item) =>
@@ -226,7 +239,7 @@ export default function VideoConversionsModule({
                         </Typography>
                       ) : null}
                     </Box>
-                    {["queued", "converting", "paused"].includes(item.status) ? (
+                    {["queued", "converting", "paused", "copying"].includes(item.status) ? (
                       <>
                         <IconButton
                           size="small"
@@ -271,7 +284,7 @@ export default function VideoConversionsModule({
         onDelete: () => onDelete(module.key),
         deleteTooltip: "Remove",
         onResize: ({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height }),
-        onToggleWide: () => onUpdate?.(module.key, { wide: !module.wide }),
+        onToggleWide: () => onUpdate?.(module.key, { maximized: !module.maximized }),
         playback:
           conversionActivity(items) === "processing"
             ? "playing"

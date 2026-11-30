@@ -9,7 +9,6 @@ import {
   ListItem,
   TextField,
   Typography,
-  useMediaQuery,
 } from "@mui/material";
 import DownloadOptionsModule from "./DownloadOptionsModule";
 import CloseIcon from "@mui/icons-material/Close";
@@ -20,6 +19,7 @@ import { SECTIONS } from "../../common/SectionTitle";
 import { moduleScrollbarSx } from "../moduleConfig";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { fetchTorrents, searchTorrents, torrentSearchResults } from "../../../utils/torrents";
+import { useSessionState } from "../moduleSession";
 
 function resultName(name) {
   return String(name || "").replace(/\.[^./]+$/, "");
@@ -68,14 +68,13 @@ export default function TorrentModule({
   onOpenDownload,
   panel = false,
 }) {
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("");
-  const [search, setSearch] = useState(null);
+  const [query, setQuery] = useSessionState("torrents", "query", "");
+  const [filter, setFilter] = useSessionState("torrents", "filter", "");
+  const [search, setSearch] = useSessionState("torrents", "search", null);
   const [searching, setSearching] = useState(false);
   const [configured, setConfigured] = useState(true);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(null);
-  const narrow = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
 
   useEffect(() => {
     if (!deviceOnline) return undefined;
@@ -150,7 +149,9 @@ export default function TorrentModule({
 
   const openHit = (hit) => {
     if (!hit?.url) return;
-    if (narrow && panel) setPending(hit);
+    // The toolbar search is not a dashboard card. Keep file selection in that
+    // view instead of opening a separate module behind it.
+    if (panel) setPending(hit);
     else onOpenDownload?.(hit);
   };
 
@@ -297,7 +298,7 @@ export default function TorrentModule({
       onDelete={() => onDelete?.(module.key)}
       deleteTooltip="Remove"
       onResize={({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height })}
-      onToggleWide={() => onUpdate?.(module.key, { wide: !module.wide })}
+      onToggleWide={() => onUpdate?.(module.key, { maximized: !module.maximized })}
       sx={{
         ...(customSize
           ? null

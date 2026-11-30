@@ -115,25 +115,57 @@ function centerSlot(item, heights, board, boardTop, stagger) {
   return clampSlot(x, y, w, h, board);
 }
 
-function layoutModules(items, heights, boardWidth, preview, boardTop) {
+// A maximized card covers the dashboard that is on screen and stays there
+// while the page scrolls. Its saved x/y/size are left alone for minimize.
+function visibleDashboardBox(board, boardTop, viewportHeight) {
+  const top = Number.isFinite(boardTop) ? boardTop : 0;
+  const y = Math.max(0, Math.round(-top));
+  const visibleTop = Math.max(0, top);
+  const view = viewportHeight > 0 ? viewportHeight : 800;
+  return {
+    x: 0,
+    y,
+    w: Math.max(1, board),
+    h: Math.max(160, Math.round(view - visibleTop)),
+  };
+}
+
+function layoutModules(items, heights, boardWidth, preview, boardTop, viewportHeight) {
   const board = Math.max(0, Math.round(boardWidth || 0));
   const boxes = new Map();
   if (!board) return { boxes, height: 0, stacked: false };
-  if (board < STACK_WIDTH) return stackModules(items, heights, board, preview);
+  const cover = (item) =>
+    item?.maximized ? visibleDashboardBox(board, boardTop, viewportHeight) : null;
+  if (board < STACK_WIDTH) {
+    const stacked = stackModules(items, heights, board, preview);
+    items.forEach((item) => {
+      const box = cover(item);
+      if (!box) return;
+      stacked.boxes.set(item.key, box);
+      stacked.height = Math.max(stacked.height, box.y + box.h);
+    });
+    return stacked;
+  }
   let stagger = 0;
   items.forEach((item) => {
+    if (cover(item)) return;
     if (preview && item.key === preview.key) return;
     if (hasAnchor(item)) return;
     boxes.set(item.key, centerSlot(item, heights, board, boardTop, stagger));
     stagger += 1;
   });
   items.forEach((item) => {
+    const full = cover(item);
+    if (full) {
+      boxes.set(item.key, full);
+      return;
+    }
     if (preview && item.key === preview.key) return;
     if (!hasAnchor(item)) return;
     const { w, h } = slotSize(item, heights, board);
     boxes.set(item.key, clampSlot(item.x, item.y, w, h, board));
   });
-  if (preview) {
+  if (preview && !items.some((entry) => entry.key === preview.key && entry.maximized)) {
     const item = items.find((entry) => entry.key === preview.key) || {};
     const { w, h } = slotSize(item, heights, board, {
       width: preview.width,
@@ -149,12 +181,22 @@ function layoutModules(items, heights, boardWidth, preview, boardTop) {
 }
 
 function PlacedModule({ module, box, front, onSelect, onMoveStart, children }) {
+  const nodeRef = useRef(null);
+  // A flat translate keeps the card's own composited contents (a playing
+  // video, a download progress bar) inside this layer so a higher z-index
+  // sibling can cover them. Drag replaces it with the move offset.
+  useLayoutEffect(() => {
+    const node = nodeRef.current;
+    if (!node || node.dataset.dragging) return;
+    node.style.transform = "translate3d(0, 0, 0)";
+  });
+
   const style = {
     position: "absolute",
     left: box.x,
     top: box.y,
     width: box.w,
-    zIndex: front ? 5 : 1,
+    ...(module.maximized ? { height: box.h, zIndex: 8 } : { zIndex: front ? 5 : 1 }),
     isolation: "isolate",
     boxSizing: "border-box",
     display: "flow-root",
@@ -162,9 +204,10 @@ function PlacedModule({ module, box, front, onSelect, onMoveStart, children }) {
 
   return (
     <div
+      ref={nodeRef}
       style={style}
       data-module-key={module.key}
-      onPointerDownCapture={(event) => {
+      onPointerDownCapture={() => {
         onSelect?.(module.key);
       }}
       onPointerDown={(event) => {
@@ -191,6 +234,7 @@ export default function Modules({
   const [viewportHeight, setViewportHeight] = useState(() =>
     typeof window === "undefined" ? 0 : window.innerHeight
   );
+  const [boardTop, setBoardTop] = useState(0);
   const [heights, setHeights] = useState({});
   const [resizePreview, setResizePreview] = useState(null);
   const [frontKey, setFrontKey] = useState(null);
@@ -299,6 +343,7 @@ export default function Modules({
   );
 
   const startMove = (key, box, event) => {
+    if (metricsRef.current.items.some((item) => item.key === key && item.maximized)) return;
     if (layoutRef.current.stacked) return;
     if (!event.isPrimary || event.button !== 0) return;
     const target = event.target;
@@ -331,7 +376,10 @@ export default function Modules({
           `[data-module-key="${key}"]`
         );
         current.node = node;
-        if (node) node.style.willChange = "transform";
+        if (node) {
+          node.dataset.dragging = "true";
+          node.style.willChange = "transform";
+        }
       }
       const slot = clampSlot(
         current.x + dx,
@@ -358,8 +406,9 @@ export default function Modules({
       const current = moveRef.current;
       moveRef.current = null;
       if (current?.node) {
-        current.node.style.transform = "";
+        delete current.node.dataset.dragging;
         current.node.style.willChange = "";
+        current.node.style.transform = "translate3d(0, 0, 0)";
         if (current.slot) {
           current.node.style.left = `${current.slot.x}px`;
           current.node.style.top = `${current.slot.y}px`;
@@ -465,17 +514,19 @@ export default function Modules({
   useEffect(() => subscribePlayer(() => openVideoPlayer()), [modules]);
 
   const updateModule = (moduleKey, moduleState) => {
-    // Update local state immediately
     const updatedModules = modules.map((module) => {
       if (module.key === moduleKey) {
         return { ...module, ...moduleState };
+      }
+      if (moduleState.maximized && module.maximized) {
+        return { ...module, maximized: false };
       }
       return module;
     });
 
     setModules(updatedModules);
-
     saveConfig({ modules: updatedModules });
+    if (moduleState.maximized) setFrontKey(moduleKey);
   };
 
   const deleteModule = (moduleKey) => {
@@ -497,9 +548,20 @@ export default function Modules({
   }, []);
 
   useEffect(() => {
-    const onResize = () => setViewportHeight(window.innerHeight);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const update = () => {
+      setViewportHeight(window.innerHeight);
+      const top = boardRef.current?.getBoundingClientRect().top;
+      if (Number.isFinite(top)) {
+        setBoardTop((prev) => (Math.abs(prev - top) < 1 ? prev : top));
+      }
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, { passive: true });
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update);
+    };
   }, []);
 
   useEffect(() => {
@@ -547,9 +609,10 @@ export default function Modules({
         heights,
         boardWidth,
         resizePreview,
-        boardRef.current?.getBoundingClientRect().top
+        boardTop,
+        viewportHeight
       ),
-    [moduleItems, heights, boardWidth, resizePreview, viewportHeight]
+    [moduleItems, heights, boardWidth, resizePreview, boardTop, viewportHeight]
   );
   layoutRef.current = layout;
 
@@ -567,6 +630,7 @@ export default function Modules({
       child = (
         <MoviePlayerModule
           config={module}
+          front={module.key === frontKey}
           onUpdate={updateModule}
           onDelete={deleteModule}
           onOpenCatalog={openVideoCatalog}

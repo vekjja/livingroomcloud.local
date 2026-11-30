@@ -1,11 +1,12 @@
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import IButton from "../common/IButton";
-import { Box, Card, CardContent, Typography, useMediaQuery } from "@mui/material";
+import { Box, Card, CardContent, Typography } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import SettingsIcon from "@mui/icons-material/Settings";
 import PhotoSizeSelectSmallIcon from "@mui/icons-material/PhotoSizeSelectSmall";
-import VrpanoIcon from "@mui/icons-material/Vrpano";
+import OpenInFullIcon from "@mui/icons-material/OpenInFull";
+import CloseFullscreenIcon from "@mui/icons-material/CloseFullscreen";
 import { MODULE_SIZES, chromeForModule, frameSxForModule, moduleScrollbarSx } from "./moduleConfig";
 import SectionTitle from "../common/SectionTitle";
 import { ModuleLayoutContext } from "./moduleLayoutContext";
@@ -35,21 +36,26 @@ function scaleFittedContent(node) {
     content.style.zoom = "";
     content.style.width = "";
   }
-  const available = node.clientHeight;
-  const natural = content.offsetHeight;
-  if (available < 8 || natural < 8) return;
-  if (natural <= available + 1) {
+  const availableH = node.clientHeight;
+  const availableW = node.clientWidth;
+  const naturalH = content.offsetHeight;
+  const naturalW = content.scrollWidth;
+  if (availableH < 8 || naturalH < 8 || availableW < 8) return;
+  const ratioH = naturalH > availableH + 1 ? availableH / naturalH : 1;
+  const ratioW = naturalW > availableW + 1 ? availableW / naturalW : 1;
+  const ratio = Math.min(ratioH, ratioW);
+  if (ratio >= 1) {
     if (content.style.transform) {
       content.style.transform = "";
       content.style.marginBottom = "";
     }
     return;
   }
-  const ratio = Math.max(0.1, Math.round((available / natural) * 100) / 100);
-  const margin = `${-Math.round(natural * (1 - ratio))}px`;
-  const transform = `scale(${ratio})`;
+  const scaled = Math.max(0.1, Math.round(ratio * 100) / 100);
+  const margin = `${-Math.round(naturalH * (1 - scaled))}px`;
+  const transform = `scale(${scaled})`;
   if (content.style.transform === transform && content.style.marginBottom === margin) return;
-  content.style.transformOrigin = "top center";
+  content.style.transformOrigin = naturalW > availableW + 1 ? "top left" : "top center";
   content.style.transform = transform;
   content.style.marginBottom = margin;
 }
@@ -100,7 +106,7 @@ export default function Module({
   const [touched, setTouched] = useState(false);
   const [touchTick, setTouchTick] = useState(0);
   const wide = !!moduleConfig?.wide;
-  const narrow = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
+  const maximized = !!moduleConfig?.maximized;
   const frame = moduleConfig ? frameSxForModule(moduleConfig) : null;
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const chosen = explicitSize(moduleConfig, liveSize);
@@ -125,6 +131,7 @@ export default function Module({
   });
 
   const startResize = (event) => {
+    if (moduleConfig?.maximized) return;
     event.stopPropagation();
     event.preventDefault();
     const rect = cardRef.current?.getBoundingClientRect();
@@ -375,7 +382,7 @@ export default function Module({
         ...chrome,
         ...(errorOutline ? { borderColor: "error.main" } : null),
         ...sx,
-        ...liveFrame,
+        ...(maximized ? null : liveFrame),
         "@media (max-width: 599.95px)": {
           width: "100%",
           maxWidth: "100%",
@@ -385,11 +392,22 @@ export default function Module({
           borderRadius: "12px",
           boxShadow: "0 10px 28px rgba(0, 0, 0, 0.28)",
         },
-        ...(flooredHeight > 0
+        ...(flooredHeight > 0 && !maximized
           ? {
               minHeight: contentFloor,
               height: flooredHeight,
               maxHeight: flooredHeight,
+            }
+          : null),
+        ...(maximized
+          ? {
+              width: "100%",
+              maxWidth: "100%",
+              minWidth: 0,
+              height: "100%",
+              minHeight: 0,
+              maxHeight: "100%",
+              margin: 0,
             }
           : null),
         "& .module-actions, & .module-actions *": {
@@ -520,24 +538,21 @@ export default function Module({
                 sx={{ mr: 0.5 }}
               />
             )}
-            {onToggleWide && !narrow && (
-              <Box
-                data-no-dnd="true"
+            {onToggleWide && (
+              <IButton
                 onClick={(event) => {
                   event.stopPropagation();
                   onToggleWide();
                 }}
-                sx={{
-                  display: "flex",
-                  cursor: "pointer",
-                  color: wide ? "primary.main" : "text.secondary",
-                  mr: 0.5,
-                }}
-              >
-                <VrpanoIcon sx={{ fontSize: 22 }} />
-              </Box>
+                tooltip={maximized ? "Minimize" : "Maximize"}
+                tooltipPlacement="bottom"
+                Icon={maximized ? CloseFullscreenIcon : OpenInFullIcon}
+                aria-label={maximized ? "Minimize" : "Maximize"}
+                color={maximized ? "primary" : "default"}
+                sx={{ mr: 0.5 }}
+              />
             )}
-            {onResize && (
+            {onResize && !maximized && (
               <Box
                 data-no-dnd="true"
                 onPointerDown={startResize}

@@ -45,6 +45,7 @@ function formatEta(seconds) {
 }
 
 function statusLine(item) {
+  if (item.stopped) return "Stopped";
   if (item.paused) return "Paused";
   if (!item.active) return "Queued";
   const speed = `${bytesToHumanReadable(item.speed || 0)}/s`;
@@ -138,7 +139,7 @@ export default function TorrentDownloadsModule({
         onDelete: () => onDelete?.(module.key),
         deleteTooltip: "Remove",
         onResize: ({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height }),
-        onToggleWide: () => onUpdate?.(module.key, { wide: !module.wide }),
+        onToggleWide: () => onUpdate?.(module.key, { maximized: !module.maximized }),
         playback: downloads.some((item) => item.active && !item.paused)
           ? "playing"
           : downloads.some((item) => item.paused)
@@ -157,21 +158,27 @@ export default function TorrentDownloadsModule({
       <InfoCard
         embedded
         fluid
+        fit={!panel}
         minHeight="auto"
         title={SECTIONS.downloads.title}
         icon={SECTIONS.downloads.icon}
         hideTitle={panel}
       >
+        <Box
+          data-dnd-scroll={panel ? "true" : undefined}
+          sx={
+            panel
+              ? { flex: "1 1 auto", minHeight: 0, overflow: "auto", ...moduleScrollbarSx }
+              : { flex: "0 0 auto", width: "max-content", minWidth: "100%", overflow: "visible" }
+          }
+        >
         {error ? (
           <Typography variant="body2" color="error.main" sx={{ mb: 1 }}>
             {error}
           </Typography>
         ) : null}
         {!configured ? null : (
-          <Box
-            data-dnd-scroll="true"
-            sx={{ flex: "1 1 auto", minHeight: 0, overflow: "auto", ...moduleScrollbarSx }}
-          >
+          <Box>
             {downloads.length === 0 ? (
               <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
                 No downloads
@@ -181,12 +188,12 @@ export default function TorrentDownloadsModule({
                 {downloads.map((item, index) => {
                   const controls = (
                     <>
-                      {(item.active || item.paused) ? (
+                      {(item.active || item.paused || item.stopped) ? (
                         <>
                           <IconButton
                             size="small"
                             aria-label="Pause"
-                            disabled={item.paused || busy.startsWith(item.hash)}
+                            disabled={item.paused || item.stopped || busy.startsWith(item.hash)}
                             onClick={() => control(item.hash, "pause")}
                           >
                             <PauseIcon fontSize="small" />
@@ -194,15 +201,15 @@ export default function TorrentDownloadsModule({
                           <IconButton
                             size="small"
                             aria-label="Resume"
-                            disabled={!item.paused || busy.startsWith(item.hash)}
+                            disabled={(!item.paused && !item.stopped) || busy.startsWith(item.hash)}
                             onClick={() => control(item.hash, "resume")}
                           >
                             <PlayArrowIcon fontSize="small" />
                           </IconButton>
                           <IconButton
                             size="small"
-                            aria-label="Stop and keep files"
-                            disabled={busy.startsWith(item.hash)}
+                            aria-label="Stop and delete downloaded files"
+                            disabled={item.stopped || busy.startsWith(item.hash)}
                             onClick={() => control(item.hash, "stop")}
                           >
                             <StopIcon fontSize="small" />
@@ -235,7 +242,7 @@ export default function TorrentDownloadsModule({
                       </IconButton>
                     </>
                   );
-                  const progress = item.active || item.paused ? (
+                  const progress = item.active || item.paused || item.stopped || (item.progress || 0) > 0 ? (
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 0.5 }}>
                       <LinearProgress
                         variant="determinate"
@@ -292,6 +299,7 @@ export default function TorrentDownloadsModule({
             )}
           </Box>
         )}
+        </Box>
         <Dialog open={Boolean(pendingRemove)} onClose={() => setPendingRemove(null)}>
           <DialogTitle>Remove download</DialogTitle>
           <DialogContent>
