@@ -53,6 +53,12 @@ textarea,
   transition: transform 0.2s ease, opacity 0.2s ease;
 }
 
+/* Focus ring sits 1px outside the card border. */
+[data-module-key][data-focused="true"] .MuiCard-root {
+  outline: 1px solid #fff;
+  outline-offset: 1px;
+}
+
 /* Drop zone highlighting */
 [data-dnd-kit-sortable-overlay] {
   background-color: rgba(62, 255, 193, 0.1);

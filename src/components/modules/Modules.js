@@ -211,7 +211,8 @@ function PlacedModule({ module, box, front, onSelect, onMoveStart, children }) {
     zIndex: module.maximized ? 8 : front ? 5 : 1,
     isolation: "isolate",
     boxSizing: "border-box",
-    display: "flow-root",
+    display: module.minimized ? "none" : "flow-root",
+    outline: "none",
   };
 
   return (
@@ -219,14 +220,9 @@ function PlacedModule({ module, box, front, onSelect, onMoveStart, children }) {
       ref={nodeRef}
       style={style}
       data-module-key={module.key}
+      data-focused={front ? "true" : "false"}
+      data-minimized={module.minimized ? "true" : "false"}
       tabIndex={-1}
-      onFocus={(event) => {
-        event.currentTarget.style.outline = "2px solid rgba(71, 255, 240, 0.9)";
-        event.currentTarget.style.outlineOffset = "2px";
-      }}
-      onBlur={(event) => {
-        event.currentTarget.style.outline = "none";
-      }}
       onPointerDownCapture={() => {
         onSelect?.(module.key);
       }}
@@ -258,6 +254,7 @@ export default function Modules({
   const [heights, setHeights] = useState({});
   const [resizePreview, setResizePreview] = useState(null);
   const [frontKey, setFrontKey] = useState(null);
+  const pendingFocusRef = useRef(null);
   const moveRef = useRef(null);
   const seenModuleKeysRef = useRef(null);
   const previewRef = useRef(null);
@@ -488,35 +485,61 @@ export default function Modules({
   };
 
   useEffect(() => {
+    const key = pendingFocusRef.current;
+    if (key == null) return undefined;
+    const node = boardRef.current?.querySelector(`[data-module-key="${key}"]`);
+    if (!node || node.dataset.minimized === "true") return undefined;
+    pendingFocusRef.current = null;
+    node.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    node.focus({ preventScroll: true });
+    return undefined;
+  }, [modules, frontKey]);
+
+  useEffect(() => {
     return subscribeModuleFocus((target) => {
       const existing = modules.find(
         (module) => module.type === target.type && (target.info == null || module.info === target.info)
       );
       if (!existing) return;
-      const covered = modules.some((module) => module.key !== existing.key && module.maximized);
-      if (covered) {
+      if (!existing.minimized && frontKey === existing.key) {
         const next = modules.map((module) =>
-          module.key !== existing.key && module.maximized ? { ...module, maximized: false } : module
+          module.key === existing.key ? { ...module, minimized: true, maximized: false } : module
         );
+        pendingFocusRef.current = null;
+        setFrontKey(null);
+        setModules(next);
+        saveConfig({ modules: next });
+        return;
+      }
+      const next = modules.map((module) => {
+        if (module.key === existing.key) {
+          return module.minimized ? { ...module, minimized: false } : module;
+        }
+        if (module.maximized) return { ...module, maximized: false };
+        return module;
+      });
+      const changed = next.some((module, index) => module !== modules[index]);
+      if (changed) {
         setModules(next);
         saveConfig({ modules: next });
       }
+      pendingFocusRef.current = existing.key;
       setFrontKey(existing.key);
-      requestAnimationFrame(() => {
-        const node = boardRef.current?.querySelector(`[data-module-key="${existing.key}"]`);
-        node?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        node?.focus({ preventScroll: true });
-      });
     });
-  }, [modules, saveConfig]);
+  }, [modules, saveConfig, frontKey]);
 
   const openVideoLibrary = () => {
     const existing = modules.find((module) => module.type === "videoLibrary");
     if (existing) {
+      if (existing.minimized) {
+        const next = modules.map((module) =>
+          module.key === existing.key ? { ...module, minimized: false } : module
+        );
+        setModules(next);
+        saveConfig({ modules: next });
+      }
+      pendingFocusRef.current = existing.key;
       setFrontKey(existing.key);
-      boardRef.current
-        ?.querySelector(`[data-module-key="${existing.key}"]`)
-        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       return;
     }
     requestLibrary();
@@ -633,7 +656,9 @@ export default function Modules({
           ) {
             return;
           }
+          if (entry.target.dataset.minimized === "true") return;
           const height = Math.round(entry.target.offsetHeight);
+          if (height < 1) return;
           if (Math.abs((next[key] || 0) - height) > 4) {
             next[key] = height;
             changed = true;
@@ -654,17 +679,21 @@ export default function Modules({
     };
   }, [moduleItems]);
 
+  const placedItems = useMemo(
+    () => moduleItems.filter((item) => !item.minimized),
+    [moduleItems]
+  );
   const layout = useMemo(
     () =>
       layoutModules(
-        moduleItems,
+        placedItems,
         heights,
         boardWidth,
         resizePreview,
         boardTop,
         viewportHeight
       ),
-    [moduleItems, heights, boardWidth, resizePreview, boardTop, viewportHeight]
+    [placedItems, heights, boardWidth, resizePreview, boardTop, viewportHeight]
   );
   layoutRef.current = layout;
 
