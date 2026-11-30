@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import Module from "../Module";
+import { resizedModule } from "../moduleConfig";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
 import {
@@ -8,6 +9,8 @@ import {
   IconButton,
   Tooltip,
   CircularProgress,
+  Menu,
+  MenuItem,
   Slider,
 } from "@mui/material";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
@@ -17,9 +20,11 @@ import SkipNextIcon from "@mui/icons-material/SkipNext";
 import SkipPreviousIcon from "@mui/icons-material/SkipPrevious";
 import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
+import AudiotrackIcon from "@mui/icons-material/Audiotrack";
+import ClosedCaptionIcon from "@mui/icons-material/ClosedCaption";
 import MoviePlayerSettingsModal from "./MoviePlayerSettingsModal";
 import { libraryLabel } from "../../../utils/libraryFiles";
-import { episodeCode, fetchVideos, underRoot, videoStreamUrl } from "../../../utils/videoLibrary";
+import { episodeCode, fetchVideoTracks, fetchVideos, underRoot, videoStreamUrl, videoSubtitleUrl } from "../../../utils/videoLibrary";
 import { createVideoPlayback } from "./videoPlayback";
 import { subscribeVideoPlay, takeVideoPlay } from "./videoPlayRequest";
 import { clearWatchPosition, resumeAt, saveWatchPosition } from "../../../utils/watchProgress";
@@ -76,7 +81,7 @@ export default function MoviePlayerModule({
   front = false,
   onUpdate,
   onDelete,
-  onOpenCatalog,
+  onOpenLibrary,
   deviceOnline = true,
   onVideoPlaybackChange,
 }) {
@@ -94,6 +99,12 @@ export default function MoviePlayerModule({
   const [volume, setVolume] = useState(0.7);
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
+  const [audios, setAudios] = useState([]);
+  const [subs, setSubs] = useState([]);
+  const [audioIndex, setAudioIndex] = useState(0);
+  const [subIndex, setSubIndex] = useState(-1);
+  const [audioMenu, setAudioMenu] = useState(null);
+  const [subMenu, setSubMenu] = useState(null);
 
   const videoRef = useRef(null);
   const stageRef = useRef(null);
@@ -107,6 +118,7 @@ export default function MoviePlayerModule({
   const watchPathRef = useRef("");
   const watchTimeRef = useRef(0);
   const restoredRef = useRef(false);
+  const tracksRef = useRef({ audios: [], subs: [], audioIndex: 0, subIndex: -1 });
   const lastVideoRef = useRef(config?.lastVideo);
   lastVideoRef.current = config?.lastVideo;
 
@@ -241,6 +253,32 @@ export default function MoviePlayerModule({
     };
   }, [deviceOnline, config?.videoDir, config?.movieDir]);
 
+  const readTracks = async (path) => {
+    setAudios([]);
+    setSubs([]);
+    setAudioIndex(0);
+    setSubIndex(-1);
+    tracksRef.current = { audios: [], subs: [], audioIndex: 0, subIndex: -1 };
+    try {
+      const tracks = await fetchVideoTracks(path);
+      if (watchPathRef.current !== path) return;
+      setAudios(tracks.audios);
+      setSubs(tracks.subs);
+      tracksRef.current = { audios: tracks.audios, subs: tracks.subs, audioIndex: 0, subIndex: -1 };
+    } catch (err) {
+      console.warn("🎬 Could not read tracks:", err?.message || err);
+    }
+  };
+
+  const showSubtitle = (path, index) => {
+    const track = tracksRef.current.subs.find((item) => item.index === index);
+    playerRef.current?.setSubtitle(
+      index < 0 || !path ? "" : videoSubtitleUrl(path, index),
+      track?.label,
+      track?.language
+    );
+  };
+
   const playMovie = async (file) => {
     const player = playerRef.current;
     if (!player || !file) return;
@@ -263,6 +301,8 @@ export default function MoviePlayerModule({
     try {
       console.log("🎬 Playing:", file.path);
       await player.load(videoStreamUrl(file.path));
+      if (seq !== seqRef.current) return;
+      await readTracks(file.path);
       if (seq !== seqRef.current) return;
       const at = resumeAt(file.path);
       if (at > 0) {
@@ -305,6 +345,8 @@ export default function MoviePlayerModule({
     shownSecondRef.current = -1;
     try {
       await player.load(videoStreamUrl(file.path));
+      if (seq !== seqRef.current) return;
+      await readTracks(file.path);
       if (seq !== seqRef.current) return;
       const at = resumeAt(file.path);
       if (at > 0) {
@@ -354,9 +396,59 @@ export default function MoviePlayerModule({
     return subscribeVideoPlay(play);
   }, [deviceOnline]);
 
+  const chooseAudio = async (index) => {
+    setAudioMenu(null);
+    if (index === tracksRef.current.audioIndex) return;
+    const player = playerRef.current;
+    if (!player || !current?.path) return;
+    const track = tracksRef.current.audios.find((item) => item.index === index);
+    const playsNatively = track?.codec === "aac" || track?.codec === "mp3";
+    if (playsNatively && player.selectAudio(index)) {
+      tracksRef.current.audioIndex = index;
+      setAudioIndex(index);
+      return;
+    }
+    const time = videoRef.current?.currentTime || 0;
+    const playing = player.isPlaying();
+    const seq = ++seqRef.current;
+    setOpening(true);
+    setAudioIndex(index);
+    tracksRef.current.audioIndex = index;
+    try {
+      await player.load(videoStreamUrl(current.path, index));
+      if (seq !== seqRef.current) return;
+      if (time > 1) {
+        await player.seek(time);
+        if (seq !== seqRef.current) return;
+        watchTimeRef.current = time;
+        setCurrentTime(time);
+      }
+      showSubtitle(current.path, tracksRef.current.subIndex);
+      if (playing) {
+        await player.play();
+        if (seq !== seqRef.current) return;
+        setIsPlaying(true);
+        setIsPaused(false);
+      }
+    } catch (err) {
+      if (seq !== seqRef.current) return;
+      console.error("🎬 Could not switch audio:", err);
+      setError(err?.message || "Could not switch audio");
+    } finally {
+      if (seq === seqRef.current) setOpening(false);
+    }
+  };
+
+  const chooseSubtitle = (index) => {
+    setSubMenu(null);
+    tracksRef.current.subIndex = index;
+    setSubIndex(index);
+    showSubtitle(current?.path, index);
+  };
+
   const handlePlayPause = () => {
     if (!current) {
-      onOpenCatalog?.();
+      onOpenLibrary?.();
       return;
     }
     const player = playerRef.current;
@@ -385,6 +477,11 @@ export default function MoviePlayerModule({
     setError("");
     setCurrentTime(0);
     shownSecondRef.current = 0;
+    setAudios([]);
+    setSubs([]);
+    setAudioIndex(0);
+    setSubIndex(-1);
+    tracksRef.current = { audios: [], subs: [], audioIndex: 0, subIndex: -1 };
     if (document.fullscreenElement || document.webkitFullscreenElement) {
       const exit = document.exitFullscreen || document.webkitExitFullscreen;
       exit?.call(document);
@@ -589,6 +686,30 @@ export default function MoviePlayerModule({
             sx={{ width: 72, flex: "0 0 72px", py: 0.5, mx: 0 }}
           />
         </Box>
+        {audios.length > 1 ? (
+          <Tooltip title="Audio">
+            <IconButton
+              size="small"
+              aria-label="Audio"
+              onClick={(event) => setAudioMenu(event.currentTarget)}
+              sx={{ color: "primary.main" }}
+            >
+              <AudiotrackIcon />
+            </IconButton>
+          </Tooltip>
+        ) : null}
+        {subs.length > 0 ? (
+          <Tooltip title="Subtitles">
+            <IconButton
+              size="small"
+              aria-label="Subtitles"
+              onClick={(event) => setSubMenu(event.currentTarget)}
+              sx={{ color: subIndex >= 0 ? "primary.main" : "common.white" }}
+            >
+              <ClosedCaptionIcon />
+            </IconButton>
+          </Tooltip>
+        ) : null}
         <Tooltip title="Fullscreen" disableTouchListener>
           <IconButton
             size="small"
@@ -606,9 +727,7 @@ export default function MoviePlayerModule({
   return (
     <>
       <Module
-        onResize={({ width, height }) =>
-          onUpdate?.(moduleKey, { size: "custom", width, height })
-        }
+        onResize={(size) => onUpdate?.(moduleKey, resizedModule(size))}
         onToggleWide={() => onUpdate?.(moduleKey, { maximized: !config?.maximized })}
         moduleConfig={config}
         online={deviceOnline}
@@ -734,6 +853,23 @@ export default function MoviePlayerModule({
 
         </InfoCard>
       </Module>
+      <Menu anchorEl={audioMenu} open={Boolean(audioMenu)} onClose={() => setAudioMenu(null)}>
+        {audios.map((track) => (
+          <MenuItem key={track.index} selected={track.index === audioIndex} onClick={() => chooseAudio(track.index)}>
+            {track.label}
+          </MenuItem>
+        ))}
+      </Menu>
+      <Menu anchorEl={subMenu} open={Boolean(subMenu)} onClose={() => setSubMenu(null)}>
+        <MenuItem selected={subIndex < 0} onClick={() => chooseSubtitle(-1)}>
+          Off
+        </MenuItem>
+        {subs.map((track) => (
+          <MenuItem key={track.index} selected={track.index === subIndex} onClick={() => chooseSubtitle(track.index)}>
+            {track.label}
+          </MenuItem>
+        ))}
+      </Menu>
       <MoviePlayerSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

@@ -50,6 +50,29 @@ export function createVideoPlayback(video, hooks = {}) {
     setVolume(value) {
       video.volume = Math.max(0, Math.min(1, value));
     },
+    selectAudio(index) {
+      const list = video.audioTracks;
+      if (!list || list.length < 2 || index < 0 || index >= list.length) return false;
+      for (let i = 0; i < list.length; i += 1) list[i].enabled = i === index;
+      return true;
+    },
+    setSubtitle(url, label, lang) {
+      [...video.querySelectorAll("track")].forEach((node) => node.remove());
+      for (let i = 0; i < video.textTracks.length; i += 1) video.textTracks[i].mode = "disabled";
+      if (!url) return;
+      const node = document.createElement("track");
+      node.kind = "subtitles";
+      node.label = label || "Subtitles";
+      node.srclang = lang || "";
+      node.src = url;
+      node.default = true;
+      const show = () => {
+        if (node.track) node.track.mode = "showing";
+      };
+      node.addEventListener("load", show);
+      video.appendChild(node);
+      show();
+    },
     isPlaying: () => !video.paused && !video.ended,
     stop() {
       video.pause();

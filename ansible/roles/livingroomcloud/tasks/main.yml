@@ -36,7 +36,7 @@
       }
 
 - name: Install the systemd unit
-  tags: [config]
+  tags: [config, deploy]
   become: true
   ansible.builtin.copy:
     dest: /etc/systemd/system/livingroom.service
@@ -57,6 +57,8 @@
       AmbientCapabilities=CAP_NET_BIND_SERVICE
       CapabilityBoundingSet=CAP_NET_BIND_SERVICE
       NoNewPrivileges=true
+      CPUAccounting=true
+      Delegate=cpu
 
       [Install]
       WantedBy=multi-user.target
@@ -107,7 +109,8 @@
     argv:
       - go
       - build
-      - -ldflags=-X=livingroom.cloud/server/internal/system.AppVersion={{ (lookup('file', playbook_dir + '/../../package.json') | from_json).version }}
+      - -trimpath
+      - -ldflags=-s -w -X=livingroom.cloud/server/internal/system.AppVersion={{ (lookup('file', playbook_dir + '/../../package.json') | from_json).version }}
       - -o
       - "{{ playbook_dir }}/../.dist/livingroom"
       - ./cmd/livingroom
@@ -118,17 +121,63 @@
     GOARCH: "{{ livingroomcloud.arch }}"
   changed_when: true
 
+- name: Pack the dashboard
+  tags: [deploy]
+  delegate_to: localhost
+  ansible.builtin.command:
+    argv:
+      - tar
+      - -C
+      - "{{ playbook_dir }}/../../build"
+      - -czf
+      - "{{ playbook_dir }}/../.dist/dashboard.tar.gz"
+      - .
+  environment:
+    COPYFILE_DISABLE: "1"
+  changed_when: true
+
+- name: Pack the server
+  tags: [deploy]
+  delegate_to: localhost
+  ansible.builtin.command:
+    argv:
+      - tar
+      - -C
+      - "{{ playbook_dir }}/../.dist"
+      - -czf
+      - "{{ playbook_dir }}/../.dist/livingroom.tar.gz"
+      - livingroom
+  environment:
+    COPYFILE_DISABLE: "1"
+  changed_when: true
+
+- name: Check whether Living Room Cloud is running
+  tags: [deploy]
+  become: true
+  ansible.builtin.command: systemctl is-active livingroom
+  register: livingroom_active
+  changed_when: false
+  failed_when: false
+
+- name: Stop Living Room Cloud before copying files
+  tags: [deploy]
+  become: true
+  when: livingroom_active.rc == 0
+  ansible.builtin.systemd:
+    name: livingroom
+    state: stopped
+
 - name: Install the dashboard
   tags: [deploy]
-  ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../../build/"
+  ansible.builtin.unarchive:
+    src: "{{ playbook_dir }}/../.dist/dashboard.tar.gz"
     dest: "{{ livingroomcloud.dashboard_dir }}/"
 
 - name: Install the server
   tags: [deploy]
-  ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../.dist/livingroom"
-    dest: "{{ livingroomcloud.server_dir }}/livingroom"
+  ansible.builtin.unarchive:
+    src: "{{ playbook_dir }}/../.dist/livingroom.tar.gz"
+    dest: "{{ livingroomcloud.server_dir }}/"
     mode: "0755"
 
 - name: Restart Living Room Cloud
@@ -137,3 +186,4 @@
   ansible.builtin.systemd:
     name: livingroom
     state: restarted
+    daemon_reload: true

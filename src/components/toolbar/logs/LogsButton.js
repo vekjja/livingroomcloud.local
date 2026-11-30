@@ -1,6 +1,7 @@
 import DescriptionIcon from "@mui/icons-material/Description";
 import LogsSettingsModal from "./LogsSettingsModal";
 import ToolbarButton from "../ToolbarButton";
+import { activateDashboardModule, hasDashboardModule } from "../placeModule";
 import { useToolbarPanel } from "../toolbarView";
 
 export default function LogsButton({
@@ -16,8 +17,10 @@ export default function LogsButton({
 }) {
   const panel = useToolbarPanel("logs");
 
+  const onDashboard = hasDashboardModule(config, "logs");
   const handleClick = () => {
-    if (panel.open || deviceOnline) panel.toggle();
+    if (!panel.open && !deviceOnline && !onDashboard) return;
+    activateDashboardModule(config, panel, "logs");
   };
 
   return (
@@ -25,7 +28,7 @@ export default function LogsButton({
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Logs"}
         onClick={handleClick}
-        disabled={!deviceOnline && !panel.open}
+        disabled={!deviceOnline && !panel.open && !onDashboard}
         selected={panel.open}
       >
         <DescriptionIcon />

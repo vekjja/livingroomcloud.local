@@ -4,5 +4,7 @@ import { createContext } from "react";
 // neighbors move while the corner is dragged, before the size is saved.
 export const ModuleLayoutContext = createContext({
   maxCardWidth: () => 0,
+  boardWidth: () => 0,
+  origin: () => ({ x: 0, y: 0 }),
   previewResize: () => {},
 });

@@ -16,7 +16,7 @@ import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
-import { moduleScrollbarSx } from "../moduleConfig";
+import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { fetchTorrents, searchTorrents, torrentSearchResults } from "../../../utils/torrents";
 import { useSessionState } from "../moduleSession";
@@ -297,7 +297,7 @@ export default function TorrentModule({
       online={deviceOnline}
       onDelete={() => onDelete?.(module.key)}
       deleteTooltip="Remove"
-      onResize={({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height })}
+      onResize={(size) => onUpdate?.(module.key, resizedModule(size))}
       onToggleWide={() => onUpdate?.(module.key, { maximized: !module.maximized })}
       sx={{
         ...(customSize

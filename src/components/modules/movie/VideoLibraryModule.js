@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Module from "../Module";
-import { moduleScrollbarSx } from "../moduleConfig";
+import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
 import {
@@ -19,9 +19,12 @@ import {
   ListItem,
   ListItemText,
   ListItemButton,
+  Menu,
+  MenuItem,
   CircularProgress,
 } from "@mui/material";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
 import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
 import UnfoldLessIcon from "@mui/icons-material/UnfoldLess";
@@ -29,6 +32,11 @@ import MoviePlayerSettingsModal from "./MoviePlayerSettingsModal";
 import { libraryLabel } from "../../../utils/libraryFiles";
 import {
   deleteVideo,
+  deleteVideoGroup,
+  refreshVideoGroup,
+  refreshVideoMetadata,
+  renameVideo,
+  renameVideoGroup,
   episodeCode,
   fetchVideos,
   imdbUrl,
@@ -104,23 +112,39 @@ function seasonThumb(show, season) {
   return showThumb(show);
 }
 
-function CatalogRow({ file, primary, depth, scale, onOpen, onDelete }) {
-  const detail = file?.season > 0 ? "" : catalogDetail(file);
+function episodeArt(file) {
+  if (file?.poster) return { path: file.poster, stamp: file.posterStamp };
+  if (file?.seasonPoster) return { path: file.seasonPoster, stamp: file.seasonPosterStamp };
+  return { path: file?.showPoster, stamp: file?.showPosterStamp };
+}
+
+function showYear(show) {
+  for (const season of show.seasons) {
+    for (const file of season.episodes) {
+      if (Number(file.year) > 0) return Number(file.year);
+    }
+  }
+  return 0;
+}
+
+function LibraryRow({ file, primary, depth, scale, onOpen, onEdit }) {
+  const detail = file?.season > 0 ? "" : libraryDetail(file);
   const link = imdbUrl(file.imdbId);
   const plot = String(file?.plot || "").trim();
+  const art = episodeArt(file);
   return (
     <ListItem
       disablePadding
       secondaryAction={
         <IconButton
           edge="end"
-          aria-label="Delete video"
+          aria-label="Video actions"
           onClick={(event) => {
             event.stopPropagation();
-            onDelete(file);
+            onEdit(file);
           }}
         >
-          <DeleteOutlineIcon fontSize="small" />
+          <MoreVertIcon fontSize="small" />
         </IconButton>
       }
     >
@@ -134,7 +158,7 @@ function CatalogRow({ file, primary, depth, scale, onOpen, onDelete }) {
           minHeight: 56,
         }}
       >
-        <Thumb path={file.poster} stamp={file.posterStamp} scale={scale} wide={Number(file?.season) > 0} />
+        <Thumb path={art.path} stamp={art.stamp} scale={scale} wide={Number(file?.season) > 0} />
         <ListItemText
           primary={primary}
           secondary={
@@ -201,18 +225,18 @@ function videoRoot(config) {
   return trimmed;
 }
 
-function catalogTitle(file, root) {
+function libraryTitle(file, root) {
   if (file?.title) return file.title;
   return stripExtension(libraryLabel(file, root));
 }
 
-function catalogDetail(file) {
+function libraryDetail(file) {
   const code = episodeCode(file);
   if (code) return code;
   return [file?.year ? String(file.year) : "", shownRating(file)].filter(Boolean).join(" · ");
 }
 
-function groupCatalog(files, root) {
+function groupLibrary(files, root) {
   const movies = [];
   const shows = new Map();
   files.forEach((file) => {
@@ -221,14 +245,14 @@ function groupCatalog(files, root) {
       movies.push(file);
       return;
     }
-    const title = catalogTitle(file, root);
+    const title = libraryTitle(file, root);
     if (!shows.has(title)) shows.set(title, new Map());
     const seasons = shows.get(title);
     const season = Number(file.season);
     if (!seasons.has(season)) seasons.set(season, []);
     seasons.get(season).push(file);
   });
-  movies.sort((a, b) => catalogTitle(a, root).localeCompare(catalogTitle(b, root)));
+  movies.sort((a, b) => libraryTitle(a, root).localeCompare(libraryTitle(b, root)));
   const series = [...shows.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([title, seasons]) => ({
@@ -243,7 +267,7 @@ function groupCatalog(files, root) {
   return { movies, series };
 }
 
-export default function VideoCatalogModule({
+export default function VideoLibraryModule({
   config,
   onUpdate,
   onDelete,
@@ -256,15 +280,22 @@ export default function VideoCatalogModule({
   const [pendingCount, setPendingCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useSessionState("videoCatalog", "searchQuery", "");
-  const [showSearch, setShowSearch] = useSessionState("videoCatalog", "showSearch", false);
-  const [openShows, setOpenShows] = useSessionState("videoCatalog", "openShows", {});
-  const [openSeasons, setOpenSeasons] = useSessionState("videoCatalog", "openSeasons", {});
+  const [searchQuery, setSearchQuery] = useSessionState("videoLibrary", "searchQuery", "");
+  const [showSearch, setShowSearch] = useSessionState("videoLibrary", "showSearch", false);
+  const [openShows, setOpenShows] = useSessionState("videoLibrary", "openShows", {});
+  const [openSeasons, setOpenSeasons] = useSessionState("videoLibrary", "openSeasons", {});
   const [foldSearch, setFoldSearch] = useState(false);
   const searchInputRef = useRef(null);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  const [editing, setEditing] = useState(null);
+  const [actionMenu, setActionMenu] = useState(null);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editYear, setEditYear] = useState("");
+  const [editBusy, setEditBusy] = useState("");
+  const [editError, setEditError] = useState("");
   const listedRef = useRef(null);
   const seenPathsRef = useRef(null);
   const root = videoRoot(config);
@@ -289,7 +320,7 @@ export default function VideoCatalogModule({
   const filtered = useMemo(() => {
     const q = (searchQuery || "").trim().toLowerCase();
     const rows = [...movies].sort((a, b) => {
-      const title = catalogTitle(a, root).localeCompare(catalogTitle(b, root));
+      const title = libraryTitle(a, root).localeCompare(libraryTitle(b, root));
       if (title) return title;
       const season = (Number(a.season) || 0) - (Number(b.season) || 0);
       if (season) return season;
@@ -298,7 +329,7 @@ export default function VideoCatalogModule({
     if (!q) return rows;
     return rows.filter((file) => {
       const blob = [
-        catalogTitle(file, root),
+        libraryTitle(file, root),
         file.episodeTitle,
         file.year,
         episodeCode(file),
@@ -309,7 +340,7 @@ export default function VideoCatalogModule({
     });
   }, [movies, searchQuery, root]);
 
-  const grouped = useMemo(() => groupCatalog(filtered, root), [filtered, root]);
+  const grouped = useMemo(() => groupLibrary(filtered, root), [filtered, root]);
   const searching = Boolean((searchQuery || "").trim());
   const expandedSearch = searching && !foldSearch;
 
@@ -331,7 +362,7 @@ export default function VideoCatalogModule({
     setOpenShows((current) => {
       const next = { ...current };
       added.forEach((file) => {
-        if (Number(file.season) > 0) next[catalogTitle(file, root)] = true;
+        if (Number(file.season) > 0) next[libraryTitle(file, root)] = true;
       });
       return next;
     });
@@ -339,7 +370,7 @@ export default function VideoCatalogModule({
       const next = { ...current };
       added.forEach((file) => {
         const season = Number(file.season) || 0;
-        if (season > 0) next[`${catalogTitle(file, root)}:${season}`] = true;
+        if (season > 0) next[`${libraryTitle(file, root)}:${season}`] = true;
       });
       return next;
     });
@@ -386,7 +417,7 @@ export default function VideoCatalogModule({
         }
         setPendingCount(mine.length - ready.length);
       } catch (err) {
-        if (!cancelled) console.warn("🎬 Error loading the video catalog:", err.message || err);
+        if (!cancelled) console.warn("🎬 Error loading the video library:", err.message || err);
       } finally {
         if (first && !cancelled) setLoading(false);
         first = false;
@@ -405,15 +436,117 @@ export default function VideoCatalogModule({
     requestVideoPlay(file);
   };
 
+  const openEditor = (file) => {
+    setEditName(file?.title || libraryTitle(file, root));
+    setEditYear(file?.year ? String(file.year) : "");
+    setEditError("");
+    setEditBusy("");
+    setEditing(file);
+  };
+
+  const openGroupMenu = (event, target) => {
+    event.stopPropagation();
+    setActionMenu({ anchor: event.currentTarget, ...target });
+  };
+
+  const closeGroupMenu = () => setActionMenu(null);
+
+  const renameGroup = () => {
+    const target = actionMenu;
+    closeGroupMenu();
+    if (!target) return;
+    setEditName(target.title || "");
+    setEditYear(target.year ? String(target.year) : "");
+    setEditError("");
+    setEditBusy("");
+    setEditing({ scope: target.scope, title: target.title, season: target.season || 0 });
+  };
+
+  const refreshGroup = async () => {
+    const target = actionMenu;
+    closeGroupMenu();
+    if (!target || groupBusy) return;
+    setGroupBusy(true);
+    setDeleteError("");
+    try {
+      await refreshVideoGroup(target.title, target.season || 0, target.year || 0);
+      listedRef.current = null;
+    } catch (err) {
+      setDeleteError(err?.message || "Could not update the metadata");
+    } finally {
+      setGroupBusy(false);
+    }
+  };
+
+  const askGroupDelete = () => {
+    const target = actionMenu;
+    closeGroupMenu();
+    if (!target) return;
+    setDeleteError("");
+    setPendingDelete({
+      scope: target.scope,
+      title: target.title,
+      season: target.season || 0,
+      label: target.scope === "season" ? `${target.title}, season ${target.season}` : target.title,
+    });
+  };
+
+  const saveIdentity = async (kind) => {
+    if (editBusy) return;
+    const grouped = editing?.scope === "show" || editing?.scope === "season";
+    if (!grouped && !editing?.path) return;
+    setEditBusy(kind);
+    setEditError("");
+    const year = Number(editYear) || 0;
+    try {
+      if (grouped) {
+        await renameVideoGroup(editing.title, editing.season || 0, editName.trim(), year);
+        listedRef.current = null;
+        setEditing(null);
+        return;
+      }
+      const next =
+        kind === "metadata"
+          ? await refreshVideoMetadata(editing.path, editName, year)
+          : await renameVideo(editing.path, editName, year);
+      setMovies((current) =>
+        current.map((item) =>
+          item.path === editing.path
+            ? { ...item, path: next, title: editName.trim(), year: year || item.year }
+            : item
+        )
+      );
+      listedRef.current = null;
+      setEditing(null);
+    } catch (err) {
+      setEditError(err?.message || "Could not update the video");
+    } finally {
+      setEditBusy("");
+    }
+  };
+
   const confirmDelete = async () => {
-    const file = pendingDelete;
-    if (!file?.path) return;
+    const target = pendingDelete;
+    const grouped = target?.scope === "show" || target?.scope === "season";
+    if (!grouped && !target?.path) return;
     setDeleting(true);
     setDeleteError("");
     try {
-      await deleteVideo(file.path);
-      console.log("🗑️ video deleted:", file.path);
-      setMovies((current) => current.filter((item) => item.path !== file.path));
+      if (grouped) {
+        await deleteVideoGroup(target.title, target.season || 0);
+        setMovies((current) =>
+          current.filter((item) => {
+            if (libraryTitle(item, root) !== target.title) return true;
+            if (target.scope === "season") return Number(item.season) !== Number(target.season);
+            return Number(item.season) <= 0;
+          })
+        );
+      } else {
+        await deleteVideo(target.path);
+        console.log("🗑️ video deleted:", target.path);
+        setMovies((current) => current.filter((item) => item.path !== target.path));
+      }
+      listedRef.current = null;
       setPendingDelete(null);
     } catch (err) {
       console.error("🗑️ could not delete video:", err);
@@ -435,7 +568,7 @@ export default function VideoCatalogModule({
         },
       }
     : {
-        onResize: ({ width, height }) => onUpdate?.(moduleKey, { size: "custom", width, height }),
+        onResize: (size) => onUpdate?.(moduleKey, resizedModule(size)),
         onToggleWide: () => onUpdate?.(moduleKey, { maximized: !config?.maximized }),
         moduleConfig: config,
         online: deviceOnline,
@@ -451,8 +584,8 @@ export default function VideoCatalogModule({
         <InfoCard
           embedded
           fluid
-          title={SECTIONS.catalog.title}
-          icon={SECTIONS.catalog.icon}
+          title={SECTIONS.library.title}
+          icon={SECTIONS.library.icon}
           hideTitle={panel}
           headerActions={
             <Box component="span" sx={{ display: "inline-flex" }}>
@@ -525,6 +658,11 @@ export default function VideoCatalogModule({
             </Box>
           }
         >
+          {groupBusy ? (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              Updating metadata…
+            </Typography>
+          ) : null}
           {deleteError ? (
             <Typography variant="body2" color="error.main" sx={{ mb: 1 }}>
               {deleteError}
@@ -564,17 +702,33 @@ export default function VideoCatalogModule({
                   const showKey = show.title;
                   const expanded = expandedSearch || Boolean(openShows[showKey]);
                   const thumb = showThumb(show);
+                  const year = showYear(show);
                   return (
                     <React.Fragment key={showKey}>
-                      <ListItemButton
-                        onClick={() => setOpenShows((current) => ({ ...current, [showKey]: !current[showKey] }))}
-                        sx={{ pl: 1, gap: 1, py: 0.75 }}
+                      <ListItem
+                        disablePadding
+                        secondaryAction={
+                          <IconButton
+                            edge="end"
+                            aria-label={`${show.title} actions`}
+                            onClick={(event) =>
+                              openGroupMenu(event, { scope: "show", title: show.title, year })
+                            }
+                          >
+                            <MoreVertIcon fontSize="small" />
+                          </IconButton>
+                        }
                       >
-                        <Thumb path={thumb.path} stamp={thumb.stamp} scale={thumbScale} />
-                        <Typography variant="body2" sx={{ overflowWrap: "break-word" }}>
-                          {show.title}
-                        </Typography>
-                      </ListItemButton>
+                        <ListItemButton
+                          onClick={() => setOpenShows((current) => ({ ...current, [showKey]: !current[showKey] }))}
+                          sx={{ pl: 1, pr: 6, gap: 1, py: 0.75 }}
+                        >
+                          <Thumb path={thumb.path} stamp={thumb.stamp} scale={thumbScale} />
+                          <Typography variant="body2" sx={{ overflowWrap: "break-word" }}>
+                            {show.title}
+                          </Typography>
+                        </ListItemButton>
+                      </ListItem>
                       {expanded
                         ? show.seasons.map((season) => {
                             const seasonKey = `${showKey}:${season.season}`;
@@ -582,25 +736,45 @@ export default function VideoCatalogModule({
                             const art = seasonThumb(show, season);
                             return (
                               <React.Fragment key={seasonKey}>
-                                <ListItemButton
-                                  onClick={() =>
-                                    setOpenSeasons((current) => ({ ...current, [seasonKey]: !current[seasonKey] }))
+                                <ListItem
+                                  disablePadding
+                                  secondaryAction={
+                                    <IconButton
+                                      edge="end"
+                                      aria-label={`${show.title} season ${season.season} actions`}
+                                      onClick={(event) =>
+                                        openGroupMenu(event, {
+                                          scope: "season",
+                                          title: show.title,
+                                          season: season.season,
+                                          year,
+                                        })
+                                      }
+                                    >
+                                      <MoreVertIcon fontSize="small" />
+                                    </IconButton>
                                   }
-                                  sx={{ pl: 3, gap: 1, py: 0.75 }}
                                 >
-                                  <Thumb path={art.path} stamp={art.stamp} scale={thumbScale} />
-                                  <Typography variant="body2">Season {season.season}</Typography>
-                                </ListItemButton>
+                                  <ListItemButton
+                                    onClick={() =>
+                                      setOpenSeasons((current) => ({ ...current, [seasonKey]: !current[seasonKey] }))
+                                    }
+                                    sx={{ pl: 3, pr: 6, gap: 1, py: 0.75 }}
+                                  >
+                                    <Thumb path={art.path} stamp={art.stamp} scale={thumbScale} />
+                                    <Typography variant="body2">Season {season.season}</Typography>
+                                  </ListItemButton>
+                                </ListItem>
                                 {seasonOpen
                                   ? season.episodes.map((file) => (
-                                      <CatalogRow
+                                      <LibraryRow
                                         key={file.path || file.name}
                                         file={file}
                                         primary={episodeLabel(file)}
                                         depth={2}
                                         scale={thumbScale}
                                         onOpen={openVideo}
-                                        onDelete={setPendingDelete}
+                                        onEdit={openEditor}
                                       />
                                     ))
                                   : null}
@@ -612,14 +786,14 @@ export default function VideoCatalogModule({
                   );
                 })}
                 {grouped.movies.map((file) => (
-                  <CatalogRow
+                  <LibraryRow
                     key={file.path || file.name}
                     file={file}
-                    primary={catalogTitle(file, root)}
+                    primary={libraryTitle(file, root)}
                     depth={0}
                     scale={thumbScale}
                     onOpen={openVideo}
-                    onDelete={setPendingDelete}
+                    onEdit={openEditor}
                   />
                 ))}
               </List>
@@ -634,12 +808,30 @@ export default function VideoCatalogModule({
         deleteTooltip="Delete Video Library"
         onDelete={() => onDelete?.(moduleKey)}
       />
+      <Menu anchorEl={actionMenu?.anchor || null} open={Boolean(actionMenu)} onClose={closeGroupMenu}>
+        <MenuItem onClick={renameGroup}>Rename</MenuItem>
+        <MenuItem onClick={refreshGroup} disabled={groupBusy}>
+          Get metadata
+        </MenuItem>
+        <MenuItem onClick={askGroupDelete} sx={{ color: "error.main" }}>
+          Delete
+        </MenuItem>
+      </Menu>
       <Dialog open={Boolean(pendingDelete)} onClose={() => (deleting ? null : setPendingDelete(null))}>
-        <DialogTitle>Delete video</DialogTitle>
+        <DialogTitle>{pendingDelete?.scope ? "Delete videos" : "Delete video"}</DialogTitle>
         <DialogContent>
           <Typography variant="body2">
-            Delete {pendingDelete ? catalogTitle(pendingDelete, root) : "this video"}? This removes the video file and its library entry.
+            {pendingDelete?.scope === "show"
+              ? `Delete ${pendingDelete.label} and every season? This removes the videos and their library records.`
+              : pendingDelete?.scope === "season"
+              ? `Delete ${pendingDelete.label}? This removes the videos in this season and their library records.`
+              : `Delete ${pendingDelete ? libraryTitle(pendingDelete, root) : "this video"}? This removes the video file and its library entry.`}
           </Typography>
+          {deleteError ? (
+            <Typography variant="body2" color="error" sx={{ mt: 1 }}>
+              {deleteError}
+            </Typography>
+          ) : null}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setPendingDelete(null)} disabled={deleting}>
@@ -648,6 +840,66 @@ export default function VideoCatalogModule({
           <Button color="error" onClick={confirmDelete} disabled={deleting}>
             {deleting ? "Deleting" : "Delete"}
           </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog
+        open={Boolean(editing)}
+        onClose={() => (editBusy ? null : setEditing(null))}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle>
+          {editing?.scope === "show" ? "Rename show" : editing?.scope === "season" ? "Rename season" : "Video"}
+        </DialogTitle>
+        <DialogContent>
+          <TextField
+            autoFocus
+            margin="dense"
+            label="Name"
+            fullWidth
+            value={editName}
+            onChange={(event) => setEditName(event.target.value)}
+            disabled={Boolean(editBusy)}
+          />
+          <TextField
+            margin="dense"
+            label="Year"
+            fullWidth
+            value={editYear}
+            onChange={(event) => setEditYear(event.target.value.replace(/[^\d]/g, "").slice(0, 4))}
+            disabled={Boolean(editBusy)}
+          />
+          {editError ? (
+            <Typography variant="body2" color="error" sx={{ mt: 1 }}>
+              {editError}
+            </Typography>
+          ) : null}
+        </DialogContent>
+        <DialogActions sx={{ justifyContent: editing?.scope ? "flex-end" : "space-between", px: 3, pb: 2 }}>
+          {editing?.scope ? null : (
+            <Button
+              color="error"
+              startIcon={<DeleteOutlineIcon />}
+              disabled={Boolean(editBusy)}
+              onClick={() => {
+                setDeleteError("");
+                setPendingDelete(editing);
+                setEditing(null);
+              }}
+            >
+              Delete
+            </Button>
+          )}
+          <Box sx={{ display: "flex", gap: 1 }}>
+            <Button onClick={() => saveIdentity("name")} disabled={Boolean(editBusy) || !editName.trim()}>
+              {editBusy === "name" ? "Saving" : "Save name"}
+            </Button>
+            {editing?.scope ? null : (
+              <Button onClick={() => saveIdentity("metadata")} disabled={Boolean(editBusy) || !editName.trim()}>
+                {editBusy === "metadata" ? "Updating" : "Update metadata"}
+              </Button>
+            )}
+          </Box>
         </DialogActions>
       </Dialog>
     </>

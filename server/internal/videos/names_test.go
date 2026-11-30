@@ -45,4 +45,45 @@ func TestParseRelease(t *testing.T) {
 	if libraryName(ready) != "KPop Demon Hunters (2025)" {
 		t.Fatalf("ready name = %q", libraryName(ready))
 	}
+	ponyo := parseRelease("Ponyo (2008) (1080p BluRay x265 Garshasp).mkv")
+	if ponyo.Title != "Ponyo" || ponyo.Year != 2008 {
+		t.Fatalf("ponyo = %+v", ponyo)
+	}
+	if libraryName(ponyo) != "Ponyo (2008)" {
+		t.Fatalf("ponyo name = %q", libraryName(ponyo))
+	}
+	howl := "Howl's Moving Castle (2004) (1080p BluRay x265 HEVC 10bit EAC3 5.1 Japanese Garshasp)"
+	if folderName(howl) != "Howl's Moving Castle (2004)" {
+		t.Fatalf("howl folder = %q", folderName(howl))
+	}
+	group := parseRelease("Movie.Name.1080p.x265-Garshasp.mkv")
+	if group.Title != "Movie Name" || group.Year != 0 {
+		t.Fatalf("group = %+v", group)
+	}
+	blade := parseRelease("Blade.Runner.2049.2017.1080p.BluRay.mkv")
+	if blade.Title != "Blade Runner 2049" || blade.Year != 2017 {
+		t.Fatalf("blade = %+v", blade)
+	}
+	note := parseRelease("Death Note - 01x02 - Confrontation.mkv")
+	if note.Title != "Death Note" || note.Season != 1 || note.Episode != 2 || note.EpisodeTitle != "Confrontation" {
+		t.Fatalf("death note = %+v", note)
+	}
+	if libraryName(note) != "Death Note - Confrontation" {
+		t.Fatalf("death note name = %q", libraryName(note))
+	}
+	decimal := parseRelease("Death Note - 01x36 - 1.28.mkv")
+	if decimal.Title != "Death Note" || decimal.Season != 1 || decimal.Episode != 36 || decimal.EpisodeTitle != "1.28" {
+		t.Fatalf("decimal episode = %+v", decimal)
+	}
+	if libraryName(decimal) != "Death Note - 1.28" {
+		t.Fatalf("decimal name = %q", libraryName(decimal))
+	}
+	resolution := parseRelease("Movie.1920x1080.2020.1080p.mkv")
+	if resolution.Year != 2020 || resolution.Season != 0 || resolution.Episode != 0 {
+		t.Fatalf("resolution = %+v", resolution)
+	}
+	channels := parseRelease("Movie.2009.DDP5.1.1080p.mkv")
+	if channels.Title != "Movie" || channels.Year != 2009 || channels.Season != 0 {
+		t.Fatalf("channels = %+v", channels)
+	}
 }

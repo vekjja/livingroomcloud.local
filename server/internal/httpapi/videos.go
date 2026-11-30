@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"livingroom.cloud/server/internal/videos"
@@ -22,14 +24,15 @@ func (s *Server) listVideos(w http.ResponseWriter, _ *http.Request) {
 // converted copy. ServeContent answers the Range requests a <video> seeks with.
 func (s *Server) streamVideo(w http.ResponseWriter, r *http.Request) {
 	virtual := r.URL.Query().Get("path")
-	full, err := s.Videos.Source(virtual)
+	audio, _ := strconv.Atoi(r.URL.Query().Get("audio"))
+	full, err := s.Videos.Playable(r.Context(), virtual, audio)
 	switch {
 	case errors.Is(err, videos.ErrNotReady):
 		slog.Warn("🎬 video stream not ready", "path", virtual)
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "not_ready"})
 		return
 	case err != nil:
-		slog.Warn("🎬 video stream not found", "path", virtual)
+		slog.Warn("🎬 video stream failed", "path", virtual, "audio", audio, "err", err)
 		http.NotFound(w, r)
 		return
 	}
@@ -53,6 +56,39 @@ func (s *Server) streamVideo(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
 }
 
+func (s *Server) videoTracks(w http.ResponseWriter, r *http.Request) {
+	if s.Videos == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not read the tracks"})
+		return
+	}
+	tracks, err := s.Videos.Tracks(r.Context(), r.URL.Query().Get("path"))
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, fs.ErrNotExist) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": "Could not read the tracks"})
+		return
+	}
+	writeJSON(w, http.StatusOK, tracks)
+}
+
+func (s *Server) videoSubtitles(w http.ResponseWriter, r *http.Request) {
+	if s.Videos == nil {
+		http.NotFound(w, r)
+		return
+	}
+	index, _ := strconv.Atoi(r.URL.Query().Get("index"))
+	full, err := s.Videos.SubtitleFile(r.Context(), r.URL.Query().Get("path"), index)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/vtt")
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeFile(w, r, full)
+}
+
 func (s *Server) videoPoster(w http.ResponseWriter, r *http.Request) {
 	full, err := s.Videos.Poster(r.URL.Query().Get("path"))
 	if err != nil {
@@ -61,6 +97,71 @@ func (s *Server) videoPoster(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeFile(w, r, full)
+}
+
+func (s *Server) renameVideo(w http.ResponseWriter, r *http.Request) {
+	s.videoIdentity(w, r, "rename", s.Videos.Rename)
+}
+
+func (s *Server) refreshVideo(w http.ResponseWriter, r *http.Request) {
+	s.videoIdentity(w, r, "metadata", s.Videos.Refresh)
+}
+
+func (s *Server) videoIdentity(w http.ResponseWriter, r *http.Request, verb string, act func(ctx context.Context, path, title string, year int) (string, error)) {
+	if s.Videos == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not " + verb + " that video"})
+		return
+	}
+	year, _ := strconv.Atoi(r.URL.Query().Get("year"))
+	next, err := act(r.Context(), r.URL.Query().Get("path"), r.URL.Query().Get("title"), year)
+	if err != nil {
+		slog.Warn("🎬 video "+verb+" failed", "path", r.URL.Query().Get("path"), "err", err)
+		status := http.StatusBadGateway
+		if errors.Is(err, fs.ErrNotExist) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": next})
+}
+
+func (s *Server) renameVideoGroup(w http.ResponseWriter, r *http.Request) {
+	s.videoGroup(w, r, "rename", func(ctx context.Context, title string, season, year int) error {
+		return s.Videos.RenameGroup(ctx, title, r.URL.Query().Get("name"), year, season)
+	})
+}
+
+func (s *Server) refreshVideoGroup(w http.ResponseWriter, r *http.Request) {
+	s.videoGroup(w, r, "metadata", func(ctx context.Context, title string, season, year int) error {
+		return s.Videos.RefreshGroup(ctx, title, year, season)
+	})
+}
+
+func (s *Server) deleteVideoGroup(w http.ResponseWriter, r *http.Request) {
+	s.videoGroup(w, r, "delete", func(ctx context.Context, title string, season, _ int) error {
+		return s.Videos.DeleteGroup(ctx, title, season)
+	})
+}
+
+func (s *Server) videoGroup(w http.ResponseWriter, r *http.Request, verb string, act func(ctx context.Context, title string, season, year int) error) {
+	if s.Videos == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not " + verb + " that show"})
+		return
+	}
+	season, _ := strconv.Atoi(r.URL.Query().Get("season"))
+	year, _ := strconv.Atoi(r.URL.Query().Get("year"))
+	err := act(r.Context(), r.URL.Query().Get("title"), season, year)
+	if err != nil {
+		slog.Warn("🎬 video group "+verb+" failed", "title", r.URL.Query().Get("title"), "season", season, "err", err)
+		status := http.StatusBadGateway
+		if errors.Is(err, fs.ErrNotExist) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) deleteVideo(w http.ResponseWriter, r *http.Request) {

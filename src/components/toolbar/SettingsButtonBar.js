@@ -25,7 +25,6 @@ import {
   SearchButton,
   SystemButton,
 } from "./DashboardViews";
-import { hasDashboardModule } from "./placeModule";
 import { ToolbarViewContext } from "./toolbarView";
 
 // Storage keys for persisting button configuration
@@ -195,8 +194,7 @@ export default function SettingsButtonBar({
       ),
     });
 
-    if (!hasDashboardModule(config, "torrents")) {
-      items.push({
+    items.push({
         id: "search",
         render: () => (
           <SearchButton
@@ -208,10 +206,8 @@ export default function SettingsButtonBar({
           />
         ),
       });
-    }
 
-    if (!hasDashboardModule(config, "videoCatalog")) {
-      items.push({
+    items.push({
         id: "library",
         render: () => (
           <LibraryButton
@@ -223,10 +219,8 @@ export default function SettingsButtonBar({
           />
         ),
       });
-    }
 
-    if (!hasDashboardModule(config, "musicPlayer")) {
-      items.push({
+    items.push({
         id: "music",
         render: () => (
           <MusicButton
@@ -239,10 +233,8 @@ export default function SettingsButtonBar({
           />
         ),
       });
-    }
 
-    if (!hasDashboardModule(config, "torrentDownloads")) {
-      items.push({
+    items.push({
         id: "downloads",
         render: () => (
           <DownloadsButton
@@ -254,10 +246,8 @@ export default function SettingsButtonBar({
           />
         ),
       });
-    }
 
-    if (!hasDashboardModule(config, "videoConversions")) {
-      items.push({
+    items.push({
         id: "conversions",
         render: () => (
           <ConversionsButton
@@ -269,10 +259,8 @@ export default function SettingsButtonBar({
           />
         ),
       });
-    }
 
-    if (!hasDashboardModule(config, "systemInfo", "system")) {
-      items.push({
+    items.push({
         id: "system",
         render: () => (
           <SystemButton
@@ -286,12 +274,7 @@ export default function SettingsButtonBar({
           />
         ),
       });
-    }
 
-    const logsOnDashboard = (config?.modules || []).some(
-      (mod) => mod.type === "logs"
-    );
-    if (!logsOnDashboard) {
     items.push({
       id: "logs",
       render: () => (
@@ -308,7 +291,6 @@ export default function SettingsButtonBar({
         />
       ),
     });
-    }
 
     items.push({
       id: "files",

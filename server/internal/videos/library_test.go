@@ -31,6 +31,10 @@ func TestPlanFor(t *testing.T) {
 		{"mp4 h264 mp3", probe{Format: mp4, Video: h264, Audios: []stream{{Codec: "mp3"}}}, true, nil},
 		{"mp4 h264 silent", probe{Format: mp4, Video: h264}, true, nil},
 		{"mp4 h264 aac then ac3", probe{Format: mp4, Video: h264, Audios: []stream{{Codec: "aac"}, {Codec: "ac3"}}}, true, nil},
+		{"english behind aac", probe{Format: mp4, Video: h264, Audios: []stream{{Index: 1, Codec: "aac", Language: "jpn"}, {Index: 2, Codec: "aac", Language: "eng"}}}, false,
+			[]string{"English audio"}},
+		{"english behind ac3", probe{Format: mp4, Video: h264, Audios: []stream{{Index: 1, Codec: "aac", Language: "jpn"}, {Index: 2, Codec: "ac3", Language: "eng"}}}, false,
+			[]string{"AC-3 audio to AAC"}},
 		{"mp4 h264 ac3", probe{Container: "MP4", Format: mp4, Video: h264, Audios: []stream{{Codec: "ac3"}}}, false,
 			[]string{"AC-3 audio to AAC"}},
 		{"mkv hevc eac3", probe{Container: "MKV", Format: "matroska,webm", Video: &stream{Codec: "hevc", PixFmt: "yuv420p"}, Audios: []stream{{Codec: "eac3"}}}, false,
@@ -41,7 +45,7 @@ func TestPlanFor(t *testing.T) {
 			[]string{"10-bit H.264 video to H.264"}},
 		{"blu-ray subtitles", probe{Container: "MKV", Format: "matroska,webm", Video: h264, Audios: []stream{{Codec: "aac"}},
 			Subs: []stream{{Codec: "subrip"}, {Codec: "hdmv_pgs_subtitle"}}}, false,
-			[]string{"MKV to MP4", "drops 1 picture-based subtitle track(s)"}},
+			[]string{"MKV to MP4", "text subtitles to mov_text", "drops 1 picture-based subtitle track(s)"}},
 	}
 	for _, c := range cases {
 		pl := planFor(c.p)
@@ -291,7 +295,7 @@ func TestReplacesTheOriginalAndKeepsItsTracks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !planFor(p).ready || len(p.Audios) != 2 || len(p.Subs) != 1 || len(p.Pics) != 1 {
+	if !planFor(p).ready || len(p.Audios) != 1 || len(p.Subs) != 1 || len(p.Pics) != 1 {
 		t.Fatalf("converted file: ready=%v audio=%d subs=%d pics=%d", planFor(p).ready, len(p.Audios), len(p.Subs), len(p.Pics))
 	}
 }
@@ -452,6 +456,274 @@ func TestCatalogsAReadyVideoFromOMDb(t *testing.T) {
 		if item.Status == Ready && (item.IMDbID != "tt0757091" || item.Plot == "" || strings.HasSuffix(item.Title, ".mp4")) {
 			t.Fatalf("item = %+v", item)
 		}
+	}
+}
+
+func TestRepairsAnEpisodeStoredAsAMovie(t *testing.T) {
+	shelf := t.TempDir()
+	dir := filepath.Join(shelf, "Death Note")
+	src := filepath.Join(dir, "Death Note 01x02 Confrontation.mp4")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	virtual := "/Videos/Death Note/Death Note 01x02 Confrontation.mp4"
+	var saved []Record
+	var deleted []string
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.Catalog = recordList{
+		rows: map[string]Record{
+			virtual: {Path: virtual, Title: "Death Note 01x02 Confrontation"},
+		},
+		save: func(rec Record) { saved = append(saved, rec) },
+		del:  func(path string) { deleted = append(deleted, path) },
+	}
+	lib.Find = func(_ context.Context, title string, _, season, episode int) (MovieInfo, bool) {
+		if title != "Death Note" || season != 1 || episode != 2 {
+			t.Fatalf("lookup %q season %d episode %d", title, season, episode)
+		}
+		return MovieInfo{Title: "Death Note", Year: 2006, EpisodeTitle: "Confrontation", IMDbID: "tt0877057"}, true
+	}
+	ctx := context.Background()
+	lib.scan(ctx)
+	for _, item := range lib.Items() {
+		if item.Path == virtual && (item.Title != "Death Note" || item.Season != 1 || item.Episode != 2) {
+			t.Fatalf("before repair = %+v", item)
+		}
+	}
+	lib.catalogOne(ctx)
+
+	want := filepath.Join(dir, "Death Note (2006) - Confrontation.mp4")
+	if _, err := os.Stat(want); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Fatalf("old file still present: %v", err)
+	}
+	if len(saved) != 1 || saved[0].Title != "Death Note" || saved[0].Season != 1 || saved[0].Episode != 2 || saved[0].EpisodeTitle != "Confrontation" {
+		t.Fatalf("catalog = %+v", saved)
+	}
+	if len(deleted) != 1 || deleted[0] != virtual {
+		t.Fatalf("deleted = %+v", deleted)
+	}
+}
+
+func TestShowAndSeasonActions(t *testing.T) {
+	shelf := t.TempDir()
+	dir := filepath.Join(shelf, "Death Note")
+	write := func(name string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	first := write("Death Note - S01E01 - Rebirth.mp4")
+	second := write("Death Note - S01E02 - Confrontation.mp4")
+	later := write("Death Note - S02E01 - New World.mp4")
+	if err := os.MkdirAll(filepath.Join(shelf, ".covers"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	showCover := filepath.Join(shelf, ".covers", "Death Note.jpg")
+	seasonCover := filepath.Join(shelf, ".covers", "Death Note S01.jpg")
+	if err := os.WriteFile(showCover, []byte("show"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(seasonCover, []byte("season"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var saved []Record
+	var deleted []string
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.Catalog = recordList{
+		rows: map[string]Record{
+			"/Videos/Death Note/Death Note - S01E01 - Rebirth.mp4":       {Path: "/Videos/Death Note/Death Note - S01E01 - Rebirth.mp4", Title: "Death Note", Season: 1, Episode: 1},
+			"/Videos/Death Note/Death Note - S01E02 - Confrontation.mp4": {Path: "/Videos/Death Note/Death Note - S01E02 - Confrontation.mp4", Title: "Death Note", Season: 1, Episode: 2},
+			"/Videos/Death Note/Death Note - S02E01 - New World.mp4":     {Path: "/Videos/Death Note/Death Note - S02E01 - New World.mp4", Title: "Death Note", Season: 2, Episode: 1},
+		},
+		save: func(rec Record) { saved = append(saved, rec) },
+		del:  func(path string) { deleted = append(deleted, path) },
+	}
+	ctx := context.Background()
+	lib.scan(ctx)
+	if err := lib.RenameGroup(ctx, "Death Note", "Note", 2006, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Note (2006) - Rebirth.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Note (2006) - Confrontation.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Fatal("season 1 kept its old name")
+	}
+	if _, err := os.Stat(second); !os.IsNotExist(err) {
+		t.Fatal("season 1 kept its old name")
+	}
+	if _, err := os.Stat(filepath.Join(shelf, ".covers", "Note S01.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(showCover); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := lib.DeleteGroup(ctx, "Note", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Note (2006) - Rebirth.mp4")); !os.IsNotExist(err) {
+		t.Fatal("season 1 video still present")
+	}
+	if _, err := os.Stat(later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(shelf, ".covers", "Note S01.jpg")); !os.IsNotExist(err) {
+		t.Fatal("season poster still present")
+	}
+	if _, err := os.Stat(showCover); err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.DeleteGroup(ctx, "Death Note", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(later); !os.IsNotExist(err) {
+		t.Fatal("remaining season still present")
+	}
+	if _, err := os.Stat(showCover); !os.IsNotExist(err) {
+		t.Fatal("show poster still present")
+	}
+	if len(saved) < 2 || saved[0].Title != "Note" || saved[0].Season != 1 {
+		t.Fatalf("renamed catalog = %+v", saved)
+	}
+	if len(deleted) < 3 {
+		t.Fatalf("deleted = %+v", deleted)
+	}
+}
+
+func TestSavesAShowPosterForASeries(t *testing.T) {
+	shelf := t.TempDir()
+	dir := filepath.Join(shelf, "Death Note")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Death Note - S01E01 - Rebirth.mp4"), []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	poster := filepath.Join(t.TempDir(), "show.jpg")
+	writeSolidJPEG(t, poster, color.RGBA{20, 40, 80, 255}, 80)
+	body, err := os.ReadFile(poster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.Find = func(_ context.Context, title string, _, season, episode int) (MovieInfo, bool) {
+		if title != "Death Note" || season != 1 || episode != 0 {
+			t.Fatalf("lookup %q season %d episode %d", title, season, episode)
+		}
+		return MovieInfo{Title: "Death Note", Year: 2006, ShowPoster: srv.URL + "/show.jpg", Poster: srv.URL + "/show.jpg"}, true
+	}
+	ctx := context.Background()
+	lib.scan(ctx)
+	lib.saveNextPoster(ctx)
+	if _, err := os.Stat(filepath.Join(shelf, ".covers", "Death Note.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range lib.Items() {
+		if item.Season == 1 && item.ShowPoster == "" {
+			t.Fatalf("item = %+v", item)
+		}
+	}
+}
+
+func TestRenameAndRefreshReplaceTheReleaseGroup(t *testing.T) {
+	shelf := t.TempDir()
+	dir := filepath.Join(shelf, "Ponyo (2008)")
+	src := filepath.Join(dir, "Ponyo Garshasp (2008).mp4")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(strings.TrimSuffix(src, ".mp4")+".jpg", []byte("jpg"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var saved []Record
+	var deleted []string
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.Catalog = recordList{
+		save: func(rec Record) { saved = append(saved, rec) },
+		del:  func(path string) { deleted = append(deleted, path) },
+	}
+	lib.Find = func(_ context.Context, title string, year, season, episode int) (MovieInfo, bool) {
+		if title != "Ponyo" || year != 2008 || season != 0 || episode != 0 {
+			t.Fatalf("lookup %q %d %d %d", title, year, season, episode)
+		}
+		return MovieInfo{
+			Title: "Ponyo", Year: 2008, IMDbID: "tt0876563", Rating: "7.6",
+			Plot: "A goldfish wants to be a girl.", Genre: "Animation", Runtime: "101 min",
+		}, true
+	}
+	ctx := context.Background()
+	lib.scan(ctx)
+	virtual := ""
+	for _, item := range lib.Items() {
+		if item.Status == Ready {
+			virtual = item.Path
+		}
+	}
+	if virtual == "" {
+		t.Fatal("ponyo was not listed")
+	}
+	next, err := lib.Rename(ctx, virtual, "Ponyo (2008)", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := filepath.Join(dir, "Ponyo (2008).mp4")
+	if _, err := os.Stat(renamed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Fatal("old file still exists")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Ponyo (2008).jpg")); err != nil {
+		t.Fatal(err)
+	}
+	refreshed, err := lib.Refresh(ctx, next, "Ponyo", 2008)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refreshed != next {
+		t.Fatalf("path = %s", refreshed)
+	}
+	if len(saved) == 0 || saved[len(saved)-1].Title != "Ponyo" || saved[len(saved)-1].IMDbID != "tt0876563" || saved[len(saved)-1].Plot == "" {
+		t.Fatalf("catalog = %+v", saved)
+	}
+	for _, item := range lib.Items() {
+		if item.Path == next && (item.Title != "Ponyo" || item.IMDbID != "tt0876563") {
+			t.Fatalf("item = %+v", item)
+		}
+	}
+	if len(deleted) != 1 || deleted[0] == next {
+		t.Fatalf("deleted = %v", deleted)
 	}
 }
 
@@ -873,6 +1145,27 @@ func TestConversionOrderPicksTheEarlierFile(t *testing.T) {
 	next := lib.next()
 	if next == nil || next.Path != "/Videos/b.mkv" {
 		t.Fatalf("next = %+v", next)
+	}
+}
+
+func TestMoveToTopPutsTheConversionFirst(t *testing.T) {
+	yield := make(chan struct{}, 1)
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.entries = map[string]*entry{
+		"/Videos/now.mkv":  {Item: Item{Path: "/Videos/now.mkv", Status: Converting, Order: 1}, waiting: true, proc: &os.Process{}, yield: yield},
+		"/Videos/mid.mkv":  {Item: Item{Path: "/Videos/mid.mkv", Status: Queued, Order: 2}},
+		"/Videos/last.mkv": {Item: Item{Path: "/Videos/last.mkv", Status: Queued, Order: 3}},
+	}
+	if !lib.Prioritize("/Videos/last.mkv", "top") {
+		t.Fatal("top did not move the last file")
+	}
+	if got := lib.entries["/Videos/last.mkv"].Order; got >= lib.entries["/Videos/now.mkv"].Order || got >= lib.entries["/Videos/mid.mkv"].Order {
+		t.Fatalf("orders last=%d now=%d mid=%d", got, lib.entries["/Videos/now.mkv"].Order, lib.entries["/Videos/mid.mkv"].Order)
+	}
+	select {
+	case <-yield:
+	default:
+		t.Fatal("the running encode was not asked to pause")
 	}
 }
 

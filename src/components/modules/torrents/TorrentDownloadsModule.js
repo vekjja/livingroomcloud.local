@@ -11,10 +11,10 @@ import {
   List,
   ListItem,
   Typography,
-  useMediaQuery,
 } from "@mui/material";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
+import VerticalAlignTopIcon from "@mui/icons-material/VerticalAlignTop";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import PauseIcon from "@mui/icons-material/Pause";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
@@ -22,7 +22,7 @@ import StopIcon from "@mui/icons-material/Stop";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
-import { moduleScrollbarSx } from "../moduleConfig";
+import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { controlTorrent, fetchTorrents, prioritizeTorrent } from "../../../utils/torrents";
 
@@ -128,7 +128,6 @@ export default function TorrentDownloadsModule({
     await control(item.hash, "remove");
   };
 
-  const narrow = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
   const customSize = module?.size === "custom" && Number(module.width) > 0;
   const Frame = panel ? Box : Module;
   const frameProps = panel
@@ -138,7 +137,7 @@ export default function TorrentDownloadsModule({
         online: deviceOnline,
         onDelete: () => onDelete?.(module.key),
         deleteTooltip: "Remove",
-        onResize: ({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height }),
+        onResize: (size) => onUpdate?.(module.key, resizedModule(size)),
         onToggleWide: () => onUpdate?.(module.key, { maximized: !module.maximized }),
         playback: downloads.some((item) => item.active && !item.paused)
           ? "playing"
@@ -231,6 +230,14 @@ export default function TorrentDownloadsModule({
                       ) : null}
                       <IconButton
                         size="small"
+                        aria-label="Move to top"
+                        disabled={index === 0}
+                        onClick={() => prioritize(item.hash, "top")}
+                      >
+                        <VerticalAlignTopIcon fontSize="small" />
+                      </IconButton>
+                      <IconButton
+                        size="small"
                         aria-label="Download sooner"
                         disabled={index === 0}
                         onClick={() => prioritize(item.hash, "up")}
@@ -262,41 +269,16 @@ export default function TorrentDownloadsModule({
                   return (
                     <ListItem
                       key={item.hash || item.name}
-                      sx={{
-                        display: "block",
-                        px: 0,
-                        py: narrow ? 1.25 : 0.5,
-                        borderBottom: narrow ? "1px solid" : "none",
-                        borderColor: "divider",
-                      }}
+                      sx={{ display: "block", px: 0, py: 0.75 }}
                     >
-                      {narrow ? (
-                        <>
-                          <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                            {resultName(item.name)}
-                          </Typography>
-                          <Box sx={{ display: "flex", alignItems: "center", mx: -0.5 }}>{controls}</Box>
-                          <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                            {statusLine(item)}
-                          </Typography>
-                          {progress}
-                        </>
-                      ) : (
-                        <>
-                          <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-                            <Box sx={{ flex: 1, minWidth: 0 }}>
-                              <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                                {resultName(item.name)}
-                              </Typography>
-                              <Typography variant="caption" color="text.secondary">
-                                {statusLine(item)}
-                              </Typography>
-                            </Box>
-                            {controls}
-                          </Box>
-                          {progress}
-                        </>
-                      )}
+                      <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                        {resultName(item.name)}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                        {statusLine(item)}
+                      </Typography>
+                      <Box sx={{ display: "flex", alignItems: "center", mx: -0.5 }}>{controls}</Box>
+                      {progress}
                     </ListItem>
                   );
                 })}

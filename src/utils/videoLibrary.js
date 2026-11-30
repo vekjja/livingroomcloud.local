@@ -11,6 +11,67 @@ export async function fetchVideos() {
   return { items: Array.isArray(body?.items) ? body.items : [], ffmpeg: Boolean(body?.ffmpeg) };
 }
 
+export async function renameVideo(path, title, year) {
+  const query = new URLSearchParams({ path, title, year: String(year || "") });
+  const res = await fetch(
+    `${getApiUrl()}/api/videos/rename?${query}`,
+    getFetchOptions({ method: "POST" })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not rename the video");
+  return body.path || path;
+}
+
+export async function refreshVideoMetadata(path, title, year) {
+  const query = new URLSearchParams({ path, title, year: String(year || "") });
+  const res = await fetch(
+    `${getApiUrl()}/api/videos/metadata?${query}`,
+    getFetchOptions({ method: "POST" })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not update the metadata");
+  return body.path || path;
+}
+
+export async function renameVideoGroup(title, season, name, year) {
+  const query = new URLSearchParams({
+    title,
+    season: String(season || 0),
+    name,
+    year: String(year || ""),
+  });
+  const res = await fetch(
+    `${getApiUrl()}/api/videos/group/rename?${query}`,
+    getFetchOptions({ method: "POST" })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not rename the show");
+}
+
+export async function refreshVideoGroup(title, season, year) {
+  const query = new URLSearchParams({
+    title,
+    season: String(season || 0),
+    year: String(year || ""),
+  });
+  const res = await fetch(
+    `${getApiUrl()}/api/videos/group/metadata?${query}`,
+    getFetchOptions({ method: "POST" })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not update the metadata");
+}
+
+export async function deleteVideoGroup(title, season) {
+  const query = new URLSearchParams({ title, season: String(season || 0) });
+  const res = await fetch(
+    `${getApiUrl()}/api/videos/group/delete?${query}`,
+    getFetchOptions({ method: "POST" })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not delete the videos");
+}
+
 export async function deleteVideo(path) {
   const query = new URLSearchParams({ path });
   const res = await fetch(
@@ -66,11 +127,30 @@ export function videoPosterUrl(path) {
   return `${getApiUrl()}/api/videos/poster?${query}`;
 }
 
-export function videoStreamUrl(path) {
+export function videoStreamUrl(path, audio = 0) {
   const query = new URLSearchParams({ path });
+  if (Number(audio) > 0) query.set("audio", String(audio));
   const token = getAuthToken();
   if (token) query.set("token", token);
   return `${getApiUrl()}/api/videos/stream?${query}`;
+}
+
+export async function fetchVideoTracks(path) {
+  const query = new URLSearchParams({ path });
+  const res = await fetch(`${getApiUrl()}/api/videos/tracks?${query}`, getFetchOptions());
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not read the tracks");
+  return {
+    audios: Array.isArray(body?.audios) ? body.audios : [],
+    subs: Array.isArray(body?.subs) ? body.subs : [],
+  };
+}
+
+export function videoSubtitleUrl(path, index) {
+  const query = new URLSearchParams({ path, index: String(index) });
+  const token = getAuthToken();
+  if (token) query.set("token", token);
+  return `${getApiUrl()}/api/videos/subtitles?${query}`;
 }
 
 export function underRoot(item, root) {

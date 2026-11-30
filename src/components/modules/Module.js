@@ -5,9 +5,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import SettingsIcon from "@mui/icons-material/Settings";
 import PhotoSizeSelectSmallIcon from "@mui/icons-material/PhotoSizeSelectSmall";
-import OpenInFullIcon from "@mui/icons-material/OpenInFull";
-import CloseFullscreenIcon from "@mui/icons-material/CloseFullscreen";
-import { MODULE_SIZES, chromeForModule, frameSxForModule, moduleScrollbarSx } from "./moduleConfig";
+import { MODULE_GUTTER, MODULE_SIZES, chromeForModule, frameSxForModule, moduleScrollbarSx } from "./moduleConfig";
 import SectionTitle from "../common/SectionTitle";
 import { ModuleLayoutContext } from "./moduleLayoutContext";
 
@@ -145,7 +143,7 @@ export default function Module({
     playback,
   });
 
-  const startResize = (event) => {
+  const startResize = (event, edge) => {
     if (moduleConfig?.maximized) return;
     event.stopPropagation();
     event.preventDefault();
@@ -153,11 +151,16 @@ export default function Module({
     if (!rect) return;
     const slot = cardRef.current.parentElement;
     if (slot) slot.setAttribute("data-resizing", "true");
+    const origin = layout.origin?.(moduleConfig?.key) || { x: 0, y: 0 };
     resizeRef.current = {
       x: event.clientX,
       y: event.clientY,
       width: rect.width,
       height: rect.height,
+      left: origin.x,
+      top: origin.y,
+      moveLeft: edge === "nw" || edge === "sw",
+      moveTop: edge === "nw" || edge === "ne",
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -165,17 +168,33 @@ export default function Module({
   const moveResize = (event) => {
     const drag = resizeRef.current;
     if (!drag) return;
-    const rawWidth = Math.round(drag.width + event.clientX - drag.x);
-    const limit = layout.maxCardWidth(moduleConfig?.key);
-    const width =
-      limit > 0
-        ? Math.min(limit, Math.max(Math.min(MIN_MODULE_WIDTH, limit), rawWidth))
-        : Math.max(MIN_MODULE_WIDTH, rawWidth);
-    const height = Math.max(
-      MIN_MODULE_HEIGHT,
-      Math.round(drag.height + event.clientY - drag.y)
+    let width = Math.max(
+      MIN_MODULE_WIDTH,
+      Math.round(drag.width + (drag.moveLeft ? drag.x - event.clientX : event.clientX - drag.x))
     );
-    drag.size = { width, height };
+    let height = Math.max(
+      MIN_MODULE_HEIGHT,
+      Math.round(drag.height + (drag.moveTop ? drag.y - event.clientY : event.clientY - drag.y))
+    );
+    let left = drag.moveLeft ? drag.left + drag.width - width : drag.left;
+    let top = drag.moveTop ? drag.top + drag.height - height : drag.top;
+    if (left < 0) {
+      width = Math.max(MIN_MODULE_WIDTH, width + left);
+      left = 0;
+    }
+    if (top < 0) {
+      height = Math.max(MIN_MODULE_HEIGHT, height + top);
+      top = 0;
+    }
+    const board = layout.boardWidth?.() || 0;
+    if (board > 0) {
+      const limit = Math.max(MIN_MODULE_WIDTH, board - MODULE_GUTTER * 2 - left);
+      if (width > limit) {
+        if (drag.moveLeft) left += width - limit;
+        width = limit;
+      }
+    }
+    drag.size = { width, height, x: Math.round(left), y: Math.round(top) };
     setLiveSize(drag.size);
     if (moduleConfig?.key != null) layout.previewResize(moduleConfig.key, drag.size);
   };
@@ -523,14 +542,17 @@ export default function Module({
                 Icon={CloseIcon}
               />
             )}
-            {onSettings && (
+            {onToggleWide && (
               <IButton
-                color="default"
-                onClick={onSettings}
-                tooltip={settingsTooltip}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onToggleWide();
+                }}
+                tooltip={maximized ? "Minimize" : "Maximize"}
                 tooltipPlacement="bottom"
-                Icon={SettingsIcon}
-                disabled={settingsDisabled}
+                Icon={PhotoSizeSelectSmallIcon}
+                aria-label={maximized ? "Minimize" : "Maximize"}
+                color={maximized ? "primary" : "default"}
               />
             )}
           </div>
@@ -553,40 +575,45 @@ export default function Module({
                 sx={{ mr: 0.5 }}
               />
             )}
-            {onToggleWide && (
+            {onSettings && (
               <IButton
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onToggleWide();
-                }}
-                tooltip={maximized ? "Minimize" : "Maximize"}
+                color="default"
+                onClick={onSettings}
+                tooltip={settingsTooltip}
                 tooltipPlacement="bottom"
-                Icon={maximized ? CloseFullscreenIcon : OpenInFullIcon}
-                aria-label={maximized ? "Minimize" : "Maximize"}
-                color={maximized ? "primary" : "default"}
-                sx={{ mr: 0.5 }}
+                Icon={SettingsIcon}
+                disabled={settingsDisabled}
               />
-            )}
-            {onResize && !maximized && (
-              <Box
-                data-no-dnd="true"
-                onPointerDown={startResize}
-                onPointerMove={moveResize}
-                onPointerUp={endResize}
-                onPointerCancel={endResize}
-                sx={{
-                  display: "flex",
-                  cursor: "nwse-resize",
-                  color: "primary.main",
-                  touchAction: "none",
-                }}
-              >
-                <PhotoSizeSelectSmallIcon sx={{ fontSize: 20 }} />
-              </Box>
             )}
           </div>
         </div>
       </div>
+      {onResize && !maximized
+        ? [
+            ["nw", { top: 0, left: 0 }, "nwse-resize"],
+            ["ne", { top: 0, right: 0 }, "nesw-resize"],
+            ["sw", { bottom: 0, left: 0 }, "nesw-resize"],
+            ["se", { bottom: 0, right: 0 }, "nwse-resize"],
+          ].map(([edge, place, cursor]) => (
+            <Box
+              key={edge}
+              data-no-dnd="true"
+              onPointerDown={(event) => startResize(event, edge)}
+              onPointerMove={moveResize}
+              onPointerUp={endResize}
+              onPointerCancel={endResize}
+              sx={{
+                position: "absolute",
+                width: 18,
+                height: 18,
+                zIndex: 4,
+                touchAction: "none",
+                cursor,
+                ...place,
+              }}
+            />
+          ))
+        : null}
     </Card>
   );
 }

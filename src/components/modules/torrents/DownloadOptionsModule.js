@@ -15,7 +15,7 @@ import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import SettingsModal from "../../common/SettingsModal";
 import { SECTIONS } from "../../common/SectionTitle";
-import { moduleScrollbarSx } from "../moduleConfig";
+import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { beginTorrent, discardTorrent, stageTorrent } from "../../../utils/torrents";
 
@@ -209,7 +209,7 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate, over
       moduleConfig={module}
       onDelete={close}
       deleteTooltip="Cancel"
-      onResize={({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height })}
+      onResize={(size) => onUpdate?.(module.key, resizedModule(size))}
       onToggleWide={() => onUpdate?.(module.key, { maximized: !module.maximized })}
       sx={{
         ...(customSize

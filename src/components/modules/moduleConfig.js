@@ -60,7 +60,7 @@ export function moduleCardWidth(module) {
   if (module.size === "custom" && width > 0) return Math.round(width);
   if (module.size && MODULE_SIZES[module.size]) return MODULE_SIZES[module.size].width;
   if (module.type === "musicPlayer") return 440;
-  if (module.type === "moviePlayer" || module.type === "videoCatalog") return 520;
+  if (module.type === "moviePlayer" || module.type === "videoLibrary") return 520;
   if (module.type === "systemInfo") return module.info === "system" ? 560 : 360;
   if (module.type === "logs") return 720;
   if (module.type === "videoConversions") return 440;
@@ -173,7 +173,7 @@ export function frameSxForModule(moduleConfig) {
     return fixedFrame(moduleCardWidth(moduleConfig) || 440, height);
   }
 
-  if (moduleConfig.type === "videoCatalog" && !customHeight) {
+  if (moduleConfig.type === "videoLibrary" && !customHeight) {
     const height = viewableCardHeight();
     if (moduleConfig.wide) {
       return {
@@ -252,15 +252,24 @@ export function frameSxForModule(moduleConfig) {
   return fluidFrame();
 }
 
+// resizedModule is the saved card after a corner drag. x and y move when the
+// drag starts from the top or left edge.
+export function resizedModule({ width, height, x, y }) {
+  const next = { size: "custom", width, height };
+  if (Number.isFinite(x)) next.x = x;
+  if (Number.isFinite(y)) next.y = y;
+  return next;
+}
+
 /**
  * Border and background for a card. Returns null when nothing should override
  * the default: cyan primary outline and secondary.light fill.
  *
+ * - online === false: red outline, ahead of play and pause
  * - playback: activity outline only, fill stays the default
  * - connectionStatus: socket cards. Connected is the default look; anything
  *   else is the dim secondary outline and darker fill
  * - active: on/off. Passed only when the caller sets it
- * - online === false: error outline, fill stays the default
  */
 export function chromeForModule({
   connectionStatus,
@@ -268,6 +277,9 @@ export function chromeForModule({
   active,
   playback,
 } = {}) {
+  if (online === false) {
+    return { borderColor: "error.main" };
+  }
   if (playback === "paused") {
     return { borderColor: "activity.paused" };
   }
@@ -283,17 +295,9 @@ export function chromeForModule({
   }
   if (active === true || active === false) {
     return {
-      borderColor:
-        online === false
-          ? "secondary.main"
-          : active
-          ? "primary.main"
-          : "secondary.main",
+      borderColor: active ? "primary.main" : "secondary.main",
       backgroundColor: active ? "secondary.light" : "secondary.dark",
     };
-  }
-  if (online === false) {
-    return { borderColor: "error.main" };
   }
   return null;
 }

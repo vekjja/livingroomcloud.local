@@ -14,9 +14,11 @@ import (
 )
 
 type stream struct {
-	Index  int
-	Codec  string
-	PixFmt string
+	Index    int
+	Codec    string
+	PixFmt   string
+	Language string
+	Title    string
 }
 
 type probe struct {
@@ -47,7 +49,7 @@ func probeFile(ctx context.Context, path string) (probe, error) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "ffprobe",
 		"-v", "error",
-		"-show_entries", "format=format_name,duration:stream=index,codec_type,codec_name,pix_fmt:stream_disposition=attached_pic",
+		"-show_entries", "format=format_name,duration:stream=index,codec_type,codec_name,pix_fmt:stream_tags=language,title:stream_disposition=attached_pic",
 		"-of", "json",
 		path,
 	).Output()
@@ -64,10 +66,14 @@ func probeFile(ctx context.Context, path string) (probe, error) {
 			Duration   string `json:"duration"`
 		} `json:"format"`
 		Streams []struct {
-			Index       int    `json:"index"`
-			CodecType   string `json:"codec_type"`
-			CodecName   string `json:"codec_name"`
-			PixFmt      string `json:"pix_fmt"`
+			Index     int    `json:"index"`
+			CodecType string `json:"codec_type"`
+			CodecName string `json:"codec_name"`
+			PixFmt    string `json:"pix_fmt"`
+			Tags      struct {
+				Language string `json:"language"`
+				Title    string `json:"title"`
+			} `json:"tags"`
 			Disposition struct {
 				AttachedPic int `json:"attached_pic"`
 			} `json:"disposition"`
@@ -82,7 +88,7 @@ func probeFile(ctx context.Context, path string) (probe, error) {
 	}
 	p.Duration, _ = strconv.ParseFloat(parsed.Format.Duration, 64)
 	for _, s := range parsed.Streams {
-		st := stream{Index: s.Index, Codec: s.CodecName, PixFmt: s.PixFmt}
+		st := stream{Index: s.Index, Codec: s.CodecName, PixFmt: s.PixFmt, Language: s.Tags.Language, Title: s.Tags.Title}
 		switch {
 		case s.CodecType == "video" && s.Disposition.AttachedPic == 1:
 			p.Pics = append(p.Pics, st)
@@ -98,14 +104,16 @@ func probeFile(ctx context.Context, path string) (probe, error) {
 }
 
 // planFor decides what a file needs before every browser can play it.
-// Browsers play the first audio track, so only that one decides.
+// English is the audio that gets kept. A file whose first track is already
+// that English audio, in AAC or MP3, can play as it is.
 func planFor(p probe) plan {
 	pl := plan{
 		copyVideo: p.Video != nil && p.Video.Codec == "h264" && (p.Video.PixFmt == "yuv420p" || p.Video.PixFmt == "yuvj420p"),
 	}
 	mp4 := strings.Contains(p.Format, "mp4")
-	audioPlays := len(p.Audios) == 0 || p.Audios[0].Codec == "aac" || p.Audios[0].Codec == "mp3"
-	if mp4 && pl.copyVideo && audioPlays {
+	chosen := chosenAudio(p)
+	audioPlays := len(chosen) == 0 || chosen[0].Codec == "aac" || chosen[0].Codec == "mp3"
+	if mp4 && pl.copyVideo && audioPlays && !englishBehind(p) {
 		pl.ready = true
 		return pl
 	}
@@ -116,20 +124,68 @@ func planFor(p probe) plan {
 		}
 		pl.changes = append(pl.changes, from+" video to H.264")
 	}
-	seen := map[string]bool{}
-	for _, a := range p.Audios {
-		if a.Codec != "aac" && !seen[a.Codec] {
-			seen[a.Codec] = true
+	for _, a := range chosen {
+		if a.Codec != "aac" && a.Codec != "mp3" {
 			pl.changes = append(pl.changes, codecLabel(a.Codec)+" audio to AAC")
 		}
 	}
+	if englishBehind(p) && audioPlays {
+		pl.changes = append(pl.changes, "English audio")
+	}
 	if !mp4 && p.Container != "" {
 		pl.changes = append(pl.changes, p.Container+" to MP4")
+	}
+	if textSubsNeedConversion(p) {
+		pl.changes = append(pl.changes, "text subtitles to mov_text")
 	}
 	if dropped := len(p.Subs) - len(keptSubs(p)); dropped > 0 {
 		pl.changes = append(pl.changes, fmt.Sprintf("drops %d picture-based subtitle track(s)", dropped))
 	}
 	return pl
+}
+
+// chosenAudio is the English track when one is labeled, otherwise the first.
+func chosenAudio(p probe) []stream {
+	if len(p.Audios) == 0 {
+		return nil
+	}
+	if eng, ok := englishAudio(p.Audios); ok {
+		return []stream{eng}
+	}
+	return []stream{p.Audios[0]}
+}
+
+// englishBehind reports that an English track is present and is not the one
+// a browser would play first.
+func englishBehind(p probe) bool {
+	eng, ok := englishAudio(p.Audios)
+	return ok && len(p.Audios) > 0 && p.Audios[0].Index != eng.Index
+}
+
+func englishAudio(audios []stream) (stream, bool) {
+	for _, a := range audios {
+		if isEnglish(a) {
+			return a, true
+		}
+	}
+	return stream{}, false
+}
+
+func isEnglish(s stream) bool {
+	switch strings.ToLower(strings.TrimSpace(s.Language)) {
+	case "en", "eng", "english":
+		return true
+	}
+	return strings.Contains(strings.ToLower(s.Title), "english")
+}
+
+func textSubsNeedConversion(p probe) bool {
+	for _, s := range keptSubs(p) {
+		if s.Codec != "mov_text" {
+			return true
+		}
+	}
+	return false
 }
 
 func keptSubs(p probe) []stream {
@@ -152,16 +208,16 @@ func keptPics(p probe) []stream {
 	return out
 }
 
-// ffmpegArgs keeps every audio track, text subtitles, cover art, chapters and
-// tags, because the converted file replaces the original.
+// ffmpegArgs keeps the English audio when the file has one, and otherwise the
+// first audio track. Text subtitles, cover art, chapters and tags stay.
 func ffmpegArgs(in, out string, p probe, pl plan) []string {
-	subs, pics := keptSubs(p), keptPics(p)
+	audios, subs, pics := chosenAudio(p), keptSubs(p), keptPics(p)
 	args := []string{
 		"-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-y",
 		"-i", in,
 		"-map", "0:" + strconv.Itoa(p.Video.Index),
 	}
-	for _, group := range [][]stream{p.Audios, subs, pics} {
+	for _, group := range [][]stream{audios, subs, pics} {
 		for _, s := range group {
 			args = append(args, "-map", "0:"+strconv.Itoa(s.Index))
 		}
@@ -175,16 +231,21 @@ func ffmpegArgs(in, out string, p probe, pl plan) []string {
 			"-filter:v:0", "scale=-2:'min(1080,ih)'",
 		)
 	}
-	for i, a := range p.Audios {
+	for i, a := range audios {
 		n := strconv.Itoa(i)
-		if a.Codec == "aac" {
+		if a.Codec == "aac" || a.Codec == "mp3" {
 			args = append(args, "-c:a:"+n, "copy")
 		} else {
 			args = append(args, "-c:a:"+n, "aac", "-b:a:"+n, "160k", "-ac:a:"+n, "2")
 		}
+		args = append(args, streamMeta("a:"+n, a)...)
+		args = append(args, "-disposition:a:"+n, "default")
 	}
 	if len(subs) > 0 {
-		args = append(args, "-c:s", "mov_text")
+		args = append(args, "-c:s", "mov_text", "-disposition:s", "0")
+		for i, s := range subs {
+			args = append(args, streamMeta("s:"+strconv.Itoa(i), s)...)
+		}
 	}
 	for i := range pics {
 		n := strconv.Itoa(i + 1)
@@ -212,6 +273,17 @@ func verify(ctx context.Context, path string, want float64) error {
 		return fmt.Errorf("converted file is %.0fs long but the original is %.0fs", p.Duration, want)
 	}
 	return nil
+}
+
+func streamMeta(spec string, s stream) []string {
+	var args []string
+	if lang := strings.TrimSpace(s.Language); lang != "" {
+		args = append(args, "-metadata:s:"+spec, "language="+lang)
+	}
+	if title := strings.TrimSpace(s.Title); title != "" {
+		args = append(args, "-metadata:s:"+spec, "title="+title)
+	}
+	return args
 }
 
 func codecLabel(codec string) string {

@@ -1,9 +1,21 @@
 import { withRememberedLayout } from "../modules/moduleLayout";
+import { requestModuleFocus } from "../modules/moduleFocus";
 
 export function hasDashboardModule(config, type, info) {
   return (config?.modules || []).some(
     (mod) => mod.type === type && (info == null || mod.info === info)
   );
+}
+
+// A toolbar button opens its window until that card is on the dashboard.
+// After that, the same button brings the card forward.
+export function activateDashboardModule(config, panel, type, info) {
+  if (hasDashboardModule(config, type, info)) {
+    panel?.close?.();
+    requestModuleFocus({ type, info });
+    return;
+  }
+  panel?.toggle?.();
 }
 
 export function addDashboardModule(config, module, saveConfig, saveConfigToDevice) {

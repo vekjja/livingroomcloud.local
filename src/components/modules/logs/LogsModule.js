@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import DescriptionIcon from "@mui/icons-material/Description";
 import Module from "../Module";
+import { resizedModule } from "../moduleConfig";
 import LogsSettingsModal from "../../toolbar/logs/LogsSettingsModal";
 
 // A card that grew with the log text saved that content height. Anything
@@ -46,9 +47,7 @@ export default function LogsModule({
       online={deviceOnline}
       onDelete={() => onDelete(module.key)}
       deleteTooltip="Close"
-      onResize={({ width, height }) =>
-        onUpdate?.(module.key, { size: "custom", width, height })
-      }
+      onResize={(size) => onUpdate?.(module.key, resizedModule(size))}
       onToggleWide={() => onUpdate?.(module.key, { maximized: !module.maximized })}
       sx={{ boxSizing: "border-box" }}
     >

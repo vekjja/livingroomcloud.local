@@ -57,7 +57,7 @@ const TOOLBAR_HOME_KEY = "livingroom.toolbarHome";
 const TOOLBAR_TYPES = new Set([
   "musicPlayer",
   "moviePlayer",
-  "videoCatalog",
+  "videoLibrary",
   "torrentDownloads",
   "videoConversions",
 ]);
@@ -80,13 +80,21 @@ function withToolbarHome(modules) {
   return modules.filter((module) => !TOOLBAR_TYPES.has(module.type));
 }
 
-function withLibraryName(modules) {
-  if (!modules.some((module) => module.type === "videoCatalog" && module.name === "Video Catalog")) {
-    return modules;
+function withVideoLibrary(modules) {
+  const layouts = readJson(LAYOUT_KEY);
+  if (layouts?.videoCatalog) {
+    if (!layouts.videoLibrary) layouts.videoLibrary = layouts.videoCatalog;
+    delete layouts.videoCatalog;
+    writeJson(LAYOUT_KEY, layouts);
   }
+  if (!modules.some((module) => module.type === "videoCatalog")) return modules;
   return modules.map((module) =>
-    module.type === "videoCatalog" && module.name === "Video Catalog"
-      ? { ...module, name: "Video Library" }
+    module.type === "videoCatalog"
+      ? {
+          ...module,
+          type: "videoLibrary",
+          name: module.name === "Video Catalog" ? "Video Library" : module.name,
+        }
       : module
   );
 }
@@ -122,7 +130,7 @@ export function rememberBrowserModules(modules) {
 export function adoptBrowserModules() {
   const stored = readBrowserModules();
   if (stored) {
-    const modules = withToolbarHome(withLibraryName(withSystem(stored)));
+    const modules = withToolbarHome(withVideoLibrary(withSystem(stored)));
     if (modules !== stored) rememberBrowserModules(modules);
     return modules;
   }

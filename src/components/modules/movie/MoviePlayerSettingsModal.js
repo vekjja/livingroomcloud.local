@@ -54,9 +54,9 @@ export default function MoviePlayerSettingsModal({
           </InputLabel>
           <Box sx={{ marginTop: 1 }}>
             <span style={{ fontSize: "0.875rem", color: "text.secondary" }}>
-              MP4, MOV, WebM, and MKV. The browser decodes H.264, VP8, VP9, and
-              AV1 video, with AAC, Opus, FLAC, AC-3, or E-AC-3 audio. Other
-              audio, such as DTS, is skipped.
+              MP4 with H.264 video. Every audio language is kept and played as
+              AAC, and text subtitles can be turned on. Picture subtitles, such
+              as Blu-ray PGS, cannot be shown.
             </span>
           </Box>
         </Box>

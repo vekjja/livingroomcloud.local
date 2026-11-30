@@ -10,14 +10,14 @@ import SettingsModal from "../common/SettingsModal";
 import { SECTIONS } from "../common/SectionTitle";
 import TorrentModule from "../modules/torrents/TorrentModule";
 import { requestDownload } from "../modules/torrents/downloadRequest";
-import VideoCatalogModule from "../modules/movie/VideoCatalogModule";
+import VideoLibraryModule from "../modules/movie/VideoLibraryModule";
 import { requestPlayer, subscribeLibrary } from "../modules/movie/videoPlayRequest";
 import { MusicPlayerSlot } from "../modules/music/MusicPlayerHost";
 import TorrentDownloadsModule from "../modules/torrents/TorrentDownloadsModule";
 import VideoConversionsModule from "../modules/conversions/VideoConversionsModule";
 import SystemInfoModule from "../modules/systemInfo/SystemInfoModule";
 import ToolbarButton from "./ToolbarButton";
-import { addDashboardModule } from "./placeModule";
+import { activateDashboardModule, addDashboardModule, hasDashboardModule } from "./placeModule";
 import { useToolbarPanel } from "./toolbarView";
 import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
 
@@ -67,9 +67,9 @@ export function SearchButton({ config, deviceOnline, offlineTitle, saveConfig, s
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Torrent Search"}
-        disabled={!deviceOnline && !panel.open}
+        disabled={!deviceOnline && !panel.open && !hasDashboardModule(config, "torrents")}
         selected={panel.open}
-        onClick={() => panel.toggle()}
+        onClick={() => activateDashboardModule(config, panel, "torrents")}
       >
         <SearchIcon />
       </ToolbarButton>
@@ -103,9 +103,9 @@ export function LibraryButton({ config, deviceOnline, offlineTitle, saveConfig, 
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Video Library"}
-        disabled={!deviceOnline && !panel.open}
+        disabled={!deviceOnline && !panel.open && !hasDashboardModule(config, "videoLibrary")}
         selected={panel.open}
-        onClick={() => panel.toggle()}
+        onClick={() => activateDashboardModule(config, panel, "videoLibrary")}
       >
         <VideoLibraryIcon />
       </ToolbarButton>
@@ -115,18 +115,18 @@ export function LibraryButton({ config, deviceOnline, offlineTitle, saveConfig, 
           wide
           docked={panel.docked}
           onClose={panel.close}
-          title={SECTIONS.catalog.title}
+          title={SECTIONS.library.title}
           icon={VideoLibraryIcon}
           onAdd={() =>
             addDashboardModule(
               config,
-              { type: "videoCatalog", name: "Video Library", videoDir: "/Videos" },
+              { type: "videoLibrary", name: "Video Library", videoDir: "/Videos" },
               saveConfig,
               saveConfigToDevice
             )
           }
         >
-          <VideoCatalogModule
+          <VideoLibraryModule
             panel
             config={{ videoDir: "/Videos", name: "Video Library" }}
             deviceOnline={deviceOnline}
@@ -154,10 +154,10 @@ export function MusicButton({
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Music"}
-        disabled={!deviceOnline && !panel.open}
+        disabled={!deviceOnline && !panel.open && !hasDashboardModule(config, "musicPlayer")}
         selected={panel.open}
-        activity={mediaActivity(playback)}
-        onClick={() => panel.toggle()}
+        activity={deviceOnline ? mediaActivity(playback) : ""}
+        onClick={() => activateDashboardModule(config, panel, "musicPlayer")}
       >
         <LibraryMusicIcon />
       </ToolbarButton>
@@ -192,10 +192,10 @@ export function DownloadsButton({ config, deviceOnline, offlineTitle, saveConfig
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Downloads"}
-        disabled={!deviceOnline && !panel.open}
+        disabled={!deviceOnline && !panel.open && !hasDashboardModule(config, "torrentDownloads")}
         selected={panel.open}
         activity={activity}
-        onClick={() => panel.toggle()}
+        onClick={() => activateDashboardModule(config, panel, "torrentDownloads")}
       >
         <DownloadingIcon />
       </ToolbarButton>
@@ -229,10 +229,10 @@ export function ConversionsButton({ config, deviceOnline, offlineTitle, saveConf
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Conversions"}
-        disabled={!deviceOnline && !panel.open}
+        disabled={!deviceOnline && !panel.open && !hasDashboardModule(config, "videoConversions")}
         selected={panel.open}
         activity={activity}
-        onClick={() => panel.toggle()}
+        onClick={() => activateDashboardModule(config, panel, "videoConversions")}
       >
         <AutorenewIcon />
       </ToolbarButton>
@@ -278,9 +278,9 @@ export function SystemButton({
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "System"}
-        disabled={!deviceOnline && !panel.open}
+        disabled={!deviceOnline && !panel.open && !hasDashboardModule(config, "systemInfo", "system")}
         selected={panel.open}
-        onClick={() => panel.toggle()}
+        onClick={() => activateDashboardModule(config, panel, "systemInfo", "system")}
       >
         <QueryStatsIcon />
       </ToolbarButton>

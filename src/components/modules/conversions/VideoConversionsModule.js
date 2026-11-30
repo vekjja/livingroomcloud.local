@@ -11,10 +11,11 @@ import {
 } from "@mui/material";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
+import VerticalAlignTopIcon from "@mui/icons-material/VerticalAlignTop";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
-import { moduleScrollbarSx } from "../moduleConfig";
+import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 import { fetchVideos, pauseVideo, prioritizeVideo, resumeVideo, retryVideo } from "../../../utils/videoLibrary";
 import { conversionActivity } from "../../toolbar/activity";
 import { bytesToHumanReadable } from "../../../utils/format";
@@ -219,6 +220,14 @@ export default function VideoConversionsModule({
                 <>
                   <IconButton
                     size="small"
+                    aria-label="Move to top"
+                    disabled={linePlace.get(item.path) === 0}
+                    onClick={() => handlePriority(item.path, "top")}
+                  >
+                    <VerticalAlignTopIcon fontSize="small" />
+                  </IconButton>
+                  <IconButton
+                    size="small"
                     aria-label="Convert sooner"
                     disabled={linePlace.get(item.path) === 0}
                     onClick={() => handlePriority(item.path, "up")}
@@ -256,7 +265,7 @@ export default function VideoConversionsModule({
         online: deviceOnline,
         onDelete: () => onDelete(module.key),
         deleteTooltip: "Remove",
-        onResize: ({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height }),
+        onResize: (size) => onUpdate?.(module.key, resizedModule(size)),
         onToggleWide: () => onUpdate?.(module.key, { maximized: !module.maximized }),
         playback:
           conversionActivity(items) === "processing"

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { MusicPlayerSlot } from "./music/MusicPlayerHost";
 import MoviePlayerModule from "./movie/MoviePlayerModule";
-import VideoCatalogModule from "./movie/VideoCatalogModule";
+import VideoLibraryModule from "./movie/VideoLibraryModule";
 import SystemInfoModule from "./systemInfo/SystemInfoModule";
 import LogsModule from "./logs/LogsModule";
 import VideoConversionsModule from "./conversions/VideoConversionsModule";
@@ -10,6 +10,7 @@ import TorrentDownloadsModule from "./torrents/TorrentDownloadsModule";
 import DownloadOptionsModule from "./torrents/DownloadOptionsModule";
 import { ModuleLayoutContext } from "./moduleLayoutContext";
 import { rememberModuleLayout, withRememberedLayout } from "./moduleLayout";
+import { subscribeModuleFocus } from "./moduleFocus";
 import { subscribeDownload } from "./torrents/downloadRequest";
 import { requestLibrary, subscribePlayer } from "./movie/videoPlayRequest";
 import {
@@ -32,7 +33,7 @@ function estimateHeight(module) {
   } else if (
     module.type === "musicPlayer" ||
     module.type === "moviePlayer" ||
-    module.type === "videoCatalog" ||
+    module.type === "videoLibrary" ||
     module.type === "videoConversions"
   ) {
     height = viewableCardHeight();
@@ -218,6 +219,14 @@ function PlacedModule({ module, box, front, onSelect, onMoveStart, children }) {
       ref={nodeRef}
       style={style}
       data-module-key={module.key}
+      tabIndex={-1}
+      onFocus={(event) => {
+        event.currentTarget.style.outline = "2px solid rgba(71, 255, 240, 0.9)";
+        event.currentTarget.style.outlineOffset = "2px";
+      }}
+      onBlur={(event) => {
+        event.currentTarget.style.outline = "none";
+      }}
       onPointerDownCapture={() => {
         onSelect?.(module.key);
       }}
@@ -325,28 +334,37 @@ export default function Modules({
             : layoutRef.current.boxes.get(key)?.x || 0;
         return Math.max(1, board - x - MODULE_GUTTER * 2);
       },
+      boardWidth() {
+        return metricsRef.current.boardWidth || 0;
+      },
+      origin(key) {
+        const preview = previewRef.current;
+        if (preview && preview.key === key) return { x: preview.x, y: preview.y };
+        const box = layoutRef.current.boxes.get(key);
+        return { x: box?.x || 0, y: box?.y || 0 };
+      },
       previewResize(key, size) {
         setResizePreview((prev) => {
           if (!size) return null;
-          if (
-            prev &&
-            prev.key === key &&
-            prev.width === size.width &&
-            prev.height === size.height
-          ) {
-            return prev;
-          }
-          if (prev && prev.key === key) {
-            return { ...prev, width: size.width, height: size.height };
-          }
           const box = layoutRef.current.boxes.get(key) || { x: 0, y: 0 };
-          return {
+          const next = {
             key,
-            x: box.x,
-            y: box.y,
+            x: Number.isFinite(size.x) ? size.x : prev?.key === key ? prev.x : box.x,
+            y: Number.isFinite(size.y) ? size.y : prev?.key === key ? prev.y : box.y,
             width: size.width,
             height: size.height,
           };
+          if (
+            prev &&
+            prev.key === next.key &&
+            prev.x === next.x &&
+            prev.y === next.y &&
+            prev.width === next.width &&
+            prev.height === next.height
+          ) {
+            return prev;
+          }
+          return next;
         });
       },
     }),
@@ -469,8 +487,31 @@ export default function Modules({
     saveConfig({ modules: next });
   };
 
-  const openVideoCatalog = () => {
-    const existing = modules.find((module) => module.type === "videoCatalog");
+  useEffect(() => {
+    return subscribeModuleFocus((target) => {
+      const existing = modules.find(
+        (module) => module.type === target.type && (target.info == null || module.info === target.info)
+      );
+      if (!existing) return;
+      const covered = modules.some((module) => module.key !== existing.key && module.maximized);
+      if (covered) {
+        const next = modules.map((module) =>
+          module.key !== existing.key && module.maximized ? { ...module, maximized: false } : module
+        );
+        setModules(next);
+        saveConfig({ modules: next });
+      }
+      setFrontKey(existing.key);
+      requestAnimationFrame(() => {
+        const node = boardRef.current?.querySelector(`[data-module-key="${existing.key}"]`);
+        node?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        node?.focus({ preventScroll: true });
+      });
+    });
+  }, [modules, saveConfig]);
+
+  const openVideoLibrary = () => {
+    const existing = modules.find((module) => module.type === "videoLibrary");
     if (existing) {
       setFrontKey(existing.key);
       boardRef.current
@@ -644,14 +685,14 @@ export default function Modules({
           front={module.key === frontKey}
           onUpdate={updateModule}
           onDelete={deleteModule}
-          onOpenCatalog={openVideoCatalog}
+          onOpenLibrary={openVideoLibrary}
           deviceOnline={deviceOnline}
           onVideoPlaybackChange={onVideoPlaybackChange}
         />
       );
-    } else if (module.type === "videoCatalog") {
+    } else if (module.type === "videoLibrary") {
       child = (
-        <VideoCatalogModule
+        <VideoLibraryModule
           config={module}
           onUpdate={updateModule}
           onDelete={deleteModule}

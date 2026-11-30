@@ -6,7 +6,7 @@ import InfoCard from "../../common/InfoCard";
 import InfoRow from "../../common/InfoRow";
 import { SECTIONS } from "../../common/SectionTitle";
 import { bytesToHumanReadable } from "../../../utils/format";
-import { moduleScrollbarSx } from "../moduleConfig";
+import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 
 const usageCaptionSx = {
   fontSize: "clamp(0.75rem, calc(0.8rem * var(--module-scale, 1)), 0.9rem)",
@@ -228,7 +228,35 @@ function FittedGauge({ value }) {
   );
 }
 
-function Meter({ label, value }) {
+const meterIconSx = {
+  fontSize: "clamp(16px, calc(18px * var(--module-scale, 1)), 22px)",
+  flex: "0 0 auto",
+};
+
+function SectionLabel({ icon: Icon, children }) {
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 0.5, minWidth: 0 }}>
+      {Icon ? <Icon color="primary" sx={meterIconSx} /> : null}
+      <Typography variant="caption" color="text.secondary" sx={{ ...usageCaptionSx, textAlign: "center" }}>
+        {children}
+      </Typography>
+    </Box>
+  );
+}
+
+function cpuDetail(percent, cores) {
+  const n = Number(cores);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const busy = ((Number(percent) || 0) / 100) * n;
+  return `${busy.toFixed(1)} / ${n} cores`;
+}
+
+function memoryDetail(used, total) {
+  if (!total) return "";
+  return `${bytesToHumanReadable(used)} / ${bytesToHumanReadable(total)}`;
+}
+
+function Meter({ label, icon, value, detail }) {
   return (
     <Box
       sx={{
@@ -239,10 +267,15 @@ function Meter({ label, value }) {
         alignItems: "center",
       }}
     >
-      <Typography variant="caption" color="text.secondary" sx={{ ...usageCaptionSx, textAlign: "center" }}>
-        {label}
-      </Typography>
+      <SectionLabel icon={icon}>{label}</SectionLabel>
       <FittedGauge value={value} />
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ ...usageCaptionSx, textTransform: "none", letterSpacing: 0, fontWeight: 500, textAlign: "center", minHeight: "1.35em" }}
+      >
+        {detail || "\u00a0"}
+      </Typography>
     </Box>
   );
 }
@@ -412,19 +445,15 @@ function SystemBody({ deviceInfo, config }) {
           alignItems: "start",
         }}
       >
-        <Meter label="CPU" value={cpu} />
-        <Meter label="Memory" value={shareOf(used, total)} />
+        <Meter label="CPU" icon={SECTIONS.cpu.icon} value={cpu} detail={cpuDetail(cpu, deviceInfo.cpu_cores)} />
+        <Meter label="Memory" icon={SECTIONS.memory.icon} value={shareOf(used, total)} detail={memoryDetail(used, total)} />
       </Box>
       <Box sx={{ flex: "0 0 auto", minWidth: 0, width: "100%" }}>
-        <Typography variant="caption" color="text.secondary" sx={{ ...usageCaptionSx, textAlign: "center" }}>
-          Network
-        </Typography>
+        <SectionLabel icon={SECTIONS.network.icon}>Network</SectionLabel>
         <TrafficChart deviceInfo={deviceInfo} />
       </Box>
       <Box sx={{ flex: "0 0 auto", minWidth: 0, width: "100%" }}>
-        <Typography variant="caption" color="text.secondary" sx={{ ...usageCaptionSx, textAlign: "center" }}>
-          Storage
-        </Typography>
+        <SectionLabel icon={SECTIONS.storage.icon}>Storage</SectionLabel>
         {disks.length === 0 ? (
           <EmptyNote>No disks available</EmptyNote>
         ) : (
@@ -517,7 +546,7 @@ export default function SystemInfoModule({
         onDelete: () => onDelete(module.key),
         deleteTooltip: "Remove",
         deletePlacement: "start",
-        onResize: ({ width, height }) => onUpdate?.(module.key, { size: "custom", width, height }),
+        onResize: (size) => onUpdate?.(module.key, resizedModule(size)),
         onToggleWide: () => onUpdate?.(module.key, { maximized: !module.maximized }),
         sx: {
           ...(customSize

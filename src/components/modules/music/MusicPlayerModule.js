@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useEffect, useRef } from "react";
 import Module from "../Module";
-import { moduleScrollbarSx } from "../moduleConfig";
+import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
 import {
@@ -1035,7 +1035,7 @@ export default function MusicPlayerModule({
         },
       }
     : {
-        onResize: ({ width, height }) => onUpdate?.(moduleKey, { size: "custom", width, height }),
+        onResize: (size) => onUpdate?.(moduleKey, resizedModule(size)),
         onToggleWide: () => onUpdate?.(moduleKey, { maximized: !config?.maximized }),
         moduleConfig: config,
         online: deviceOnline,
