@@ -37,6 +37,51 @@ import {
   unlockContext,
 } from "./streamAudio";
 
+// The toolbar window and the dashboard card are separate mounts. Playback
+// lives here so moving the player does not pause the song.
+const musicHandoff = {
+  ui: null,
+  snapshot: null,
+  stop: null,
+  stopNotify: null,
+  stopTimer: 0,
+  refs: null,
+};
+
+function musicRefs() {
+  if (!musicHandoff.refs) {
+    const ref = (value) => ({ current: value });
+    musicHandoff.refs = {
+      audio: ref(null),
+      mediaWs: ref(null),
+      mediaSource: ref(null),
+      sourceBuffer: ref(null),
+      objectUrl: ref(""),
+      pendingChunkLen: ref(0),
+      streamActive: ref(false),
+      streamSeq: ref(0),
+      awaiting: ref(false),
+      eof: ref(false),
+      discard: ref(false),
+      mode: ref(""),
+      timeOrigin: ref(0),
+      reopenMse: ref(null),
+      knownDuration: ref(0),
+      fileSize: ref(0),
+      sawAudio: ref(false),
+      pcm: ref(null),
+      audioCtx: ref(null),
+      gain: ref(null),
+      volume: ref(0.7),
+      stopInProgress: ref(false),
+      suppressAudioError: ref(false),
+      isSeeking: ref(false),
+      userPaused: ref(false),
+    };
+  }
+  return musicHandoff.refs;
+}
+
 export default function MusicPlayerModule({
   config,
   globalConfig,
@@ -48,19 +93,36 @@ export default function MusicPlayerModule({
   panel = false,
 }) {
   const moduleKey = config?.key;
+  const owner = useRef({}).current;
   const [musicFiles, setMusicFiles] = useState([]);
-  const [currentTrack, setCurrentTrack] = useState(null);
-  const [currentTrackIndex, setCurrentTrackIndex] = useState(-1);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isPaused, setIsPaused] = useState(false);
+  const [currentTrack, setCurrentTrack] = useState(
+    () => musicHandoff.snapshot?.currentTrack ?? null
+  );
+  const [currentTrackIndex, setCurrentTrackIndex] = useState(
+    () => musicHandoff.snapshot?.currentTrackIndex ?? -1
+  );
+  const [isPlaying, setIsPlaying] = useState(
+    () => !!musicHandoff.snapshot?.isPlaying
+  );
+  const [isPaused, setIsPaused] = useState(
+    () => !!musicHandoff.snapshot?.isPaused
+  );
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [duration, setDuration] = useState(0); // seconds
-  const [trackMeta, setTrackMeta] = useState(null);
-  const [currentTime, setCurrentTime] = useState(0); // seconds
-  const [seekPreviewTime, setSeekPreviewTime] = useState(null); // seconds or null
-  const [volume, setVolume] = useState(0.7);
-  const [isCasting, setIsCasting] = useState(false);
+  const [duration, setDuration] = useState(
+    () => musicHandoff.snapshot?.duration ?? 0
+  );
+  const [trackMeta, setTrackMeta] = useState(
+    () => musicHandoff.snapshot?.trackMeta ?? null
+  );
+  const [currentTime, setCurrentTime] = useState(
+    () => musicHandoff.snapshot?.currentTime ?? 0
+  );
+  const [seekPreviewTime, setSeekPreviewTime] = useState(null);
+  const [volume, setVolume] = useState(() => musicHandoff.snapshot?.volume ?? 0.7);
+  const [isCasting, setIsCasting] = useState(
+    () => !!musicHandoff.snapshot?.isCasting
+  );
   const [showSearch, setShowSearch] = useState(false);
   const searchInputRef = useRef(null);
 
@@ -68,32 +130,32 @@ export default function MusicPlayerModule({
     if (showSearch) searchInputRef.current?.focus();
   }, [showSearch]);
 
-  const isMountedRef = useRef(true);
-  const audioRef = useRef(null);
-  const mediaWsRef = useRef(null);
-  const mediaSourceRef = useRef(null);
-  const sourceBufferRef = useRef(null);
-  const objectUrlRef = useRef("");
-  const pendingChunkLenRef = useRef(0);
-  const streamActiveRef = useRef(false);
-  const streamSeqRef = useRef(0);
-  const awaitingRef = useRef(false);
-  const eofRef = useRef(false);
-  const discardRef = useRef(false);
-  const modeRef = useRef("");
-  const timeOriginRef = useRef(0);
-  const reopenMseRef = useRef(null);
-  const knownDurationRef = useRef(0);
-  const fileSizeRef = useRef(0);
-  const sawAudioRef = useRef(false);
-  const pcmRef = useRef(null);
-  const audioCtxRef = useRef(null);
-  const gainRef = useRef(null);
-  const volumeRef = useRef(0.7);
-  const stopInProgressRef = useRef(false);
-  const suppressAudioErrorRef = useRef(false);
-  const isSeekingRef = useRef(false);
-  const userPausedRef = useRef(false);
+  const shared = musicRefs();
+  const audioRef = shared.audio;
+  const mediaWsRef = shared.mediaWs;
+  const mediaSourceRef = shared.mediaSource;
+  const sourceBufferRef = shared.sourceBuffer;
+  const objectUrlRef = shared.objectUrl;
+  const pendingChunkLenRef = shared.pendingChunkLen;
+  const streamActiveRef = shared.streamActive;
+  const streamSeqRef = shared.streamSeq;
+  const awaitingRef = shared.awaiting;
+  const eofRef = shared.eof;
+  const discardRef = shared.discard;
+  const modeRef = shared.mode;
+  const timeOriginRef = shared.timeOrigin;
+  const reopenMseRef = shared.reopenMse;
+  const knownDurationRef = shared.knownDuration;
+  const fileSizeRef = shared.fileSize;
+  const sawAudioRef = shared.sawAudio;
+  const pcmRef = shared.pcm;
+  const audioCtxRef = shared.audioCtx;
+  const gainRef = shared.gain;
+  const volumeRef = shared.volume;
+  const stopInProgressRef = shared.stopInProgress;
+  const suppressAudioErrorRef = shared.suppressAudioError;
+  const isSeekingRef = shared.isSeeking;
+  const userPausedRef = shared.userPaused;
   volumeRef.current = volume;
 
   // Supported audio file extensions
@@ -111,111 +173,113 @@ export default function MusicPlayerModule({
 
   const hasSearchFilter = Boolean((searchQuery || "").trim());
 
-  // Initialize audio element
+  // Initialize audio element. A second mount adopts the element already playing.
   useEffect(() => {
-    const audio = new Audio();
-    audio.volume = volume;
-    audio.preload = "auto";
-    audio.playsInline = true;
-    audio.setAttribute("playsinline", "true");
-    audio.setAttribute("webkit-playsinline", "true");
+    clearTimeout(musicHandoff.stopTimer);
+    if (!audioRef.current) {
+      const audio = new Audio();
+      audio.volume = volumeRef.current;
+      audio.preload = "auto";
+      audio.playsInline = true;
+      audio.setAttribute("playsinline", "true");
+      audio.setAttribute("webkit-playsinline", "true");
 
-    // Event listeners for audio element
-    audio.addEventListener("loadedmetadata", () => {
-      if (knownDurationRef.current > 0) return;
-      const d = Number(audio.duration);
-      if (Number.isFinite(d) && d > 0) setDuration(d);
-    });
+      const ui = () => musicHandoff.ui;
 
-    audio.addEventListener("timeupdate", () => {
-      if (modeRef.current === "pcm" || isSeekingRef.current) return;
-      const t = timeOriginRef.current + Number(audio.currentTime);
-      if (Number.isFinite(t)) setCurrentTime(t);
-      if (knownDurationRef.current > 0) return;
-      let maxT = Number(audio.duration);
-      if (!Number.isFinite(maxT) || maxT <= 0) {
-        try {
-          if (audio.seekable && audio.seekable.length > 0) {
-            maxT = Number(audio.seekable.end(audio.seekable.length - 1));
+      audio.addEventListener("loadedmetadata", () => {
+        if (knownDurationRef.current > 0) return;
+        const d = Number(audio.duration);
+        if (Number.isFinite(d) && d > 0) ui()?.setDuration(d);
+      });
+
+      audio.addEventListener("timeupdate", () => {
+        if (modeRef.current === "pcm" || isSeekingRef.current) return;
+        const t = timeOriginRef.current + Number(audio.currentTime);
+        if (Number.isFinite(t)) ui()?.setCurrentTime(t);
+        if (knownDurationRef.current > 0) return;
+        let maxT = Number(audio.duration);
+        if (!Number.isFinite(maxT) || maxT <= 0) {
+          try {
+            if (audio.seekable && audio.seekable.length > 0) {
+              maxT = Number(audio.seekable.end(audio.seekable.length - 1));
+            }
+          } catch {
+            // ignore
           }
-        } catch {
-          // ignore
         }
+        if (Number.isFinite(maxT) && maxT > 0) ui()?.setDuration(maxT);
+      });
+
+      audio.addEventListener("ended", () => {
+        if (modeRef.current === "pcm") return;
+        if (discardRef.current || suppressAudioErrorRef.current) return;
+        ui()?.skipNext();
+      });
+
+      audio.addEventListener("error", (e) => {
+        // Rapid track switching / intentional stop can trigger transient errors.
+        // The phone unlock clip also fires this and must not cancel the song.
+        if (
+          modeRef.current === "pcm" ||
+          suppressAudioErrorRef.current ||
+          stopInProgressRef.current
+        ) {
+          return;
+        }
+        console.error("🎵 Audio error:", e);
+        ui()?.setIsPlaying(false);
+        ui()?.setIsPaused(false);
+      });
+
+      audio.addEventListener("play", () => {
+        ui()?.setIsPlaying(true);
+        ui()?.setIsPaused(false);
+        userPausedRef.current = false;
+      });
+
+      audio.addEventListener("pause", () => {
+        // The phone path plays a tiny silent clip during the tap. That clip
+        // ending is not the user pausing the song.
+        if (
+          modeRef.current === "pcm" ||
+          stopInProgressRef.current ||
+          suppressAudioErrorRef.current
+        ) {
+          return;
+        }
+        userPausedRef.current = true;
+        ui()?.setIsPaused(true);
+      });
+
+      if ("remote" in audio) {
+        const handleRemoteStateChange = () => {
+          const state = audio.remote.state;
+          ui()?.setIsCasting(state === "connected");
+          console.log("🎵 Cast state:", state);
+        };
+
+        audio.remote.addEventListener("connect", handleRemoteStateChange);
+        audio.remote.addEventListener("connecting", handleRemoteStateChange);
+        audio.remote.addEventListener("disconnect", handleRemoteStateChange);
       }
-      if (Number.isFinite(maxT) && maxT > 0) setDuration(maxT);
-    });
 
-    audio.addEventListener("ended", () => {
-      if (modeRef.current === "pcm") return;
-      if (discardRef.current || suppressAudioErrorRef.current) return;
-      handleSkipNext();
-    });
-
-    audio.addEventListener("error", (e) => {
-      // Rapid track switching / intentional stop can trigger transient errors.
-      // The phone unlock clip also fires this and must not cancel the song.
-      if (
-        modeRef.current === "pcm" ||
-        suppressAudioErrorRef.current ||
-        stopInProgressRef.current
-      ) {
-        return;
-      }
-      console.error("🎵 Audio error:", e);
-      setIsPlaying(false);
-      setIsPaused(false);
-    });
-
-    audio.addEventListener("play", () => {
-      setIsPlaying(true);
-      setIsPaused(false);
-      userPausedRef.current = false;
-    });
-
-    audio.addEventListener("pause", () => {
-      // The phone path plays a tiny silent clip during the tap. That clip
-      // ending is not the user pausing the song.
-      if (
-        modeRef.current === "pcm" ||
-        stopInProgressRef.current ||
-        suppressAudioErrorRef.current
-      ) {
-        return;
-      }
-      userPausedRef.current = true;
-      setIsPaused(true);
-    });
-
-    // Remote Playback API listeners (for cast status)
-    if ("remote" in audio) {
-      const handleRemoteStateChange = () => {
-        const state = audio.remote.state;
-        setIsCasting(state === "connected");
-        console.log("🎵 Cast state:", state);
-      };
-
-      audio.remote.addEventListener("connect", handleRemoteStateChange);
-      audio.remote.addEventListener("connecting", handleRemoteStateChange);
-      audio.remote.addEventListener("disconnect", handleRemoteStateChange);
+      audioRef.current = audio;
     }
 
-    audioRef.current = audio;
-
     return () => {
-      streamActiveRef.current = false;
-      if (pcmRef.current) pcmRef.current.stop();
-      if (mediaWsRef.current) {
+      musicHandoff.stopTimer = setTimeout(() => {
+        if (musicHandoff.ui?.owner !== owner) return;
+        musicHandoff.ui = null;
+        musicHandoff.snapshot = null;
         try {
-          mediaWsRef.current.close();
+          musicHandoff.stop?.();
         } catch {
           // ignore
         }
-      }
-      audio.pause();
-      audio.src = "";
-      audio.remove();
+        musicHandoff.stopNotify?.();
+      }, 0);
     };
-  }, []);
+  }, [owner]);
 
   // Helper to send WebSocket command and wait for response
   const sendWsCommand = async (cmd) => {
@@ -401,15 +465,15 @@ export default function MusicPlayerModule({
         ctx,
         gain: gainRef.current,
         onTime: (t) => {
-          if (!isSeekingRef.current) setCurrentTime(t);
+          if (!isSeekingRef.current) musicHandoff.ui?.setCurrentTime(t);
         },
         onStart: () => {
-          setIsPlaying(true);
-          setIsPaused(false);
+          musicHandoff.ui?.setIsPlaying(true);
+          musicHandoff.ui?.setIsPaused(false);
         },
         onEnded: () => {
           if (mySeq !== streamSeqRef.current) return;
-          handleSkipNext();
+          musicHandoff.ui?.skipNext();
         },
         onFallback: (bytes, type) => {
           if (mySeq !== streamSeqRef.current) return;
@@ -435,8 +499,8 @@ export default function MusicPlayerModule({
           if (pending && typeof pending.catch === "function") {
             pending.catch((error) => {
               console.error("🎵 Phone playback failed:", error);
-              setIsPlaying(false);
-              setIsPaused(false);
+              musicHandoff.ui?.setIsPlaying(false);
+              musicHandoff.ui?.setIsPaused(false);
             });
           }
         },
@@ -532,9 +596,9 @@ export default function MusicPlayerModule({
       fileSizeRef.current = Number.isFinite(size) ? size : 0;
       if (Number.isFinite(durationMs) && durationMs > 0) {
         knownDurationRef.current = durationMs / 1000;
-        setDuration(durationMs / 1000);
+        musicHandoff.ui?.setDuration(durationMs / 1000);
       }
-      setTrackMeta({
+      musicHandoff.ui?.setTrackMeta({
         durationMs: Number.isFinite(durationMs) ? durationMs : 0,
         bitrate: Number.isFinite(bitrate) ? bitrate : 0,
         sampleRate: Number.isFinite(sampleRate) ? sampleRate : 0,
@@ -585,8 +649,8 @@ export default function MusicPlayerModule({
           if (msg?.ok === false) {
             console.error("🎵 media_start failed:", msg?.error || "unknown");
             stopStream();
-            setIsPlaying(false);
-            setIsPaused(false);
+            musicHandoff.ui?.setIsPlaying(false);
+            musicHandoff.ui?.setIsPaused(false);
             return;
           }
           applyTrackInfo(msg);
@@ -636,8 +700,8 @@ export default function MusicPlayerModule({
           const guessed = estimateTrack(buf, fileSizeRef.current);
           if (guessed?.durationMs > 0) {
             knownDurationRef.current = guessed.durationMs / 1000;
-            setDuration(knownDurationRef.current);
-            setTrackMeta((prev) => ({
+            musicHandoff.ui?.setDuration(knownDurationRef.current);
+            musicHandoff.ui?.setTrackMeta((prev) => ({
               durationMs: guessed.durationMs,
               bitrate: prev?.bitrate || guessed.bitrate,
               sampleRate: prev?.sampleRate || guessed.sampleRate,
@@ -682,8 +746,8 @@ export default function MusicPlayerModule({
       if (mySeq !== streamSeqRef.current || stopInProgressRef.current) return;
       if (streamActiveRef.current && !eofRef.current) {
         stopStream();
-        setIsPlaying(false);
-        setIsPaused(false);
+        musicHandoff.ui?.setIsPlaying(false);
+        musicHandoff.ui?.setIsPaused(false);
       }
     };
   };
@@ -891,18 +955,11 @@ export default function MusicPlayerModule({
     }
   };
 
-  // Cleanup on unmount
+  // Closing the player stops the song. Moving it onto the dashboard adopts
+  // the same audio element, so this does not pause on that handoff.
   useEffect(() => {
-    return () => {
-      isMountedRef.current = false;
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current.src = "";
-      }
-      // Reset playback state on unmount
-      if (onMusicPlaybackChange) {
-        onMusicPlaybackChange({ isPlaying: false, isPaused: false });
-      }
+    musicHandoff.stopNotify = () => {
+      onMusicPlaybackChange?.({ isPlaying: false, isPaused: false });
     };
   }, [onMusicPlaybackChange]);
 
@@ -941,6 +998,29 @@ export default function MusicPlayerModule({
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
     return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   };
+
+  musicHandoff.ui = {
+    owner,
+    setDuration,
+    setCurrentTime,
+    setIsPlaying,
+    setIsPaused,
+    setTrackMeta,
+    setIsCasting,
+    skipNext: handleSkipNext,
+  };
+  musicHandoff.snapshot = {
+    currentTrack,
+    currentTrackIndex,
+    isPlaying,
+    isPaused,
+    duration,
+    currentTime,
+    volume,
+    trackMeta,
+    isCasting,
+  };
+  musicHandoff.stop = stopStream;
 
   const Frame = panel ? Box : Module;
   const frameProps = panel
@@ -1398,9 +1478,9 @@ export default function MusicPlayerModule({
             </Box>
           </Box>
 
-          {/* Track list. Marked so a finger scroll does not drag the module. */}
+          {/* Track list. A finger scroll stays a scroll. A mouse drag moves the card. */}
           <Box
-            data-no-dnd="true"
+            data-dnd-scroll="true"
             sx={{
               width: "100%",
               maxWidth: "100%",

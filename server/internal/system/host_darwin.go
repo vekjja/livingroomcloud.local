@@ -146,6 +146,16 @@ func diskAt(path string) (total, used, free uint64) {
 	return total, used, free
 }
 
+func readNet(iface string) (rx, tx uint64) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "netstat", "-ibn").Output()
+	if err != nil {
+		return 0, 0
+	}
+	return parseNetstatIB(string(out), iface)
+}
+
 func readRSSI(iface string) (int, bool) {
 	if iface == "" {
 		return 0, false

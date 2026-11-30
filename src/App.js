@@ -19,6 +19,7 @@ import {
   rememberBrowserModules,
   withBrowserModules,
 } from "./components/modules/moduleLayout";
+import { MusicPlayerProvider } from "./components/modules/music/MusicPlayerHost";
 
 // A .local name can stall on its IPv6 lookup. Once the server reports its
 // address, later connections use that and can fail fast.
@@ -717,65 +718,70 @@ function App() {
         </span>
       </Container>
 
-      {/* Settings Button Bar */}
-      <Suspense fallback={null}>
-        <SettingsButtonBar
-          config={effectiveConfig}
-          deviceOnline={controlConnected}
-          controlStatus={controlStatus}
-          saveConfig={updateLocalConfig}
-          saveConfigToDevice={saveConfigFromButton}
-          onRefreshConfig={refreshConfigFromDevice}
-          onSystemInfoWatch={onSystemInfoWatch}
-          logsText={cloudLogs}
-          logsError={cloudLogsError}
-          onRequestLogs={() => {
-            const ws = controlWsRef.current;
-            if (!ws || ws.readyState !== 1) return;
-            try {
-              const lf = logsFetchRef.current;
-              if (lf.inProgress) return;
-
-              const tailBytes = 256 * 1024;
-              const maxBytes = 8 * 1024;
-
-              lf.inProgress = true;
-              lf.expectOffset = null;
-              lf.buffer = "";
-              lf.chunks = 0;
-              lf.maxBytes = maxBytes;
-              lf.tailBytes = tailBytes;
-
-              setCloudLogs("");
-              setCloudLogsError("");
-
-              ws.send(JSON.stringify({ cmd: "get_logs", tailBytes, maxBytes }));
-            } catch {
-              // ignore
-            }
-          }}
-          controlConnected={controlConnected}
-          deviceInfoOverride={cloudDeviceInfo}
-          controlWs={controlWsRef.current}
-          onMusicPlaybackChange={setMusicPlaybackState}
-          musicPlayback={musicPlaybackState}
-        />
-      </Suspense>
-
-      <Container maxWidth={false} disableGutters sx={{ width: "100%" }}>
-        <Suspense fallback={<LinearProgress color="inherit" />}>
-          <Modules
+      <MusicPlayerProvider
+        deviceOnline={controlConnected}
+        controlWs={controlWsRef.current}
+        globalConfig={effectiveConfig}
+        onMusicPlaybackChange={setMusicPlaybackState}
+      >
+        {/* Settings Button Bar */}
+        <Suspense fallback={null}>
+          <SettingsButtonBar
             config={effectiveConfig}
+            deviceOnline={controlConnected}
+            controlStatus={controlStatus}
             saveConfig={updateLocalConfig}
             saveConfigToDevice={saveConfigFromButton}
-            deviceOnline={controlConnected}
-            deviceInfo={cloudDeviceInfo}
+            onRefreshConfig={refreshConfigFromDevice}
+            onSystemInfoWatch={onSystemInfoWatch}
+            logsText={cloudLogs}
+            logsError={cloudLogsError}
+            onRequestLogs={() => {
+              const ws = controlWsRef.current;
+              if (!ws || ws.readyState !== 1) return;
+              try {
+                const lf = logsFetchRef.current;
+                if (lf.inProgress) return;
+
+                const tailBytes = 256 * 1024;
+                const maxBytes = 8 * 1024;
+
+                lf.inProgress = true;
+                lf.expectOffset = null;
+                lf.buffer = "";
+                lf.chunks = 0;
+                lf.maxBytes = maxBytes;
+                lf.tailBytes = tailBytes;
+
+                setCloudLogs("");
+                setCloudLogsError("");
+
+                ws.send(JSON.stringify({ cmd: "get_logs", tailBytes, maxBytes }));
+              } catch {
+                // ignore
+              }
+            }}
+            controlConnected={controlConnected}
+            deviceInfoOverride={cloudDeviceInfo}
             controlWs={controlWsRef.current}
-            onMusicPlaybackChange={setMusicPlaybackState}
-            onVideoPlaybackChange={setVideoPlaybackState}
+            musicPlayback={musicPlaybackState}
           />
         </Suspense>
-      </Container>
+
+        <Container maxWidth={false} disableGutters sx={{ width: "100%" }}>
+          <Suspense fallback={<LinearProgress color="inherit" />}>
+            <Modules
+              config={effectiveConfig}
+              saveConfig={updateLocalConfig}
+              saveConfigToDevice={saveConfigFromButton}
+              deviceOnline={controlConnected}
+              deviceInfo={cloudDeviceInfo}
+              controlWs={controlWsRef.current}
+              onVideoPlaybackChange={setVideoPlaybackState}
+            />
+          </Suspense>
+        </Container>
+      </MusicPlayerProvider>
 
       {/* Show login modal when not authenticated */}
       {!authenticated && authChecked && !checkingAuth && (

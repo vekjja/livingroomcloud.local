@@ -557,7 +557,7 @@ export default function MoviePlayerModule({
         >
           <Box
             ref={stageRef}
-            data-no-dnd="true"
+            data-dnd-scroll="true"
             onClick={handlePlayPause}
             onMouseEnter={revealControls}
             onMouseMove={revealControls}

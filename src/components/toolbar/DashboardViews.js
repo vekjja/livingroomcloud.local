@@ -12,7 +12,7 @@ import TorrentModule from "../modules/torrents/TorrentModule";
 import { requestDownload } from "../modules/torrents/downloadRequest";
 import VideoCatalogModule from "../modules/movie/VideoCatalogModule";
 import { requestPlayer, subscribeLibrary } from "../modules/movie/videoPlayRequest";
-import MusicPlayerModule from "../modules/music/MusicPlayerModule";
+import { MusicPlayerSlot } from "../modules/music/MusicPlayerHost";
 import TorrentDownloadsModule from "../modules/torrents/TorrentDownloadsModule";
 import VideoConversionsModule from "../modules/conversions/VideoConversionsModule";
 import SystemInfoModule from "../modules/systemInfo/SystemInfoModule";
@@ -20,6 +20,8 @@ import ToolbarButton from "./ToolbarButton";
 import { addDashboardModule } from "./placeModule";
 import { useToolbarPanel } from "./toolbarView";
 import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
+
+const TOOLBAR_MUSIC = { musicDir: "/Music", name: "Music" };
 
 function ViewModal({ open, onClose, title, icon: Icon, onAdd, children, wide = false, docked = false }) {
   return (
@@ -145,8 +147,6 @@ export function MusicButton({
   offlineTitle,
   saveConfig,
   saveConfigToDevice,
-  controlWs,
-  onMusicPlaybackChange,
   playback = null,
 }) {
   const panel = useToolbarPanel("music");
@@ -178,14 +178,7 @@ export function MusicButton({
             )
           }
         >
-          <MusicPlayerModule
-            panel
-            config={{ musicDir: "/Music", name: "Music" }}
-            globalConfig={config}
-            deviceOnline={deviceOnline}
-            controlWs={controlWs}
-            onMusicPlaybackChange={onMusicPlaybackChange}
-          />
+          <MusicPlayerSlot panel config={TOOLBAR_MUSIC} />
         </ViewModal>
       ) : null}
     </>

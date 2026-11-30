@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Box, LinearProgress, Typography, useTheme } from "@mui/material";
 import { Gauge } from "@mui/x-charts/Gauge";
 import Module from "../Module";
@@ -178,14 +178,6 @@ function Volume({
   );
 }
 
-function loadWords(load1, cores) {
-  const share = cores > 0 ? load1 / cores : load1;
-  if (share < 0.3) return "quiet";
-  if (share < 0.7) return "comfortable";
-  if (share < 1.1) return "busy";
-  return "overloaded";
-}
-
 function shareOf(used, total) {
   if (!total) return 0;
   return Math.max(0, Math.min(100, (used / total) * 100));
@@ -199,7 +191,9 @@ function FittedGauge({ value }) {
     const node = ref.current;
     if (!node) return undefined;
     const measure = () => {
-      const next = Math.max(80, Math.round(node.clientWidth));
+      const column = node.clientWidth;
+      const card = node.closest(".MuiCard-root")?.clientWidth || column * 2;
+      const next = Math.max(64, Math.round(Math.min(column, card * 0.46)));
       setWidth((prev) => (Math.abs(prev - next) < 2 ? prev : next));
     };
     measure();
@@ -207,9 +201,10 @@ function FittedGauge({ value }) {
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+  const height = Math.max(52, Math.min(120, Math.round(width * 0.48)));
   const shown = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
   return (
-    <Box ref={ref} sx={{ width: "100%", maxWidth: 240, height: 120, flex: "0 0 auto" }}>
+    <Box ref={ref} sx={{ width: "100%", maxWidth: 240, height, flex: "0 0 auto", display: "flex", justifyContent: "center" }}>
       <Gauge
         value={shown}
         valueMin={0}
@@ -217,20 +212,23 @@ function FittedGauge({ value }) {
         startAngle={-110}
         endAngle={110}
         width={width}
-        height={120}
+        height={height}
         margin={{ top: 4, bottom: 4, left: 4, right: 4 }}
         text={({ value: current }) => `${Math.round(current ?? 0)}%`}
         sx={{
           "& .MuiGauge-valueArc": { fill: theme.palette.primary.main },
           "& .MuiGauge-referenceArc": { fill: "rgba(255,255,255,0.12)" },
-          "& .MuiGauge-valueText": { fontSize: 22, fontWeight: 600 },
+          "& .MuiGauge-valueText": {
+            fontSize: Math.max(12, Math.round(width * 0.1)),
+            fontWeight: 600,
+          },
         }}
       />
     </Box>
   );
 }
 
-function Meter({ label, value, detail, note }) {
+function Meter({ label, value }) {
   return (
     <Box
       sx={{
@@ -245,18 +243,105 @@ function Meter({ label, value, detail, note }) {
         {label}
       </Typography>
       <FittedGauge value={value} />
-      <Typography variant="body2" sx={{ textAlign: "center" }}>
-        {detail}
+    </Box>
+  );
+}
+
+function rateLabel(bytesPerSecond) {
+  const n = Number(bytesPerSecond);
+  if (!Number.isFinite(n) || n <= 0) return "0 B/s";
+  return `${bytesToHumanReadable(n)}/s`;
+}
+
+const TRAFFIC_SLOT = 8;
+
+function barHeight(value, peak, height) {
+  if (!(value > 0) || !(peak > 0)) return 0;
+  return Math.max(2, Math.round((value / peak) * height));
+}
+
+function TrafficChart({ deviceInfo }) {
+  const theme = useTheme();
+  const ref = useRef(null);
+  const sampleId = useRef(0);
+  const [width, setWidth] = useState(240);
+  const [samples, setSamples] = useState([]);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return undefined;
+    const measure = () => {
+      const next = Math.max(96, Math.round(node.clientWidth));
+      setWidth((prev) => (Math.abs(prev - next) < 2 ? prev : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!deviceInfo) return undefined;
+    const down = Math.max(0, Number(deviceInfo.net_down) || 0);
+    const up = Math.max(0, Number(deviceInfo.net_up) || 0);
+    const id = sampleId.current;
+    sampleId.current += 1;
+    setSamples((prev) => [...prev, { id, down, up }].slice(-240));
+    return undefined;
+  }, [deviceInfo]);
+  const slots = Math.max(1, Math.floor(width / TRAFFIC_SLOT));
+  const visible = samples.slice(-slots);
+  const latest = visible[visible.length - 1] || { down: 0, up: 0 };
+  const maxDown = visible.reduce((peak, point) => Math.max(peak, point.down), 0);
+  const maxUp = visible.reduce((peak, point) => Math.max(peak, point.up), 0);
+  const peak = Math.max(maxDown, maxUp);
+  const height = Math.max(48, Math.min(84, Math.round(width * 0.28)));
+  const reading = (color, label, value, max) => (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0 }}>
+      <Box sx={{ width: 8, height: 8, borderRadius: 0.5, bgcolor: color, flex: "0 0 auto" }} />
+      <Typography variant="caption" color="text.secondary" sx={{ ...usageCaptionSx, textTransform: "none" }}>
+        {label} {rateLabel(value)} · max {rateLabel(max)}
       </Typography>
-      {note ? (
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{ display: "block", textAlign: "center", mt: 0.25 }}
-        >
-          {note}
-        </Typography>
-      ) : null}
+    </Box>
+  );
+  return (
+    <Box ref={ref} sx={{ width: "100%", minWidth: 0 }}>
+      <Box sx={{ display: "flex", justifyContent: "center", gap: 2, flexWrap: "wrap" }}>
+        {reading(theme.palette.primary.main, "Down", latest.down, maxDown)}
+        {reading(theme.palette.activity.main, "Up", latest.up, maxUp)}
+      </Box>
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "flex-end",
+          justifyContent: "flex-end",
+          gap: "3px",
+          width: "100%",
+          height,
+          mt: 0.75,
+          overflow: "hidden",
+        }}
+      >
+        {visible.map((point) => (
+          <Box
+            key={point.id}
+            sx={{ display: "flex", alignItems: "flex-end", gap: "1px", height: "100%", flex: "0 0 auto" }}
+          >
+            <Box
+              sx={{
+                width: 2,
+                height: barHeight(point.down, peak, height),
+                bgcolor: theme.palette.primary.main,
+              }}
+            />
+            <Box
+              sx={{
+                width: 2,
+                height: barHeight(point.up, peak, height),
+                bgcolor: theme.palette.activity.main,
+              }}
+            />
+          </Box>
+        ))}
+      </Box>
     </Box>
   );
 }
@@ -282,11 +367,11 @@ function DiskBar({ used, total }) {
             },
           }}
         />
-        <Typography variant="body2" sx={{ flex: "0 0 auto", minWidth: "3em", textAlign: "right" }}>
+        <Typography variant="body2" sx={{ flex: "0 0 auto", minWidth: "3em", textAlign: "right", fontSize: usageCaptionSx.fontSize }}>
           {Math.round(percent)}%
         </Typography>
       </Box>
-      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
+      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25, fontSize: usageCaptionSx.fontSize, overflowWrap: "anywhere" }}>
         {bytesToHumanReadable(used)} used, {bytesToHumanReadable(free)} free of{" "}
         {bytesToHumanReadable(total)}
       </Typography>
@@ -296,15 +381,10 @@ function DiskBar({ used, total }) {
 
 function SystemBody({ deviceInfo, config }) {
   if (!deviceInfo) return <EmptyNote>Waiting for this computer</EmptyNote>;
-  const cores = Number(deviceInfo.cpu_cores) || 0;
   const cpu = Number(deviceInfo.cpu_percent) || 0;
   const total = Number(deviceInfo.total_heap) || 0;
   const used = Number(deviceInfo.used_heap) || 0;
-  const free = Number(deviceInfo.free_heap) || Math.max(0, total - used);
   const disks = Array.isArray(deviceInfo.disks) ? deviceInfo.disks : [];
-  const load1 = Number(deviceInfo.load1) || 0;
-  const load5 = Number(deviceInfo.load5) || 0;
-  const load15 = Number(deviceInfo.load15) || 0;
   const name = config?.deviceName || deviceInfo.hostname || "This computer";
   const host = deviceInfo.mdns || deviceInfo.hostname || "";
   const uptime = formatUptime(deviceInfo.uptime);
@@ -320,10 +400,9 @@ function SystemBody({ deviceInfo, config }) {
       sx={{
         display: "flex",
         flexDirection: "column",
-        flex: "1 1 auto",
+        flex: "0 0 auto",
         gap: 1.5,
         minWidth: 0,
-        minHeight: 0,
         width: "100%",
         height: "auto",
       }}
@@ -343,29 +422,21 @@ function SystemBody({ deviceInfo, config }) {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 160px), 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr))",
           gap: 1,
-          flex: "1 1 auto",
-          minHeight: 0,
-          alignItems: "stretch",
+          flex: "0 0 auto",
+          minWidth: 0,
+          alignItems: "start",
         }}
       >
-        <Meter
-          label="Processor"
-          value={cpu}
-          detail={cores ? `${cores} cores, ${loadWords(load1, cores)}` : "Usage right now"}
-          note={`Load ${load1.toFixed(2)} now, ${load5.toFixed(2)} over 5 min, ${load15.toFixed(2)} over 15 min`}
-        />
-        <Meter
-          label="Memory"
-          value={shareOf(used, total)}
-          detail={
-            total
-              ? `${bytesToHumanReadable(used)} in use of ${bytesToHumanReadable(total)}`
-              : "No memory reading"
-          }
-          note={total ? `${bytesToHumanReadable(free)} free` : ""}
-        />
+        <Meter label="CPU" value={cpu} />
+        <Meter label="Memory" value={shareOf(used, total)} />
+      </Box>
+      <Box sx={{ flex: "0 0 auto", minWidth: 0, width: "100%" }}>
+        <Typography variant="caption" color="text.secondary" sx={{ ...usageCaptionSx, textAlign: "center" }}>
+          Network
+        </Typography>
+        <TrafficChart deviceInfo={deviceInfo} />
       </Box>
       <Box sx={{ flex: "0 0 auto", minWidth: 0, width: "100%" }}>
         <Typography variant="caption" color="text.secondary" sx={{ ...usageCaptionSx, textAlign: "center" }}>

@@ -1,4 +1,38 @@
 const MODULES_KEY = "livingroom.browserModules";
+const LAYOUT_KEY = "livingroom.moduleLayout";
+
+export function moduleLayoutKey(module) {
+  if (!module?.type) return "";
+  return module.info ? `${module.type}:${module.info}` : module.type;
+}
+
+function layoutFields(module) {
+  if (!module || typeof module !== "object") return null;
+  const saved = {};
+  if (Number.isFinite(Number(module.x))) saved.x = Number(module.x);
+  if (Number.isFinite(Number(module.y))) saved.y = Number(module.y);
+  if (module.size) saved.size = module.size;
+  if (Number(module.width) > 0) saved.width = Number(module.width);
+  if (Number(module.height) > 0) saved.height = Number(module.height);
+  if (typeof module.wide === "boolean") saved.wide = module.wide;
+  return Object.keys(saved).length ? saved : null;
+}
+
+export function rememberModuleLayout(module) {
+  const key = moduleLayoutKey(module);
+  const fields = layoutFields(module);
+  if (!key || !fields) return;
+  const all = readJson(LAYOUT_KEY) || {};
+  all[key] = fields;
+  writeJson(LAYOUT_KEY, all);
+}
+
+export function withRememberedLayout(module) {
+  const key = moduleLayoutKey(module);
+  const saved = key ? layoutFields(readJson(LAYOUT_KEY)?.[key]) : null;
+  if (!saved) return module;
+  return { ...module, ...saved };
+}
 
 function readJson(key) {
   try {

@@ -1,17 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import {
-  DndContext,
-  DragOverlay,
-  closestCenter,
-  PointerSensor,
-  useSensor,
-  useSensors,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-} from "@dnd-kit/sortable";
-import { useSortable } from "@dnd-kit/sortable";
-import MusicPlayerModule from "./music/MusicPlayerModule";
+import { MusicPlayerSlot } from "./music/MusicPlayerHost";
 import MoviePlayerModule from "./movie/MoviePlayerModule";
 import VideoCatalogModule from "./movie/VideoCatalogModule";
 import SystemInfoModule from "./systemInfo/SystemInfoModule";
@@ -20,7 +8,8 @@ import VideoConversionsModule from "./conversions/VideoConversionsModule";
 import TorrentModule from "./torrents/TorrentModule";
 import TorrentDownloadsModule from "./torrents/TorrentDownloadsModule";
 import DownloadOptionsModule from "./torrents/DownloadOptionsModule";
-import { ModuleLayoutContext } from "./Module";
+import { ModuleLayoutContext } from "./moduleLayoutContext";
+import { rememberModuleLayout, withRememberedLayout } from "./moduleLayout";
 import { subscribeDownload } from "./torrents/downloadRequest";
 import { requestLibrary, subscribePlayer } from "./movie/videoPlayRequest";
 import {
@@ -30,28 +19,11 @@ import {
   viewableCardHeight,
 } from "./moduleConfig";
 
-// A scroll or a control inside a module must not start a drag. dnd-kit's
-// PointerSensor otherwise treats the first 8px of a finger scroll as a move.
-class ModulePointerSensor extends PointerSensor {
-  static activators = [
-    {
-      eventName: "onPointerDown",
-      handler: ({ nativeEvent: event }) => {
-        if (!event.isPrimary || event.button !== 0) return false;
-        const target = event.target;
-        if (!(target instanceof Element)) return false;
-        if (
-          target.closest(
-            "[data-no-dnd], input, textarea, select, button, a, label, .MuiSlider-root, .MuiIconButton-root, .MuiSwitch-root, .MuiCheckbox-root"
-          )
-        ) {
-          return false;
-        }
-        return true;
-      },
-    },
-  ];
-}
+// Buttons, fields, and sliders keep their own gestures. Everything else on
+// the card can start a move. A finger on a scrolling list still scrolls.
+const CONTROL_SELECTOR =
+  "[data-no-dnd], input, textarea, select, button, a, label, .MuiSlider-root, .MuiIconButton-root, .MuiSwitch-root, .MuiCheckbox-root";
+const MOVE_THRESHOLD = 4;
 
 function estimateHeight(module) {
   let height = 280;
@@ -176,34 +148,27 @@ function layoutModules(items, heights, boardWidth, preview, boardTop) {
   return { boxes, height, stacked: false };
 }
 
-function SortableModule({ module, box, hidden, front, onSelect, children }) {
-  const { attributes, listeners, setNodeRef } = useSortable({
-    id: `module-${module.key}`,
-    animateLayoutChanges: () => false,
-  });
-  const { onPointerDown, ...restListeners } = listeners || {};
-
+function PlacedModule({ module, box, front, onSelect, onMoveStart, children }) {
   const style = {
     position: "absolute",
     left: box.x,
     top: box.y,
     width: box.w,
-    zIndex: hidden ? 0 : front ? 4 : 1,
-    opacity: hidden ? 0 : 1,
+    zIndex: front ? 5 : 1,
+    isolation: "isolate",
     boxSizing: "border-box",
     display: "flow-root",
   };
 
   return (
     <div
-      ref={setNodeRef}
       style={style}
       data-module-key={module.key}
-      {...attributes}
-      {...restListeners}
-      onPointerDown={(event) => {
+      onPointerDownCapture={(event) => {
         onSelect?.(module.key);
-        onPointerDown?.(event);
+      }}
+      onPointerDown={(event) => {
+        onMoveStart?.(module.key, box, event);
       }}
     >
       {children}
@@ -218,7 +183,6 @@ export default function Modules({
   deviceOnline = true,
   deviceInfo = null,
   controlWs,
-  onMusicPlaybackChange,
   onVideoPlaybackChange,
 }) {
   const [modules, setModules] = useState([]);
@@ -229,25 +193,12 @@ export default function Modules({
   );
   const [heights, setHeights] = useState({});
   const [resizePreview, setResizePreview] = useState(null);
-  const [dragKey, setDragKey] = useState(null);
   const [frontKey, setFrontKey] = useState(null);
-  const [dropSlot, setDropSlot] = useState(null);
-  const [dragSize, setDragSize] = useState(null);
-  const dragKeyRef = useRef(null);
-  const dropSlotRef = useRef(null);
+  const moveRef = useRef(null);
   const seenModuleKeysRef = useRef(null);
   const previewRef = useRef(null);
   const layoutRef = useRef({ boxes: new Map() });
   const metricsRef = useRef({ items: [], heights: {}, boardWidth: 0 });
-
-  // Configure sensors for drag detection with activation constraints
-  const sensors = useSensors(
-    useSensor(ModulePointerSensor, {
-      activationConstraint: {
-        distance: 8,
-      },
-    })
-  );
 
   // Update modules from config when it changes
   useEffect(() => {
@@ -286,7 +237,7 @@ export default function Modules({
       (module) =>
         !seenModuleKeysRef.current.has(module.key) && !hasAnchor(module)
     );
-    if (!newcomers.length || !boardWidth || dragKeyRef.current != null) {
+    if (!newcomers.length || !boardWidth || moveRef.current != null) {
       if (!newcomers.length) seenModuleKeysRef.current = new Set(keys);
       return;
     }
@@ -347,77 +298,94 @@ export default function Modules({
     []
   );
 
-  const clearDrag = () => {
-    dragKeyRef.current = null;
-    dropSlotRef.current = null;
-    setDragKey(null);
-    setDropSlot(null);
-    setDragSize(null);
-  };
-
-  const handleDragStart = (event) => {
+  const startMove = (key, box, event) => {
     if (layoutRef.current.stacked) return;
-    const key = moduleItems.find(
-      (module) => `module-${module.key}` === String(event.active?.id)
-    )?.key;
-    if (key == null) return;
-    const current = layoutRef.current.boxes.get(key) || null;
-    dragKeyRef.current = key;
-    dropSlotRef.current = current;
-    setDragKey(key);
-    setDropSlot(current);
-    const initial = event.active?.rect?.current?.initial;
-    if (initial) setDragSize({ width: initial.width, height: initial.height });
-  };
+    if (!event.isPrimary || event.button !== 0) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest(CONTROL_SELECTOR)) return;
+    if (event.pointerType === "touch" && target.closest("[data-dnd-scroll]")) return;
+    const drag = {
+      key,
+      x: box.x,
+      y: box.y,
+      px: event.clientX,
+      py: event.clientY,
+      w: box.w,
+      h: box.h,
+      active: false,
+      slot: null,
+    };
+    moveRef.current = drag;
 
-  const handleDragMove = (event) => {
-    const key = dragKeyRef.current;
-    const boardNode = boardRef.current;
-    if (key == null || !boardNode) return;
-    const rect =
-      event.active?.rect?.current?.translated ||
-      event.active?.rect?.current?.initial;
-    if (!rect) return;
-    const { items, heights: packedHeights, boardWidth: width } = metricsRef.current;
-    const active = items.find((item) => item.key === key);
-    if (!active) return;
-    const origin = boardNode.getBoundingClientRect();
-    const { w, h } = slotSize(active, packedHeights, width);
-    const slot = clampSlot(
-      rect.left - origin.left,
-      rect.top - origin.top,
-      w,
-      h,
-      width
-    );
-    const prev = dropSlotRef.current;
-    if (
-      prev &&
-      prev.x === slot.x &&
-      prev.y === slot.y &&
-      prev.w === slot.w &&
-      prev.h === slot.h
-    ) {
-      return;
-    }
-    dropSlotRef.current = slot;
-    setDropSlot(slot);
-  };
+    const onMove = (ev) => {
+      const current = moveRef.current;
+      if (!current || current.key !== key) return;
+      const dx = ev.clientX - current.px;
+      const dy = ev.clientY - current.py;
+      if (!current.active) {
+        if (Math.hypot(dx, dy) < MOVE_THRESHOLD) return;
+        current.active = true;
+        setFrontKey(key);
+        const node = boardRef.current?.querySelector(
+          `[data-module-key="${key}"]`
+        );
+        current.node = node;
+        if (node) node.style.willChange = "transform";
+      }
+      const slot = clampSlot(
+        current.x + dx,
+        current.y + dy,
+        current.w,
+        current.h,
+        metricsRef.current.boardWidth
+      );
+      current.slot = slot;
+      if (current.node) {
+        current.node.style.transform = `translate3d(${slot.x - current.x}px, ${slot.y - current.y}px, 0)`;
+      }
+      const board = boardRef.current;
+      if (board) {
+        const needed = slot.y + current.h;
+        if (needed > board.clientHeight) board.style.height = `${needed}px`;
+      }
+    };
 
-  const handleDragEnd = () => {
-    const key = dragKeyRef.current;
-    const slot = dropSlotRef.current;
-    const items = metricsRef.current.items;
-    clearDrag();
-    if (key == null || !slot) return;
-    const active = items.find((item) => item.key === key);
-    if (!active) return;
-    if (active.x === slot.x && active.y === slot.y) return;
-    const next = items.map((item) =>
-      item.key === key ? { ...item, x: slot.x, y: slot.y } : item
-    );
-    setModules(next);
-    saveConfig({ modules: next });
+    const finish = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      const current = moveRef.current;
+      moveRef.current = null;
+      if (current?.node) {
+        current.node.style.transform = "";
+        current.node.style.willChange = "";
+        if (current.slot) {
+          current.node.style.left = `${current.slot.x}px`;
+          current.node.style.top = `${current.slot.y}px`;
+        }
+      }
+      if (!current?.active || !current.slot) return;
+      const suppressClick = (click) => {
+        click.preventDefault();
+        click.stopPropagation();
+      };
+      window.addEventListener("click", suppressClick, true);
+      setTimeout(() => window.removeEventListener("click", suppressClick, true), 0);
+      const items = metricsRef.current.items;
+      const active = items.find((item) => item.key === key);
+      if (!active) return;
+      if (active.x === current.slot.x && active.y === current.slot.y) return;
+      const next = items.map((item) =>
+        item.key === key ? { ...item, x: current.slot.x, y: current.slot.y } : item
+      );
+      setModules(next);
+      saveConfig({ modules: next });
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
   };
 
   const openDownloadOptions = (hit) => {
@@ -429,13 +397,13 @@ export default function Modules({
     );
     const next = [
       ...modules,
-      {
+      withRememberedLayout({
         type: "downloadOptions",
         name: hit.name || "Download",
         key: maxKey + 1,
         url: hit.url,
         torrentName: hit.name || "",
-      },
+      }),
     ];
     setModules(next);
     saveConfig({ modules: next });
@@ -458,7 +426,7 @@ export default function Modules({
       if (current.some((module) => module.type === "moviePlayer")) return current;
       const next = [
         ...current,
-        {
+        withRememberedLayout({
           type: "moviePlayer",
           name: "Video Player",
           videoDir: videoDir || "/Videos",
@@ -467,7 +435,7 @@ export default function Modules({
               (max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1),
               -1
             ) + 1,
-        },
+        }),
       ];
       saveConfig({ modules: next });
       return next;
@@ -482,12 +450,12 @@ export default function Modules({
     );
     const next = [
       ...modules,
-      {
+      withRememberedLayout({
         type: "moviePlayer",
         name: "Video Player",
         videoDir: videoDir || "/Videos",
         key: maxKey + 1,
-      },
+      }),
     ];
     setModules(next);
     saveConfig({ modules: next });
@@ -511,11 +479,9 @@ export default function Modules({
   };
 
   const deleteModule = (moduleKey) => {
-    console.log("🗑️ Modules.deleteModule called with moduleKey:", moduleKey);
-    console.log("🗑️ Current modules:", modules);
+    const removed = modules.find((module) => module.key === moduleKey);
+    if (removed) rememberModuleLayout(removed);
     const updatedModules = modules.filter((module) => module.key !== moduleKey);
-    console.log("🗑️ Updated modules after filter:", updatedModules);
-
     setModules(updatedModules);
     saveConfig({ modules: updatedModules });
   };
@@ -548,8 +514,8 @@ export default function Modules({
           const key = entry.target.getAttribute("data-module-key");
           if (key == null) return;
           if (
-            dragKeyRef.current != null &&
-            String(key) === String(dragKeyRef.current)
+            moveRef.current?.active &&
+            String(key) === String(moveRef.current.key)
           ) {
             return;
           }
@@ -591,15 +557,10 @@ export default function Modules({
     let child = null;
     if (module.type === "musicPlayer") {
       child = (
-        <MusicPlayerModule
+        <MusicPlayerSlot
           config={module}
-          globalConfig={config}
           onUpdate={updateModule}
           onDelete={deleteModule}
-          deviceOnline={deviceOnline}
-          saveConfigToDevice={saveConfigToDevice}
-          controlWs={controlWs}
-          onMusicPlaybackChange={onMusicPlaybackChange}
         />
       );
     } else if (module.type === "moviePlayer") {
@@ -690,91 +651,45 @@ export default function Modules({
       w: moduleSlotWidth(module, boardWidth) || boardWidth,
     };
     return (
-      <SortableModule
+      <PlacedModule
         key={`${module.type}-${module.key}`}
         module={module}
         box={box}
-        hidden={module.key === dragKey}
-        front={module.key === frontKey || module.key === dragKey}
+        front={module.key === frontKey}
         onSelect={setFrontKey}
+        onMoveStart={startMove}
       >
         {child}
-      </SortableModule>
+      </PlacedModule>
     );
   };
 
-  const moduleIds = moduleItems.map((module) => `module-${module.key}`);
-  const dropBox = dragKey != null ? dropSlot : null;
-  const boardHeight = Math.max(
-    layout.height,
-    dropBox ? dropBox.y + dropBox.h : 0
-  );
+  const boardHeight = layout.height;
 
   return (
     <ModuleLayoutContext.Provider value={layoutApi}>
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        onDragStart={handleDragStart}
-        onDragMove={handleDragMove}
-        onDragEnd={handleDragEnd}
-        onDragCancel={clearDrag}
+      <div
+        className="module-board"
+        style={{
+          width: "100%",
+          marginTop: 16,
+          boxSizing: "border-box",
+          paddingLeft: MODULE_GUTTER,
+          paddingRight: MODULE_GUTTER,
+        }}
       >
         <div
-          className="module-board"
+          ref={boardRef}
           style={{
+            position: "relative",
             width: "100%",
-            marginTop: 16,
-            boxSizing: "border-box",
-            paddingLeft: MODULE_GUTTER,
-            paddingRight: MODULE_GUTTER,
+            height: boardHeight,
+            minHeight: "100px",
           }}
         >
-          <SortableContext items={moduleIds} strategy={() => null}>
-            <div
-              ref={boardRef}
-              style={{
-                position: "relative",
-                width: "100%",
-                height: boardHeight,
-                minHeight: "100px",
-              }}
-            >
-              {dropBox ? (
-                <div
-                  style={{
-                    position: "absolute",
-                    left: dropBox.x + MODULE_GUTTER,
-                    top: dropBox.y + MODULE_GUTTER,
-                    width: Math.max(0, dropBox.w - MODULE_GUTTER * 2),
-                    height: Math.max(0, dropBox.h - MODULE_GUTTER * 2),
-                    border: "1px dashed rgba(71, 255, 240, 0.75)",
-                    borderRadius: 5,
-                    background: "rgba(71, 255, 240, 0.06)",
-                    pointerEvents: "none",
-                    zIndex: 2,
-                  }}
-                />
-              ) : null}
-              {moduleItems.map((module) => renderModule(module))}
-            </div>
-          </SortableContext>
-          <DragOverlay dropAnimation={null}>
-            {dragKey != null && dragSize ? (
-              <div
-                style={{
-                  width: dragSize.width,
-                  height: dragSize.height,
-                  border: "1px solid rgba(71, 255, 240, 0.9)",
-                  borderRadius: 5,
-                  background: "rgba(18, 18, 18, 0.55)",
-                  boxSizing: "border-box",
-                }}
-              />
-            ) : null}
-          </DragOverlay>
+          {moduleItems.map((module) => renderModule(module))}
         </div>
-      </DndContext>
+      </div>
     </ModuleLayoutContext.Provider>
   );
 }

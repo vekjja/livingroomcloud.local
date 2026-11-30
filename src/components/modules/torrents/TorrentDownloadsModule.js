@@ -169,8 +169,8 @@ export default function TorrentDownloadsModule({
         ) : null}
         {!configured ? null : (
           <Box
-            data-no-dnd="true"
-            sx={{ flex: "1 1 auto", minHeight: 0, maxHeight: 420, overflow: "auto", ...moduleScrollbarSx }}
+            data-dnd-scroll="true"
+            sx={{ flex: "1 1 auto", minHeight: 0, overflow: "auto", ...moduleScrollbarSx }}
           >
             {downloads.length === 0 ? (
               <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>

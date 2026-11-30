@@ -198,11 +198,10 @@ export default function VideoConversionsModule({
         </Typography>
         {pending.length > 0 ? (
           <Box
-            data-no-dnd="true"
+            data-dnd-scroll="true"
             sx={{
               flex: "1 1 auto",
               minHeight: 0,
-              maxHeight: 420,
               overflow: "auto",
               touchAction: "pan-y",
               backgroundColor: "rgba(0, 0, 0, 0.1)",

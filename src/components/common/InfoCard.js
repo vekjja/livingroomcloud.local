@@ -88,6 +88,7 @@ export default function InfoCard({
   fluid = false,
   scale = false,
   fit = false,
+  fitMin = 0,
   hug = false,
   center = false,
   hideTitle = false,
@@ -174,6 +175,8 @@ export default function InfoCard({
           {fluid ? (
             <Box
               data-module-fit={fit ? "" : undefined}
+              data-scale-content={fit ? "" : undefined}
+              data-fit-min={fit && fitMin > 0 ? String(fitMin) : undefined}
               data-hug={hug ? "" : undefined}
               sx={{
                 display: "flex",
@@ -182,7 +185,7 @@ export default function InfoCard({
                 minHeight: 0,
                 minWidth: 0,
                 maxWidth: "100%",
-                overflow: fit ? "auto" : "hidden",
+                overflow: "hidden",
                 justifyContent: center ? "safe center" : "flex-start",
               }}
             >

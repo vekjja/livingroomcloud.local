@@ -160,7 +160,6 @@ export default function SettingsButtonBar({
   controlConnected = false,
   deviceInfoOverride = null,
   controlWs = null,
-  onMusicPlaybackChange = null,
   musicPlayback = null,
 }) {
   // Track previous visible IDs to detect newly available buttons
@@ -236,8 +235,6 @@ export default function SettingsButtonBar({
             offlineTitle={offlineTitle}
             saveConfig={saveConfig}
             saveConfigToDevice={saveConfigToDevice}
-            controlWs={controlWs}
-            onMusicPlaybackChange={onMusicPlaybackChange}
             playback={musicPlayback}
           />
         ),
@@ -341,7 +338,6 @@ export default function SettingsButtonBar({
     offlineTitle,
     deviceInfoOverride,
     controlWs,
-    onMusicPlaybackChange,
     musicPlayback,
   ]);
 

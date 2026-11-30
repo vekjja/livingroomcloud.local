@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Box,
   Button,
@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import DownloadOptionsModule from "./DownloadOptionsModule";
 import CloseIcon from "@mui/icons-material/Close";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
@@ -28,6 +29,37 @@ function bySeeders(a, b) {
   return (b.seeders || 0) - (a.seeders || 0);
 }
 
+function parseEpisodeFilter(filter) {
+  const match = String(filter || "")
+    .trim()
+    .toLowerCase()
+    .match(/^s?(\d{1,2})(?:e|x)(\d{1,3})$/);
+  if (!match) return null;
+  const season = Number(match[1]);
+  const episode = Number(match[2]);
+  if (season <= 0 || episode <= 0) return null;
+  return { season, episode };
+}
+
+function titleHasEpisode(title, season, episode) {
+  const text = String(title || "").toLowerCase();
+  const gap = "[\\s._-]*";
+  const patterns = [
+    new RegExp(`(?:^|[^0-9])s${gap}0*${season}${gap}e${gap}0*${episode}(?![0-9])`),
+    new RegExp(`(?:^|[^0-9])0*${season}${gap}x${gap}0*${episode}(?![0-9])`),
+  ];
+  return patterns.some((pattern) => pattern.test(text));
+}
+
+function matchesResultFilter(name, filter) {
+  const query = String(filter || "").trim().toLowerCase();
+  if (!query) return true;
+  const title = String(name || "").toLowerCase();
+  const episode = parseEpisodeFilter(query);
+  if (episode) return titleHasEpisode(title, episode.season, episode.episode);
+  return title.includes(query);
+}
+
 export default function TorrentModule({
   module,
   deviceOnline = true,
@@ -37,6 +69,7 @@ export default function TorrentModule({
   panel = false,
 }) {
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("");
   const [search, setSearch] = useState(null);
   const [searching, setSearching] = useState(false);
   const [configured, setConfigured] = useState(true);
@@ -122,6 +155,11 @@ export default function TorrentModule({
   };
 
   const results = search?.results || [];
+  const visible = useMemo(
+    () => results.filter((hit) => matchesResultFilter(hit.name, filter)),
+    [results, filter]
+  );
+  const filtering = Boolean(filter.trim()) && Boolean(search);
   const options = pending ? (
     <DownloadOptionsModule
       overlay
@@ -157,6 +195,34 @@ export default function TorrentModule({
           {searching ? "Searching" : "Search"}
         </Button>
       </Box>
+      <TextField
+        size="small"
+        fullWidth
+        placeholder="Filter, e.g. S02E03"
+        value={filter}
+        onChange={(event) => setFilter(event.target.value)}
+        data-no-dnd="true"
+        sx={{ mb: filtering ? 0.25 : 1 }}
+        InputProps={{
+          startAdornment: (
+            <InputAdornment position="start">
+              <FilterAltIcon fontSize="small" sx={{ color: filter.trim() ? "secondary.main" : "text.secondary" }} />
+            </InputAdornment>
+          ),
+          endAdornment: filter ? (
+            <InputAdornment position="end">
+              <IconButton aria-label="Clear filter" size="small" onClick={() => setFilter("")}>
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </InputAdornment>
+          ) : null,
+        }}
+      />
+      {filtering ? (
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+          {visible.length} of {results.length}
+        </Typography>
+      ) : null}
       {error ? (
         <Typography variant="body2" color="error.main" sx={{ mb: 1 }}>
           {error}
@@ -164,7 +230,7 @@ export default function TorrentModule({
       ) : null}
       {!configured ? null : (
         <Box
-          data-no-dnd="true"
+          data-dnd-scroll="true"
           sx={{ flex: "1 1 auto", minHeight: 0, overflow: "auto", ...moduleScrollbarSx }}
         >
           {search?.status === "Running" ? (
@@ -181,7 +247,7 @@ export default function TorrentModule({
             </Box>
           ) : null}
           <List dense sx={{ py: 0 }}>
-            {results.map((hit) => (
+            {visible.map((hit) => (
               <ListItem key={hit.url} sx={{ display: "block", px: 0 }}>
                 <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -203,9 +269,9 @@ export default function TorrentModule({
               </ListItem>
             ))}
           </List>
-          {search && search.status !== "Running" && results.length === 0 ? (
+          {search && search.status !== "Running" && visible.length === 0 ? (
             <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
-              No results
+              {results.length > 0 ? "No matches" : "No results"}
             </Typography>
           ) : null}
         </Box>

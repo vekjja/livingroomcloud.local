@@ -92,15 +92,11 @@ export default function DeviceSettingsInfoTab({
     <Grid container spacing={2} sx={{ pb: 4, width: "100%", m: 0 }}>
       <WifiCard />
 
-      <NetworkInfoCard
-        deviceInfo={deviceInfo}
-        config={config}
-        onSave={saveConfigToDevice}
-      />
+      <AuthInfoCard config={config} onSave={saveConfigToDevice} />
+
+      <NetworkInfoCard deviceInfo={deviceInfo} config={config} />
 
       <ChipInfoCard deviceInfo={deviceInfo} />
-
-      <AuthInfoCard config={config} onSave={saveConfigToDevice} />
     </Grid>
   );
 }

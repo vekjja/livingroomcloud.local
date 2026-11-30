@@ -129,6 +129,14 @@ func diskAt(path string) (total, used, free uint64) {
 	return total, used, free
 }
 
+func readNet(iface string) (rx, tx uint64) {
+	b, err := os.ReadFile("/proc/net/dev")
+	if err != nil {
+		return 0, 0
+	}
+	return parseProcNetDev(string(b), iface)
+}
+
 func readRSSI(iface string) (int, bool) {
 	if iface == "" {
 		return 0, false

@@ -8,18 +8,14 @@ import PhotoSizeSelectSmallIcon from "@mui/icons-material/PhotoSizeSelectSmall";
 import VrpanoIcon from "@mui/icons-material/Vrpano";
 import { MODULE_SIZES, chromeForModule, frameSxForModule, moduleScrollbarSx } from "./moduleConfig";
 import SectionTitle from "../common/SectionTitle";
+import { ModuleLayoutContext } from "./moduleLayoutContext";
 
 const MIN_MODULE_WIDTH = 120;
 const MIN_MODULE_HEIGHT = 88;
 const SCALE_BASIS = 340;
 const MIN_SCALE = 0.85;
 
-// The board publishes how wide a card can grow and a live size preview so
-// neighbors move while the corner is dragged, before the size is saved.
-export const ModuleLayoutContext = React.createContext({
-  maxCardWidth: () => 0,
-  previewResize: () => {},
-});
+export { ModuleLayoutContext };
 
 function moduleScale(width, height, grow) {
   const parts = [Number(width), Number(height)].filter((n) => n > 0);
@@ -27,6 +23,35 @@ function moduleScale(width, height, grow) {
   const basis = Math.min(...parts) / SCALE_BASIS;
   const capped = grow ? Math.min(2.4, basis) : Math.min(1, basis);
   return Math.round(Math.max(MIN_SCALE, capped) * 100) / 100;
+}
+
+// Scale the fitted body to the card. Transform leaves the layout box at its
+// natural height, so the extra space is pulled back with a negative margin
+// and the card does not scroll.
+function scaleFittedContent(node) {
+  const content = node.firstElementChild;
+  if (!content) return;
+  if (content.style.zoom || content.style.width) {
+    content.style.zoom = "";
+    content.style.width = "";
+  }
+  const available = node.clientHeight;
+  const natural = content.offsetHeight;
+  if (available < 8 || natural < 8) return;
+  if (natural <= available + 1) {
+    if (content.style.transform) {
+      content.style.transform = "";
+      content.style.marginBottom = "";
+    }
+    return;
+  }
+  const ratio = Math.max(0.1, Math.round((available / natural) * 100) / 100);
+  const margin = `${-Math.round(natural * (1 - ratio))}px`;
+  const transform = `scale(${ratio})`;
+  if (content.style.transform === transform && content.style.marginBottom === margin) return;
+  content.style.transformOrigin = "top center";
+  content.style.transform = transform;
+  content.style.marginBottom = margin;
 }
 
 function explicitSize(moduleConfig, liveSize) {
@@ -87,6 +112,10 @@ export default function Module({
   const [fitScale, setFitScale] = useState(null);
   const [contentFloor, setContentFloor] = useState(0);
   const contentFloorRef = useRef(0);
+  const fitScaleRef = useRef(fitScale);
+  const fitSettledRef = useRef(false);
+  const fitBoxRef = useRef({ w: 0, h: 0 });
+  fitScaleRef.current = fitScale;
   const scale = fitScale == null ? sizeScale : Math.min(sizeScale, fitScale);
   const chrome = chromeForModule({
     connectionStatus,
@@ -101,10 +130,7 @@ export default function Module({
     const rect = cardRef.current?.getBoundingClientRect();
     if (!rect) return;
     const slot = cardRef.current.parentElement;
-    if (slot) {
-      slot.setAttribute("data-resizing", "true");
-      slot.style.zIndex = "20";
-    }
+    if (slot) slot.setAttribute("data-resizing", "true");
     resizeRef.current = {
       x: event.clientX,
       y: event.clientY,
@@ -139,15 +165,13 @@ export default function Module({
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     const slot = cardRef.current?.parentElement;
-    if (slot) {
-      slot.removeAttribute("data-resizing");
-      slot.style.zIndex = "";
-    }
+    if (slot) slot.removeAttribute("data-resizing");
     if (moduleConfig?.key != null) layout.previewResize(moduleConfig.key, null);
     if (drag?.size && onResize) onResize(drag.size);
   };
 
   useLayoutEffect(() => {
+    fitSettledRef.current = false;
     setFitScale(null);
   }, [sizeScale]);
 
@@ -199,41 +223,70 @@ export default function Module({
   }, [scale, moduleConfig?.height, moduleConfig?.info]);
 
   // Shrink a fitted body until it sits inside the card. Lists opt out and scroll.
+  // Applying zoom changes the same measurement, so this settles once per card
+  // size. A later pass that only exists because zoom changed must not set
+  // state again, or React hits its nested update limit.
   useLayoutEffect(() => {
     const card = cardRef.current;
     if (!card) return undefined;
-    const fit = () => {
+    const fit = (allowGrow) => {
       const node = card.querySelector("[data-module-fit]");
+      if (node?.hasAttribute("data-scale-content")) {
+        scaleFittedContent(node);
+        return;
+      }
+      if (fitSettledRef.current) return;
       if (!node) return;
       const content = node.firstElementChild;
       const available = node.clientHeight;
       const needed = content ? content.offsetHeight : node.scrollHeight;
       if (available < 8 || needed < 8) return;
-      setFitScale((prev) => {
-        const current = prev == null ? sizeScale : Math.min(prev, sizeScale);
-        let next = current;
-        if (needed > available + 1) {
-          next = Math.max(
-            MIN_SCALE,
-            Math.round(current * (available / needed) * 100) / 100
-          );
-        } else if (current < sizeScale - 0.02 && needed < available - 4) {
-          next = Math.min(
-            sizeScale,
-            Math.round(current * (available / needed) * 100) / 100
-          );
-        }
-        return Math.abs(next - current) < 0.02 ? current : next;
-      });
+      fitBoxRef.current = { w: card.clientWidth, h: card.clientHeight };
+      const requested = Number(node.getAttribute("data-fit-min"));
+      const floor = requested > 0 && requested < 1 ? requested : MIN_SCALE;
+      const current =
+        fitScaleRef.current == null
+          ? sizeScale
+          : Math.min(fitScaleRef.current, sizeScale);
+      const overflowing = needed > available + 1;
+      const roomy = allowGrow && needed < available - 24 && current < sizeScale - 0.02;
+      fitSettledRef.current = true;
+      if (!overflowing && !roomy) return;
+      const raw = Math.round(current * (available / needed) * 100) / 100;
+      const next = overflowing
+        ? Math.max(floor, Math.min(current, raw))
+        : Math.min(sizeScale, Math.max(current, raw));
+      if (Math.abs(next - current) < 0.02) return;
+      fitScaleRef.current = next;
+      setFitScale(next);
     };
-    fit();
-    const ro = new ResizeObserver(fit);
+    fit(false);
+    const ro = new ResizeObserver(() => {
+      const scaling = card.querySelector("[data-scale-content]");
+      if (scaling) {
+        scaleFittedContent(scaling);
+        return;
+      }
+      const width = card.clientWidth;
+      const height = card.clientHeight;
+      const box = fitBoxRef.current;
+      if (Math.abs(width - box.w) <= 2 && Math.abs(height - box.h) <= 2) return;
+      box.w = width;
+      box.h = height;
+      fitSettledRef.current = false;
+      fit(true);
+    });
     ro.observe(card);
-    const mo = new MutationObserver(fit);
-    mo.observe(card, { childList: true, subtree: true, characterData: true });
+    const scaling = card.querySelector("[data-scale-content]");
+    const mo = scaling
+      ? new MutationObserver(() => scaleFittedContent(scaling))
+      : null;
+    if (scaling && mo) {
+      mo.observe(scaling, { childList: true, subtree: true, characterData: true });
+    }
     return () => {
       ro.disconnect();
-      mo.disconnect();
+      mo?.disconnect();
     };
   }, [sizeScale, fitScale]);
 
@@ -277,7 +330,6 @@ export default function Module({
     (Number(moduleConfig?.height) > 0 ? Number(moduleConfig.height) : 0);
   const flooredHeight =
     !userSized && contentFloor > 0 ? Math.max(configuredHeight, contentFloor) : 0;
-  const zoom = scale < 1 ? scale : 1;
   const grow = scale > 1 ? scale : 1;
   const liveFrame = liveSize
     ? {
@@ -316,10 +368,6 @@ export default function Module({
         overflow: "hidden",
         ...moduleScrollbarSx,
         "--module-scale": String(grow),
-        "--module-zoom": String(zoom),
-        "& > .MuiCardContent-root, & > .module-footer": {
-          zoom: "var(--module-zoom)",
-        },
         "&:active": {
           cursor: "grabbing",
         },

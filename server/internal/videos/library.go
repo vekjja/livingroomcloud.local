@@ -896,9 +896,10 @@ func (l *Library) catalogOne(ctx context.Context) {
 	l.remember(ctx, pick)
 }
 
-// fillOneRating stores the main poster, plot, and IMDb page for one movie the
-// catalog saved before those were kept. A widescreen grab is replaced by the
-// poster. One lookup per pass stays out of the way of conversion.
+// fillOneRating stores the plot, IMDb page, and movie poster for one ready
+// video the catalog already has without them. A move into the library skips
+// transcoding, and a miss on the raw release name used to leave that row
+// empty. One lookup per pass stays out of the way of conversion.
 func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 	if l.Find == nil || len(rows) == 0 {
 		return
@@ -908,13 +909,16 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 	var rec Record
 	for _, e := range l.entries {
 		row, ok := rows[e.Path]
-		if !ok || e.Status != Ready || e.Season > 0 || e.Title == "" || l.posterTried["movie:"+e.Path] {
+		if !ok || e.Status != Ready || e.Title == "" || l.posterTried["meta:"+e.Path] {
 			continue
 		}
-		art := posterBeside(e.full)
-		missingArt := true
-		if st, err := os.Stat(art); err == nil && st.Size() > 0 && !wideImage(art) {
-			missingArt = false
+		missingArt := false
+		if e.Season == 0 {
+			art := posterBeside(e.full)
+			missingArt = true
+			if st, err := os.Stat(art); err == nil && st.Size() > 0 && !wideImage(art) {
+				missingArt = false
+			}
 		}
 		if row.Rating != "" && row.Plot != "" && row.IMDbID != "" && !missingArt {
 			continue
@@ -927,13 +931,33 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 	if pick == nil {
 		return
 	}
-	l.markPosterTried("movie:" + pick.Path)
-	info, ok := l.Find(ctx, pick.Title, pick.Year, 0, 0)
+	l.markPosterTried("meta:" + pick.Path)
+	title, year := cleanTitle(pick.Title)
+	if title == "" {
+		title = pick.Title
+	}
+	if pick.Year > 0 {
+		year = pick.Year
+	}
+	season, episode := 0, 0
+	if pick.Season > 0 {
+		season = pick.Season
+		if pick.Episode > 0 && (pick.EpisodeTo == 0 || pick.EpisodeTo == pick.Episode) {
+			episode = pick.Episode
+		}
+	}
+	info, ok := l.Find(ctx, title, year, season, episode)
 	if !ok {
 		return
 	}
+	if info.Title != "" {
+		rec.Title = info.Title
+	}
 	if info.Year > 0 {
 		rec.Year = info.Year
+	}
+	if info.EpisodeTitle != "" && pick.Season > 0 {
+		rec.EpisodeTitle = info.EpisodeTitle
 	}
 	if info.Rating != "" {
 		rec.Rating = info.Rating
@@ -946,11 +970,17 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 	if info.IMDbID != "" {
 		rec.IMDbID = info.IMDbID
 	}
+	if info.Genre != "" {
+		rec.Genre = info.Genre
+	}
+	if info.Runtime != "" {
+		rec.Runtime = info.Runtime
+	}
 	poster := ""
-	if info.Poster != "" {
+	if pick.Season == 0 && info.Poster != "" {
 		art := posterBeside(pick.full)
 		if err := downloadPoster(ctx, info.Poster, art); err != nil {
-			slog.Warn("🎨 could not download the poster", "title", pick.Title, "err", err)
+			slog.Warn("🎨 could not download the poster", "title", title, "err", err)
 		} else {
 			poster = l.virtualOf(art)
 			rec.Poster = poster
@@ -962,13 +992,23 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 	}
 	l.mu.Lock()
 	if current, ok := l.entries[pick.Path]; ok {
+		current.Title = rec.Title
 		current.Year = rec.Year
 		current.Rating = rec.Rating
+		if rec.EpisodeTitle != "" {
+			current.EpisodeTitle = rec.EpisodeTitle
+		}
 		if rec.Plot != "" {
 			current.Plot = rec.Plot
 		}
 		if rec.IMDbID != "" {
 			current.IMDbID = rec.IMDbID
+		}
+		if rec.Genre != "" {
+			current.Genre = rec.Genre
+		}
+		if rec.Runtime != "" {
+			current.Runtime = rec.Runtime
 		}
 		if poster != "" {
 			current.Poster = poster

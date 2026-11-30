@@ -11,9 +11,9 @@ import (
 var (
 	yearRe     = regexp.MustCompile(`\b(19|20)\d{2}\b`)
 	episodeRe  = regexp.MustCompile(`(?i)\bs(\d{1,2})\s*e(\d{1,2})(?:\s*e(\d{1,2}))?\b`)
-	junkWord   = regexp.MustCompile(`(?i)^(1080p|720p|2160p|480p|576p|4k|uhd|x264|x265|h\.?264|h\.?265|hevc|avc|web|dl|webrip|bluray|blu|ray|bdrip|brrip|dvdrip|hdtv|amzn|nf|hulu|dsnp|atvp|proper|repack|extended|remux|hdr|hdr10|dv|10bit|8bit|aac|ac3|eac3|dts|truehd|atmos|ddp\d*|dd\d*|dc|galaxyrg\d*|tgx|eztvx?|jff|yify|rarbg|ettv|eztv|tigole|cmrg|ntb|flux|rcvr|readnfo|subs|multi|internal)$`)
-	audioWord  = regexp.MustCompile(`(?i)^(ddp|dd|ac3|eac3|dts|truehd|atmos)`)
-	channelBit = regexp.MustCompile(`^[1257]$`)
+	junkWord   = regexp.MustCompile(`(?i)^(1080p|720p|2160p|480p|576p|4k|uhd|x264|x265|h\.?264|h\.?265|hevc|avc|web|dl|webrip|bluray|blu|ray|bdrip|brrip|dvdrip|hdtv|amzn|nf|hulu|dsnp|atvp|proper|repack|extended|remux|hdr|hdr10|dv|10bit|8bit|aac\d*|ac3|eac3|dts|truehd|atmos|ddp\d*|dd\d*|dc|galaxyrg\d*|tgx|eztvx?|jff|yify|yts|mx|rarbg|ettv|eztv|tigole|cmrg|ntb|flux|rcvr|readnfo|subs|multi|internal)$`)
+	audioWord  = regexp.MustCompile(`(?i)^(aac|ddp|dd|ac3|eac3|dts|truehd|atmos)`)
+	channelBit = regexp.MustCompile(`^[0-9]$`)
 )
 
 // release is the useful part of a torrent file or folder name.
@@ -66,7 +66,6 @@ func cleanTitle(base string) (string, int) {
 			continue
 		}
 		if skipChannel && channelBit.MatchString(word) {
-			skipChannel = false
 			continue
 		}
 		skipChannel = false

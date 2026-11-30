@@ -131,7 +131,7 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate, over
       ) : null}
       {files.length > 0 ? (
         <Box
-          data-no-dnd="true"
+          data-dnd-scroll="true"
           sx={{
             flex: "1 1 auto",
             minHeight: 0,

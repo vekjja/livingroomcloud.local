@@ -38,4 +38,11 @@ func TestParseRelease(t *testing.T) {
 	if !isSample("sample.mkv") || isSample("The Sample Movie.mkv") {
 		t.Fatal("sample detection")
 	}
+	ready := parseRelease("KPop.Demon.Hunters.2025.1080p.WEBRip.x264.AAC5.1-[YTS.MX].mp4")
+	if ready.Title != "KPop Demon Hunters" || ready.Year != 2025 || ready.Season != 0 {
+		t.Fatalf("ready movie = %+v", ready)
+	}
+	if libraryName(ready) != "KPop Demon Hunters (2025)" {
+		t.Fatalf("ready name = %q", libraryName(ready))
+	}
 }

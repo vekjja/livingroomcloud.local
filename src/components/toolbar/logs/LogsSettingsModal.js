@@ -24,6 +24,7 @@ import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import FilterAltOffIcon from "@mui/icons-material/FilterAltOff";
 import SettingsModal from "../../common/SettingsModal";
 import { moduleScrollbarSx } from "../../modules/moduleConfig";
+import { withRememberedLayout } from "../../modules/moduleLayout";
 import { buildApiUrl, getFetchOptions } from "../../../utils/api";
 import {
   LOG_LEVELS,
@@ -247,7 +248,7 @@ export default function LogsSettingsModal({
         return Math.max(max, key);
       }, -1);
       const updated = {
-        modules: [...existing, { type: "logs", name: "Logs", key: maxKey + 1 }],
+        modules: [...existing, withRememberedLayout({ type: "logs", name: "Logs", key: maxKey + 1 })],
       };
       if (typeof saveConfig === "function") saveConfig(updated);
       if (typeof saveConfigToDevice === "function") saveConfigToDevice(updated);
@@ -274,7 +275,7 @@ export default function LogsSettingsModal({
 
   const body = (
     <Box
-      data-no-dnd="true"
+      data-dnd-scroll="true"
       sx={{
         display: "flex",
         flexDirection: "row",
@@ -291,8 +292,6 @@ export default function LogsSettingsModal({
     >
       <Card
         sx={{
-          position: "relative",
-          zIndex: 10,
           bgcolor: "background.paper",
           boxShadow: 2,
           flex: "0 0 auto",

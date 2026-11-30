@@ -57,6 +57,9 @@ type Snapshot struct {
 	Load1      float64 `json:"load1"`
 	Load5      float64 `json:"load5"`
 	Load15     float64 `json:"load15"`
+	// NetDown and NetUp are bytes per second on the active interface.
+	NetDown float64 `json:"net_down"`
+	NetUp   float64 `json:"net_up"`
 }
 
 type cpuSample struct {
@@ -76,6 +79,7 @@ type Host struct {
 	rssi     int
 	iface    string
 	cpuPrev  cpuSample
+	netPrev  netSample
 }
 
 // Collect returns memory, disk, and network details.
@@ -94,6 +98,7 @@ func (h *Host) Collect(dataRoot string, mediaPaths []string) Snapshot {
 	ip, mac, iface := primaryInterface()
 	total, used, free := memory()
 	cpuPercent, cpuCores, load1, load5, load15 := h.cpuUsage()
+	netDown, netUp := h.netRates(iface)
 	lfsTotal, lfsUsed, _ := DiskUsage(systemDisk(dataRoot))
 	sdTotal, sdUsed, _ := MediaUsage(mediaPaths)
 
@@ -137,6 +142,8 @@ func (h *Host) Collect(dataRoot string, mediaPaths []string) Snapshot {
 		Load1:      load1,
 		Load5:      load5,
 		Load15:     load15,
+		NetDown:    netDown,
+		NetUp:      netUp,
 	}
 	h.mu.Lock()
 	h.snap = snap
@@ -159,6 +166,36 @@ func (h *Host) cpuUsage() (percent float64, cores int, load1, load5, load15 floa
 		return 0, cores, load1, load5, load15
 	}
 	return cpuPercent(prev.idle, prev.total, idle, total), cores, load1, load5, load15
+}
+
+type netSample struct {
+	rx, tx uint64
+	at     time.Time
+	iface  string
+}
+
+// netRates is bytes per second since the previous sample on this interface.
+// A gap longer than a few seconds is discarded so reopening the module does
+// not report the idle time as a burst.
+func (h *Host) netRates(iface string) (down, up float64) {
+	rx, tx := readNet(iface)
+	now := time.Now()
+	h.mu.Lock()
+	prev := h.netPrev
+	h.netPrev = netSample{rx: rx, tx: tx, at: now, iface: iface}
+	h.mu.Unlock()
+	if prev.at.IsZero() || prev.iface != iface || now.Sub(prev.at) > 5*time.Second {
+		return 0, 0
+	}
+	return netRate(prev.rx, prev.tx, rx, tx, now.Sub(prev.at))
+}
+
+func netRate(prevRx, prevTx, rx, tx uint64, elapsed time.Duration) (down, up float64) {
+	seconds := elapsed.Seconds()
+	if seconds <= 0 || rx < prevRx || tx < prevTx {
+		return 0, 0
+	}
+	return float64(rx-prevRx) / seconds, float64(tx-prevTx) / seconds
 }
 
 func cpuPercent(prevIdle, prevTotal, idle, total uint64) float64 {

@@ -514,6 +514,58 @@ func TestMovieKeepsTheMainPosterPlotAndLink(t *testing.T) {
 	t.Fatal("movie was not listed")
 }
 
+func TestReadyMovieGetsOMDbFromACleanedReleaseName(t *testing.T) {
+	shelf := t.TempDir()
+	name := "KPop Demon Hunters AAC5 1 YTS MX (2025).mp4"
+	dir := filepath.Join(shelf, "KPop Demon Hunters 5 1 YTS (2025)")
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	virtual := "/Videos/KPop Demon Hunters 5 1 YTS (2025)/" + name
+	var saved []Record
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.Catalog = recordList{
+		rows: map[string]Record{
+			virtual: {Path: virtual, Title: "KPop Demon Hunters AAC5 1 YTS MX", Year: 2025},
+		},
+		save: func(rec Record) { saved = append(saved, rec) },
+	}
+	lib.Find = func(_ context.Context, title string, year, season, episode int) (MovieInfo, bool) {
+		if title != "KPop Demon Hunters" || year != 2025 || season != 0 || episode != 0 {
+			t.Fatalf("lookup %q %d %d %d", title, year, season, episode)
+		}
+		return MovieInfo{
+			Title: "KPop Demon Hunters", Year: 2025, IMDbID: "tt31189883", Rating: "7.7",
+			Plot: "A trio of singers hunts demons.", Genre: "Animation", Runtime: "100 min",
+		}, true
+	}
+	ctx := context.Background()
+	lib.scan(ctx)
+	lib.catalogOne(ctx)
+
+	if len(saved) != 1 || saved[0].Title != "KPop Demon Hunters" || saved[0].IMDbID != "tt31189883" || saved[0].Plot == "" {
+		t.Fatalf("catalog = %+v", saved)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range lib.Items() {
+		if item.Path != virtual {
+			continue
+		}
+		if item.Title != "KPop Demon Hunters" || item.IMDbID != "tt31189883" || item.Plot == "" {
+			t.Fatalf("item = %+v", item)
+		}
+		return
+	}
+	t.Fatal("movie was not listed")
+}
+
 func TestSeasonThumbnailFallsBackToTheShow(t *testing.T) {
 	shelf := t.TempDir()
 	write := func(name string) {

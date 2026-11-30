@@ -531,7 +531,7 @@ export default function VideoCatalogModule({
           ) : null}
           <Box
             ref={listRef}
-            data-no-dnd="true"
+            data-dnd-scroll="true"
             sx={{
               width: "100%",
               overflow: "auto",
