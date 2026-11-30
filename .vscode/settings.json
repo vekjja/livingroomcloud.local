@@ -1,3 +1,6 @@
 {
-  "ansible.config.path": "ansible/ansible.cfg"
+  "ansible.config.path": "ansible/ansible.cfg",
+  "yaml.customTags": [
+    "!vault scalar"
+  ]
 }
