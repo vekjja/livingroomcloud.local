@@ -178,6 +178,35 @@ func (s *Server) deleteVideo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (s *Server) videoProgress(w http.ResponseWriter, r *http.Request) {
+	if s.Videos == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not save the watch position"})
+		return
+	}
+	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	if path == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing path"})
+		return
+	}
+	if r.Method == http.MethodGet {
+		seconds, err := s.Videos.Watch(r.Context(), path)
+		if err != nil {
+			slog.Warn("🎬 could not read the watch position", "path", path, "err", err)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not read the watch position"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"seconds": seconds})
+		return
+	}
+	seconds, _ := strconv.Atoi(r.URL.Query().Get("seconds"))
+	if err := s.Videos.RememberWatch(r.Context(), path, seconds); err != nil {
+		slog.Warn("🎬 could not save the watch position", "path", path, "seconds", seconds, "err", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not save the watch position"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) switchVideoAudio(w http.ResponseWriter, r *http.Request) {
 	if s.Videos == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not switch the audio"})

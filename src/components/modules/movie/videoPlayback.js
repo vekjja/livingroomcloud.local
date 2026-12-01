@@ -23,18 +23,36 @@ function mediaError(video) {
   return video.error?.message || "Playback failed";
 }
 
+function bufferedRanges(video) {
+  const ranges = [];
+  const list = video.buffered;
+  if (!list) return ranges;
+  for (let i = 0; i < list.length; i += 1) {
+    ranges.push({ start: list.start(i), end: list.end(i) });
+  }
+  return ranges;
+}
+
 export function createVideoPlayback(video, hooks = {}) {
-  const onTime = () => hooks.onTime?.(video.currentTime, video.duration || 0);
+  const reportBuffer = () => hooks.onBuffer?.(bufferedRanges(video));
+  const onTime = () => {
+    hooks.onTime?.(video.currentTime, video.duration || 0);
+    reportBuffer();
+  };
   const onEnded = () => hooks.onEnded?.();
   const onError = () => {
     if (video.getAttribute("src")) hooks.onError?.(new Error(mediaError(video)));
   };
   video.addEventListener("timeupdate", onTime);
+  video.addEventListener("progress", reportBuffer);
+  video.addEventListener("loadeddata", reportBuffer);
+  video.addEventListener("seeked", reportBuffer);
   video.addEventListener("ended", onEnded);
   video.addEventListener("error", onError);
 
   return {
     async load(url) {
+      video.preload = "auto";
       video.src = url;
       video.load();
       await waitFor(video, "loadedmetadata", "error", "abort");
@@ -82,6 +100,9 @@ export function createVideoPlayback(video, hooks = {}) {
     dispose() {
       this.stop();
       video.removeEventListener("timeupdate", onTime);
+      video.removeEventListener("progress", reportBuffer);
+      video.removeEventListener("loadeddata", reportBuffer);
+      video.removeEventListener("seeked", reportBuffer);
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("error", onError);
     },

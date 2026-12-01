@@ -199,9 +199,10 @@ func TestDeletesTheTorrentFolderAfterSaving(t *testing.T) {
 }
 
 type recordList struct {
-	save func(Record)
-	del  func(string)
-	rows map[string]Record
+	save  func(Record)
+	del   func(string)
+	rows  map[string]Record
+	watch map[string]int
 }
 
 func (r recordList) Save(_ context.Context, rec Record) error {
@@ -219,7 +220,64 @@ func (r recordList) Delete(_ context.Context, path string) error {
 	if r.del != nil {
 		r.del(path)
 	}
+	if r.watch != nil {
+		delete(r.watch, path)
+	}
 	return nil
+}
+
+func (r recordList) Remember(_ context.Context, path string, seconds int) error {
+	if r.watch != nil {
+		r.watch[path] = seconds
+	}
+	return nil
+}
+
+func (r recordList) Forget(_ context.Context, path string) error {
+	if r.watch != nil {
+		delete(r.watch, path)
+	}
+	return nil
+}
+
+func (r recordList) Position(_ context.Context, path string) (int, error) {
+	if r.watch == nil {
+		return 0, nil
+	}
+	return r.watch[path], nil
+}
+
+func (r recordList) Relocate(_ context.Context, from, to string) error {
+	if r.watch == nil || from == to {
+		return nil
+	}
+	seconds, ok := r.watch[from]
+	if !ok {
+		return nil
+	}
+	delete(r.watch, from)
+	r.watch[to] = seconds
+	return nil
+}
+
+func TestWatchPositionIsShared(t *testing.T) {
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.Catalog = recordList{watch: map[string]int{}}
+	ctx := context.Background()
+	if err := lib.RememberWatch(ctx, "/Videos/Ponyo.mp4", 640); err != nil {
+		t.Fatal(err)
+	}
+	got, err := lib.Watch(ctx, "/Videos/Ponyo.mp4")
+	if err != nil || got != 640 {
+		t.Fatalf("position = %d %v", got, err)
+	}
+	if err := lib.RememberWatch(ctx, "/Videos/Ponyo.mp4", 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err = lib.Watch(ctx, "/Videos/Ponyo.mp4")
+	if err != nil || got != 0 {
+		t.Fatalf("cleared = %d %v", got, err)
+	}
 }
 
 func TestDeleteRemovesTheVideoAndCatalogRow(t *testing.T) {

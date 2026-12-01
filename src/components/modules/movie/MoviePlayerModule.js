@@ -44,6 +44,27 @@ function movieLabel(file, root) {
   return file?.year ? `${title} (${file.year})` : title;
 }
 
+function bufferRail(ranges, duration) {
+  if (!duration || !ranges?.length) return "none";
+  const pct = (seconds) => Math.max(0, Math.min(100, (seconds / duration) * 100));
+  const stops = [];
+  let cursor = 0;
+  [...ranges]
+    .sort((a, b) => a.start - b.start)
+    .forEach((range) => {
+      const start = pct(range.start);
+      const end = pct(range.end);
+      if (end <= cursor) return;
+      const from = Math.max(start, cursor);
+      if (from > cursor) stops.push(`transparent ${cursor}%`, `transparent ${from}%`);
+      stops.push(`rgba(255,255,255,0.55) ${from}%`, `rgba(255,255,255,0.55) ${end}%`);
+      cursor = end;
+    });
+  if (!stops.length) return "none";
+  if (cursor < 100) stops.push(`transparent ${cursor}%`, `transparent 100%`);
+  return `linear-gradient(to right, ${stops.join(", ")})`;
+}
+
 function formatClock(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const whole = Math.floor(seconds);
@@ -96,6 +117,7 @@ export default function MoviePlayerModule({
   const [controlsOn, setControlsOn] = useState(false);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
+  const [buffered, setBuffered] = useState([]);
   const [volume, setVolume] = useState(0.7);
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
@@ -176,6 +198,14 @@ export default function MoviePlayerModule({
     const video = videoRef.current;
     if (!video) return undefined;
     const player = createVideoPlayback(video, {
+      onBuffer: (ranges) => {
+        setBuffered((prev) => {
+          if (prev.length === ranges.length && prev.every((item, i) => item.start === ranges[i].start && item.end === ranges[i].end)) {
+            return prev;
+          }
+          return ranges;
+        });
+      },
       onTime: (time, total) => {
         if (seekingRef.current) return;
         const second = Math.floor(time);
@@ -296,6 +326,7 @@ export default function MoviePlayerModule({
     setIsPlaying(false);
     setIsPaused(false);
     setCurrentTime(0);
+    setBuffered([]);
     setDuration(0);
     durationRef.current = 0;
     shownSecondRef.current = -1;
@@ -305,7 +336,7 @@ export default function MoviePlayerModule({
       if (seq !== seqRef.current) return;
       await readTracks(file.path);
       if (seq !== seqRef.current) return;
-      const at = resumeAt(file.path);
+      const at = await resumeAt(file.path);
       if (at > 0) {
         await player.seek(at);
         if (seq !== seqRef.current) return;
@@ -341,6 +372,7 @@ export default function MoviePlayerModule({
     setIsPlaying(false);
     setIsPaused(false);
     setCurrentTime(0);
+    setBuffered([]);
     setDuration(0);
     durationRef.current = 0;
     shownSecondRef.current = -1;
@@ -349,7 +381,7 @@ export default function MoviePlayerModule({
       if (seq !== seqRef.current) return;
       await readTracks(file.path);
       if (seq !== seqRef.current) return;
-      const at = resumeAt(file.path);
+      const at = await resumeAt(file.path);
       if (at > 0) {
         await player.seek(at);
         if (seq !== seqRef.current) return;
@@ -477,6 +509,7 @@ export default function MoviePlayerModule({
     setOpening(false);
     setError("");
     setCurrentTime(0);
+    setBuffered([]);
     shownSecondRef.current = 0;
     setAudios([]);
     setSubs([]);
@@ -620,7 +653,17 @@ export default function MoviePlayerModule({
             setCurrentTime(value);
           }}
           onChangeCommitted={(_, value) => handleSeek(value)}
-          sx={{ flex: "1 1 auto", minWidth: 0, py: 0.5, mx: 0 }}
+          sx={{
+            flex: "1 1 auto",
+            minWidth: 0,
+            py: 0.5,
+            mx: 0,
+            "& .MuiSlider-rail": {
+              opacity: 1,
+              backgroundColor: "rgba(255,255,255,0.22)",
+              backgroundImage: bufferRail(buffered, duration),
+            },
+          }}
         />
         <Typography
           variant="caption"
@@ -795,7 +838,7 @@ export default function MoviePlayerModule({
             <video
               ref={videoRef}
               playsInline
-              preload="metadata"
+              preload="auto"
               style={{
                 position: "absolute",
                 inset: 0,

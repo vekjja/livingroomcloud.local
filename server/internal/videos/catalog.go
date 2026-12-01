@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -35,6 +36,12 @@ type Catalog interface {
 	Save(context.Context, Record) error
 	Load(context.Context) (map[string]Record, error)
 	Delete(context.Context, string) error
+	// Remember, Forget, and Position are the resume point for a video. Every
+	// device reads the same row, so playback continues where it left off.
+	Remember(context.Context, string, int) error
+	Forget(context.Context, string) error
+	Position(context.Context, string) (int, error)
+	Relocate(context.Context, string, string) error
 }
 
 // Postgres is the movie catalog. The pool connects on the first save.
@@ -108,8 +115,89 @@ func (p *Postgres) Delete(ctx context.Context, path string) error {
 		slog.Warn("🗄️ could not delete the movie", "path", path, "err", err)
 		return err
 	}
+	if _, err := p.pool.Exec(ctx, `DELETE FROM watch WHERE path = $1`, path); err != nil {
+		slog.Warn("🗄️ could not delete the watch position", "path", path, "err", err)
+		return err
+	}
 	slog.Info("🗄️ movie deleted", "path", path)
 	return nil
+}
+
+// Remember stores how far playback got. A later device seeks to this time.
+func (p *Postgres) Remember(ctx context.Context, path string, seconds int) error {
+	path = strings.TrimSpace(path)
+	if path == "" || seconds < 1 {
+		return errNoDatabase
+	}
+	if err := p.connect(ctx); err != nil {
+		slog.Warn("🗄️ movie catalog unavailable", "err", err)
+		return err
+	}
+	_, err := p.pool.Exec(ctx, `
+		INSERT INTO watch (path, seconds) VALUES ($1, $2)
+		ON CONFLICT (path) DO UPDATE SET seconds = EXCLUDED.seconds, updated_at = now()
+	`, path, seconds)
+	if err != nil {
+		slog.Warn("🗄️ could not save the watch position", "path", path, "err", err)
+	}
+	return err
+}
+
+// Forget clears a finished or stopped video so the next play starts at the beginning.
+func (p *Postgres) Forget(ctx context.Context, path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return errNoDatabase
+	}
+	if err := p.connect(ctx); err != nil {
+		slog.Warn("🗄️ movie catalog unavailable", "err", err)
+		return err
+	}
+	_, err := p.pool.Exec(ctx, `DELETE FROM watch WHERE path = $1`, path)
+	if err != nil {
+		slog.Warn("🗄️ could not clear the watch position", "path", path, "err", err)
+	}
+	return err
+}
+
+// Position is the stored resume time in seconds. A missing row is zero.
+func (p *Postgres) Position(ctx context.Context, path string) (int, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return 0, nil
+	}
+	if err := p.connect(ctx); err != nil {
+		return 0, err
+	}
+	var seconds int
+	err := p.pool.QueryRow(ctx, `SELECT seconds FROM watch WHERE path = $1`, path).Scan(&seconds)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return seconds, nil
+}
+
+// Relocate keeps the resume point when a video is renamed.
+func (p *Postgres) Relocate(ctx context.Context, from, to string) error {
+	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+	if from == "" || to == "" || from == to {
+		return nil
+	}
+	if err := p.connect(ctx); err != nil {
+		slog.Warn("🗄️ movie catalog unavailable", "err", err)
+		return err
+	}
+	if _, err := p.pool.Exec(ctx, `DELETE FROM watch WHERE path = $1`, to); err != nil {
+		return err
+	}
+	_, err := p.pool.Exec(ctx, `UPDATE watch SET path = $2, updated_at = now() WHERE path = $1`, from, to)
+	if err != nil {
+		slog.Warn("🗄️ could not move the watch position", "from", from, "to", to, "err", err)
+	}
+	return err
 }
 
 func (p *Postgres) Close() {
@@ -159,6 +247,16 @@ func (p *Postgres) connect(ctx context.Context) error {
 		ALTER TABLE movies ADD COLUMN IF NOT EXISTS episode_to int NOT NULL DEFAULT 0;
 		ALTER TABLE movies ADD COLUMN IF NOT EXISTS episode_title text NOT NULL DEFAULT '';
 		ALTER TABLE movies ADD COLUMN IF NOT EXISTS rating text NOT NULL DEFAULT '';
+	`); err != nil {
+		pool.Close()
+		return err
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS watch (
+			path text PRIMARY KEY,
+			seconds int NOT NULL,
+			updated_at timestamptz NOT NULL DEFAULT now()
+		)
 	`); err != nil {
 		pool.Close()
 		return err

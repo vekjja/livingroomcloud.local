@@ -248,6 +248,29 @@ func (l *Library) Items() []Item {
 	return items
 }
 
+// Watch is the resume time in seconds for a video. Zero means start at the beginning.
+func (l *Library) Watch(ctx context.Context, path string) (int, error) {
+	if l == nil || l.Catalog == nil {
+		return 0, nil
+	}
+	return l.Catalog.Position(ctx, strings.TrimSpace(path))
+}
+
+// RememberWatch stores a resume time. Zero clears it.
+func (l *Library) RememberWatch(ctx context.Context, path string, seconds int) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return errors.New("missing path")
+	}
+	if l == nil || l.Catalog == nil {
+		return errNoDatabase
+	}
+	if seconds < 1 {
+		return l.Catalog.Forget(ctx, path)
+	}
+	return l.Catalog.Remember(ctx, path, seconds)
+}
+
 // Source is the file to stream for a ready video.
 func (l *Library) Source(virtual string) (string, error) {
 	l.mu.Lock()
@@ -701,6 +724,7 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 
 	if l.Catalog != nil {
 		if next != virtual {
+			_ = l.Catalog.Relocate(ctx, virtual, next)
 			_ = l.Catalog.Delete(ctx, virtual)
 		}
 		if err := l.Catalog.Save(ctx, rec); err != nil {
