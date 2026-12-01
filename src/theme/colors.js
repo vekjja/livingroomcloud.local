@@ -3,10 +3,10 @@
 
 export const defaultColors = {
   primary: "#47FFF0",
-  accent: "#FF4186",
+  accent: "#FF005D",
   surface: "#333333",
   error: "#FF292C",
   success: "#17EB9D",
-  warning: "#ffa726",
-  activity: "#8400FF",
+  warning: "#8900FA",
+  activity: "#FF00A2",
 };

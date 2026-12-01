@@ -115,6 +115,7 @@ export default function MoviePlayerModule({
   const seekingRef = useRef(false);
   const listedRef = useRef(null);
   const hideControlsRef = useRef(null);
+  const clickTimerRef = useRef(null);
   const watchPathRef = useRef("");
   const watchTimeRef = useRef(0);
   const restoredRef = useRef(false);
@@ -513,6 +514,7 @@ export default function MoviePlayerModule({
 
   useEffect(() => {
     return () => {
+      clearTimeout(clickTimerRef.current);
       rememberWatch(false);
       onVideoPlaybackChange?.({ isPlaying: false, isPaused: false });
     };
@@ -559,6 +561,26 @@ export default function MoviePlayerModule({
       return;
     }
     if (!request) enterVideo();
+  };
+
+  const handleStageClick = () => {
+    if (clickTimerRef.current) {
+      clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+      return;
+    }
+    clickTimerRef.current = setTimeout(() => {
+      clickTimerRef.current = null;
+      handlePlayPause();
+    }, 280);
+  };
+
+  const handleStageDoubleClick = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    clearTimeout(clickTimerRef.current);
+    clickTimerRef.current = null;
+    handleFullscreen();
   };
 
   const playbackControls = (
@@ -748,7 +770,8 @@ export default function MoviePlayerModule({
           <Box
             ref={stageRef}
             data-dnd-scroll="true"
-            onClick={handlePlayPause}
+            onClick={handleStageClick}
+            onDoubleClick={handleStageDoubleClick}
             onMouseEnter={revealControls}
             onMouseMove={revealControls}
             onMouseLeave={() => {
@@ -811,6 +834,7 @@ export default function MoviePlayerModule({
             )}
             <Box
               onClick={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
               sx={{
                 position: "absolute",
                 left: 0,

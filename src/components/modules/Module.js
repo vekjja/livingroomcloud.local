@@ -157,6 +157,21 @@ export default function Module({
     playback,
   });
 
+  const handleDoubleClick = (event) => {
+    if (!onToggleWide) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (
+      target.closest(
+        "[data-no-dnd], input, textarea, select, button, a, label, [role='button'], .MuiSlider-root, .MuiIconButton-root, .MuiSwitch-root, .MuiCheckbox-root"
+      )
+    ) {
+      return;
+    }
+    event.preventDefault();
+    onToggleWide();
+  };
+
   const startResize = (event, edge) => {
     if (moduleConfig?.maximized) return;
     event.stopPropagation();
@@ -416,6 +431,7 @@ export default function Module({
         .filter(Boolean)
         .join(" ")}
       onClick={revealOnTouch}
+      onDoubleClick={handleDoubleClick}
       sx={{
         padding: "10px",
         margin: "10px",
