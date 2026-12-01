@@ -23,15 +23,41 @@ import { mediaActivity, useConversionActivity, useDownloadActivity } from "./act
 
 const TOOLBAR_MUSIC = { musicDir: "/Music", name: "Music" };
 
-function ViewModal({ open, onClose, title, icon: Icon, onAdd, children, wide = false, docked = false }) {
+function ViewModal({
+  open,
+  onClose,
+  title,
+  icon: Icon,
+  onAdd,
+  children,
+  wide = false,
+  screen = false,
+  docked = false,
+}) {
   return (
     <SettingsModal
       open={open}
       onClose={onClose}
       docked={docked}
-      maxWidth={wide ? false : "md"}
+      maxWidth={wide || screen ? false : "md"}
       paperSx={
-        wide
+        screen
+          ? {
+              position: "fixed",
+              top: "calc(var(--app-chrome-bottom, 116px) + 12px)",
+              right: 16,
+              bottom: 12,
+              left: 16,
+              width: "auto",
+              minWidth: 0,
+              maxWidth: "none",
+              height: "auto",
+              minHeight: 0,
+              maxHeight: "none",
+              margin: 0,
+              overflow: "hidden",
+            }
+          : wide
           ? {
               width: { xs: "99%", sm: "92vw" },
               maxWidth: { xs: "99%", sm: "1100px" },
@@ -42,8 +68,8 @@ function ViewModal({ open, onClose, title, icon: Icon, onAdd, children, wide = f
             }
           : {
               width: 560,
-              minWidth: 560,
-              maxWidth: 560,
+              minWidth: 0,
+              maxWidth: "calc(100vw - 32px)",
               height: "70vh",
               minHeight: "70vh",
               maxHeight: "70vh",
@@ -305,6 +331,7 @@ export function SystemButton({
       {panel.open ? (
         <ViewModal
           open
+          screen
           docked={panel.docked}
           onClose={panel.close}
           title={SECTIONS.system.title}

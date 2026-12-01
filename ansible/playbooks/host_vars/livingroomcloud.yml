@@ -49,14 +49,16 @@ files:
 # Saved Wi-Fi is tried at boot. After 6 misses the player shares an access
 # point named below so a phone can open http://10.0.0.10 (or
 # http://livingroomcloud.local) and choose a network. An empty password
-# leaves that access point open.
+# leaves that access point open. The radio is whichever NetworkManager
+# reports, so the same card can boot on another Pi. While joined, the radio
+# is checked on this interval and kept on the strongest access point.
 wifi:
   attempts: 6
   ap_channel: 6
   ap_prefix: 24
   ap_password: ""
-  interface: wlan0
   attempt_seconds: 10
+  steer_seconds: 120
   ap_address: 10.0.0.10
   ap_connection: livingroom-ap
   ap_ssid: Living Room Cloud

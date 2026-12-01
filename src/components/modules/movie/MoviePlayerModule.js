@@ -389,6 +389,8 @@ export default function MoviePlayerModule({
         setCurrentTime(at);
         shownSecondRef.current = Math.floor(at);
       }
+      if (seq !== seqRef.current) return;
+      player.pause();
       setIsPlaying(true);
       setIsPaused(true);
     } catch (err) {
@@ -443,6 +445,7 @@ export default function MoviePlayerModule({
     }
     const time = videoRef.current?.currentTime || 0;
     const playing = player.isPlaying();
+    const paused = player.holding();
     const seq = ++seqRef.current;
     setOpening(true);
     setAudioIndex(index);
@@ -462,6 +465,8 @@ export default function MoviePlayerModule({
         if (seq !== seqRef.current) return;
         setIsPlaying(true);
         setIsPaused(false);
+      } else if (paused) {
+        player.pause();
       }
     } catch (err) {
       if (seq !== seqRef.current) return;

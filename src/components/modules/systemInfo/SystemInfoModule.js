@@ -184,28 +184,34 @@ function shareOf(used, total) {
   return Math.max(0, Math.min(100, (used / total) * 100));
 }
 
-function FittedGauge({ value }) {
+function FittedGauge({ value, limit = 240, bound = false }) {
   const theme = useTheme();
   const ref = useRef(null);
   const [width, setWidth] = useState(180);
+  const [height, setHeight] = useState(90);
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return undefined;
     const measure = () => {
-      const column = node.clientWidth;
-      const card = node.closest(".MuiCard-root")?.clientWidth || column * 2;
-      const next = Math.max(64, Math.round(Math.min(column, card * 0.46)));
-      setWidth((prev) => (Math.abs(prev - next) < 2 ? prev : next));
+      const boxW = Math.round(node.clientWidth);
+      const boxH = Math.round(node.clientHeight);
+      let nextW = Math.max(72, Math.min(limit, boxW || limit));
+      let nextH = Math.max(bound ? 40 : 56, Math.round(nextW * 0.5));
+      if (bound && boxH > 40) {
+        nextH = Math.max(40, Math.min(nextH, boxH));
+        nextW = Math.max(72, Math.min(nextW, nextH * 2));
+      }
+      setWidth((prev) => (Math.abs(prev - nextW) < 2 ? prev : nextW));
+      setHeight((prev) => (Math.abs(prev - nextH) < 2 ? prev : nextH));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
-  const height = Math.max(52, Math.min(120, Math.round(width * 0.48)));
+  }, [bound, limit]);
   const shown = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
   return (
-    <Box ref={ref} sx={{ width: "100%", maxWidth: 240, height, flex: "0 0 auto", display: "flex", justifyContent: "center" }}>
+    <Box ref={ref} sx={{ width: "100%", height: bound ? "100%" : height, minHeight: 0, flex: bound ? "1 1 auto" : "0 0 auto", display: "flex", justifyContent: "center", alignItems: "center" }}>
       <Gauge
         value={shown}
         valueMin={0}
@@ -257,19 +263,20 @@ function memoryDetail(used, total) {
   return `${bytesToHumanReadable(used)} / ${bytesToHumanReadable(total)}`;
 }
 
-function Meter({ label, icon, value, detail }) {
+function Meter({ label, icon, value, detail, limit, bound = false }) {
   return (
     <Box
       sx={{
         minWidth: 0,
         minHeight: 0,
+        height: bound ? "100%" : "auto",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
       }}
     >
       <SectionLabel icon={icon}>{label}</SectionLabel>
-      <FittedGauge value={value} />
+      <FittedGauge value={value} limit={limit} bound={bound} />
       <Typography
         variant="caption"
         color="text.secondary"
@@ -287,29 +294,36 @@ function rateLabel(bytesPerSecond) {
   return `${bytesToHumanReadable(n)}/s`;
 }
 
-const TRAFFIC_SLOT = 8;
+const TRAFFIC_SLOT = 5;
+const TRAFFIC_MAX_HEIGHT = 96;
 
 function barHeight(value, peak, height) {
   if (!(value > 0) || !(peak > 0)) return 0;
   return Math.max(2, Math.round((value / peak) * height));
 }
 
-function TrafficChart({ deviceInfo }) {
+function TrafficChart({ deviceInfo, bound = false }) {
   const theme = useTheme();
   const ref = useRef(null);
   const sampleId = useRef(0);
+  const barsRef = useRef(null);
   const [width, setWidth] = useState(240);
+  const [height, setHeight] = useState(72);
   const [samples, setSamples] = useState([]);
   useLayoutEffect(() => {
     const node = ref.current;
-    if (!node) return undefined;
+    const bars = barsRef.current;
+    if (!node || !bars) return undefined;
     const measure = () => {
-      const next = Math.max(96, Math.round(node.clientWidth));
-      setWidth((prev) => (Math.abs(prev - next) < 2 ? prev : next));
+      const nextW = Math.max(96, Math.round(node.clientWidth));
+      const nextH = Math.max(64, Math.round(bars.clientHeight));
+      setWidth((prev) => (Math.abs(prev - nextW) < 2 ? prev : nextW));
+      setHeight((prev) => (Math.abs(prev - nextH) < 2 ? prev : nextH));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
+    observer.observe(bars);
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
@@ -327,52 +341,77 @@ function TrafficChart({ deviceInfo }) {
   const maxDown = visible.reduce((peak, point) => Math.max(peak, point.down), 0);
   const maxUp = visible.reduce((peak, point) => Math.max(peak, point.up), 0);
   const peak = Math.max(maxDown, maxUp);
-  const height = Math.max(48, Math.min(84, Math.round(width * 0.28)));
   const reading = (color, label, value, max) => (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0 }}>
+    <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0, flex: "0 1 auto" }}>
       <Box sx={{ width: 8, height: 8, borderRadius: 0.5, bgcolor: color, flex: "0 0 auto" }} />
-      <Typography variant="caption" color="text.secondary" sx={{ ...usageCaptionSx, textTransform: "none" }}>
-        {label} {rateLabel(value)} · max {rateLabel(max)}
+      <Typography noWrap variant="caption" color="text.secondary" sx={{ ...usageCaptionSx, textTransform: "none" }}>
+        {label}
+      </Typography>
+      <Typography noWrap variant="caption" color="text.secondary" sx={{ ...usageCaptionSx, textTransform: "none" }}>
+        {rateLabel(value)} · max {rateLabel(max)}
       </Typography>
     </Box>
   );
   return (
-    <Box ref={ref} sx={{ width: "100%", minWidth: 0 }}>
+    <Box
+      ref={ref}
+      sx={{
+        width: "100%",
+        minWidth: 0,
+        flex: bound ? "1 1 auto" : "0 0 auto",
+        minHeight: bound ? 0 : "auto",
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
       <Box
+        ref={barsRef}
         sx={{
           display: "flex",
           alignItems: "flex-end",
           justifyContent: "flex-end",
-          gap: "3px",
+          gap: "1px",
           width: "100%",
-          height,
+          flex: bound ? "1 1 auto" : "0 0 auto",
+          height: bound ? "auto" : TRAFFIC_MAX_HEIGHT,
+          maxHeight: TRAFFIC_MAX_HEIGHT,
+          minHeight: bound ? 36 : 64,
           mt: 0.75,
           overflow: "hidden",
         }}
       >
-        {visible.map((point) => (
-          <Box
-            key={point.id}
-            sx={{ display: "flex", alignItems: "flex-end", gap: "1px", height: "100%", flex: "0 0 auto" }}
-          >
+        {visible.map((point) => {
+          const quiet = !(point.down > 0) && !(point.up > 0);
+          return (
             <Box
-              sx={{
-                width: 2,
-                height: barHeight(point.down, peak, height),
-                bgcolor: theme.palette.primary.main,
-              }}
-            />
-            <Box
-              sx={{
-                width: 2,
-                height: barHeight(point.up, peak, height),
-                bgcolor: theme.palette.activity.main,
-              }}
-            />
-          </Box>
-        ))}
+              key={point.id}
+              sx={{ display: "flex", alignItems: "flex-end", gap: "1px", height: "100%", flex: "0 0 auto" }}
+            >
+              {quiet ? (
+                <Box sx={{ width: 3, height: 2, bgcolor: "rgba(255,255,255,0.22)" }} />
+              ) : (
+                <>
+                  <Box
+                    sx={{
+                      width: 2,
+                      height: barHeight(point.down, peak, height),
+                      bgcolor: theme.palette.primary.main,
+                    }}
+                  />
+                  <Box
+                    sx={{
+                      width: 2,
+                      height: barHeight(point.up, peak, height),
+                      bgcolor: theme.palette.activity.main,
+                    }}
+                  />
+                </>
+              )}
+            </Box>
+          );
+        })}
       </Box>
-      <Box sx={{ display: "flex", justifyContent: "center", columnGap: 2, rowGap: 0, flexWrap: "wrap", mt: 0.5 }}>
+      <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 2, rowGap: 0.25, mt: 0.5, flex: "0 0 auto" }}>
         {reading(theme.palette.primary.main, "Down", latest.down, maxDown)}
         {reading(theme.palette.activity.main, "Up", latest.up, maxUp)}
       </Box>
@@ -413,7 +452,7 @@ function DiskBar({ used, total }) {
   );
 }
 
-function SystemBody({ deviceInfo, config }) {
+function SystemBody({ deviceInfo, config, fill = true, bound = false }) {
   if (!deviceInfo) return <EmptyNote>Waiting for this computer</EmptyNote>;
   const cpu = Number(deviceInfo.cpu_percent) || 0;
   const total = Number(deviceInfo.total_heap) || 0;
@@ -428,11 +467,13 @@ function SystemBody({ deviceInfo, config }) {
       sx={{
         display: "flex",
         flexDirection: "column",
-        flex: "0 0 auto",
-        gap: 1.5,
+        flex: bound ? "1 1 auto" : fill ? "1 1 auto" : "0 0 auto",
+        gap: bound ? 1 : 1.5,
         minWidth: 0,
         width: "100%",
-        height: "auto",
+        height: fill || bound ? "100%" : "auto",
+        minHeight: bound ? 0 : fill ? "min-content" : 0,
+        overflow: bound ? "hidden" : "visible",
       }}
     >
       <Box
@@ -455,17 +496,19 @@ function SystemBody({ deviceInfo, config }) {
           display: "grid",
           gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr))",
           gap: 1,
-          flex: "0 0 auto",
+          flex: bound ? "1 1 auto" : "0 0 auto",
+          minHeight: bound ? 0 : "auto",
+          maxHeight: bound ? 150 : "none",
           minWidth: 0,
           alignItems: "start",
         }}
       >
-        <Meter label="CPU" icon={SECTIONS.cpu.icon} value={cpu} detail={cpuDetail(cpu, deviceInfo.cpu_cores)} />
-        <Meter label="Memory" icon={SECTIONS.memory.icon} value={shareOf(used, total)} detail={memoryDetail(used, total)} />
+        <Meter label="CPU" icon={SECTIONS.cpu.icon} value={cpu} detail={cpuDetail(cpu, deviceInfo.cpu_cores)} limit={bound ? 200 : fill ? 240 : 168} bound={bound} />
+        <Meter label="Memory" icon={SECTIONS.memory.icon} value={shareOf(used, total)} detail={memoryDetail(used, total)} limit={bound ? 200 : fill ? 240 : 168} bound={bound} />
       </Box>
-      <Box sx={{ flex: "0 0 auto", minWidth: 0, width: "100%" }}>
+      <Box sx={{ flex: bound ? "1 1 auto" : "0 0 auto", minHeight: bound ? 0 : "auto", maxHeight: bound ? 150 : "none", minWidth: 0, width: "100%", display: "flex", flexDirection: "column" }}>
         <SectionLabel icon={SECTIONS.network.icon}>Network</SectionLabel>
-        <TrafficChart deviceInfo={deviceInfo} />
+        <TrafficChart deviceInfo={deviceInfo} bound={bound} />
       </Box>
       <Box sx={{ flex: "0 0 auto", minWidth: 0, width: "100%" }}>
         <SectionLabel icon={SECTIONS.storage.icon}>Storage</SectionLabel>
@@ -549,12 +592,35 @@ export default function SystemInfoModule({
   } else if (info === "storage") {
     body = <StorageBody deviceInfo={deviceInfo} />;
   } else if (info === "system") {
-    body = <SystemBody deviceInfo={deviceInfo} config={config} />;
+    body = <SystemBody deviceInfo={deviceInfo} config={config} fill={!panel} bound={panel} />;
   }
 
   const Frame = panel ? Box : Module;
   const frameProps = panel
-    ? { sx: { display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "auto" } }
+    ? {
+        sx: {
+          display: "flex",
+          flexDirection: "column",
+          flex: "1 1 auto",
+          alignSelf: "stretch",
+          minHeight: 0,
+          height: "100%",
+          overflow: "hidden",
+          "& > .MuiCard-root": {
+            flex: "1 1 auto",
+            display: "flex",
+            flexDirection: "column",
+            minHeight: 0,
+            height: "100%",
+            overflow: "hidden",
+          },
+          "& .MuiCardContent-root > .MuiBox-root": {
+            overflow: "hidden",
+            minHeight: 0,
+            flex: "1 1 auto",
+          },
+        },
+      }
     : {
         moduleConfig: module,
         online: deviceOnline,
@@ -586,8 +652,8 @@ export default function SystemInfoModule({
       <InfoCard
         embedded
         fluid
-        scale
-        fit={info === "system"}
+        scale={!panel}
+        fit={info === "system" && !panel}
         center={info !== "system"}
         hug={info !== "storage" && info !== "system"}
         minHeight="auto"

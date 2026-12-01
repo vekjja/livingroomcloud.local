@@ -1,0 +1,7 @@
+[Unit]
+Description=Keep Living Room Cloud on the strongest access point
+After=NetworkManager.service livingroom-wifi.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/livingroom-wifi tune

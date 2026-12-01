@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep Living Room Cloud on the strongest access point
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec={{ wifi.steer_seconds }}s
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

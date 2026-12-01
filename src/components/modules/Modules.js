@@ -213,7 +213,11 @@ function PlacedModule({ module, box, front, onSelect, onMoveStart, children }) {
   // sibling can cover them. Drag replaces it with the move offset.
   useLayoutEffect(() => {
     const node = nodeRef.current;
-    if (!node || node.dataset.dragging) return;
+    if (!node) return;
+    if (node.dataset.dragging === "true") {
+      node.style.transform = `translate3d(${node.dataset.dragX || 0}px, ${node.dataset.dragY || 0}px, 0)`;
+      return;
+    }
     node.style.transform = "translate3d(0, 0, 0)";
   });
 
@@ -388,7 +392,6 @@ export default function Modules({
 
   const startMove = (key, box, event) => {
     if (metricsRef.current.items.some((item) => item.key === key && item.maximized)) return;
-    if (layoutRef.current.stacked) return;
     if (!event.isPrimary || event.button !== 0) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -415,7 +418,6 @@ export default function Modules({
       if (!current.active) {
         if (Math.hypot(dx, dy) < MOVE_THRESHOLD) return;
         current.active = true;
-        setFrontKey(key);
         const node = boardRef.current?.querySelector(
           `[data-module-key="${key}"]`
         );
@@ -424,6 +426,7 @@ export default function Modules({
           node.dataset.dragging = "true";
           node.style.willChange = "transform";
         }
+        setFrontKey(key);
       }
       const slot = clampSlot(
         current.x + dx,
@@ -434,7 +437,11 @@ export default function Modules({
       );
       current.slot = slot;
       if (current.node) {
-        current.node.style.transform = `translate3d(${slot.x - current.x}px, ${slot.y - current.y}px, 0)`;
+        const dragX = slot.x - current.x;
+        const dragY = slot.y - current.y;
+        current.node.dataset.dragX = String(dragX);
+        current.node.dataset.dragY = String(dragY);
+        current.node.style.transform = `translate3d(${dragX}px, ${dragY}px, 0)`;
       }
       const board = boardRef.current;
       if (board) {
@@ -451,9 +458,11 @@ export default function Modules({
       moveRef.current = null;
       if (current?.node) {
         delete current.node.dataset.dragging;
+        delete current.node.dataset.dragX;
+        delete current.node.dataset.dragY;
         current.node.style.willChange = "";
         current.node.style.transform = "translate3d(0, 0, 0)";
-        if (current.slot) {
+        if (current.slot && !layoutRef.current.stacked) {
           current.node.style.left = `${current.slot.x}px`;
           current.node.style.top = `${current.slot.y}px`;
         }
@@ -464,8 +473,43 @@ export default function Modules({
         click.stopPropagation();
       };
       window.addEventListener("click", suppressClick, true);
-      setTimeout(() => window.removeEventListener("click", suppressClick, true), 0);
+      window.addEventListener("dblclick", suppressClick, true);
+      setTimeout(() => {
+        window.removeEventListener("click", suppressClick, true);
+        window.removeEventListener("dblclick", suppressClick, true);
+      }, 400);
       const items = metricsRef.current.items;
+      if (layoutRef.current.stacked) {
+        const visibleIdx = [];
+        items.forEach((item, index) => {
+          if (!item.minimized) visibleIdx.push(index);
+        });
+        const visible = visibleIdx.map((index) => items[index]);
+        const moving = visible.find((item) => item.key === key);
+        if (!moving) return;
+        const others = visible.filter((item) => item.key !== key);
+        let insert = others.length;
+        let stackY = 0;
+        for (let i = 0; i < others.length; i += 1) {
+          const h = moduleHeight(others[i], metricsRef.current.heights);
+          if (current.slot.y < stackY + h / 2) {
+            insert = i;
+            break;
+          }
+          stackY += h;
+        }
+        const nextVisible = others.slice();
+        nextVisible.splice(insert, 0, moving);
+        const next = items.slice();
+        nextVisible.forEach((item, index) => {
+          next[visibleIdx[index]] = item;
+        });
+        const orderChanged = nextVisible.some((item, index) => item.key !== visible[index].key);
+        if (!orderChanged) return;
+        setModules(next);
+        saveConfig({ modules: next });
+        return;
+      }
       const active = items.find((item) => item.key === key);
       if (!active) return;
       if (active.x === current.slot.x && active.y === current.slot.y) return;

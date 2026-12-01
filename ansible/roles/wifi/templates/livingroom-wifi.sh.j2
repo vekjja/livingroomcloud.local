@@ -2,10 +2,11 @@
 # Join the saved Wi-Fi network. After {{ wifi.attempts }} misses, share an access
 # point so a phone can open Living Room Cloud and choose a network.
 
-IFACE="{{ wifi.interface }}"
 AP="{{ wifi.ap_connection }}"
 ATTEMPTS={{ wifi.attempts }}
 WAIT={{ wifi.attempt_seconds }}
+# A smaller gap is just scan noise and would drop the link to chase it.
+MARGIN=8
 
 log() {
   echo "livingroom-wifi: $*"
@@ -13,6 +14,12 @@ log() {
 
 if ! command -v nmcli >/dev/null 2>&1; then
   log "NetworkManager is not installed"
+  exit 0
+fi
+
+exec 9>/run/livingroom-wifi.lock
+if ! flock -n 9; then
+  log "already running"
   exit 0
 fi
 
@@ -25,25 +32,178 @@ done
 
 nmcli radio wifi on || true
 
-if ! nmcli -t -f DEVICE,TYPE device | grep -qx "${IFACE}:wifi"; then
-  log "no ${IFACE} radio"
+# Devices come from NetworkManager. The same card may boot on another Pi,
+# and a board may have more than one radio.
+wifi_devices() {
+  local line dev type
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    type="${line##*:}"
+    dev="${line%%:*}"
+    [ "$type" = "wifi" ] || continue
+    [ -n "$dev" ] && [ "$dev" != "--" ] || continue
+    printf '%s\n' "$dev"
+  done < <(nmcli -t -f DEVICE,TYPE device 2>/dev/null || true)
+}
+
+if ! wifi_devices | grep -q .; then
+  log "no wifi radio"
   exit 0
 fi
 
-client_online() {
-  local state con mode addr
-  state=$(nmcli -g GENERAL.STATE device show "$IFACE" 2>/dev/null || true)
+# A profile saved on another board may name a radio this one does not have.
+unbind_missing_radio() {
+  local name="$1" bound
+  bound=$(nmcli -g connection.interface-name connection show "$name" 2>/dev/null || true)
+  [ -n "$bound" ] && [ "$bound" != "--" ] || return 0
+  if ! wifi_devices | grep -qx "$bound"; then
+    nmcli connection modify "$name" connection.interface-name "" || true
+    log "${name} is not pinned to ${bound}"
+  fi
+}
+
+client_on() {
+  local dev="$1" state con mode addr
+  state=$(nmcli -g GENERAL.STATE device show "$dev" 2>/dev/null || true)
   case "$state" in
     100*|connected*) ;;
     *) return 1 ;;
   esac
-  con=$(nmcli -g GENERAL.CONNECTION device show "$IFACE" 2>/dev/null || true)
+  con=$(nmcli -g GENERAL.CONNECTION device show "$dev" 2>/dev/null || true)
   [ -n "$con" ] || return 1
   [ "$con" = "$AP" ] && return 1
   mode=$(nmcli -g 802-11-wireless.mode connection show "$con" 2>/dev/null || true)
   [ "$mode" = "ap" ] && return 1
-  addr=$(nmcli -g IP4.ADDRESS device show "$IFACE" 2>/dev/null || true)
+  addr=$(nmcli -g IP4.ADDRESS device show "$dev" 2>/dev/null || true)
   [ -n "$addr" ]
+}
+
+ap_online() {
+  local dev con mode
+  while IFS= read -r dev; do
+    con=$(nmcli -g GENERAL.CONNECTION device show "$dev" 2>/dev/null || true)
+    [ "$con" = "$AP" ] && return 0
+    [ -n "$con" ] || continue
+    mode=$(nmcli -g 802-11-wireless.mode connection show "$con" 2>/dev/null || true)
+    [ "$mode" = "ap" ] && return 0
+  done < <(wifi_devices)
+  return 1
+}
+
+clear_bssid() {
+  local name="$1" current
+  current=$(nmcli -g 802-11-wireless.bssid connection show "$name" 2>/dev/null || true)
+  [ -n "$current" ] && [ "$current" != "--" ] || return 0
+  nmcli connection modify "$name" 802-11-wireless.bssid "" || true
+}
+
+client_online() {
+  local dev
+  while IFS= read -r dev; do
+    client_on "$dev" && return 0
+  done < <(wifi_devices)
+  return 1
+}
+
+# Keep each client radio awake and pinned to the strongest access point
+# for its network. The pin stays until a later check finds a stronger one.
+tune_client() {
+  local dev
+  while IFS= read -r dev; do
+    tune_device "$dev"
+  done < <(wifi_devices)
+}
+
+tune_device() {
+  local dev="$1" con ssid save target moved action bssid saved
+  client_on "$dev" || return 0
+  con=$(nmcli -g GENERAL.CONNECTION device show "$dev" 2>/dev/null || true)
+  [ -n "$con" ] || return 0
+  save=$(nmcli -g 802-11-wireless.powersave connection show "$con" 2>/dev/null || true)
+  if [ "$save" != "2" ] && [ "$save" != "disable" ]; then
+    nmcli connection modify "$con" 802-11-wireless.powersave 2 || true
+    log "keeping ${dev} awake"
+  fi
+  ssid=$(nmcli -g 802-11-wireless.ssid connection show "$con" 2>/dev/null || true)
+  target=""
+  if [ -n "$ssid" ] && command -v python3 >/dev/null 2>&1; then
+    target=$(python3 - "$dev" "$ssid" "$MARGIN" <<'PY'
+import subprocess, sys
+iface, ssid, margin = sys.argv[1], sys.argv[2], int(sys.argv[3])
+try:
+    out = subprocess.check_output(
+        ["nmcli", "-t", "-f", "IN-USE,BSSID,SSID,CHAN,SIGNAL", "device", "wifi", "list", "ifname", iface, "--rescan", "yes"],
+        text=True,
+    )
+except (OSError, subprocess.CalledProcessError):
+    raise SystemExit
+def fields(line):
+    parts, cur, esc = [], "", False
+    for ch in line.rstrip("\n"):
+        if esc:
+            cur += ch
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    return parts
+current = None
+best = None
+for line in out.splitlines():
+    row = fields(line)
+    if len(row) < 5 or row[2] != ssid:
+        continue
+    try:
+        signal = int(row[4])
+    except ValueError:
+        continue
+    item = (signal, row[1])
+    if row[0] == "*":
+        current = item
+    if best is None or signal > best[0]:
+        best = item
+if best is None:
+    raise SystemExit
+if current is None or (best[1] != current[1] and best[0] >= current[0] + margin):
+    print("move " + best[1])
+else:
+    print("pin " + current[1])
+PY
+)
+  fi
+  moved=0
+  if [ -n "$target" ]; then
+    action="${target%% *}"
+    bssid="${target#* }"
+    case "$action" in
+      move)
+        log "joining the strongest access point on ${dev}"
+        nmcli connection modify "$con" 802-11-wireless.bssid "$bssid" || true
+        nmcli -w "$WAIT" connection up "$con" ifname "$dev" || true
+        moved=1
+        ;;
+      pin)
+        saved=$(nmcli -g 802-11-wireless.bssid connection show "$con" 2>/dev/null || true)
+        if [ "${saved,,}" != "${bssid,,}" ]; then
+          nmcli connection modify "$con" 802-11-wireless.bssid "$bssid" || true
+          log "staying on the strongest access point on ${dev}"
+        fi
+        ;;
+    esac
+  fi
+  if [ "$moved" -eq 0 ] && [ "$save" != "2" ] && [ "$save" != "disable" ]; then
+    nmcli device reapply "$dev" || nmcli -w "$WAIT" connection up "$con" ifname "$dev" || true
+  fi
+  if [ -x /usr/sbin/tc ]; then
+    /usr/sbin/tc qdisc replace dev "$dev" root fq_codel || true
+  elif [ -x /sbin/tc ]; then
+    /sbin/tc qdisc replace dev "$dev" root fq_codel || true
+  fi
 }
 
 saved_client() {
@@ -70,31 +230,68 @@ saved_client() {
   printf '%s\n' "$best"
 }
 
-if client_online; then
-  log "already connected"
+# Recheck while the client is up. A dead pin must not block the next join,
+# and this never starts the setup access point.
+steer() {
+  if client_online; then
+    tune_client
+    return 0
+  fi
+  if ap_online; then
+    return 0
+  fi
+  if client=$(saved_client); then
+    unbind_missing_radio "$client"
+    clear_bssid "$client"
+    nmcli -w "$WAIT" connection up "$client" || true
+  fi
+  if client_online; then
+    tune_client
+  fi
+}
+
+if [ "${1:-}" = "tune" ]; then
+  steer
   exit 0
+fi
+
+if client_online; then
+  tune_client
+  if client_online; then
+    log "already connected"
+    exit 0
+  fi
 fi
 
 for attempt in $(seq 1 "$ATTEMPTS"); do
   if client_online; then
-    log "connected"
-    exit 0
+    tune_client
+    if client_online; then
+      log "connected"
+      exit 0
+    fi
   fi
   if client=$(saved_client); then
     log "attempt ${attempt} of ${ATTEMPTS}: ${client}"
+    unbind_missing_radio "$client"
+    clear_bssid "$client"
     nmcli -w "$WAIT" connection up "$client" || true
   else
     log "attempt ${attempt} of ${ATTEMPTS}: no saved network"
     sleep 2
   fi
   if client_online; then
-    log "connected"
-    exit 0
+    tune_client
+    if client_online; then
+      log "connected"
+      exit 0
+    fi
   fi
   log "attempt ${attempt} failed"
 done
 
 log "starting access point ${AP}"
+unbind_missing_radio "$AP"
 if nmcli connection up "$AP"; then
   exit 0
 fi

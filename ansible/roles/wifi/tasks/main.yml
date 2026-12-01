@@ -5,6 +5,7 @@
       - network-manager
       - dnsmasq-base
       - avahi-daemon
+      - iproute2
     state: present
     update_cache: true
 
@@ -63,6 +64,24 @@
   when: polkit_rule.changed or polkit_pkla.changed
   failed_when: false
 
+- name: Keep the Wi-Fi radio awake
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/NetworkManager/conf.d/wifi-powersave.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [connection]
+      wifi.powersave = 2
+  register: wifi_powersave
+
+- name: Apply the Wi-Fi power setting
+  become: true
+  ansible.builtin.command: nmcli general reload conf
+  when: wifi_powersave.changed
+  changed_when: true
+
 - name: Install the access point profile
   become: true
   ansible.builtin.template:
@@ -106,6 +125,34 @@
     enabled: true
     daemon_reload: true
     state: "{{ 'restarted' if (wifi_script.changed or wifi_unit.changed or ap_profile.changed) else 'started' }}"
+
+- name: Install the access-point check
+  become: true
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - src: livingroom-wifi-steer.service.j2
+      dest: /etc/systemd/system/livingroom-wifi-steer.service
+      mode: "0644"
+    - src: livingroom-wifi-steer.timer.j2
+      dest: /etc/systemd/system/livingroom-wifi-steer.timer
+      mode: "0644"
+    - src: livingroom-wifi.dispatcher.j2
+      dest: /etc/NetworkManager/dispatcher.d/50-livingroom-wifi
+      mode: "0755"
+  register: wifi_steer
+
+- name: Keep the client on the strongest access point
+  become: true
+  ansible.builtin.systemd:
+    name: livingroom-wifi-steer.timer
+    enabled: true
+    daemon_reload: true
+    state: "{{ 'restarted' if (wifi_steer.results | default([]) | selectattr('changed') | list | length > 0) else 'started' }}"
 
 - name: Enable Avahi
   become: true

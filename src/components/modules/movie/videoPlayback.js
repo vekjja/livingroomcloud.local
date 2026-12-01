@@ -34,7 +34,29 @@ function bufferedRanges(video) {
 }
 
 export function createVideoPlayback(video, hooks = {}) {
+  // video.pause() makes the browser drop the download. Holding playback at
+  // rate 0 keeps the element in the playing state, so the file keeps buffering
+  // while the picture stays still.
+  let held = false;
+  let resumeTries = 0;
+  let poll = 0;
   const reportBuffer = () => hooks.onBuffer?.(bufferedRanges(video));
+  const stopPoll = () => {
+    clearInterval(poll);
+    poll = 0;
+  };
+  const startPoll = () => {
+    if (poll) return;
+    poll = setInterval(reportBuffer, 400);
+  };
+  const hold = () => {
+    held = true;
+    resumeTries = 0;
+    video.playbackRate = 0;
+    startPoll();
+    const pending = video.play();
+    if (pending && typeof pending.catch === "function") pending.catch(() => {});
+  };
   const onTime = () => {
     hooks.onTime?.(video.currentTime, video.duration || 0);
     reportBuffer();
@@ -43,23 +65,49 @@ export function createVideoPlayback(video, hooks = {}) {
   const onError = () => {
     if (video.getAttribute("src")) hooks.onError?.(new Error(mediaError(video)));
   };
+  const onSeeked = () => {
+    reportBuffer();
+    if (!held) return;
+    video.playbackRate = 0;
+    if (video.paused) {
+      const pending = video.play();
+      if (pending && typeof pending.catch === "function") pending.catch(() => {});
+    }
+  };
+  const onPause = () => {
+    if (!held || resumeTries > 2) return;
+    resumeTries += 1;
+    video.playbackRate = 0;
+    const pending = video.play();
+    if (pending && typeof pending.catch === "function") pending.catch(() => {});
+  };
   video.addEventListener("timeupdate", onTime);
   video.addEventListener("progress", reportBuffer);
   video.addEventListener("loadeddata", reportBuffer);
-  video.addEventListener("seeked", reportBuffer);
+  video.addEventListener("seeked", onSeeked);
+  video.addEventListener("pause", onPause);
   video.addEventListener("ended", onEnded);
   video.addEventListener("error", onError);
 
   return {
     async load(url) {
+      held = false;
+      stopPoll();
+      video.playbackRate = 1;
       video.preload = "auto";
       video.src = url;
       video.load();
       await waitFor(video, "loadedmetadata", "error", "abort");
       hooks.onReady?.({ duration: video.duration || 0 });
     },
-    play: () => video.play(),
-    pause: () => video.pause(),
+    play() {
+      held = false;
+      stopPoll();
+      video.playbackRate = 1;
+      return video.play();
+    },
+    pause: () => hold(),
+    holding: () => held,
     async seek(seconds) {
       const seeked = waitFor(video, "seeked", "error");
       video.currentTime = seconds;
@@ -91,8 +139,11 @@ export function createVideoPlayback(video, hooks = {}) {
       video.appendChild(node);
       show();
     },
-    isPlaying: () => !video.paused && !video.ended,
+    isPlaying: () => !held && !video.paused && !video.ended,
     stop() {
+      held = false;
+      stopPoll();
+      video.playbackRate = 1;
       video.pause();
       video.removeAttribute("src");
       video.load();
@@ -102,7 +153,8 @@ export function createVideoPlayback(video, hooks = {}) {
       video.removeEventListener("timeupdate", onTime);
       video.removeEventListener("progress", reportBuffer);
       video.removeEventListener("loadeddata", reportBuffer);
-      video.removeEventListener("seeked", reportBuffer);
+      video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("pause", onPause);
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("error", onError);
     },

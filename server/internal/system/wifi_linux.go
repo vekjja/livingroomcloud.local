@@ -117,21 +117,16 @@ func ensureAPConnection(ctx context.Context) (string, error) {
 	if _, err := nmcli(ctx, "connection", "show", defaultAPConnection); err == nil {
 		return defaultAPConnection, nil
 	}
-	iface := "wlan0"
-	if text, err := nmcli(ctx, "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"); err == nil {
-		if dev, ok := chooseWifiDevice(parseDeviceLines(text)); ok && dev.Device != "" {
-			iface = dev.Device
-		}
-	}
 	if _, err := nmcli(ctx, "connection", "add",
 		"type", "wifi",
-		"ifname", iface,
+		"ifname", wifiIfname(ctx),
 		"con-name", defaultAPConnection,
 		"autoconnect", "no",
 		"ssid", defaultAPSSID,
 	); err != nil {
 		return "", err
 	}
+	releaseWifiBinding(ctx, defaultAPConnection)
 	if _, err := nmcli(ctx, "connection", "modify", defaultAPConnection,
 		"802-11-wireless.mode", "ap",
 		"802-11-wireless.band", "bg",
@@ -269,12 +264,7 @@ func ensureClientConnection(ctx context.Context, ssid, password string) (string,
 	} else if ok {
 		return name, false, nil
 	}
-	iface := "wlan0"
-	if text, err := nmcli(ctx, "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"); err == nil {
-		if dev, ok := chooseWifiDevice(parseDeviceLines(text)); ok && dev.Device != "" {
-			iface = dev.Device
-		}
-	}
+	iface := wifiIfname(ctx)
 	conName := ssid
 	if conName == defaultAPConnection {
 		conName = ssid + " client"
@@ -321,9 +311,29 @@ func ensureClientConnection(ctx context.Context, ssid, password string) (string,
 			}
 			return "", false, fmt.Errorf("%s", stripSecret(err2.Error(), password))
 		}
+		releaseWifiBinding(ctx, conName)
 		return conName, true, nil
 	}
+	releaseWifiBinding(ctx, conName)
 	return conName, false, nil
+}
+
+// wifiIfname is a radio NetworkManager can use to create a profile.
+// The saved profile is not left bound to that name.
+func wifiIfname(ctx context.Context) string {
+	text, err := nmcli(ctx, "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device")
+	if err != nil {
+		return "*"
+	}
+	dev, ok := chooseWifiDevice(parseDeviceLines(text))
+	if !ok || dev.Device == "" {
+		return "*"
+	}
+	return dev.Device
+}
+
+func releaseWifiBinding(ctx context.Context, name string) {
+	_, _ = nmcli(ctx, "connection", "modify", name, "connection.interface-name", "")
 }
 
 func clientConnectionForSSID(ctx context.Context, ssid string) (string, bool, error) {
