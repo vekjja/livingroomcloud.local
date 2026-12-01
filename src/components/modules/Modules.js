@@ -58,7 +58,8 @@ function moduleHeight(item, heights) {
     !customHeight && item.size && MODULE_SIZES[item.size] && !item.wide
       ? MODULE_SIZES[item.size].height + MODULE_GUTTER * 2
       : 0;
-  const preferred = customHeight || presetHeight || 0;
+  if (customHeight) return customHeight;
+  const preferred = presetHeight || 0;
   return Math.max(preferred, measured || 0) || estimateHeight(item);
 }
 
@@ -100,34 +101,52 @@ function showModule(module) {
   };
 }
 
+function stackWidth(item, board, preview) {
+  if (!item || item.wide || item.maximized) return board;
+  const previewWidth =
+    preview && item.key === preview.key && Number(preview.width) > 0
+      ? Number(preview.width)
+      : 0;
+  const savedWidth =
+    !previewWidth && item.size === "custom" && Number(item.width) > 0
+      ? Number(item.width)
+      : 0;
+  const width = previewWidth || savedWidth;
+  if (!width) return board;
+  return Math.min(board, Math.max(1, Math.round(width) + MODULE_GUTTER * 2));
+}
+
 function stackModules(items, heights, board, preview) {
   const boxes = new Map();
   let y = 0;
   items.forEach((item) => {
-    const h =
-      preview && item.key === preview.key
+    const previewHeight =
+      preview && item.key === preview.key && Number(preview.height) > 0
         ? Math.max(1, Math.round(preview.height) + MODULE_GUTTER * 2)
-        : moduleHeight(item, heights);
-    boxes.set(item.key, { x: 0, y, w: board, h });
+        : 0;
+    const h = previewHeight || moduleHeight(item, heights);
+    boxes.set(item.key, { x: 0, y, w: stackWidth(item, board, preview), h });
     y += h;
   });
   return { boxes, height: y, stacked: true };
 }
 
 function slotSize(item, heights, board, size) {
-  if (size) {
-    const w = item?.wide
-      ? board
-      : Math.min(board, Math.max(1, Math.round(size.width)) + MODULE_GUTTER * 2);
-    return {
-      w: Math.max(1, w),
-      h: Math.max(1, Math.round(size.height) + MODULE_GUTTER * 2),
-    };
-  }
-  return {
+  const base = {
     w: Math.max(1, moduleSlotWidth(item, board) || board || 1),
     h: moduleHeight(item, heights),
   };
+  if (!size) return base;
+  const w = item?.wide
+    ? board
+    : Number(size.width) > 0
+      ? Math.min(board, Math.max(1, Math.round(size.width)) + MODULE_GUTTER * 2)
+      : base.w;
+  const h =
+    Number(size.height) > 0
+      ? Math.max(1, Math.round(size.height) + MODULE_GUTTER * 2)
+      : base.h;
+  return { w: Math.max(1, w), h };
 }
 
 // A new module opens in the middle of the visible dashboard. Later ones sit

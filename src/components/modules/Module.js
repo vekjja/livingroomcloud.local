@@ -25,6 +25,37 @@ const WINDOW_ICON_SX = {
 
 const MIN_MODULE_WIDTH = 120;
 const MIN_MODULE_HEIGHT = 88;
+const RESIZE_EDGE = 14;
+const RESIZE_CORNER = 20;
+const RESIZE_SKIP =
+  "button, a, input, textarea, select, label, [role='button'], .MuiIconButton-root, .MuiSlider-root, .MuiSwitch-root, .MuiCheckbox-root";
+
+function resizeEdge(clientX, clientY, rect) {
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  if (x < 0 || y < 0 || x > rect.width || y > rect.height) return "";
+  const left = x <= RESIZE_CORNER;
+  const right = rect.width - x <= RESIZE_CORNER;
+  const top = y <= RESIZE_CORNER;
+  const bottom = rect.height - y <= RESIZE_CORNER;
+  if (top && left) return "nw";
+  if (top && right) return "ne";
+  if (bottom && left) return "sw";
+  if (bottom && right) return "se";
+  if (y <= RESIZE_EDGE) return "n";
+  if (rect.height - y <= RESIZE_EDGE) return "s";
+  if (x <= RESIZE_EDGE) return "w";
+  if (rect.width - x <= RESIZE_EDGE) return "e";
+  return "";
+}
+
+function resizeCursor(edge) {
+  if (edge === "n" || edge === "s") return "ns-resize";
+  if (edge === "e" || edge === "w") return "ew-resize";
+  if (edge === "nw" || edge === "se") return "nwse-resize";
+  if (edge === "ne" || edge === "sw") return "nesw-resize";
+  return "";
+}
 const SCALE_BASIS = 340;
 const MIN_SCALE = 0.85;
 
@@ -188,7 +219,8 @@ export default function Module({
       height: rect.height,
       left: origin.x,
       top: origin.y,
-      horizontal: edge !== "n" && edge !== "s",
+      edge,
+      horizontal: !wide && edge !== "n" && edge !== "s",
       vertical: edge !== "e" && edge !== "w",
       moveLeft: edge === "w" || edge === "nw" || edge === "sw",
       moveTop: edge === "n" || edge === "nw" || edge === "ne",
@@ -231,7 +263,16 @@ export default function Module({
         width = limit;
       }
     }
-    drag.size = { width, height, x: Math.round(left), y: Math.round(top) };
+    const size = { edge: drag.edge };
+    if (drag.horizontal) {
+      size.width = width;
+      if (drag.moveLeft) size.x = Math.round(left);
+    }
+    if (drag.vertical) {
+      size.height = height;
+      if (drag.moveTop) size.y = Math.round(top);
+    }
+    drag.size = size;
     setLiveSize(drag.size);
     if (moduleConfig?.key != null) layout.previewResize(moduleConfig.key, drag.size);
   };
@@ -372,11 +413,9 @@ export default function Module({
     if (!liveSize) return;
     const width = Number(moduleConfig?.width);
     const height = Number(moduleConfig?.height);
-    if (
-      moduleConfig?.size === "custom" &&
-      width === liveSize.width &&
-      height === liveSize.height
-    ) {
+    const widthOk = !(Number(liveSize.width) > 0) || width === liveSize.width;
+    const heightOk = !(Number(liveSize.height) > 0) || height === liveSize.height;
+    if (moduleConfig?.size === "custom" && widthOk && heightOk) {
       setLiveSize(null);
     }
   }, [liveSize, moduleConfig]);
@@ -411,10 +450,14 @@ export default function Module({
   const grow = scale > 1 ? scale : 1;
   const liveFrame = liveSize
     ? {
-        height: liveSize.height,
-        minHeight: liveSize.height,
-        maxHeight: liveSize.height,
-        ...(wide
+        ...(Number(liveSize.height) > 0
+          ? {
+              height: liveSize.height,
+              minHeight: liveSize.height,
+              maxHeight: liveSize.height,
+            }
+          : null),
+        ...(wide || !(Number(liveSize.width) > 0)
           ? null
           : {
               width: liveSize.width,
@@ -432,6 +475,33 @@ export default function Module({
         .join(" ")}
       onClick={revealOnTouch}
       onDoubleClick={handleDoubleClick}
+      onPointerDownCapture={(event) => {
+        if (!onResize || maximized || event.button !== 0) return;
+        const target = event.target;
+        if (!(target instanceof Element) || target.closest(RESIZE_SKIP)) return;
+        const rect = cardRef.current?.getBoundingClientRect();
+        const edge = rect && resizeEdge(event.clientX, event.clientY, rect);
+        if (!edge) return;
+        startResize(event, edge);
+      }}
+      onPointerMove={(event) => {
+        if (resizeRef.current) {
+          moveResize(event);
+          return;
+        }
+        const rect = cardRef.current?.getBoundingClientRect();
+        const edge = rect && onResize && !maximized ? resizeEdge(event.clientX, event.clientY, rect) : "";
+        event.currentTarget.style.cursor = resizeCursor(edge);
+      }}
+      onPointerLeave={(event) => {
+        if (!resizeRef.current) event.currentTarget.style.cursor = "";
+      }}
+      onPointerUp={(event) => {
+        if (resizeRef.current) endResize(event);
+      }}
+      onPointerCancel={(event) => {
+        if (resizeRef.current) endResize(event);
+      }}
       sx={{
         padding: "10px",
         margin: "10px",
@@ -458,13 +528,14 @@ export default function Module({
         ...sx,
         ...(maximized ? null : liveFrame),
         "@media (max-width: 599.95px)": {
-          width: "100%",
-          maxWidth: "100%",
-          minWidth: 0,
           margin: "10px 0",
           padding: "10px",
           borderRadius: "12px",
           boxShadow: "0 10px 28px rgba(0, 0, 0, 0.28)",
+          ...(Number(liveSize?.width) > 0 ||
+          (moduleConfig?.size === "custom" && Number(moduleConfig?.width) > 0)
+            ? null
+            : { width: "100%", maxWidth: "100%", minWidth: 0 }),
         },
         ...(flooredHeight > 0 && !maximized
           ? {
@@ -601,14 +672,14 @@ export default function Module({
       ) : null}
       {onResize && !maximized
         ? [
-            ["n", { top: 0, left: 14, right: 14, height: 12 }, "ns-resize"],
-            ["s", { bottom: 0, left: 14, right: 14, height: 12 }, "ns-resize"],
-            ["w", { left: 0, top: 14, bottom: 14, width: 12 }, "ew-resize"],
-            ["e", { right: 0, top: 14, bottom: 14, width: 12 }, "ew-resize"],
-            ["nw", { top: 0, left: 0, width: 18, height: 18 }, "nwse-resize"],
-            ["ne", { top: 0, right: 0, width: 18, height: 18 }, "nesw-resize"],
-            ["sw", { bottom: 0, left: 0, width: 18, height: 18 }, "nesw-resize"],
-            ["se", { bottom: 0, right: 0, width: 18, height: 18 }, "nwse-resize"],
+            ["n", { top: 0, left: RESIZE_CORNER, right: RESIZE_CORNER, height: RESIZE_EDGE }, "ns-resize"],
+            ["s", { bottom: 0, left: RESIZE_CORNER, right: RESIZE_CORNER, height: RESIZE_EDGE }, "ns-resize"],
+            ["w", { left: 0, top: RESIZE_CORNER, bottom: RESIZE_CORNER, width: RESIZE_EDGE }, "ew-resize"],
+            ["e", { right: 0, top: RESIZE_CORNER, bottom: RESIZE_CORNER, width: RESIZE_EDGE }, "ew-resize"],
+            ["nw", { top: 0, left: 0, width: RESIZE_CORNER, height: RESIZE_CORNER }, "nwse-resize"],
+            ["ne", { top: 0, right: 0, width: RESIZE_CORNER, height: RESIZE_CORNER }, "nesw-resize"],
+            ["sw", { bottom: 0, left: 0, width: RESIZE_CORNER, height: RESIZE_CORNER }, "nesw-resize"],
+            ["se", { bottom: 0, right: 0, width: RESIZE_CORNER, height: RESIZE_CORNER }, "nwse-resize"],
           ].map(([edge, place, cursor]) => (
             <Box
               key={edge}
@@ -619,7 +690,7 @@ export default function Module({
               onPointerCancel={endResize}
               sx={{
                 position: "absolute",
-                zIndex: edge.length === 1 ? 4 : 5,
+                zIndex: edge.length === 1 ? 6 : 7,
                 touchAction: "none",
                 cursor,
                 ...place,

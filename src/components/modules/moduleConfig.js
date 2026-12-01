@@ -130,6 +130,33 @@ function fluidFrame() {
  */
 export function frameSxForModule(moduleConfig) {
   if (!moduleConfig) return fluidFrame();
+  const savedWidth =
+    moduleConfig.size === "custom" && Number(moduleConfig.width) > 0
+      ? Math.round(Number(moduleConfig.width))
+      : null;
+  const savedHeight =
+    moduleConfig.size === "custom" && Number(moduleConfig.height) > 0
+      ? Math.round(Number(moduleConfig.height))
+      : null;
+  // A top or bottom drag saves height only, and a side drag saves width only.
+  // Build the card's normal frame, then apply just the axes the user set.
+  if (!moduleConfig.maximized && moduleConfig.size === "custom" && (savedWidth || savedHeight)) {
+    const frame = frameSxForModule({
+      ...moduleConfig,
+      size: undefined,
+      width: undefined,
+      height: undefined,
+    });
+    return {
+      ...frame,
+      ...(savedWidth && !moduleConfig.wide
+        ? { width: savedWidth, minWidth: savedWidth, maxWidth: savedWidth }
+        : null),
+      ...(savedHeight
+        ? { height: savedHeight, minHeight: savedHeight, maxHeight: savedHeight }
+        : null),
+    };
+  }
   if (moduleConfig.maximized) {
     return {
       width: "100%",
@@ -255,10 +282,26 @@ export function frameSxForModule(moduleConfig) {
 // resizedModule is the saved card after an edge drag. The top and bottom
 // edges change height, the side edges change width, and a corner changes
 // both. x and y move when the drag starts from the top or left edge.
-export function resizedModule({ width, height, x, y }) {
-  const next = { size: "custom", width, height };
-  if (Number.isFinite(x)) next.x = x;
-  if (Number.isFinite(y)) next.y = y;
+export function resizedModule({ width, height, x, y, edge }) {
+  const horizontal = !edge || (edge !== "n" && edge !== "s");
+  const vertical = !edge || (edge !== "e" && edge !== "w");
+  const next = { size: "custom" };
+  if (horizontal && Number(width) > 0) next.width = Math.round(width);
+  if (vertical && Number(height) > 0) next.height = Math.round(height);
+  if (
+    horizontal &&
+    (edge === "w" || edge === "nw" || edge === "sw") &&
+    Number.isFinite(x)
+  ) {
+    next.x = Math.round(x);
+  }
+  if (
+    vertical &&
+    (edge === "n" || edge === "nw" || edge === "ne") &&
+    Number.isFinite(y)
+  ) {
+    next.y = Math.round(y);
+  }
   return next;
 }
 
