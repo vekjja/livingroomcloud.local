@@ -1,8 +1,8 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Module from "../Module";
 import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
-import InfoCard from "../../common/InfoCard";
-import { SECTIONS } from "../../common/SectionTitle";
+import InfoCard, { infoCardSurfaceSx } from "../../common/InfoCard";
+import SectionTitle, { SECTIONS } from "../../common/SectionTitle";
 import {
   Box,
   Typography,
@@ -28,7 +28,6 @@ import MoreVertIcon from "@mui/icons-material/MoreVert";
 import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
 import UnfoldLessIcon from "@mui/icons-material/UnfoldLess";
-import MoviePlayerSettingsModal from "./MoviePlayerSettingsModal";
 import { libraryLabel } from "../../../utils/libraryFiles";
 import {
   deleteVideo,
@@ -53,17 +52,20 @@ const REFRESH_MS = 2000;
 const COMPACT_WIDTH = 420;
 
 const editPaperSx = {
-  bgcolor: "secondary.light",
-  backgroundImage: "none",
+  ...infoCardSurfaceSx,
   border: "1px solid",
   borderColor: "primary.main",
   borderRadius: "5px",
   color: "text.primary",
+  textAlign: "left",
+  boxShadow: "none",
 };
 
 const editFieldSx = {
+  "& .MuiInputBase-input": { textAlign: "left" },
   "& .MuiInputLabel-root": { color: "primary.main" },
   "& .MuiOutlinedInput-root": {
+    color: "text.primary",
     "& fieldset": { borderColor: "primary.main" },
     "&:hover fieldset": { borderColor: "primary.main" },
     "&.Mui-focused fieldset": { borderColor: "primary.main" },
@@ -318,7 +320,6 @@ export default function VideoLibraryModule({
   const [movies, setMovies] = useState([]);
   const [pendingCount, setPendingCount] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useSessionState("videoLibrary", "searchQuery", "");
   const [showSearch, setShowSearch] = useSessionState("videoLibrary", "showSearch", false);
   const [openShows, setOpenShows] = useSessionState("videoLibrary", "openShows", {});
@@ -658,9 +659,6 @@ export default function VideoLibraryModule({
         moduleConfig: config,
         online: deviceOnline,
         onDelete: () => onDelete?.(moduleKey),
-        onSettings: () => setSettingsOpen(true),
-        settingsDisabled: !deviceOnline,
-        settingsTooltip: "Settings",
       };
 
   return (
@@ -890,13 +888,6 @@ export default function VideoLibraryModule({
           </Box>
         </InfoCard>
       </Frame>
-      <MoviePlayerSettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        title="Video Library"
-        deleteTooltip="Delete Video Library"
-        onDelete={() => onDelete?.(moduleKey)}
-      />
       <Menu anchorEl={actionMenu?.anchor || null} open={Boolean(actionMenu)} onClose={closeGroupMenu}>
         <MenuItem onClick={renameGroup}>Rename</MenuItem>
         <MenuItem onClick={refreshGroup} disabled={groupBusy}>
@@ -932,8 +923,11 @@ export default function VideoLibraryModule({
         </DialogActions>
       </Dialog>
       <Dialog open={Boolean(editing)} onClose={closeEditor} fullWidth maxWidth="xs" PaperProps={{ sx: editPaperSx }}>
-        <DialogTitle sx={{ color: "primary.main", pb: 1 }}>
-          {editing?.scope === "show" ? "Rename show" : editing?.scope === "season" ? "Rename season" : "Video"}
+        <DialogTitle sx={{ pb: 1, textAlign: "left" }}>
+          <SectionTitle
+            icon={editing?.scope ? SECTIONS.library.icon : SECTIONS.movie.icon}
+            title={editing?.scope === "show" ? "Rename show" : editing?.scope === "season" ? "Rename season" : "Video"}
+          />
         </DialogTitle>
         <DialogContent>
           <TextField
@@ -957,7 +951,7 @@ export default function VideoLibraryModule({
           />
           {!editing?.scope && audioTracks.length > 1 ? (
             <Box sx={{ mt: 2, display: "flex", flexDirection: "column", gap: 1 }}>
-              <Typography variant="caption" sx={{ color: "primary.main" }}>
+              <Typography variant="caption" color="text.secondary">
                 Audio
               </Typography>
               {audioTracks.map((track) => {
@@ -965,11 +959,15 @@ export default function VideoLibraryModule({
                 return (
                   <Button
                     key={track.index}
-                    variant={current ? "contained" : "outlined"}
+                    variant="outlined"
                     color="primary"
                     disabled={current || Boolean(editBusy)}
                     onClick={() => chooseAudioTrack(track)}
-                    sx={{ justifyContent: "flex-start", textTransform: "none" }}
+                    sx={{
+                      justifyContent: "flex-start",
+                      textTransform: "none",
+                      color: current ? "primary.main" : "text.primary",
+                    }}
                   >
                     {current ? `${track.label} · current` : track.label}
                   </Button>
@@ -983,12 +981,9 @@ export default function VideoLibraryModule({
             </Typography>
           ) : null}
         </DialogContent>
-        <DialogActions sx={{ justifyContent: editing?.scope ? "flex-end" : "space-between", px: 3, pb: 2 }}>
+        <DialogActions sx={{ justifyContent: editing?.scope ? "flex-end" : "space-between", px: 3, pb: 2, textAlign: "left" }}>
           {editing?.scope ? null : (
-            <Button
-              color="error"
-              startIcon={<DeleteOutlineIcon />}
-              disabled={Boolean(editBusy)}
+            <Button color="error" startIcon={<DeleteOutlineIcon />} disabled={Boolean(editBusy)} sx={{ textTransform: "none" }}
               onClick={() => {
                 setDeleteError("");
                 setPendingDelete(editing);
@@ -999,11 +994,11 @@ export default function VideoLibraryModule({
             </Button>
           )}
           <Box sx={{ display: "flex", gap: 1 }}>
-            <Button color="primary" onClick={() => saveIdentity("name")} disabled={Boolean(editBusy) || !editName.trim()}>
+            <Button color="primary" onClick={() => saveIdentity("name")} disabled={Boolean(editBusy) || !editName.trim()} sx={{ textTransform: "none" }}>
               {editBusy === "name" ? "Saving" : "Save name"}
             </Button>
             {editing?.scope ? null : (
-              <Button color="primary" onClick={() => saveIdentity("metadata")} disabled={Boolean(editBusy) || !editName.trim()}>
+              <Button color="primary" onClick={() => saveIdentity("metadata")} disabled={Boolean(editBusy) || !editName.trim()} sx={{ textTransform: "none" }}>
                 {editBusy === "metadata" ? "Updating" : "Update metadata"}
               </Button>
             )}

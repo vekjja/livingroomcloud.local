@@ -12,9 +12,9 @@ import {
   Typography,
 } from "@mui/material";
 import Module from "../Module";
-import InfoCard from "../../common/InfoCard";
+import InfoCard, { infoCardSurfaceSx } from "../../common/InfoCard";
 import SettingsModal from "../../common/SettingsModal";
-import { SECTIONS } from "../../common/SectionTitle";
+import SectionTitle, { SECTIONS } from "../../common/SectionTitle";
 import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { beginTorrent, discardTorrent, stageTorrent } from "../../../utils/torrents";
@@ -23,6 +23,17 @@ const places = [
   { id: "/Videos", label: "Videos" },
   { id: "/Music", label: "Music" },
 ];
+
+const downloadPaperSx = {
+  ...infoCardSurfaceSx,
+  border: "1px solid",
+  borderColor: "primary.main",
+  borderRadius: "5px",
+  color: "text.primary",
+  textAlign: "left",
+  boxShadow: "none",
+  "& .MuiDialogTitle-root": { textAlign: "left" },
+};
 
 function fileLabel(name) {
   const parts = String(name || "").split("/");
@@ -105,6 +116,7 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate, over
       </Typography>
       <ToggleButtonGroup
         exclusive
+        color="primary"
         value={place}
         onChange={(_, next) => next && setPlace(next)}
         size="small"
@@ -143,6 +155,7 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate, over
           <FormControlLabel
             control={
               <Checkbox
+                color="primary"
                 checked={selected.length === files.length}
                 indeterminate={selected.length > 0 && selected.length < files.length}
                 onChange={(_, checked) =>
@@ -159,6 +172,7 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate, over
                   sx={{ alignItems: "flex-start", ml: 0, mr: 0, width: "100%" }}
                   control={
                     <Checkbox
+                      color="primary"
                       checked={selected.includes(file.index)}
                       onChange={() => toggle(file.index)}
                     />
@@ -180,10 +194,15 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate, over
         </Box>
       ) : null}
       <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, mt: overlay ? "auto" : 1, pt: 1 }}>
-        <Button onClick={close} disabled={saving}>
+        <Button onClick={close} disabled={saving} sx={{ textTransform: "none" }}>
           Cancel
         </Button>
-        <Button variant="contained" onClick={start} disabled={loading || saving || selected.length === 0}>
+        <Button
+          color="primary"
+          onClick={start}
+          disabled={loading || saving || selected.length === 0}
+          sx={{ textTransform: "none" }}
+        >
           {saving ? "Starting" : "Download"}
         </Button>
       </Box>
@@ -197,7 +216,13 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate, over
         docked
         zIndex={1400}
         onClose={close}
-        title={module.torrentName || SECTIONS.downloadOptions.title}
+        paperSx={downloadPaperSx}
+        title={
+          <SectionTitle
+            icon={SECTIONS.downloadOptions.icon}
+            title={module.torrentName || SECTIONS.downloadOptions.title}
+          />
+        }
       >
         <Box sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>{form}</Box>
       </SettingsModal>
