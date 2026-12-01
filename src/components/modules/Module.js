@@ -9,6 +9,20 @@ import { MODULE_GUTTER, MODULE_SIZES, chromeForModule, frameSxForModule, moduleS
 import SectionTitle from "../common/SectionTitle";
 import { ModuleLayoutContext } from "./moduleLayoutContext";
 
+const FOOTER_ICON_SX = {
+  p: 0,
+  width: 16,
+  height: 16,
+  cursor: "pointer",
+  "& .MuiSvgIcon-root": { fontSize: 16 },
+};
+
+const WINDOW_ICON_SX = {
+  ...FOOTER_ICON_SX,
+  color: "primary.main",
+  "& .MuiSvgIcon-root": { fontSize: 16, color: "primary.main" },
+};
+
 const MIN_MODULE_WIDTH = 120;
 const MIN_MODULE_HEIGHT = 88;
 const SCALE_BASIS = 340;
@@ -159,8 +173,10 @@ export default function Module({
       height: rect.height,
       left: origin.x,
       top: origin.y,
-      moveLeft: edge === "nw" || edge === "sw",
-      moveTop: edge === "nw" || edge === "ne",
+      horizontal: edge !== "n" && edge !== "s",
+      vertical: edge !== "e" && edge !== "w",
+      moveLeft: edge === "w" || edge === "nw" || edge === "sw",
+      moveTop: edge === "n" || edge === "nw" || edge === "ne",
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -168,26 +184,32 @@ export default function Module({
   const moveResize = (event) => {
     const drag = resizeRef.current;
     if (!drag) return;
-    let width = Math.max(
-      MIN_MODULE_WIDTH,
-      Math.round(drag.width + (drag.moveLeft ? drag.x - event.clientX : event.clientX - drag.x))
-    );
-    let height = Math.max(
-      MIN_MODULE_HEIGHT,
-      Math.round(drag.height + (drag.moveTop ? drag.y - event.clientY : event.clientY - drag.y))
-    );
-    let left = drag.moveLeft ? drag.left + drag.width - width : drag.left;
-    let top = drag.moveTop ? drag.top + drag.height - height : drag.top;
-    if (left < 0) {
+    let width = drag.width;
+    let height = drag.height;
+    if (drag.horizontal) {
+      width = Math.max(
+        MIN_MODULE_WIDTH,
+        Math.round(drag.width + (drag.moveLeft ? drag.x - event.clientX : event.clientX - drag.x))
+      );
+    }
+    if (drag.vertical) {
+      height = Math.max(
+        MIN_MODULE_HEIGHT,
+        Math.round(drag.height + (drag.moveTop ? drag.y - event.clientY : event.clientY - drag.y))
+      );
+    }
+    let left = drag.horizontal && drag.moveLeft ? drag.left + drag.width - width : drag.left;
+    let top = drag.vertical && drag.moveTop ? drag.top + drag.height - height : drag.top;
+    if (drag.horizontal && left < 0) {
       width = Math.max(MIN_MODULE_WIDTH, width + left);
       left = 0;
     }
-    if (top < 0) {
+    if (drag.vertical && top < 0) {
       height = Math.max(MIN_MODULE_HEIGHT, height + top);
       top = 0;
     }
     const board = layout.boardWidth?.() || 0;
-    if (board > 0) {
+    if (drag.horizontal && board > 0) {
       const limit = Math.max(MIN_MODULE_WIDTH, board - MODULE_GUTTER * 2 - left);
       if (width > limit) {
         if (drag.moveLeft) left += width - limit;
@@ -390,7 +412,9 @@ export default function Module({
   return (
     <Card
       ref={cardRef}
-      className={touched ? "module-touched" : undefined}
+      className={["module-card", touched ? "module-touched" : "", liveSize ? "module-actions-live" : ""]
+        .filter(Boolean)
+        .join(" ")}
       onClick={revealOnTouch}
       sx={{
         padding: "10px",
@@ -421,8 +445,8 @@ export default function Module({
           width: "100%",
           maxWidth: "100%",
           minWidth: 0,
-          margin: "8px 0",
-          padding: "14px 14px 12px",
+          margin: "10px 0",
+          padding: "10px",
           borderRadius: "12px",
           boxShadow: "0 10px 28px rgba(0, 0, 0, 0.28)",
         },
@@ -444,33 +468,6 @@ export default function Module({
               margin: 0,
             }
           : null),
-        "& .module-actions, & .module-actions *": {
-          opacity: liveSize ? 1 : 0,
-          pointerEvents: "none",
-          transition: "opacity 500ms ease",
-        },
-        "@media (hover: hover) and (pointer: fine)": {
-          "&:hover .module-actions, &:hover .module-actions *": {
-            opacity: 1,
-            pointerEvents: "auto",
-          },
-        },
-        "@media (hover: none), (pointer: coarse)": {
-          "& .module-actions": {
-            minHeight: "0 !important",
-            height: 0,
-            overflow: "hidden",
-          },
-          "&.module-touched .module-actions": {
-            height: "auto",
-            minHeight: "44px !important",
-            overflow: "visible",
-          },
-          "&.module-touched .module-actions, &.module-touched .module-actions *": {
-            opacity: 1,
-            pointerEvents: "auto",
-          },
-        },
       }}
     >
       <CardContent
@@ -487,6 +484,7 @@ export default function Module({
           minHeight: 0,
           overflow: "hidden",
           boxSizing: "border-box",
+          position: "relative",
           filter: online === false ? "blur(1.5px)" : "none",
           opacity: online === false ? 0.7 : 1,
           pointerEvents: online === false ? "none" : "auto",
@@ -507,52 +505,41 @@ export default function Module({
         ) : null}
         {children}
       </CardContent>
-      {/* Stack bottomContent and action buttons in a flex column at the bottom */}
       <div
-        className="module-footer"
+        className="module-actions"
         style={{
-          width: "100%",
+          position: "absolute",
+          left: 10,
+          right: 10,
+          top: 10,
+          height: 16,
           display: "flex",
-          flexDirection: "column",
-          gap: 4,
-          marginTop: "auto",
+          justifyContent: "space-between",
+          alignItems: "center",
+          zIndex: 8,
+          cursor: "pointer",
         }}
       >
-        {bottomContent && (
-          <div style={{ width: "100%", zIndex: 1 }}>{bottomContent}</div>
-        )}
-        <div
-          className="module-actions"
-          style={{
-            width: "100%",
-            minHeight: 36,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            flex: "0 0 auto",
-          }}
-        >
           <div style={{ display: "flex", alignItems: "center" }}>
             {onDelete && (
               <IButton
-                color="default"
+                color="inherit"
                 onClick={onDelete}
                 tooltip={deleteTooltip === "Delete" ? "Close" : deleteTooltip}
                 tooltipPlacement="bottom"
                 Icon={CloseIcon}
+                sx={WINDOW_ICON_SX}
               />
             )}
-            {onToggleWide && (
+            {onSettings && (
               <IButton
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onToggleWide();
-                }}
-                tooltip={maximized ? "Minimize" : "Maximize"}
+                color="inherit"
+                onClick={onSettings}
+                tooltip={settingsTooltip}
                 tooltipPlacement="bottom"
-                Icon={PhotoSizeSelectSmallIcon}
-                aria-label={maximized ? "Minimize" : "Maximize"}
-                color={maximized ? "primary" : "default"}
+                Icon={SettingsIcon}
+                disabled={settingsDisabled}
+                sx={WINDOW_ICON_SX}
               />
             )}
           </div>
@@ -572,28 +559,40 @@ export default function Module({
                 Icon={reconnectIcon}
                 color={reconnectColor}
                 tooltipPlacement="bottom"
-                sx={{ mr: 0.5 }}
+                sx={{ ...FOOTER_ICON_SX, mr: 0.5 }}
               />
             )}
-            {onSettings && (
+            {onToggleWide && (
               <IButton
-                color="default"
-                onClick={onSettings}
-                tooltip={settingsTooltip}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onToggleWide();
+                }}
+                tooltip={maximized ? "Minimize" : "Maximize"}
                 tooltipPlacement="bottom"
-                Icon={SettingsIcon}
-                disabled={settingsDisabled}
+                Icon={PhotoSizeSelectSmallIcon}
+                aria-label={maximized ? "Minimize" : "Maximize"}
+                color="inherit"
+                sx={WINDOW_ICON_SX}
               />
             )}
           </div>
         </div>
-      </div>
+      {bottomContent ? (
+        <div className="module-footer" style={{ width: "100%", zIndex: 1 }}>
+          {bottomContent}
+        </div>
+      ) : null}
       {onResize && !maximized
         ? [
-            ["nw", { top: 0, left: 0 }, "nwse-resize"],
-            ["ne", { top: 0, right: 0 }, "nesw-resize"],
-            ["sw", { bottom: 0, left: 0 }, "nesw-resize"],
-            ["se", { bottom: 0, right: 0 }, "nwse-resize"],
+            ["n", { top: 0, left: 14, right: 14, height: 12 }, "ns-resize"],
+            ["s", { bottom: 0, left: 14, right: 14, height: 12 }, "ns-resize"],
+            ["w", { left: 0, top: 14, bottom: 14, width: 12 }, "ew-resize"],
+            ["e", { right: 0, top: 14, bottom: 14, width: 12 }, "ew-resize"],
+            ["nw", { top: 0, left: 0, width: 18, height: 18 }, "nwse-resize"],
+            ["ne", { top: 0, right: 0, width: 18, height: 18 }, "nesw-resize"],
+            ["sw", { bottom: 0, left: 0, width: 18, height: 18 }, "nesw-resize"],
+            ["se", { bottom: 0, right: 0, width: 18, height: 18 }, "nwse-resize"],
           ].map(([edge, place, cursor]) => (
             <Box
               key={edge}
@@ -604,9 +603,7 @@ export default function Module({
               onPointerCancel={endResize}
               sx={{
                 position: "absolute",
-                width: 18,
-                height: 18,
-                zIndex: 4,
+                zIndex: edge.length === 1 ? 4 : 5,
                 touchAction: "none",
                 cursor,
                 ...place,

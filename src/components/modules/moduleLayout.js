@@ -53,6 +53,7 @@ function writeJson(key, value) {
 
 const DEFAULT_MODULES = [];
 
+const EMPTY_DASHBOARD_KEY = "livingroom.emptyDashboard";
 const TOOLBAR_HOME_KEY = "livingroom.toolbarHome";
 const TOOLBAR_TYPES = new Set([
   "musicPlayer",
@@ -61,6 +62,23 @@ const TOOLBAR_TYPES = new Set([
   "torrentDownloads",
   "videoConversions",
 ]);
+
+// The first visit starts with a clear dashboard. Cards added after that stay.
+function withEmptyDashboard(modules) {
+  let done = false;
+  try {
+    done = localStorage.getItem(EMPTY_DASHBOARD_KEY) === "1";
+  } catch {
+    done = false;
+  }
+  if (done) return modules;
+  try {
+    localStorage.setItem(EMPTY_DASHBOARD_KEY, "1");
+  } catch {
+    // This session still opens with no cards.
+  }
+  return [];
+}
 
 // Music, the library, downloads, and conversions live on the toolbar. Move
 // those cards off an existing dashboard once so their buttons show.
@@ -129,14 +147,12 @@ export function rememberBrowserModules(modules) {
 // buttons open music, the library, downloads, and conversions.
 export function adoptBrowserModules() {
   const stored = readBrowserModules();
-  if (stored) {
-    const modules = withToolbarHome(withVideoLibrary(withSystem(stored)));
-    if (modules !== stored) rememberBrowserModules(modules);
-    return modules;
-  }
-  const seeded = DEFAULT_MODULES.map((module) => ({ ...module }));
-  rememberBrowserModules(seeded);
-  return seeded;
+  const base = stored
+    ? withToolbarHome(withVideoLibrary(withSystem(stored)))
+    : DEFAULT_MODULES.map((module) => ({ ...module }));
+  const modules = withEmptyDashboard(base);
+  if (!stored || modules !== stored) rememberBrowserModules(modules);
+  return modules;
 }
 
 export function withBrowserModules(config) {

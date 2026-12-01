@@ -956,8 +956,9 @@ export default function MusicPlayerModule({
     }
   };
 
-  // Closing the player stops the song. Moving it onto the dashboard adopts
-  // the same audio element, so this does not pause on that handoff.
+  // Closing the toolbar window leaves this player mounted, so the song keeps
+  // going. Deleting the dashboard card stops it. Moving the player onto the
+  // dashboard adopts the same audio element.
   useEffect(() => {
     musicHandoff.stopNotify = () => {
       onMusicPlaybackChange?.({ isPlaying: false, isPaused: false });

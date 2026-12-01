@@ -18,6 +18,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -130,23 +131,24 @@ type Item struct {
 
 type entry struct {
 	Item
-	full     string
-	stamp    string
-	since    time.Time
-	target   string
-	legacy   string
-	moveOnly bool
-	info     MovieInfo
-	probe    probe
-	started  time.Time
-	proc     *os.Process
-	limit    *cpuLimit
-	part     string
-	held     bool
-	waiting  bool
-	removed  bool
-	done     chan error
-	yield    chan struct{}
+	full      string
+	stamp     string
+	since     time.Time
+	target    string
+	legacy    string
+	moveOnly  bool
+	info      MovieInfo
+	probe     probe
+	started   time.Time
+	proc      *os.Process
+	limit     *cpuLimit
+	part      string
+	held      bool
+	waiting   bool
+	removed   bool
+	done      chan error
+	yield     chan struct{}
+	audioPick int
 }
 
 // errSuspended means the encode was stopped so another video can go first.
@@ -750,6 +752,150 @@ func (l *Library) removeLibraryFolder(dir string) {
 	}
 }
 
+// QueueAudio hides a ready video from the library and puts an audio remux
+// on the conversion queue. The catalog row stays. When the remux finishes,
+// the same video returns to the library with the chosen track first.
+func (l *Library) QueueAudio(ctx context.Context, virtual string, audio int) error {
+	virtual = strings.TrimSpace(virtual)
+	if audio <= 0 {
+		return errors.New("that audio track is already first")
+	}
+	l.mu.Lock()
+	e, ok := l.entries[virtual]
+	if !ok || e.Status != Ready || e.full == "" {
+		l.mu.Unlock()
+		return errors.New("video is not in the library")
+	}
+	full := e.full
+	l.mu.Unlock()
+	p, err := probeFile(ctx, full)
+	if err != nil {
+		return err
+	}
+	if p.Video == nil || audio >= len(p.Audios) {
+		return errors.New("that audio track is not in the video")
+	}
+	label := trackLabel("audio", audio, p.Audios[audio])
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok = l.entries[virtual]
+	if !ok || e.Status != Ready {
+		return errors.New("video is not in the library")
+	}
+	e.audioPick = audio
+	e.probe = p
+	e.Duration = p.Duration
+	e.Status, e.Progress, e.Error = Queued, 0, ""
+	e.Changes = []string{"Audio to " + label}
+	if e.Order == 0 {
+		e.Order = l.highestOrder() + 1
+	}
+	slog.Info("🎬 audio switch queued", "path", virtual, "track", label)
+	l.poke()
+	return nil
+}
+
+// switchQueuedAudio remuxes the chosen audio to the front of the same file.
+// Posters and catalog data are left where they are.
+func (l *Library) switchQueuedAudio(ctx context.Context, e *entry) {
+	if l.wasRemoved(e) {
+		return
+	}
+	var err error
+	tmp := e.part
+	if e.proc != nil && tmp != "" {
+		err = l.encode(ctx, e, tmp, nil)
+	} else {
+		var p probe
+		p, err = probeFile(ctx, e.full)
+		if err == nil && (p.Video == nil || e.audioPick >= len(p.Audios)) {
+			err = errors.New("that audio track is not in the video")
+		}
+		if err == nil {
+			l.mu.Lock()
+			e.probe = p
+			e.Duration = p.Duration
+			l.mu.Unlock()
+			tmp = filepath.Join(filepath.Dir(e.full), "."+filepath.Base(e.full)+".audio.part")
+			l.mu.Lock()
+			e.part = tmp
+			l.mu.Unlock()
+			slog.Info("🎬 audio switch", "path", e.Path, "changes", strings.Join(e.Changes, ", "))
+			err = l.encode(ctx, e, tmp, audioOrderArgs(e.full, tmp, p, e.audioPick))
+			if err == nil {
+				err = playableAudioCopy(ctx, tmp, p.Duration)
+			}
+		}
+	}
+	if errors.Is(err, errSuspended) {
+		l.mu.Lock()
+		e.Status = Paused
+		e.held = false
+		if tmp != "" {
+			e.part = tmp
+		}
+		l.mu.Unlock()
+		slog.Info("🎬 audio switch paused for a higher priority", "path", e.Path)
+		return
+	}
+	var info fs.FileInfo
+	if err == nil {
+		info, err = replaceInPlace(tmp, e.full)
+	}
+	if err != nil && tmp != "" && !errors.Is(err, errSuspended) {
+		_ = os.Remove(tmp)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e.part == tmp {
+		e.part = ""
+	}
+	switch {
+	case err == nil:
+		e.stamp = stampOf(info)
+		e.Size = info.Size()
+		e.Status, e.Progress, e.Changes, e.audioPick = Ready, 1, nil, 0
+		e.Error = ""
+		slog.Info("🎬 audio switch finished", "path", e.Path, "took", time.Since(e.started).Round(time.Second).String())
+	case ctx.Err() != nil:
+		e.Status, e.Progress = Queued, 0
+		slog.Info("🎬 audio switch stopped", "path", e.Path, "reason", "server stopping")
+	default:
+		e.Status, e.Error = Failed, err.Error()
+		slog.Warn("🎬 audio switch failed", "path", e.Path, "err", err)
+	}
+}
+
+func playableAudioCopy(ctx context.Context, path string, want float64) error {
+	p, err := probeFile(ctx, path)
+	if err != nil {
+		return fmt.Errorf("converted file is unreadable: %w", err)
+	}
+	if err := browserAudioFile(p); err != nil {
+		return err
+	}
+	if want > 0 && math.Abs(p.Duration-want) > math.Max(2, want*0.01) {
+		return fmt.Errorf("converted file is %.0fs long but the original is %.0fs", p.Duration, want)
+	}
+	return nil
+}
+
+func replaceInPlace(tmp, dest string) (fs.FileInfo, error) {
+	bak := dest + ".bak"
+	_ = os.Remove(bak)
+	if err := os.Rename(dest, bak); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Rename(bak, dest)
+		return nil, err
+	}
+	if err := os.Remove(bak); err != nil {
+		slog.Warn("🎬 could not remove the previous audio file", "path", bak, "err", err)
+	}
+	return os.Stat(dest)
+}
+
 // Retry queues a failed video again.
 func (l *Library) Retry(virtual string) bool {
 	l.mu.Lock()
@@ -1192,10 +1338,11 @@ func (l *Library) scan(ctx context.Context) {
 		seen[f.virtual] = true
 		l.mu.Lock()
 		old, ok := l.entries[f.virtual]
-		live := ok && (old.proc != nil || old.Status == Converting || old.Status == Paused)
-		l.mu.Unlock()
 		// An encode in progress, including one that is paused, keeps its
-		// process and partial file. A scan only adds what is new.
+		// process and partial file. An audio switch stays queued too, so a
+		// scan does not put that video back in the library early.
+		live := ok && (old.proc != nil || old.Status == Converting || old.Status == Paused || old.audioPick > 0)
+		l.mu.Unlock()
 		if live {
 			continue
 		}
@@ -1797,6 +1944,10 @@ func (l *Library) next() *entry {
 }
 
 func (l *Library) convert(ctx context.Context, e *entry) {
+	if e.audioPick > 0 {
+		l.switchQueuedAudio(ctx, e)
+		return
+	}
 	if l.wasRemoved(e) {
 		return
 	}
@@ -2680,10 +2831,14 @@ func (l *Library) onShelf(full string) bool {
 }
 
 func (l *Library) transcode(ctx context.Context, e *entry, out string) error {
+	return l.encode(ctx, e, out, ffmpegArgs(e.full, out, e.probe, planFor(e.probe)))
+}
+
+func (l *Library) encode(ctx context.Context, e *entry, out string, args []string) error {
 	if e.proc != nil {
 		return l.waitEncode(ctx, e, true)
 	}
-	cmd := exec.CommandContext(ctx, "ffmpeg", ffmpegArgs(e.full, out, e.probe, planFor(e.probe))...)
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

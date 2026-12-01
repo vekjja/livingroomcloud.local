@@ -28,7 +28,7 @@ export default function LogsButton({
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Logs"}
         onClick={handleClick}
-        disabled={!deviceOnline && !panel.open && !onDashboard}
+        disabled={!deviceOnline}
         selected={panel.open}
       >
         <DescriptionIcon />

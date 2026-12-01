@@ -55,10 +55,10 @@ function byQueue(a, b) {
   return label(a).localeCompare(label(b));
 }
 
-function StatusLine({ item, onRetry, onPause, onResume }) {
+function StatusData({ item }) {
   if (item.status === "converting" || item.status === "paused") {
     const percent = Math.round((item.progress || 0) * 100);
-    const paused = item.status === "paused";
+    const finishing = item.status === "converting" && percent >= 99;
     return (
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
         <LinearProgress
@@ -66,43 +66,50 @@ function StatusLine({ item, onRetry, onPause, onResume }) {
           value={percent}
           sx={{ flex: 1, height: 6, borderRadius: 1, backgroundColor: "background.paper" }}
         />
-        <Typography variant="caption" sx={{ minWidth: 34, textAlign: "right" }}>
-          {percent}%
+        <Typography variant="caption" sx={{ minWidth: finishing ? 64 : 34, textAlign: "right" }}>
+          {finishing ? "Finishing" : `${percent}%`}
         </Typography>
-        <Button size="small" onClick={paused ? onResume : onPause}>
-          {paused ? "Resume" : "Pause"}
-        </Button>
       </Box>
     );
   }
   if (item.status === "failed") {
     return (
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
-        <Typography
-          variant="caption"
-          color="error.main"
-          sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}
-        >
-          {item.error || "Conversion failed"}
-        </Typography>
-        <Button size="small" onClick={onRetry}>
-          Retry
-        </Button>
-      </Box>
+      <Typography variant="caption" color="error.main" sx={{ display: "block", overflowWrap: "anywhere" }}>
+        {item.error || "Conversion failed"}
+      </Typography>
     );
   }
   if (item.status === "copying") {
     return (
-      <Typography variant="caption" color="text.secondary">
+      <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
         Waiting for the copy or download to finish · {bytesToHumanReadable(item.size || 0)} so far
       </Typography>
     );
   }
   return (
-    <Typography variant="caption" color="text.secondary">
+    <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
       Waiting
     </Typography>
   );
+}
+
+function StatusControl({ item, onRetry, onPause, onResume }) {
+  if (item.status === "converting" || item.status === "paused") {
+    const paused = item.status === "paused";
+    return (
+      <Button size="small" onClick={paused ? onResume : onPause}>
+        {paused ? "Resume" : "Pause"}
+      </Button>
+    );
+  }
+  if (item.status === "failed") {
+    return (
+      <Button size="small" onClick={onRetry}>
+        Retry
+      </Button>
+    );
+  }
+  return null;
 }
 
 export default function VideoConversionsModule({
@@ -203,19 +210,18 @@ export default function VideoConversionsModule({
         {pending.map((item) => (
           <ListItem
             key={item.path}
-            sx={{ display: "block", px: 1 }}
+            sx={{ display: "flex", flexDirection: "column", alignItems: "stretch", px: 1, py: 0.5 }}
           >
-            <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                  {label(item)}
-                </Typography>
-                {item.changes?.length ? (
-                  <Typography variant="caption" color="text.secondary">
-                    {item.changes.join(" · ")}
-                  </Typography>
-                ) : null}
-              </Box>
+            <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+              {label(item)}
+            </Typography>
+            {item.changes?.length ? (
+              <Typography variant="caption" color="text.secondary" sx={{ display: "block", overflowWrap: "anywhere" }}>
+                {item.changes.join(" · ")}
+              </Typography>
+            ) : null}
+            <StatusData item={item} />
+            <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap" }}>
               {["queued", "converting", "paused", "copying"].includes(item.status) ? (
                 <>
                   <IconButton
@@ -244,13 +250,13 @@ export default function VideoConversionsModule({
                   </IconButton>
                 </>
               ) : null}
+              <StatusControl
+                item={item}
+                onRetry={() => handleRetry(item.path)}
+                onPause={() => handleControl(item.path, "pause")}
+                onResume={() => handleControl(item.path, "resume")}
+              />
             </Box>
-            <StatusLine
-              item={item}
-              onRetry={() => handleRetry(item.path)}
-              onPause={() => handleControl(item.path, "pause")}
-              onResume={() => handleControl(item.path, "resume")}
-            />
           </ListItem>
         ))}
       </List>

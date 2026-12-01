@@ -252,8 +252,9 @@ export function frameSxForModule(moduleConfig) {
   return fluidFrame();
 }
 
-// resizedModule is the saved card after a corner drag. x and y move when the
-// drag starts from the top or left edge.
+// resizedModule is the saved card after an edge drag. The top and bottom
+// edges change height, the side edges change width, and a corner changes
+// both. x and y move when the drag starts from the top or left edge.
 export function resizedModule({ width, height, x, y }) {
   const next = { size: "custom", width, height };
   if (Number.isFinite(x)) next.x = x;

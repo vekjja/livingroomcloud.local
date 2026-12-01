@@ -31,10 +31,45 @@ textarea,
   }
 
   .module-board {
-    margin-top: 8px !important;
+    margin-top: 0 !important;
     padding-left: 10px !important;
     padding-right: 10px !important;
   }
+}
+
+/* Window controls sit on the content corners and stay above the card surface. */
+.module-actions {
+  pointer-events: none;
+}
+
+.module-actions * {
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity 160ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .module-card:hover .module-actions *,
+  .module-card:focus-within .module-actions *,
+  [data-module-key]:focus > .module-card .module-actions * {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .module-touched .module-actions *,
+  .module-card:focus-within .module-actions *,
+  [data-module-key]:focus > .module-card .module-actions * {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.module-actions-live .module-actions * {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* Drag and Drop Styles for @dnd-kit/core */
@@ -51,12 +86,6 @@ textarea,
 /* Smooth transitions for drag feedback */
 [data-dnd-kit-sortable-item] {
   transition: transform 0.2s ease, opacity 0.2s ease;
-}
-
-/* Focus ring sits 1px outside the card border. */
-[data-module-key][data-focused="true"] .MuiCard-root {
-  outline: 1px solid #fff;
-  outline-offset: 1px;
 }
 
 /* Drop zone highlighting */

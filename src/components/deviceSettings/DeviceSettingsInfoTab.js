@@ -12,6 +12,7 @@ import NetworkInfoCard from "./NetworkInfoCard";
 import ChipInfoCard from "./ChipInfoCard";
 import AuthInfoCard from "./AuthInfoCard";
 import WifiCard from "./WifiCard";
+import CustomizationCard from "./CustomizationCard";
 
 /**
  * DeviceSettingsInfoTab Component
@@ -91,6 +92,8 @@ export default function DeviceSettingsInfoTab({
   return (
     <Grid container spacing={2} sx={{ pb: 4, width: "100%", m: 0 }}>
       <WifiCard />
+
+      <CustomizationCard />
 
       <AuthInfoCard config={config} onSave={saveConfigToDevice} />
 

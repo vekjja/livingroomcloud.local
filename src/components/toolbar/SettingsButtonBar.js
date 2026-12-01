@@ -511,7 +511,6 @@ export default function SettingsButtonBar({
         zIndex: 1000,
         backgroundColor: "background.paper",
         borderRadius: 0,
-        borderBottom: "1px solid rgba(71, 255, 240, 0.14)",
         p: 1,
         pl: "max(8px, env(safe-area-inset-left))",
         pr: "max(8px, env(safe-area-inset-right))",

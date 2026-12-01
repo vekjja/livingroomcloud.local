@@ -81,6 +81,25 @@ function clampSlot(x, y, w, h, board) {
 // one column and leave the saved positions for a wider screen.
 const STACK_WIDTH = 1000;
 
+function hideModule(module) {
+  return {
+    ...module,
+    minimized: true,
+    restoreMaximized: !!module.maximized,
+    maximized: false,
+  };
+}
+
+function showModule(module) {
+  if (!module.minimized) return module;
+  return {
+    ...module,
+    minimized: false,
+    maximized: !!module.restoreMaximized,
+    restoreMaximized: false,
+  };
+}
+
 function stackModules(items, heights, board, preview) {
   const boxes = new Map();
   let y = 0;
@@ -220,7 +239,6 @@ function PlacedModule({ module, box, front, onSelect, onMoveStart, children }) {
       ref={nodeRef}
       style={style}
       data-module-key={module.key}
-      data-focused={front ? "true" : "false"}
       data-minimized={module.minimized ? "true" : "false"}
       tabIndex={-1}
       onPointerDownCapture={() => {
@@ -503,7 +521,7 @@ export default function Modules({
       if (!existing) return;
       if (!existing.minimized && frontKey === existing.key) {
         const next = modules.map((module) =>
-          module.key === existing.key ? { ...module, minimized: true, maximized: false } : module
+          module.key === existing.key ? hideModule(module) : module
         );
         pendingFocusRef.current = null;
         setFrontKey(null);
@@ -512,9 +530,7 @@ export default function Modules({
         return;
       }
       const next = modules.map((module) => {
-        if (module.key === existing.key) {
-          return module.minimized ? { ...module, minimized: false } : module;
-        }
+        if (module.key === existing.key) return showModule(module);
         if (module.maximized) return { ...module, maximized: false };
         return module;
       });
@@ -532,9 +548,11 @@ export default function Modules({
     const existing = modules.find((module) => module.type === "videoLibrary");
     if (existing) {
       if (existing.minimized) {
-        const next = modules.map((module) =>
-          module.key === existing.key ? { ...module, minimized: false } : module
-        );
+        const next = modules.map((module) => {
+          if (module.key === existing.key) return showModule(module);
+          if (module.maximized && existing.restoreMaximized) return { ...module, maximized: false };
+          return module;
+        });
         setModules(next);
         saveConfig({ modules: next });
       }
@@ -817,7 +835,7 @@ export default function Modules({
         className="module-board"
         style={{
           width: "100%",
-          marginTop: 16,
+          marginTop: 0,
           boxSizing: "border-box",
           paddingLeft: MODULE_GUTTER,
           paddingRight: MODULE_GUTTER,

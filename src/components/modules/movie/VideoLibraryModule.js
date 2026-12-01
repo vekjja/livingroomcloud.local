@@ -38,8 +38,10 @@ import {
   renameVideo,
   renameVideoGroup,
   episodeCode,
+  fetchVideoTracks,
   fetchVideos,
   imdbUrl,
+  switchVideoAudio,
   shownRating,
   underRoot,
   videoPosterUrl,
@@ -48,6 +50,47 @@ import { requestVideoPlay } from "./videoPlayRequest";
 import { useSessionState } from "../moduleSession";
 
 const REFRESH_MS = 2000;
+const COMPACT_WIDTH = 420;
+
+const editPaperSx = {
+  bgcolor: "secondary.light",
+  backgroundImage: "none",
+  border: "1px solid",
+  borderColor: "primary.main",
+  borderRadius: "5px",
+  color: "text.primary",
+};
+
+const editFieldSx = {
+  "& .MuiInputLabel-root": { color: "primary.main" },
+  "& .MuiOutlinedInput-root": {
+    "& fieldset": { borderColor: "primary.main" },
+    "&:hover fieldset": { borderColor: "primary.main" },
+    "&.Mui-focused fieldset": { borderColor: "primary.main" },
+  },
+};
+
+function libraryRowSx(depth, compact) {
+  const indent = depth > 1 ? 5 : depth > 0 ? 3 : 1;
+  return {
+    pl: compact ? Math.min(indent, 2) : indent,
+    pr: compact ? 1.5 : 6,
+    gap: compact ? 0.75 : 1.25,
+    py: 0.75,
+    flexDirection: compact ? "column" : "row",
+    alignItems: compact ? "stretch" : "center",
+  };
+}
+
+function libraryItemSx(compact) {
+  if (!compact) return undefined;
+  return {
+    "& .MuiListItemSecondaryAction-root": {
+      top: 8,
+      transform: "none",
+    },
+  };
+}
 
 function posterSrc(path, stamp) {
   if (!path) return "";
@@ -127,7 +170,7 @@ function showYear(show) {
   return 0;
 }
 
-function LibraryRow({ file, primary, depth, scale, onOpen, onEdit }) {
+function LibraryRow({ file, primary, depth, scale, compact, onOpen, onEdit }) {
   const detail = file?.season > 0 ? "" : libraryDetail(file);
   const link = imdbUrl(file.imdbId);
   const plot = String(file?.plot || "").trim();
@@ -135,6 +178,7 @@ function LibraryRow({ file, primary, depth, scale, onOpen, onEdit }) {
   return (
     <ListItem
       disablePadding
+      sx={libraryItemSx(compact)}
       secondaryAction={
         <IconButton
           edge="end"
@@ -150,13 +194,7 @@ function LibraryRow({ file, primary, depth, scale, onOpen, onEdit }) {
     >
       <ListItemButton
         onClick={() => onOpen(file)}
-        sx={{
-          pl: depth > 0 ? 5 : 1,
-          pr: 6,
-          gap: 1.25,
-          py: 1,
-          minHeight: 56,
-        }}
+        sx={{ ...libraryRowSx(depth, compact), minHeight: compact ? 0 : 56 }}
       >
         <Thumb path={art.path} stamp={art.stamp} scale={scale} wide={Number(file?.season) > 0} />
         <ListItemText
@@ -201,6 +239,7 @@ function LibraryRow({ file, primary, depth, scale, onOpen, onEdit }) {
               </Box>
             ) : null
           }
+          sx={compact ? { width: "100%" } : undefined}
           primaryTypographyProps={{
             sx: { fontSize: "0.9375rem", lineHeight: 1.35, overflowWrap: "break-word" },
           }}
@@ -291,6 +330,8 @@ export default function VideoLibraryModule({
   const [deleteError, setDeleteError] = useState("");
   const [editing, setEditing] = useState(null);
   const [actionMenu, setActionMenu] = useState(null);
+  const [audioTracks, setAudioTracks] = useState([]);
+  const editPath = useRef("");
   const [groupBusy, setGroupBusy] = useState(false);
   const [editName, setEditName] = useState("");
   const [editYear, setEditYear] = useState("");
@@ -301,6 +342,7 @@ export default function VideoLibraryModule({
   const root = videoRoot(config);
   const listRef = useRef(null);
   const [thumbScale, setThumbScale] = useState(1);
+  const [compact, setCompact] = useState(false);
 
   useLayoutEffect(() => {
     const node = listRef.current;
@@ -310,6 +352,8 @@ export default function VideoLibraryModule({
       if (width <= 0) return;
       const next = Math.round(Math.min(2.6, Math.max(0.65, width / 480)) * 100) / 100;
       setThumbScale((prev) => (Math.abs(prev - next) < 0.03 ? prev : next));
+      const narrow = width < COMPACT_WIDTH;
+      setCompact((prev) => (prev === narrow ? prev : narrow));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -436,12 +480,53 @@ export default function VideoLibraryModule({
     requestVideoPlay(file);
   };
 
+  const loadAudioTracks = (path) => {
+    editPath.current = path;
+    setAudioTracks([]);
+    if (!path) return;
+    fetchVideoTracks(path)
+      .then((tracks) => {
+        if (editPath.current !== path) return;
+        const audios = Array.isArray(tracks?.audios) ? tracks.audios : [];
+        setAudioTracks(audios.length > 1 ? audios : []);
+      })
+      .catch((err) => {
+        console.warn("🎬 Could not read audio tracks:", err?.message || err);
+      });
+  };
+
+  const chooseAudioTrack = async (track) => {
+    const file = editing;
+    if (!file?.path || file.scope || !track || track.index === 0) return;
+    setEditBusy("audio");
+    setEditError("");
+    try {
+      await switchVideoAudio(file.path, track.index);
+      editPath.current = "";
+      setAudioTracks([]);
+      setEditing(null);
+    } catch (err) {
+      console.error("🎬 Could not switch audio:", file.path, err);
+      setEditError(err?.message || "Could not switch the audio");
+    } finally {
+      setEditBusy("");
+    }
+  };
+
   const openEditor = (file) => {
     setEditName(file?.title || libraryTitle(file, root));
     setEditYear(file?.year ? String(file.year) : "");
     setEditError("");
     setEditBusy("");
     setEditing(file);
+    loadAudioTracks(file?.path || "");
+  };
+
+  const closeEditor = () => {
+    if (editBusy) return;
+    editPath.current = "";
+    setAudioTracks([]);
+    setEditing(null);
   };
 
   const openGroupMenu = (event, target) => {
@@ -707,6 +792,7 @@ export default function VideoLibraryModule({
                     <React.Fragment key={showKey}>
                       <ListItem
                         disablePadding
+                        sx={libraryItemSx(compact)}
                         secondaryAction={
                           <IconButton
                             edge="end"
@@ -721,7 +807,7 @@ export default function VideoLibraryModule({
                       >
                         <ListItemButton
                           onClick={() => setOpenShows((current) => ({ ...current, [showKey]: !current[showKey] }))}
-                          sx={{ pl: 1, pr: 6, gap: 1, py: 0.75 }}
+                          sx={libraryRowSx(0, compact)}
                         >
                           <Thumb path={thumb.path} stamp={thumb.stamp} scale={thumbScale} />
                           <Typography variant="body2" sx={{ overflowWrap: "break-word" }}>
@@ -738,6 +824,7 @@ export default function VideoLibraryModule({
                               <React.Fragment key={seasonKey}>
                                 <ListItem
                                   disablePadding
+                                  sx={libraryItemSx(compact)}
                                   secondaryAction={
                                     <IconButton
                                       edge="end"
@@ -759,7 +846,7 @@ export default function VideoLibraryModule({
                                     onClick={() =>
                                       setOpenSeasons((current) => ({ ...current, [seasonKey]: !current[seasonKey] }))
                                     }
-                                    sx={{ pl: 3, pr: 6, gap: 1, py: 0.75 }}
+                                    sx={libraryRowSx(1, compact)}
                                   >
                                     <Thumb path={art.path} stamp={art.stamp} scale={thumbScale} />
                                     <Typography variant="body2">Season {season.season}</Typography>
@@ -773,6 +860,7 @@ export default function VideoLibraryModule({
                                         primary={episodeLabel(file)}
                                         depth={2}
                                         scale={thumbScale}
+                                        compact={compact}
                                         onOpen={openVideo}
                                         onEdit={openEditor}
                                       />
@@ -792,6 +880,7 @@ export default function VideoLibraryModule({
                     primary={libraryTitle(file, root)}
                     depth={0}
                     scale={thumbScale}
+                    compact={compact}
                     onOpen={openVideo}
                     onEdit={openEditor}
                   />
@@ -842,13 +931,8 @@ export default function VideoLibraryModule({
           </Button>
         </DialogActions>
       </Dialog>
-      <Dialog
-        open={Boolean(editing)}
-        onClose={() => (editBusy ? null : setEditing(null))}
-        fullWidth
-        maxWidth="xs"
-      >
-        <DialogTitle>
+      <Dialog open={Boolean(editing)} onClose={closeEditor} fullWidth maxWidth="xs" PaperProps={{ sx: editPaperSx }}>
+        <DialogTitle sx={{ color: "primary.main", pb: 1 }}>
           {editing?.scope === "show" ? "Rename show" : editing?.scope === "season" ? "Rename season" : "Video"}
         </DialogTitle>
         <DialogContent>
@@ -860,6 +944,7 @@ export default function VideoLibraryModule({
             value={editName}
             onChange={(event) => setEditName(event.target.value)}
             disabled={Boolean(editBusy)}
+            sx={editFieldSx}
           />
           <TextField
             margin="dense"
@@ -868,7 +953,30 @@ export default function VideoLibraryModule({
             value={editYear}
             onChange={(event) => setEditYear(event.target.value.replace(/[^\d]/g, "").slice(0, 4))}
             disabled={Boolean(editBusy)}
+            sx={editFieldSx}
           />
+          {!editing?.scope && audioTracks.length > 1 ? (
+            <Box sx={{ mt: 2, display: "flex", flexDirection: "column", gap: 1 }}>
+              <Typography variant="caption" sx={{ color: "primary.main" }}>
+                Audio
+              </Typography>
+              {audioTracks.map((track) => {
+                const current = track.index === 0;
+                return (
+                  <Button
+                    key={track.index}
+                    variant={current ? "contained" : "outlined"}
+                    color="primary"
+                    disabled={current || Boolean(editBusy)}
+                    onClick={() => chooseAudioTrack(track)}
+                    sx={{ justifyContent: "flex-start", textTransform: "none" }}
+                  >
+                    {current ? `${track.label} · current` : track.label}
+                  </Button>
+                );
+              })}
+            </Box>
+          ) : null}
           {editError ? (
             <Typography variant="body2" color="error" sx={{ mt: 1 }}>
               {editError}
@@ -891,11 +999,11 @@ export default function VideoLibraryModule({
             </Button>
           )}
           <Box sx={{ display: "flex", gap: 1 }}>
-            <Button onClick={() => saveIdentity("name")} disabled={Boolean(editBusy) || !editName.trim()}>
+            <Button color="primary" onClick={() => saveIdentity("name")} disabled={Boolean(editBusy) || !editName.trim()}>
               {editBusy === "name" ? "Saving" : "Save name"}
             </Button>
             {editing?.scope ? null : (
-              <Button onClick={() => saveIdentity("metadata")} disabled={Boolean(editBusy) || !editName.trim()}>
+              <Button color="primary" onClick={() => saveIdentity("metadata")} disabled={Boolean(editBusy) || !editName.trim()}>
                 {editBusy === "metadata" ? "Updating" : "Update metadata"}
               </Button>
             )}

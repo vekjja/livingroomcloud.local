@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import AddToDashboardButton from "../common/AddToDashboardButton";
 import SearchIcon from "@mui/icons-material/Search";
 import VideoLibraryIcon from "@mui/icons-material/VideoLibrary";
@@ -36,11 +36,21 @@ function ViewModal({ open, onClose, title, icon: Icon, onAdd, children, wide = f
               width: { xs: "99%", sm: "92vw" },
               maxWidth: { xs: "99%", sm: "1100px" },
               height: { xs: "90%", sm: "82vh" },
+              minHeight: { xs: "90%", sm: "82vh" },
               maxHeight: { xs: "90%", sm: "82vh" },
+              overflow: "hidden",
             }
-          : { height: "70vh", maxHeight: "82vh" }
+          : {
+              width: 560,
+              minWidth: 560,
+              maxWidth: 560,
+              height: "70vh",
+              minHeight: "70vh",
+              maxHeight: "70vh",
+              overflow: "hidden",
+            }
       }
-      contentSx={{ overflow: "hidden" }}
+      contentSx={{ overflow: "auto" }}
       title={
         <span style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
           <Icon color="primary" />
@@ -67,7 +77,7 @@ export function SearchButton({ config, deviceOnline, offlineTitle, saveConfig, s
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Torrent Search"}
-        disabled={!deviceOnline && !panel.open && !hasDashboardModule(config, "torrents")}
+        disabled={!deviceOnline}
         selected={panel.open}
         onClick={() => activateDashboardModule(config, panel, "torrents")}
       >
@@ -103,7 +113,7 @@ export function LibraryButton({ config, deviceOnline, offlineTitle, saveConfig, 
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Video Library"}
-        disabled={!deviceOnline && !panel.open && !hasDashboardModule(config, "videoLibrary")}
+        disabled={!deviceOnline}
         selected={panel.open}
         onClick={() => activateDashboardModule(config, panel, "videoLibrary")}
       >
@@ -150,21 +160,29 @@ export function MusicButton({
   playback = null,
 }) {
   const panel = useToolbarPanel("music");
+  const onDashboard = hasDashboardModule(config, "musicPlayer");
+  // Closing the toolbar window unmounts the player. Keep it mounted while the
+  // song is only in that window so minimizing it does not stop playback.
+  const [retain, setRetain] = useState(false);
+  useEffect(() => {
+    if (panel.open) setRetain(true);
+  }, [panel.open]);
+  const hold = panel.open || (retain && !onDashboard);
   return (
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Music"}
-        disabled={!deviceOnline && !panel.open && !hasDashboardModule(config, "musicPlayer")}
+        disabled={!deviceOnline}
         selected={panel.open}
         activity={deviceOnline ? mediaActivity(playback) : ""}
         onClick={() => activateDashboardModule(config, panel, "musicPlayer")}
       >
         <LibraryMusicIcon />
       </ToolbarButton>
-      {panel.open ? (
+      {hold ? (
         <ViewModal
-          open
-          wide
+          open={panel.open}
+          keepMounted
           docked={panel.docked}
           onClose={panel.close}
           title={SECTIONS.music.title}
@@ -192,7 +210,7 @@ export function DownloadsButton({ config, deviceOnline, offlineTitle, saveConfig
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Downloads"}
-        disabled={!deviceOnline && !panel.open && !hasDashboardModule(config, "torrentDownloads")}
+        disabled={!deviceOnline}
         selected={panel.open}
         activity={activity}
         onClick={() => activateDashboardModule(config, panel, "torrentDownloads")}
@@ -229,7 +247,7 @@ export function ConversionsButton({ config, deviceOnline, offlineTitle, saveConf
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "Conversions"}
-        disabled={!deviceOnline && !panel.open && !hasDashboardModule(config, "videoConversions")}
+        disabled={!deviceOnline}
         selected={panel.open}
         activity={activity}
         onClick={() => activateDashboardModule(config, panel, "videoConversions")}
@@ -278,7 +296,7 @@ export function SystemButton({
     <>
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "System"}
-        disabled={!deviceOnline && !panel.open && !hasDashboardModule(config, "systemInfo", "system")}
+        disabled={!deviceOnline}
         selected={panel.open}
         onClick={() => activateDashboardModule(config, panel, "systemInfo", "system")}
       >

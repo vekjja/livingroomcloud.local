@@ -387,8 +387,7 @@ export default function WifiCard() {
       <Collapse in={intent === "ap"} unmountOnExit>
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
           <Typography variant="body2" color="text.secondary">
-            Share {profile?.ssid || "Living Room Cloud"}
-            {profile?.address ? ` at http://${profile.address}` : ""}. Leave the password empty for an open network.
+            AP name is {profile?.ssid || "Living Room Cloud"}. Leave the password empty for an open network.
           </Typography>
           {passwordField(
             "Access point password",

@@ -5,7 +5,7 @@ export const defaultColors = {
   primary: "#47FFF0",
   accent: "#FF4186",
   surface: "#333333",
-  error: "#FE4245",
+  error: "#FF292C",
   success: "#17EB9D",
   warning: "#ffa726",
   activity: "#8400FF",

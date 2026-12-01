@@ -55,3 +55,43 @@ func TestAudioSwitchPutsTheChosenTrackFirst(t *testing.T) {
 		t.Fatalf("format = %s", args)
 	}
 }
+
+func TestBrowserAudioFileRejectsATextTrack(t *testing.T) {
+	p := probe{
+		Format: "mov,mp4,m4a,3gp,3g2,mj2",
+		Video:  &stream{Codec: "h264", PixFmt: "yuv420p"},
+		Audios: []stream{{Codec: "aac", Language: "jpn"}, {Codec: "aac", Language: "eng"}},
+		Extra:  1,
+	}
+	if err := browserAudioFile(p); err == nil {
+		t.Fatal("text track was accepted")
+	}
+	p.Extra = 0
+	if err := browserAudioFile(p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAudioOrderKeepsEveryTrackWithTheChoiceFirst(t *testing.T) {
+	p := probe{
+		Video: &stream{Index: 0, Codec: "h264"},
+		Audios: []stream{
+			{Index: 1, Codec: "aac", Language: "jpn"},
+			{Index: 2, Codec: "eac3", Language: "eng", Title: "English"},
+		},
+		Subs: []stream{{Index: 3, Codec: "subrip", Language: "eng"}},
+	}
+	args := strings.Join(audioOrderArgs("in.mkv", "out.mp4", p, 1), " ")
+	if !strings.Contains(args, "-map 0:0 -map 0:2 -map 0:1") || strings.Contains(args, "-map 0:3") {
+		t.Fatalf("maps = %s", args)
+	}
+	if !strings.Contains(args, "-sn") || !strings.Contains(args, "-map_chapters -1") || strings.Contains(args, "faststart") {
+		t.Fatalf("subtitles = %s", args)
+	}
+	if !strings.Contains(args, "-disposition:a:0 default") || !strings.Contains(args, "-disposition:a:1 0") {
+		t.Fatalf("disposition = %s", args)
+	}
+	if !strings.Contains(args, "-c:a:0 aac") || !strings.Contains(args, "-c:a:1 copy") {
+		t.Fatalf("codecs = %s", args)
+	}
+}

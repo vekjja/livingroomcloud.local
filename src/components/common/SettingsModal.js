@@ -23,6 +23,7 @@ export default function SettingsModal({
   contentSx = {},
   docked = false,
   zIndex,
+  keepMounted = false,
 }) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));

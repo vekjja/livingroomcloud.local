@@ -42,7 +42,7 @@ export default function DeviceSettingsButton({
             : "Living Room Cloud"
         }
         onClick={handleClick}
-        disabled={(!deviceOnline || !config) && !panel.open}
+        disabled={!deviceOnline || !config}
         selected={panel.open}
       >
         <SettingsIcon />

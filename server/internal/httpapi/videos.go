@@ -178,6 +178,21 @@ func (s *Server) deleteVideo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (s *Server) switchVideoAudio(w http.ResponseWriter, r *http.Request) {
+	if s.Videos == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not switch the audio"})
+		return
+	}
+	audio, _ := strconv.Atoi(r.URL.Query().Get("audio"))
+	err := s.Videos.QueueAudio(r.Context(), r.URL.Query().Get("path"), audio)
+	if err != nil {
+		slog.Warn("🎬 audio switch rejected", "path", r.URL.Query().Get("path"), "audio", audio, "err", err)
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) retryVideo(w http.ResponseWriter, r *http.Request) {
 	s.videoAction(w, r, "retry", http.StatusNotFound, s.Videos.Retry)
 }

@@ -135,6 +135,16 @@ export function videoStreamUrl(path, audio = 0) {
   return `${getApiUrl()}/api/videos/stream?${query}`;
 }
 
+export async function switchVideoAudio(path, audio) {
+  const query = new URLSearchParams({ path, audio: String(audio) });
+  const res = await fetch(
+    `${getApiUrl()}/api/videos/audio?${query}`,
+    getFetchOptions({ method: "POST" })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not switch the audio");
+}
+
 export async function fetchVideoTracks(path) {
   const query = new URLSearchParams({ path });
   const res = await fetch(`${getApiUrl()}/api/videos/tracks?${query}`, getFetchOptions());

@@ -1,11 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Box, LinearProgress, Typography, useTheme } from "@mui/material";
+import CloudCircleIcon from "@mui/icons-material/CloudCircle";
 import { Gauge } from "@mui/x-charts/Gauge";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import InfoRow from "../../common/InfoRow";
 import { SECTIONS } from "../../common/SectionTitle";
-import { bytesToHumanReadable } from "../../../utils/format";
+import { bannerTitle, bytesToHumanReadable } from "../../../utils/format";
 import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 
 const usageCaptionSx = {
@@ -337,10 +338,6 @@ function TrafficChart({ deviceInfo }) {
   );
   return (
     <Box ref={ref} sx={{ width: "100%", minWidth: 0 }}>
-      <Box sx={{ display: "flex", justifyContent: "center", gap: 2, flexWrap: "wrap" }}>
-        {reading(theme.palette.primary.main, "Down", latest.down, maxDown)}
-        {reading(theme.palette.activity.main, "Up", latest.up, maxUp)}
-      </Box>
       <Box
         sx={{
           display: "flex",
@@ -374,6 +371,10 @@ function TrafficChart({ deviceInfo }) {
             />
           </Box>
         ))}
+      </Box>
+      <Box sx={{ display: "flex", justifyContent: "center", columnGap: 2, rowGap: 0, flexWrap: "wrap", mt: 0.5 }}>
+        {reading(theme.palette.primary.main, "Down", latest.down, maxDown)}
+        {reading(theme.palette.activity.main, "Up", latest.up, maxUp)}
       </Box>
     </Box>
   );
@@ -418,7 +419,9 @@ function SystemBody({ deviceInfo, config }) {
   const total = Number(deviceInfo.total_heap) || 0;
   const used = Number(deviceInfo.used_heap) || 0;
   const disks = Array.isArray(deviceInfo.disks) ? deviceInfo.disks : [];
-  const name = config?.deviceName || deviceInfo.hostname || "This computer";
+  const name = bannerTitle(
+    config?.deviceName || deviceInfo.hostname || "Living Room Cloud"
+  );
 
   return (
     <Box
@@ -432,8 +435,20 @@ function SystemBody({ deviceInfo, config }) {
         height: "auto",
       }}
     >
-      <Box sx={{ textAlign: "center", flex: "0 0 auto" }}>
-        <Typography variant="body1">{name}</Typography>
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "6px",
+          minWidth: 0,
+          flex: "0 0 auto",
+        }}
+      >
+        <Typography variant="body1" noWrap sx={{ minWidth: 0 }}>
+          {name}
+        </Typography>
+        <CloudCircleIcon sx={{ fontSize: "1.15em", flexShrink: 0 }} />
       </Box>
       <Box
         sx={{
@@ -556,10 +571,12 @@ export default function SystemInfoModule({
                 maxWidth: "calc(100% - 20px)",
                 minWidth: 0,
               }),
+          ...(module?.size === "custom" && Number(module.height) > 0
+            ? null
+            : { height: "auto", minHeight: 0, maxHeight: "none" }),
           boxSizing: "border-box",
           "& > .MuiCardContent-root": {
             minHeight: "auto",
-            paddingBottom: "8px !important",
           },
         },
       };
@@ -571,7 +588,7 @@ export default function SystemInfoModule({
         fluid
         scale
         fit={info === "system"}
-        center
+        center={info !== "system"}
         hug={info !== "storage" && info !== "system"}
         minHeight="auto"
         title={title}

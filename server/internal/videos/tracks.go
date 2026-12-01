@@ -156,6 +156,58 @@ func trackName(full string, info os.FileInfo, index int) string {
 	return hex.EncodeToString(sum[:]) + "-" + strconv.FormatInt(info.ModTime().Unix(), 10) + "-" + strconv.Itoa(index)
 }
 
+// audioOrderArgs remuxes a video so the chosen audio track is first and
+// marked default. Other languages stay. Subtitles and cover art are left
+// out: a QuickTime text track in the MP4 makes browsers reject the file.
+func audioOrderArgs(full, dest string, p probe, n int) []string {
+	audios := orderedAudios(p.Audios, n)
+	args := []string{
+		"-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-y",
+		"-i", full,
+		"-map", "0:" + strconv.Itoa(p.Video.Index),
+	}
+	for _, a := range audios {
+		args = append(args, "-map", "0:"+strconv.Itoa(a.Index))
+	}
+	args = append(args, "-c:v:0", "copy", "-sn", "-dn", "-map_chapters", "-1")
+	for i, a := range audios {
+		id := strconv.Itoa(i)
+		if a.Codec == "aac" || a.Codec == "mp3" {
+			args = append(args, "-c:a:"+id, "copy")
+		} else {
+			args = append(args, "-c:a:"+id, "aac", "-b:a:"+id, "160k", "-ac:a:"+id, "2")
+		}
+		args = append(args, streamMeta("a:"+id, a)...)
+		disp := "0"
+		if i == 0 {
+			disp = "default"
+		}
+		args = append(args, "-disposition:a:"+id, disp)
+	}
+	// No +faststart. That flag rewrites the whole file after the copy, and the
+	// progress stays at 99% for the entire rewrite. The file is played from
+	// this machine with range requests, so the index can sit at the end.
+	return append(args,
+		"-map_metadata", "0",
+		"-progress", "pipe:1",
+		"-f", "mp4", dest,
+	)
+}
+
+func orderedAudios(audios []stream, n int) []stream {
+	if n <= 0 || n >= len(audios) {
+		return audios
+	}
+	out := make([]stream, 0, len(audios))
+	out = append(out, audios[n])
+	for i, a := range audios {
+		if i != n {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 func audioSwitchArgs(full, dest string, p probe, n int) []string {
 	a := p.Audios[n]
 	args := []string{

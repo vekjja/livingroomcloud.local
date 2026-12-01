@@ -5,10 +5,11 @@
   "homepage": "/",
   "scripts": {
     "build": "node scripts/react-scripts.js build",
-    "server": "cd server && go run ./cmd/livingroom",
+    "server": "cd server && exec go run ./cmd/livingroom",
     "start": "BROWSER=none node scripts/react-scripts.js start",
-    "deploy": "cd ./ansible && ansible-playbook playbooks/provision.yml --tags deploy",
-    "provision": "cd ./ansible && ansible-playbook playbooks/provision.yml --tags config"
+    "dev": "concurrently --kill-others \"pnpm start\" \"pnpm server\"",
+    "provision": "cd ./ansible && ansible-playbook playbooks/provision.yml --tags config",
+    "deploy": "cd ./ansible && ANSIBLE_CALLBACKS_ENABLED=ansible.posix.timer ansible-playbook playbooks/provision.yml --tags deploy"
   },
   "dependencies": {
     "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
@@ -48,5 +49,8 @@
       "last 1 firefox version",
       "last 1 safari version"
     ]
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
   }
 }

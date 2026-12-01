@@ -29,6 +29,7 @@ type probe struct {
 	Audios    []stream
 	Subs      []stream
 	Pics      []stream
+	Extra     int
 }
 
 type plan struct {
@@ -98,6 +99,8 @@ func probeFile(ctx context.Context, path string) (probe, error) {
 			p.Audios = append(p.Audios, st)
 		case s.CodecType == "subtitle":
 			p.Subs = append(p.Subs, st)
+		case s.CodecType != "":
+			p.Extra++
 		}
 	}
 	return p, nil
@@ -258,6 +261,30 @@ func ffmpegArgs(in, out string, p probe, pl plan) []string {
 		"-progress", "pipe:1",
 		"-f", "mp4", out,
 	)
+}
+
+// browserAudioFile is a file a browser will open: H.264 video and only AAC
+// or MP3 audio. English does not have to be first. A text subtitle track is
+// rejected because Chrome refuses the whole file.
+func browserAudioFile(p probe) error {
+	if p.Video == nil || p.Video.Codec != "h264" || (p.Video.PixFmt != "yuv420p" && p.Video.PixFmt != "yuvj420p") {
+		return errors.New("converted video is not H.264")
+	}
+	if !strings.Contains(p.Format, "mp4") {
+		return errors.New("converted file is not an MP4")
+	}
+	if len(p.Audios) == 0 {
+		return errors.New("converted file has no audio")
+	}
+	for _, a := range p.Audios {
+		if a.Codec != "aac" && a.Codec != "mp3" {
+			return fmt.Errorf("converted audio %s is not supported by the browser", a.Codec)
+		}
+	}
+	if len(p.Subs) > 0 || len(p.Pics) > 0 || p.Extra > 0 {
+		return errors.New("converted file has a track the browser cannot play")
+	}
+	return nil
 }
 
 // verify checks a converted file before it replaces the original.

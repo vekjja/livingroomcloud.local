@@ -37,7 +37,7 @@ export default function ToolbarButton({
         border: 0,
         borderRadius: "12px",
         backgroundColor: disabled
-          ? "action.disabled"
+          ? "action.disabledBackground"
           : selected
           ? "action.selected"
           : "action.hover",
@@ -49,7 +49,11 @@ export default function ToolbarButton({
         cursor: disabled ? "default" : "pointer",
         "& .MuiSvgIcon-root": { fontSize: 22 },
         "&:active": {
-          backgroundColor: disabled ? "action.disabled" : "action.selected",
+          backgroundColor: disabled ? "action.disabledBackground" : "action.selected",
+        },
+        "&:disabled": {
+          color: "text.disabled",
+          backgroundColor: "action.disabledBackground",
         },
         ...tone,
       }}
@@ -64,9 +68,13 @@ export default function ToolbarButton({
       disabled={disabled}
       sx={{
         color: disabled ? "text.disabled" : "primary.main",
-        backgroundColor: disabled ? "action.disabled" : "action.hover",
+        backgroundColor: disabled ? "action.disabledBackground" : "action.hover",
         "&:hover": {
-          backgroundColor: disabled ? "action.disabled" : "action.selected",
+          backgroundColor: disabled ? "action.disabledBackground" : "action.selected",
+        },
+        "&.Mui-disabled": {
+          color: "text.disabled",
+          backgroundColor: "action.disabledBackground",
         },
         ...tone,
       }}

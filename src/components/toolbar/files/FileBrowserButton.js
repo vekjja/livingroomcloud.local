@@ -23,7 +23,7 @@ export default function FileBrowserButton({
       <ToolbarButton
         title={!deviceOnline ? offlineTitle : "File Browser"}
         onClick={handleClick}
-        disabled={!deviceOnline && !panel.open}
+        disabled={!deviceOnline}
         selected={panel.open}
       >
         <FolderOpenIcon />

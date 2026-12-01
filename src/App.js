@@ -7,10 +7,11 @@ import React, {
   Suspense,
   lazy,
 } from "react";
-import { ThemeProvider } from "@mui/material/styles";
-import { createAppTheme } from "./theme/createAppTheme";
+import { ThemeColorsProvider } from "./theme/themeColors";
 import Container from "@mui/material/Container";
 import LinearProgress from "@mui/material/LinearProgress";
+import CloudCircleIcon from "@mui/icons-material/CloudCircle";
+import { bannerTitle } from "./utils/format";
 import { getApiUrl, buildWebSocketUrl } from "./utils/api";
 import { getAuthToken, clearAuthToken } from "./utils/auth";
 import { createSocketSession } from "./utils/socketSession";
@@ -63,8 +64,6 @@ function socketUrlForAddress(url, address) {
 const Modules = lazy(() => import("./components/modules/Modules"));
 const Login = lazy(() => import("./components/auth/Login"));
 const SettingsButtonBar = lazy(() => import("./components/toolbar/SettingsButtonBar"));
-
-const theme = createAppTheme();
 
 function mediaPlaying(music, video) {
   return (
@@ -636,7 +635,7 @@ function App() {
   }, [modulesWantInfo, settingsWantInfo]);
 
   return (
-    <ThemeProvider theme={theme}>
+    <ThemeColorsProvider>
       {/* Show saving progress bar at the top when saving */}
       {saving && (
         <LinearProgress
@@ -670,7 +669,7 @@ function App() {
         disableGutters
         maxWidth={false}
         sx={{
-          fontFamily: theme.typography.headerFontFamily,
+          fontFamily: (theme) => theme.typography.headerFontFamily,
           backgroundColor: !controlConnected
             ? "error.main"
             : mediaPaused(musicPlaybackState, videoPlaybackState)
@@ -684,11 +683,14 @@ function App() {
             !controlConnected
               ? "white"
               : "primary.main",
-          fontSize: { xs: "1.125rem", sm: "1.75rem", md: "2.5rem" },
+          fontSize: { xs: "0.7rem", sm: "0.8rem" },
           fontWeight: 500,
           letterSpacing: { xs: "0.02em", md: "0.04em" },
-          lineHeight: 1.2,
-          minHeight: { xs: 52, sm: 72 },
+          lineHeight: 1,
+          minHeight: {
+            xs: "calc(18px + env(safe-area-inset-top, 0px))",
+            sm: "calc(24px + env(safe-area-inset-top, 0px))",
+          },
           height: "auto",
           px: 2,
           pt: "env(safe-area-inset-top)",
@@ -706,15 +708,26 @@ function App() {
       >
         <span
           style={{
-            display: "block",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
             maxWidth: "100%",
             overflow: "hidden",
-            textOverflow: "ellipsis",
             whiteSpace: "nowrap",
-            padding: "10px 4px",
+            padding: "2px 4px",
           }}
         >
-          {localConfig?.["deviceName"] || config?.["deviceName"] || "Living Room Cloud"}
+          <span
+            style={{
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
+          >
+            {bannerTitle(
+              localConfig?.["deviceName"] || config?.["deviceName"] || "Living Room Cloud"
+            )}
+          </span>
+          <CloudCircleIcon sx={{ fontSize: "1.15em", flexShrink: 0 }} />
         </span>
       </Container>
 
@@ -789,7 +802,7 @@ function App() {
           <Login onLoginSuccess={handleLoginSuccess} />
         </Suspense>
       )}
-    </ThemeProvider>
+    </ThemeColorsProvider>
   );
 }
 
