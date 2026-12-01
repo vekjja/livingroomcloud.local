@@ -8,7 +8,7 @@
     "server": "cd server && exec go run ./cmd/livingroom",
     "start": "BROWSER=none node scripts/react-scripts.js start",
     "dev": "concurrently --kill-others \"pnpm start\" \"pnpm server\"",
-    "provision": "cd ./ansible && ansible-playbook playbooks/provision.yml --tags config",
+    "provision": "cd ./ansible && ANSIBLE_CALLBACKS_ENABLED=ansible.posix.timer ansible-playbook playbooks/provision.yml --tags config",
     "deploy": "cd ./ansible && ANSIBLE_CALLBACKS_ENABLED=ansible.posix.timer ansible-playbook playbooks/provision.yml --tags deploy"
   },
   "dependencies": {

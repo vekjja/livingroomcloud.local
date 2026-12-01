@@ -230,6 +230,42 @@ saved_client() {
   printf '%s\n' "$best"
 }
 
+# The setup network is 2.4 GHz so a Pi Zero can host it. Channels 1, 6, and
+# 11 do not overlap; the quietest of those wins. 6 is only the fallback
+# when the survey sees nothing.
+quiet_channel() {
+  local dev scan=""
+  while IFS= read -r dev; do
+    scan=$(nmcli -t -f CHAN,SIGNAL device wifi list ifname "$dev" --rescan yes 2>/dev/null || true)
+    [ -n "$scan" ] && break
+  done < <(wifi_devices)
+  if [ -z "$scan" ] || ! command -v python3 >/dev/null 2>&1; then
+    printf '6\n'
+    return 0
+  fi
+  printf '%s\n' "$scan" | python3 -c '
+import sys
+candidates = (1, 6, 11)
+score = {channel: 0 for channel in candidates}
+seen = False
+for line in sys.stdin:
+    chan, _, signal = line.strip().partition(":")
+    try:
+        chan = int(chan)
+        signal = int(signal)
+    except ValueError:
+        continue
+    if chan < 1 or chan > 14 or signal <= 0:
+        continue
+    seen = True
+    for candidate in candidates:
+        distance = abs(chan - candidate)
+        if distance < 5:
+            score[candidate] += signal * (5 - distance)
+print(6 if not seen else min(candidates, key=lambda channel: (score[channel], channel)))
+'
+}
+
 # Recheck while the client is up. A dead pin must not block the next join,
 # and this never starts the setup access point.
 steer() {
@@ -292,6 +328,9 @@ done
 
 log "starting access point ${AP}"
 unbind_missing_radio "$AP"
+channel=$(quiet_channel)
+log "access point channel ${channel}"
+nmcli connection modify "$AP" 802-11-wireless.band bg 802-11-wireless.channel "$channel" || true
 if nmcli connection up "$AP"; then
   exit 0
 fi

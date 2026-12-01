@@ -2,6 +2,32 @@ package system
 
 import "testing"
 
+func TestQuietChannel(t *testing.T) {
+	if got := quietChannel(nil); got != 6 {
+		t.Fatalf("empty survey = %d", got)
+	}
+	// Channel 6 is crowded, so the access point moves to 1.
+	got := quietChannel([]channelHit{{channel: 6, signal: 80}, {channel: 11, signal: 20}})
+	if got != 1 {
+		t.Fatalf("crowded 6 = %d", got)
+	}
+	// A strong network on 2 overlaps 1 and leaves 11 quieter than 6.
+	got = quietChannel([]channelHit{{channel: 2, signal: 90}})
+	if got != 11 {
+		t.Fatalf("channel 2 = %d", got)
+	}
+	if got := quietChannel([]channelHit{{channel: 36, signal: 90}}); got != 6 {
+		t.Fatalf("5 GHz only = %d", got)
+	}
+}
+
+func TestParseChannelSurvey(t *testing.T) {
+	hits := parseChannelSurvey("1:70\n6:40\nbad\n11:\n")
+	if len(hits) != 2 || hits[0].channel != 1 || hits[0].signal != 70 || hits[1].channel != 6 {
+		t.Fatalf("hits = %#v", hits)
+	}
+}
+
 func TestParseWifiList(t *testing.T) {
 	text := `
 IN-USE:                                 *

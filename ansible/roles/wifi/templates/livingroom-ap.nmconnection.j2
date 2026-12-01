@@ -9,7 +9,8 @@ autoconnect-priority=-100
 mode=ap
 ssid={{ wifi.ap_ssid }}
 band=bg
-channel={{ wifi.ap_channel }}
+# Replaced from a survey of nearby networks when the access point starts.
+channel=6
 powersave=2
 
 {% if wifi.ap_password | length > 0 %}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -99,6 +100,16 @@ func WifiStartAP(ctx context.Context, password string) error {
 	if err := setAPPassword(ctx, name, password); err != nil {
 		return err
 	}
+	surveyCtx, surveyCancel := context.WithTimeout(ctx, 15*time.Second)
+	hits := surveyChannels(surveyCtx)
+	surveyCancel()
+	channel := quietChannel(hits)
+	if _, err := nmcli(ctx, "connection", "modify", name,
+		"802-11-wireless.band", "bg",
+		"802-11-wireless.channel", strconv.Itoa(channel),
+	); err != nil {
+		return err
+	}
 	if _, err := nmcli(ctx, "connection", "up", name); err != nil {
 		message := stripSecret(err.Error(), password)
 		if before.Mode == "client" && before.Connection != "" && before.Connection != name {
@@ -130,7 +141,7 @@ func ensureAPConnection(ctx context.Context) (string, error) {
 	if _, err := nmcli(ctx, "connection", "modify", defaultAPConnection,
 		"802-11-wireless.mode", "ap",
 		"802-11-wireless.band", "bg",
-		"802-11-wireless.channel", "6",
+		"802-11-wireless.channel", "6", // replaced from a survey when the access point starts
 		"802-11-wireless.powersave", "2",
 		"connection.autoconnect", "no",
 		"connection.autoconnect-priority", "-100",
@@ -403,6 +414,28 @@ func writeWifiSecret(password string) (string, error) {
 		return "", err
 	}
 	return name, nil
+}
+
+func surveyChannels(ctx context.Context) []channelHit {
+	text, err := nmcli(ctx, "-t", "-f", "DEVICE,TYPE", "device")
+	if err != nil {
+		return nil
+	}
+	for _, line := range strings.Split(text, "\n") {
+		fields := splitTerse(strings.TrimSpace(line))
+		if len(fields) < 2 || fields[1] != "wifi" || fields[0] == "" || fields[0] == "--" {
+			continue
+		}
+		scan, err := nmcli(ctx, "-t", "-f", "CHAN,SIGNAL", "device", "wifi", "list", "ifname", fields[0], "--rescan", "yes")
+		if err != nil {
+			continue
+		}
+		hits := parseChannelSurvey(scan)
+		if len(hits) > 0 {
+			return hits
+		}
+	}
+	return nil
 }
 
 func wifiList(ctx context.Context, rescan bool) ([]WifiNetwork, error) {

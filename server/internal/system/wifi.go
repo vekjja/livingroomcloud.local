@@ -13,6 +13,72 @@ const (
 	defaultAPAddress    = "10.0.0.10"
 )
 
+// channelHit is one nearby network on a 2.4 GHz channel.
+type channelHit struct {
+	channel int
+	signal  int
+}
+
+// quietChannel picks 1, 6, or 11. Those are the 2.4 GHz channels that do
+// not overlap, so the access point can run on a Pi Zero. A network within
+// four channels counts against a candidate, more when it is closer and
+// stronger. An empty survey stays on 6.
+func quietChannel(hits []channelHit) int {
+	candidates := []int{1, 6, 11}
+	best := 6
+	bestScore := -1
+	seen := false
+	for _, candidate := range candidates {
+		score := 0
+		for _, hit := range hits {
+			if hit.channel < 1 || hit.channel > 14 || hit.signal <= 0 {
+				continue
+			}
+			seen = true
+			distance := hit.channel - candidate
+			if distance < 0 {
+				distance = -distance
+			}
+			if distance >= 5 {
+				continue
+			}
+			score += hit.signal * (5 - distance)
+		}
+		if bestScore < 0 || score < bestScore || (score == bestScore && candidate < best) {
+			best = candidate
+			bestScore = score
+		}
+	}
+	if !seen {
+		return 6
+	}
+	return best
+}
+
+func parseChannelSurvey(text string) []channelHit {
+	var hits []channelHit
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		fields := splitTerse(line)
+		if len(fields) < 2 {
+			continue
+		}
+		channel, err := strconv.Atoi(fields[0])
+		if err != nil {
+			continue
+		}
+		signal, err := strconv.Atoi(fields[1])
+		if err != nil {
+			continue
+		}
+		hits = append(hits, channelHit{channel: channel, signal: signal})
+	}
+	return hits
+}
+
 // WifiNetwork is one access point NetworkManager can see.
 type WifiNetwork struct {
 	SSID     string `json:"ssid"`
