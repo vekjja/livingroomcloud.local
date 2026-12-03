@@ -69,6 +69,7 @@ function socketUrlForAddress(url, address) {
 const Modules = lazy(() => import("./components/modules/Modules"));
 const Login = lazy(() => import("./components/auth/Login"));
 const SettingsButtonBar = lazy(() => import("./components/toolbar/SettingsButtonBar"));
+const UpdatePrompt = lazy(() => import("./components/update/UpdatePrompt"));
 
 function mediaPlaying(music, video) {
   return (
@@ -845,6 +846,13 @@ function App() {
       {!authenticated && authChecked && !checkingAuth && (
         <Suspense fallback={null}>
           <Login onLoginSuccess={handleLoginSuccess} />
+        </Suspense>
+      )}
+      {/* Stays mounted while the server is away: it is what reloads this
+          page once an update has restarted the server. */}
+      {authenticated && authChecked && (
+        <Suspense fallback={null}>
+          <UpdatePrompt />
         </Suspense>
       )}
       <Notifications />

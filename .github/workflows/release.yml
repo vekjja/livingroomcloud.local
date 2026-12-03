@@ -1,0 +1,96 @@
+name: Release
+
+# Pushing a version tag publishes a release:
+#
+#   git tag v0.5.0
+#   git push origin v0.5.0
+#
+# The tag is the version. Nothing else has to be edited. The build stamps it
+# into the server and the dashboard, and every installed device finds the
+# release on its next check and offers it.
+#
+# A tag with a suffix, such as v0.6.0-rc.1, is published as a pre-release.
+# Devices only look at the latest full release, so a pre-release is never
+# offered. Use one to try the release process or to install a build by hand.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  version:
+    name: Read the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      prerelease: ${{ steps.read.outputs.prerelease }}
+    steps:
+      - id: read
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! printf '%s\n' "$TAG" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'; then
+            echo "::error::$TAG is not a version tag. Use vMAJOR.MINOR.PATCH, or add a suffix such as -rc.1 for a pre-release."
+            exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          case "$TAG" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  publish:
+    name: Publish the release
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundles
+          path: dist
+
+      - name: Check the bundles
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          ls -l
+          sha256sum --check SHA256SUMS
+          # The device looks for exactly these names.
+          test -f "livingroom-$VERSION-linux-arm64.tar.gz"
+          test -f "livingroom-$VERSION-linux-arm.tar.gz"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A re-run replaces the files and leaves the notes as they are.
+            gh release upload "$TAG" dist/* --clobber
+            exit 0
+          fi
+          flags=""
+          [ "$PRERELEASE" = "true" ] && flags="--prerelease"
+          gh release create "$TAG" dist/* \
+            --title "Living Room Cloud $VERSION" \
+            --generate-notes \
+            --verify-tag \
+            $flags

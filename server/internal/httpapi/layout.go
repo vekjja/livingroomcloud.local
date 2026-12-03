@@ -8,6 +8,7 @@ import (
 	"livingroom.cloud/server/internal/config"
 	"livingroom.cloud/server/internal/fsys"
 	"livingroom.cloud/server/internal/system"
+	"livingroom.cloud/server/internal/update"
 )
 
 // Layout is where this host keeps its dashboard, settings, and libraries.
@@ -20,8 +21,14 @@ type Layout struct {
 	QbitURL      string
 	QbitUser     string
 	QbitPassword string
-	Music        fsys.Library
-	Videos       fsys.Library
+	// UpdateRepo is the GitHub repository releases come from. Empty turns
+	// update checks off.
+	UpdateRepo  string
+	UpdateToken string
+	// UpdateAPI replaces the GitHub API address. Empty is api.github.com.
+	UpdateAPI string
+	Music     fsys.Library
+	Videos    fsys.Library
 }
 
 // DefaultLayout follows the host home directory.
@@ -33,8 +40,10 @@ func DefaultLayout() Layout {
 	musicPath := envOr("LIVINGROOM_MUSIC", filepath.Join(home, "Music"))
 	videoPath := videoDir(home)
 	return Layout{
-		Data:      envOr("LIVINGROOM_DATA", filepath.Join(home, ".livingroom")),
-		Dashboard: dashboardDir(home),
+		Data:       envOr("LIVINGROOM_DATA", filepath.Join(home, ".livingroom")),
+		Dashboard:  dashboardDir(home),
+		UpdateRepo: envOr("LIVINGROOM_UPDATE_REPO", update.DefaultRepo),
+		UpdateAPI:  os.Getenv("LIVINGROOM_UPDATE_API"),
 		Music: fsys.Library{
 			Name:    "Music",
 			Path:    musicPath,
@@ -75,6 +84,12 @@ func ApplyHost(layout Layout, host config.Host) Layout {
 	}
 	if host.QbitPassword != "" {
 		layout.QbitPassword = host.QbitPassword
+	}
+	if host.UpdateRepo != "" {
+		layout.UpdateRepo = host.UpdateRepo
+	}
+	if host.UpdateToken != "" {
+		layout.UpdateToken = host.UpdateToken
 	}
 	return layout
 }

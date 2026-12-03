@@ -20,7 +20,7 @@ export default function ChipInfoCard({ deviceInfo }) {
   return (
     <>
       <SettingsSection title="Software">
-        <ValueRow icon={<AppsRoundedIcon />} label="Dashboard" value={deviceInfo?.app_version} copy={false} />
+        <ValueRow icon={<AppsRoundedIcon />} label="Dashboard" value={process.env.REACT_APP_VERSION || deviceInfo?.app_version} copy={false} />
         <ValueRow icon={<DnsRoundedIcon />} label="Server" value={deviceInfo?.fw_version} copy={false} />
         <ValueRow icon={<TerminalRoundedIcon />} label="Runtime" value={deviceInfo?.sdk_version} copy={false} />
       </SettingsSection>

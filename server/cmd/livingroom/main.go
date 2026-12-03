@@ -14,12 +14,19 @@ import (
 
 	"livingroom.cloud/server/internal/config"
 	"livingroom.cloud/server/internal/httpapi"
+	"livingroom.cloud/server/internal/system"
 )
 
 func main() {
 	addrFlag := flag.String("addr", "", "listen address, overrides the config file")
 	configFlag := flag.String("config", "", "server config file (default ./livingroomcloud.config, then ~/.livingroomcloud.config)")
+	versionFlag := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	// The updater runs a downloaded server with this flag before it trusts it.
+	if *versionFlag {
+		fmt.Println(system.Version)
+		return
+	}
 
 	configPath, err := config.Resolve(*configFlag)
 	if err != nil {
@@ -55,7 +62,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("🏠 listening", "addr", addr, "config", configPath)
+		slog.Info("🏠 listening", "addr", addr, "config", configPath, "version", system.Version)
 		fmt.Printf("Living Room Cloud  http://localhost%s\n", portSuffix(addr))
 		if configPath != "" {
 			fmt.Printf("  config             %s\n", configPath)
@@ -91,6 +98,13 @@ func main() {
 		defer cancel()
 		_ = httpServer.Shutdown(ctx)
 		srv.Close()
+	case <-srv.RestartRequested():
+		slog.Info("🏠 restarting into the installed update")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = httpServer.Shutdown(ctx)
+		cancel()
+		srv.Close()
+		os.Exit(httpapi.RestartExitCode)
 	}
 }
 

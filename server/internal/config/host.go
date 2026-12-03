@@ -29,6 +29,10 @@ type Host struct {
 	QbitURL      string `json:"qbitUrl"`
 	QbitUser     string `json:"qbitUser"`
 	QbitPassword string `json:"qbitPassword"`
+	// UpdateRepo is the GitHub "owner/name" releases come from.
+	// UpdateToken is only needed when that repository is private.
+	UpdateRepo  string `json:"updateRepo"`
+	UpdateToken string `json:"updateToken"`
 }
 
 // Resolve finds the config file.
@@ -92,7 +96,8 @@ func Read(path string) (Host, error) {
 	host.OMDBKey = strings.TrimSpace(host.OMDBKey)
 	host.QbitURL = strings.TrimSpace(host.QbitURL)
 	host.QbitUser = strings.TrimSpace(host.QbitUser)
-	host.QbitPassword = host.QbitPassword
+	host.UpdateRepo = strings.TrimSpace(host.UpdateRepo)
+	host.UpdateToken = strings.TrimSpace(host.UpdateToken)
 	return host, nil
 }
 

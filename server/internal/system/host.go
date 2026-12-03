@@ -25,12 +25,10 @@ func DiskUsage(path string) (total, used, free uint64) {
 	return 0, 0, 0
 }
 
-// Version is the server version shown in the dashboard.
-const Version = "0.1.0"
-
-// AppVersion is the dashboard version shown in system settings.
-// A deploy build can replace it with -ldflags.
-var AppVersion = "0.1.0"
+// Version is the release this build came from. The dashboard and the server
+// ship together, so they share it. A release build sets it with -ldflags;
+// anything else is a development build.
+var Version = "dev"
 
 // Snapshot is the device-info object the dashboard already renders.
 type Snapshot struct {
@@ -124,7 +122,7 @@ func (h *Host) Collect(dataRoot string, mediaPaths []string) Snapshot {
 		IP:         ip,
 		MAC:        mac,
 		Chip:       model(),
-		AppVersion: AppVersion,
+		AppVersion: Version,
 		FWVersion:  Version,
 		SDKVersion: runtime.Version(),
 		FreeHeap:   free,

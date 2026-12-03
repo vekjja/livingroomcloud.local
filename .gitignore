@@ -12,6 +12,9 @@
 /build
 /.dist
 
+# release bundles from scripts/build-release.sh
+/dist
+
 # local release copied to the host by pnpm deploy
 /ansible/.dist
 /ansible/.ansible/become_pass

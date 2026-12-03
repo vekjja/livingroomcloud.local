@@ -66,6 +66,65 @@
       WantedBy=multi-user.target
   register: livingroom_unit
 
+- name: Install the system update helper
+  tags: [config]
+  become: true
+  ansible.builtin.copy:
+    src: livingroom-system-update.sh
+    dest: /usr/local/sbin/livingroom-system-update
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the system update unit
+  tags: [config]
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/livingroom-system-update.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Living Room Cloud system package update
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/livingroom-system-update
+      TimeoutStartSec=2h
+
+# The server runs without root. This lets its account start that one unit,
+# and nothing else, so "Update" in the dashboard can run apt.
+- name: Allow the app to start a system update
+  tags: [config]
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/polkit-1/rules.d/50-livingroom-update.rules
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      polkit.addRule(function(action, subject) {
+          if (action.id == "org.freedesktop.systemd1.manage-units" &&
+              action.lookup("unit") == "livingroom-system-update.service" &&
+              action.lookup("verb") == "start" &&
+              subject.user == "{{ ansible_facts.user_id }}") {
+              return polkit.Result.YES;
+          }
+      });
+  register: livingroom_update_rule
+
+- name: Reload PolicyKit
+  tags: [config]
+  become: true
+  when: livingroom_update_rule.changed
+  ansible.builtin.systemd:
+    name: polkit.service
+    state: restarted
+  failed_when: false
+
 - name: Check for the Living Room Cloud server
   tags: [config]
   ansible.builtin.stat:
@@ -88,12 +147,23 @@
     name: livingroom
     state: restarted
 
+- name: Read the version from git
+  tags: [deploy]
+  delegate_to: localhost
+  ansible.builtin.command:
+    cmd: sh scripts/version.sh
+    chdir: "{{ playbook_dir }}/../.."
+  register: livingroom_version
+  changed_when: false
+
 - name: Build the dashboard locally
   tags: [deploy]
   delegate_to: localhost
   ansible.builtin.command:
     cmd: pnpm build
     chdir: "{{ playbook_dir }}/../.."
+  environment:
+    REACT_APP_VERSION: "{{ livingroom_version.stdout }}"
   changed_when: true
 
 - name: Create the local release directory
@@ -112,7 +182,7 @@
       - go
       - build
       - -trimpath
-      - -ldflags=-s -w -X=livingroom.cloud/server/internal/system.AppVersion={{ (lookup('file', playbook_dir + '/../../package.json') | from_json).version }}
+      - -ldflags=-s -w -X=livingroom.cloud/server/internal/system.Version={{ livingroom_version.stdout }}
       - -o
       - "{{ playbook_dir }}/../.dist/livingroom"
       - ./cmd/livingroom

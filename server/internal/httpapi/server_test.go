@@ -70,7 +70,7 @@ func TestLoginInfoAndFiles(t *testing.T) {
 	if err := json.NewDecoder(info.Body).Decode(&snap); err != nil {
 		t.Fatal(err)
 	}
-	if snap["fw_version"] != "0.1.0" || snap["app_version"] != "0.1.0" || snap["sd_total"] == nil {
+	if snap["fw_version"] != "dev" || snap["app_version"] != "dev" || snap["sd_total"] == nil {
 		t.Fatalf("info = %#v", snap)
 	}
 

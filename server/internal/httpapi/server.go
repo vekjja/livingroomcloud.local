@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"livingroom.cloud/server/internal/auth"
@@ -27,6 +28,7 @@ import (
 	"livingroom.cloud/server/internal/fsys"
 	"livingroom.cloud/server/internal/system"
 	"livingroom.cloud/server/internal/torrents"
+	"livingroom.cloud/server/internal/update"
 	"livingroom.cloud/server/internal/videos"
 )
 
@@ -51,11 +53,14 @@ type Server struct {
 	Host      *system.Host
 	Videos    *videos.Library
 	Torrents  *torrents.Client
+	Updates   *update.Manager
 	LogFile   string
 	Dashboard string
 
-	stop    context.CancelFunc
-	stopped chan struct{}
+	stop        context.CancelFunc
+	stopped     chan struct{}
+	restart     chan struct{}
+	restartOnce sync.Once
 }
 
 // New prepares storage, config, and logging from layout.
@@ -103,7 +108,9 @@ func New(layout Layout) (*Server, error) {
 		Dashboard: dash,
 		stop:      stop,
 		stopped:   make(chan struct{}),
+		restart:   make(chan struct{}),
 	}
+	s.Updates = newUpdates(layout, dataAbs, dash, s.requestRestart)
 	s.Auth = auth.New(store.Auth)
 	if s.Torrents != nil && s.Videos != nil {
 		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
@@ -111,6 +118,7 @@ func New(layout Layout) (*Server, error) {
 	go func() {
 		defer close(s.stopped)
 		go s.maintainTorrents(ctx)
+		go s.Updates.Run(ctx)
 		s.Videos.Run(ctx)
 	}()
 	slog.Info("🏠 living room cloud ready", "data", dataAbs, "dashboard", dash, "libraries", roots.Paths(), "ffmpeg", videos.HasFFmpeg())
@@ -234,7 +242,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/torrents/add", s.authed(s.addTorrent))
 	mux.HandleFunc("POST /api/torrents/priority", s.authed(s.prioritizeTorrent))
 	mux.HandleFunc("POST /api/torrents/control", s.authed(s.controlTorrent))
-	mux.HandleFunc("POST /api/restart", s.authed(s.restart))
+	mux.HandleFunc("GET /api/update", s.authed(s.updateStatus))
+	mux.HandleFunc("POST /api/update/check", s.authed(s.updateCheck))
+	mux.HandleFunc("POST /api/update/install", s.authed(s.updateInstall))
+	mux.HandleFunc("POST /api/update/system", s.authed(s.updateSystem))
+	mux.HandleFunc("POST /api/restart", s.authed(s.restartDevice))
 	mux.HandleFunc("GET /sd/", s.authed(s.serveDisk("sd", "/sd")))
 	mux.HandleFunc("GET /lfs/", s.authed(s.serveDisk("lfs", "/lfs")))
 	mux.HandleFunc("GET /ws/control", s.control)
@@ -363,7 +375,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.snapshot())
 }
 
-func (s *Server) restart(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) restartDevice(w http.ResponseWriter, _ *http.Request) {
 	slog.Info("🔄 restart requested; this process keeps running")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

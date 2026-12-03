@@ -19,6 +19,7 @@ import ChipInfoCard from "./ChipInfoCard";
 import AuthInfoCard from "./AuthInfoCard";
 import WifiCard from "./WifiCard";
 import CustomizationCard from "./CustomizationCard";
+import UpdatePanel from "../update/UpdatePanel";
 import { MUTED, formatUptime } from "./settingsUi";
 import { useSessionState } from "../modules/moduleSession";
 import { bannerTitle } from "../../utils/format";
@@ -203,7 +204,12 @@ export default function DeviceSettingsInfoTab({
       ) : null}
       {current === "appearance" ? <CustomizationCard /> : null}
       {current === "security" ? <AuthInfoCard config={config} onSave={saveConfigToDevice} /> : null}
-      {current === "about" ? <ChipInfoCard deviceInfo={deviceInfo} /> : null}
+      {current === "about" ? (
+        <>
+          <UpdatePanel />
+          <ChipInfoCard deviceInfo={deviceInfo} />
+        </>
+      ) : null}
     </Box>
   );
 }
