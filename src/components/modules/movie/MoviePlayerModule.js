@@ -22,7 +22,6 @@ import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import AudiotrackIcon from "@mui/icons-material/Audiotrack";
 import ClosedCaptionIcon from "@mui/icons-material/ClosedCaption";
-import MoviePlayerSettingsModal from "./MoviePlayerSettingsModal";
 import { libraryLabel } from "../../../utils/libraryFiles";
 import { episodeCode, fetchVideoTracks, fetchVideos, underRoot, videoStreamUrl, videoSubtitleUrl } from "../../../utils/videoLibrary";
 import { createVideoPlayback } from "./videoPlayback";
@@ -112,7 +111,6 @@ export default function MoviePlayerModule({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [opening, setOpening] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [controlsOn, setControlsOn] = useState(false);
   const [duration, setDuration] = useState(0);
@@ -827,9 +825,6 @@ export default function MoviePlayerModule({
           isPlaying ? (isPaused ? "paused" : "playing") : undefined
         }
         onDelete={() => onDelete?.(moduleKey)}
-        onSettings={() => setSettingsOpen(true)}
-        settingsDisabled={!deviceOnline}
-        settingsTooltip="Settings"
       >
         <InfoCard
           embedded
@@ -964,12 +959,6 @@ export default function MoviePlayerModule({
           </MenuItem>
         ))}
       </Menu>
-      <MoviePlayerSettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        title="Video Player"
-        deleteTooltip="Delete Video Player"
-      />
     </>
   );
 }

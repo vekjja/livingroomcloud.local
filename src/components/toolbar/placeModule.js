@@ -1,5 +1,5 @@
 import { withRememberedLayout } from "../modules/moduleLayout";
-import { requestModuleFocus } from "../modules/moduleFocus";
+import { requestModuleToggle } from "../modules/moduleFocus";
 
 export function hasDashboardModule(config, type, info) {
   return (config?.modules || []).some(
@@ -15,11 +15,11 @@ export function showsDashboardModule(config, type, info) {
 }
 
 // A toolbar button opens its window until that card is on the dashboard.
-// After that, the same button brings the card forward.
+// After that, the same button minimizes the card and brings it back.
 export function activateDashboardModule(config, panel, type, info) {
   if (hasDashboardModule(config, type, info)) {
     panel?.close?.();
-    requestModuleFocus({ type, info });
+    requestModuleToggle({ type, info });
     return;
   }
   panel?.toggle?.();

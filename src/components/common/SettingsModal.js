@@ -10,6 +10,7 @@ import {
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import IButton from "./IButton";
+import AddToDashboardButton from "./AddToDashboardButton";
 
 export default function SettingsModal({
   open,
@@ -27,6 +28,7 @@ export default function SettingsModal({
   zIndex,
   keepMounted = false,
   closeButton = false,
+  onAddToDashboard,
 }) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
@@ -129,14 +131,17 @@ export default function SettingsModal({
         }}
       >
         {/* Same corner as a dashboard card. A docked sheet closes from its toolbar button. */}
-        {closeButton && !sheet ? (
+        {(closeButton && !sheet) || onAddToDashboard ? (
           <Box sx={{ position: "absolute", top: 11, left: 12, display: "flex" }}>
-            <IButton
-              Icon={CloseIcon}
-              onClick={onClose}
-              label="Close"
-              sx={{ color: "primary.main", "& .MuiSvgIcon-root": { fontSize: 20 } }}
-            />
+            {closeButton && !sheet ? (
+              <IButton
+                Icon={CloseIcon}
+                onClick={onClose}
+                label="Close"
+                sx={{ color: "primary.main", "& .MuiSvgIcon-root": { fontSize: 20 } }}
+              />
+            ) : null}
+            {onAddToDashboard ? <AddToDashboardButton onClick={onAddToDashboard} /> : null}
           </Box>
         ) : null}
         {title}

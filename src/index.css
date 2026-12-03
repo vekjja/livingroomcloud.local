@@ -49,6 +49,12 @@ textarea,
   pointer-events: none;
 }
 
+/* A tooltip wraps its button in a span. As plain text it sits a pixel lower
+   than the button beside it. */
+.module-actions span[role="presentation"] {
+  display: flex;
+}
+
 .module-actions * {
   opacity: 0;
   pointer-events: none;

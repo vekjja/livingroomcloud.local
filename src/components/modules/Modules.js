@@ -10,7 +10,7 @@ import TorrentDownloadsModule from "./torrents/TorrentDownloadsModule";
 import DownloadOptionsModule from "./torrents/DownloadOptionsModule";
 import { ModuleLayoutContext } from "./moduleLayoutContext";
 import { rememberModuleLayout, withRememberedLayout } from "./moduleLayout";
-import { subscribeModuleFocus } from "./moduleFocus";
+import { subscribeModuleToggle } from "./moduleFocus";
 import { subscribeDownload } from "./torrents/downloadRequest";
 import { requestLibrary, subscribePlayer } from "./movie/videoPlayRequest";
 import {
@@ -629,20 +629,20 @@ export default function Modules({
   }, [modules, frontKey]);
 
   useEffect(() => {
-    return subscribeModuleFocus((target) => {
+    return subscribeModuleToggle((target) => {
       const existing = modules.find(
         (module) => module.type === target.type && (target.info == null || module.info === target.info)
       );
       if (!existing) return;
-      // A maximized card covers the dashboard. The toolbar button for another
-      // card only has to put that card in front of it.
-      const covered = modules.some((module) => module.maximized);
-      if (!covered && !existing.minimized && frontKey === existing.key) {
+      // The toolbar button is a switch: a card that is showing is minimized,
+      // and a minimized card comes back in front of everything, including a
+      // maximized card.
+      if (!existing.minimized) {
         const next = modules.map((module) =>
           module.key === existing.key ? hideModule(module) : module
         );
         pendingFocusRef.current = null;
-        setFrontKey(null);
+        if (frontKey === existing.key) setFrontKey(null);
         setModules(next);
         saveConfig({ modules: next });
         return;
@@ -650,15 +650,12 @@ export default function Modules({
       const next = modules.map((module) =>
         module.key === existing.key ? showModule(module) : module
       );
-      const changed = next.some((module, index) => module !== modules[index]);
-      if (changed) {
-        setModules(next);
-        saveConfig({ modules: next });
-      }
+      setModules(next);
+      saveConfig({ modules: next });
       pendingFocusRef.current = existing.key;
       bringToFront(existing.key);
     });
-  }, [modules, saveConfig, frontKey]);
+  }, [modules, saveConfig, frontKey, bringToFront]);
 
   const openVideoLibrary = () => {
     const existing = modules.find((module) => module.type === "videoLibrary");

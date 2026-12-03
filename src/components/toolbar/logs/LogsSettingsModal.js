@@ -18,7 +18,6 @@ import VerticalAlignBottomOutlinedIcon from "@mui/icons-material/VerticalAlignBo
 import VerticalAlignTopIcon from "@mui/icons-material/VerticalAlignTop";
 import WrapTextIcon from "@mui/icons-material/WrapText";
 import NotesIcon from "@mui/icons-material/Notes";
-import AddToDashboardButton from "../../common/AddToDashboardButton";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import FilterAltOffIcon from "@mui/icons-material/FilterAltOff";
@@ -421,8 +420,6 @@ export default function LogsSettingsModal({
                 </Box>
               </Tooltip>
             )}
-
-            {!embedded && <AddToDashboardButton onClick={addToDashboard} />}
           </Box>
 
           <Box
@@ -791,6 +788,7 @@ export default function LogsSettingsModal({
       docked={docked}
       onClose={onClose}
       closeButton
+      onAddToDashboard={addToDashboard}
       title={
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 1, width: "100%" }}>
           <DescriptionIcon color="primary" />

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import AddToDashboardButton from "../common/AddToDashboardButton";
 import SearchIcon from "@mui/icons-material/Search";
 import VideoLibraryIcon from "@mui/icons-material/VideoLibrary";
 import QueryStatsIcon from "@mui/icons-material/QueryStats";
@@ -47,6 +46,10 @@ function ViewModal({
       docked={docked}
       keepMounted={keepMounted}
       closeButton
+      onAddToDashboard={() => {
+        onAdd?.();
+        onClose?.();
+      }}
       maxWidth={wide || screen ? false : "md"}
       paperSx={
         screen
@@ -90,14 +93,6 @@ function ViewModal({
           <Icon color="primary" />
           {title}
         </span>
-      }
-      actions={
-        <AddToDashboardButton
-          onClick={() => {
-            onAdd?.();
-            onClose?.();
-          }}
-        />
       }
     >
       {children}

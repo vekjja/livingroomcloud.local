@@ -24,20 +24,14 @@ const WINDOW_ICON_SX = {
 };
 
 // The icons stay 16px. The area that takes the click is 24px so the corner
-// controls are not a precision target. A side that touches another control
-// is left alone so the two do not overlap.
-function hitArea({ left = true, right = true } = {}) {
-  return {
-    "&::after": {
-      content: '""',
-      position: "absolute",
-      top: -4,
-      bottom: -4,
-      left: left ? -4 : 0,
-      right: right ? -4 : 0,
-    },
-  };
-}
+// controls are not a precision target.
+const HIT_AREA = {
+  "&::after": {
+    content: '""',
+    position: "absolute",
+    inset: -4,
+  },
+};
 
 const MIN_MODULE_WIDTH = 120;
 const MIN_MODULE_HEIGHT = 88;
@@ -627,14 +621,28 @@ export default function Module({
           cursor: "pointer",
         }}
       >
-          <div style={{ display: "flex", alignItems: "center" }}>
+          {/* The gap leaves each 16px icon its own 24px click area. */}
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             {onDelete && (
               <IButton
                 color="inherit"
                 onClick={onDelete}
                 label={closeLabel}
                 Icon={CloseIcon}
-                sx={{ ...WINDOW_ICON_SX, ...hitArea({ right: !onSettings }) }}
+                sx={{ ...WINDOW_ICON_SX, ...HIT_AREA }}
+              />
+            )}
+            {onToggleWide && (
+              <IButton
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onToggleWide();
+                }}
+                tooltip={maximized ? "Restore" : "Maximize"}
+                tooltipPlacement="bottom"
+                Icon={PhotoSizeSelectSmallIcon}
+                color="inherit"
+                sx={{ ...WINDOW_ICON_SX, ...HIT_AREA }}
               />
             )}
             {onSettings && (
@@ -645,7 +653,7 @@ export default function Module({
                 tooltipPlacement="bottom"
                 Icon={SettingsIcon}
                 disabled={settingsDisabled}
-                sx={{ ...WINDOW_ICON_SX, ...hitArea({ left: !onDelete }) }}
+                sx={{ ...WINDOW_ICON_SX, ...HIT_AREA }}
               />
             )}
           </div>
@@ -665,20 +673,7 @@ export default function Module({
                 Icon={reconnectIcon}
                 color={reconnectColor}
                 tooltipPlacement="bottom"
-                sx={{ ...FOOTER_ICON_SX, mr: 0.5, ...hitArea({ right: !onToggleWide }) }}
-              />
-            )}
-            {onToggleWide && (
-              <IButton
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onToggleWide();
-                }}
-                tooltip={maximized ? "Restore" : "Maximize"}
-                tooltipPlacement="bottom"
-                Icon={PhotoSizeSelectSmallIcon}
-                color="inherit"
-                sx={{ ...WINDOW_ICON_SX, ...hitArea() }}
+                sx={{ ...FOOTER_ICON_SX, ...HIT_AREA }}
               />
             )}
           </div>
