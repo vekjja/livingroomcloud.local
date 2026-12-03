@@ -95,9 +95,29 @@
       ExecStart=/usr/local/sbin/livingroom-system-update
       TimeoutStartSec=2h
 
-# The server runs without root. This lets its account start that one unit,
-# and nothing else, so "Update" in the dashboard can run apt.
-- name: Allow the app to start a system update
+# "Restart" in the dashboard starts this unit. The short wait lets the
+# server answer the dashboard before the machine goes down.
+- name: Install the restart unit
+  tags: [config]
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/livingroom-reboot.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Restart the Living Room Cloud machine
+
+      [Service]
+      Type=oneshot
+      ExecStartPre=/bin/sleep 1
+      ExecStart=/usr/bin/systemctl --no-block reboot
+
+# The server runs without root. This lets its account start those two units,
+# and nothing else, so "Update" in the dashboard can run apt and "Restart"
+# can reboot the machine.
+- name: Allow the app to start a system update or a restart
   tags: [config]
   become: true
   ansible.builtin.copy:
@@ -107,8 +127,9 @@
     mode: "0644"
     content: |
       polkit.addRule(function(action, subject) {
+          var units = ["livingroom-system-update.service", "livingroom-reboot.service"];
           if (action.id == "org.freedesktop.systemd1.manage-units" &&
-              action.lookup("unit") == "livingroom-system-update.service" &&
+              units.indexOf(action.lookup("unit")) >= 0 &&
               action.lookup("verb") == "start" &&
               subject.user == "{{ ansible_facts.user_id }}") {
               return polkit.Result.YES;

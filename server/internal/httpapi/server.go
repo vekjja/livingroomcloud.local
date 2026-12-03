@@ -56,6 +56,8 @@ type Server struct {
 	Updates   *update.Manager
 	LogFile   string
 	Dashboard string
+	// Reboot restarts the machine. Tests replace it.
+	Reboot func(ctx context.Context) error
 
 	stop        context.CancelFunc
 	stopped     chan struct{}
@@ -106,6 +108,7 @@ func New(layout Layout) (*Server, error) {
 		Torrents:  torrents.New(layout.QbitURL, layout.QbitUser, layout.QbitPassword),
 		LogFile:   logFile,
 		Dashboard: dash,
+		Reboot:    rebootHost,
 		stop:      stop,
 		stopped:   make(chan struct{}),
 		restart:   make(chan struct{}),
@@ -373,11 +376,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.snapshot())
-}
-
-func (s *Server) restartDevice(w http.ResponseWriter, _ *http.Request) {
-	slog.Info("🔄 restart requested; this process keeps running")
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) snapshot() system.Snapshot {
