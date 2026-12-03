@@ -1,19 +1,31 @@
 name: Release
 
-# Pushing a version tag publishes a release:
+# A release is a pull request into main with the title "Release vX.Y.Z".
 #
-#   git tag v0.5.0
-#   git push origin v0.5.0
+#   gh pr create --base main --head dev --title "Release v0.2.0"
 #
-# The tag is the version. Nothing else has to be edited. The build stamps it
-# into the server and the dashboard, and every installed device finds the
-# release on its next check and offers it.
+# The title is the version and the description is the release notes. While the
+# pull request is open, the Plan job checks that the version can be released.
+# Merging it builds that version, tags the merge commit, publishes the GitHub
+# release, and brings dev up to date with main. Every installed device finds
+# the release on its next check and offers it.
 #
-# A tag with a suffix, such as v0.6.0-rc.1, is published as a pre-release.
-# Devices only look at the latest full release, so a pre-release is never
-# offered. Use one to try the release process or to install a build by hand.
+# Any other pull request into main is left alone.
+#
+# Pushing a version tag by hand also publishes:
+#
+#   git tag v0.2.0-rc.1 && git push origin v0.2.0-rc.1
+#
+# A tag with a suffix is published as a pre-release from whatever commit it
+# points at. Devices only look at the latest full release, so a pre-release is
+# never offered. A tag without a suffix must point at a commit on main.
+#
+# See ../RELEASING.md for the whole process.
 
 on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, closed]
+    branches: [main]
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
 
@@ -21,44 +33,129 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.pull_request.number || github.ref }}
 
 jobs:
-  version:
-    name: Read the version
+  plan:
+    name: Plan
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.read.outputs.version }}
-      prerelease: ${{ steps.read.outputs.prerelease }}
+      publish: ${{ steps.plan.outputs.publish }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      sha: ${{ steps.plan.outputs.sha }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      previous: ${{ steps.plan.outputs.previous }}
     steps:
-      - id: read
+      - id: plan
+        shell: bash
         env:
-          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          STATE: ${{ github.event.pull_request.state }}
+          PUSHED_TAG: ${{ github.ref_name }}
+          PUSHED_SHA: ${{ github.sha }}
+          # Text a contributor controls. It is only ever read as a variable.
+          TITLE: ${{ github.event.pull_request.title }}
+          MERGED: ${{ github.event.pull_request.merged }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          if ! printf '%s\n' "$TAG" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'; then
-            echo "::error::$TAG is not a version tag. Use vMAJOR.MINOR.PATCH, or add a suffix such as -rc.1 for a pre-release."
-            exit 1
+          core='v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+          full="^$core\$"
+          any="^$core(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?\$"
+
+          fail() { echo "::error::$1"; echo "❌ $1" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+
+          skip() { say "$1"; echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; }
+
+          if [ "$EVENT" = pull_request ]; then
+            [[ "$TITLE" == "Release "* ]] || skip "Not a release. A release is a pull request into main titled \"Release vX.Y.Z\"."
+            # Only the merge itself publishes. Editing the title or the
+            # description of a pull request that is already closed does nothing.
+            if [ "$ACTION" = closed ]; then
+              [ "$MERGED" = true ] || skip "Closed without merging. Nothing is released."
+            else
+              [ "$STATE" = open ] || skip "This pull request is already closed. Nothing is released."
+            fi
           fi
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-          case "$TAG" in
-            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
-            *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
-          esac
+
+          # Every tag with the commit it points at, and the highest full release.
+          tags=$(gh api "repos/$GH_REPO/tags" --paginate --jq '.[] | "\(.name) \(.commit.sha)"')
+          previous=$(printf '%s\n' "$tags" | cut -d' ' -f1 | grep -E "$full" | sort -V | tail -n1 || true)
+
+          if [ "$EVENT" = push ]; then
+            tag=$PUSHED_TAG
+            sha=$PUSHED_SHA
+            publish=true
+            [[ "$tag" =~ $any ]] || fail "$tag is not a version tag. Use vMAJOR.MINOR.PATCH, or add a suffix such as -rc.1 for a pre-release."
+            if [[ "$tag" =~ $full ]]; then
+              on_main=$(gh api "repos/$GH_REPO/compare/$sha...main" --jq .status)
+              case "$on_main" in
+                ahead | identical) ;;
+                *) fail "$tag points at a commit that is not on main. A full release is cut from main: merge a \"Release $tag\" pull request, or add a suffix such as -rc.1 for a pre-release." ;;
+              esac
+              # The tag that was just pushed is not the release before it.
+              previous=$(printf '%s\n' "$tags" | cut -d' ' -f1 | grep -E "$full" | grep -Fxv "$tag" | sort -V | tail -n1 || true)
+            fi
+          else
+            tag=${TITLE#Release }
+            sha=$MERGE_SHA
+            publish=$MERGED
+            [[ "$tag" =~ $full ]] || fail "The title must be \"Release vMAJOR.MINOR.PATCH\", for example \"Release v0.2.0\". A pre-release is made by pushing a tag, not by a pull request."
+            [ "$HEAD_REPO" = "$GH_REPO" ] || fail "A release pull request has to come from a branch of $GH_REPO, not from a fork."
+            tagged=$(printf '%s\n' "$tags" | awk -v tag="$tag" '$1 == tag { print $2 }')
+            if [ -n "$tagged" ]; then
+              # Only a re-run of the release that made the tag may pass.
+              if [ "$MERGED" != true ] || [ "$tagged" != "$sha" ]; then
+                fail "$tag is already released. Use the next version."
+              fi
+              previous=$(printf '%s\n' "$tags" | cut -d' ' -f1 | grep -E "$full" | grep -Fxv "$tag" | sort -V | tail -n1 || true)
+            elif [ -n "$previous" ] && [ "$(printf '%s\n%s\n' "$previous" "$tag" | sort -V | tail -n1)" != "$tag" ]; then
+              fail "$tag is not newer than $previous, the latest release."
+            fi
+          fi
+
+          prerelease=false
+          [[ "$tag" =~ $full ]] || prerelease=true
+
+          {
+            echo "publish=$publish"
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+            echo "sha=$sha"
+            echo "prerelease=$prerelease"
+            echo "previous=$previous"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$publish" = true ]; then
+            say "Publishing **$tag** from \`$sha\`${previous:+, after $previous}."
+          else
+            say "Merging this pull request publishes **$tag**${previous:+, after $previous}. Its description becomes the release notes."
+          fi
 
   build:
-    needs: version
+    name: Build
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
     uses: ./.github/workflows/build.yml
     with:
-      version: ${{ needs.version.outputs.version }}
+      version: ${{ needs.plan.outputs.version }}
+      ref: ${{ needs.plan.outputs.sha }}
 
   publish:
-    name: Publish the release
-    needs: [version, build]
+    name: Publish
+    needs: [plan, build]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write # create the tag and the release
+      id-token: write # sign the build provenance
+      attestations: write # store it
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: bundles
           path: dist
@@ -66,7 +163,7 @@ jobs:
       - name: Check the bundles
         working-directory: dist
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           ls -l
           sha256sum --check SHA256SUMS
@@ -74,23 +171,105 @@ jobs:
           test -f "livingroom-$VERSION-linux-arm64.tar.gz"
           test -f "livingroom-$VERSION-linux-arm.tar.gz"
 
+      # Records that these exact files were built by this workflow from this
+      # commit. Check one with: gh attestation verify <file> --repo <owner/name>
+      - name: Attest where the bundles were built
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-checksums: dist/SHA256SUMS
+
+      - name: Write the release notes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+          # Text a contributor controls. It is only ever read as a variable.
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # The notes are the description down to the first "---" line. What
+          # follows that line is for the reviewer and stays in the pull request.
+          printf '%s\n' "$BODY" | tr -d '\r' | sed -e '/^---[[:space:]]*$/,$d' -e '/^<!--.*-->[[:space:]]*$/d' > notes.md
+          if grep -q '[^[:space:]]' notes.md; then
+            if [ -n "$PREVIOUS" ]; then
+              link="compare/$PREVIOUS...$TAG"
+            else
+              link="commits/$TAG"
+            fi
+            printf '\n**Full Changelog**: https://github.com/%s/%s\n' "$GH_REPO" "$link" >> notes.md
+          else
+            : > notes.md
+          fi
+          cat notes.md
+
       - name: Publish
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.version.outputs.version }}
-          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             # A re-run replaces the files and leaves the notes as they are.
             gh release upload "$TAG" dist/* --clobber
             exit 0
           fi
-          flags=""
-          [ "$PRERELEASE" = "true" ] && flags="--prerelease"
-          gh release create "$TAG" dist/* \
-            --title "Living Room Cloud $VERSION" \
-            --generate-notes \
-            --verify-tag \
-            $flags
+
+          args=(--title "Living Room Cloud $VERSION")
+          [ "$PRERELEASE" = true ] && args+=(--prerelease)
+          if [ "$EVENT" = push ]; then
+            args+=(--verify-tag --generate-notes)
+          else
+            # The tag does not exist yet. The release creates it on the merge commit.
+            args+=(--target "$SHA")
+            if [ -s notes.md ]; then
+              args+=(--notes-file notes.md)
+            else
+              args+=(--generate-notes)
+            fi
+          fi
+          gh release create "$TAG" dist/* "${args[@]}"
+
+  # scripts/version.sh names a build after the last tag it can reach, so dev
+  # has to contain the release commit. Otherwise a build of dev would call
+  # itself older than the release and be offered it as an update.
+  sync:
+    name: Bring dev up to date
+    needs: [plan, publish]
+    if: needs.plan.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+
+          state=$(gh api "repos/$GH_REPO/compare/$SHA...dev" --jq .status 2>/dev/null || echo unknown)
+          case "$state" in
+            ahead | identical)
+              say "dev already contains $TAG."
+              exit 0
+              ;;
+          esac
+
+          # Move dev forward to the release when nothing new is on it,
+          # and merge the release into it when something is.
+          if gh api -X PATCH "repos/$GH_REPO/git/refs/heads/dev" -f sha="$SHA" -F force=false >/dev/null 2>&1; then
+            say "Moved dev forward to $TAG."
+          elif gh api -X POST "repos/$GH_REPO/merges" -f base=dev -f head="$SHA" -f commit_message="Merge $TAG into dev" >/dev/null; then
+            say "Merged $TAG into dev."
+          else
+            echo "::warning::dev could not be brought up to date with $TAG. Run: git checkout dev && git merge origin/main && git push"
+            echo "⚠️ dev could not be brought up to date with $TAG. Run \`git checkout dev && git merge origin/main && git push\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
