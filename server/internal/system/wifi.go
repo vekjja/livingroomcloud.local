@@ -1,22 +1,279 @@
 package system
 
 import (
-	"bufio"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
 
+// The access point profile. The Ansible wifi role installs it under this
+// name, and the Wi-Fi supervisor only manages a machine that has it.
 const (
 	defaultAPConnection = "livingroom-ap"
 	defaultAPSSID       = "Living Room Cloud"
 	defaultAPAddress    = "10.0.0.10"
 )
 
+// scanMode is how fresh a list of nearby networks has to be. A scan takes
+// the radio off its channel for a few seconds, which stalls a playing video.
+type scanMode string
+
+const (
+	scanCached scanMode = "no"   // what NetworkManager already knows
+	scanRecent scanMode = "auto" // scan only when that is older than 30 seconds
+	scanFresh  scanMode = "yes"  // scan now
+)
+
+// profileFields is what one nmcli call reads about every saved Wi-Fi profile.
+const profileFields = "connection.id,connection.interface-name,connection.autoconnect," +
+	"connection.autoconnect-priority,connection.timestamp,802-11-wireless.ssid,802-11-wireless.mode," +
+	"802-11-wireless.bssid,802-11-wireless.hidden,802-11-wireless-security.key-mgmt,ipv4.addresses"
+
+// surveyFields is one row per access point in range.
+const surveyFields = "IN-USE,BSSID,SSID,CHAN,SIGNAL,SECURITY"
+
+// wifiProfile is one Wi-Fi profile saved in NetworkManager.
+type wifiProfile struct {
+	Name        string
+	SSID        string
+	Mode        string
+	BSSID       string // set when the profile is pinned to one access point
+	Ifname      string // set when the profile is bound to one radio
+	Hidden      bool
+	Autoconnect bool
+	Priority    int
+	Timestamp   int64 // when it last connected
+	KeyMgmt     string
+	Address     string
+}
+
+func (p wifiProfile) accessPoint() bool {
+	return strings.EqualFold(p.Mode, "ap")
+}
+
+// seenAP is one access point in NetworkManager's list of nearby networks.
+type seenAP struct {
+	InUse    bool
+	BSSID    string
+	SSID     string
+	Channel  int
+	Signal   int
+	Security string
+}
+
+// parseProfiles reads `nmcli -t -f profileFields connection show <ids>`.
+// Each profile starts with its connection.id line. Values are not escaped.
+func parseProfiles(text string) []wifiProfile {
+	var out []wifiProfile
+	for _, line := range strings.Split(text, "\n") {
+		key, value, ok := strings.Cut(strings.TrimRight(line, "\r"), ":")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if value == "--" {
+			value = ""
+		}
+		if key == "connection.id" {
+			out = append(out, wifiProfile{Name: value})
+			continue
+		}
+		if len(out) == 0 {
+			continue
+		}
+		p := &out[len(out)-1]
+		switch key {
+		case "connection.interface-name":
+			p.Ifname = value
+		case "connection.autoconnect":
+			p.Autoconnect = value == "yes"
+		case "connection.autoconnect-priority":
+			p.Priority, _ = strconv.Atoi(value)
+		case "connection.timestamp":
+			p.Timestamp, _ = strconv.ParseInt(value, 10, 64)
+		case "802-11-wireless.ssid":
+			p.SSID = value
+		case "802-11-wireless.mode":
+			p.Mode = value
+		case "802-11-wireless.bssid":
+			p.BSSID = value
+		case "802-11-wireless.hidden":
+			p.Hidden = value == "yes"
+		case "802-11-wireless-security.key-mgmt":
+			p.KeyMgmt = value
+		case "ipv4.addresses":
+			p.Address = hostAddress(value)
+		}
+	}
+	return out
+}
+
+func profileNamed(profiles []wifiProfile, name string) *wifiProfile {
+	if name == "" {
+		return nil
+	}
+	for i := range profiles {
+		if profiles[i].Name == name {
+			return &profiles[i]
+		}
+	}
+	return nil
+}
+
+// clientForSSID is the saved profile that joins ssid.
+func clientForSSID(profiles []wifiProfile, ssid string) *wifiProfile {
+	for i := range profiles {
+		if !profiles[i].accessPoint() && profiles[i].SSID == ssid {
+			return &profiles[i]
+		}
+	}
+	return nil
+}
+
+// joinable is the saved networks NetworkManager may join by itself.
+// A profile with autoconnect turned off was switched off on purpose.
+func joinable(profiles []wifiProfile) []wifiProfile {
+	var out []wifiProfile
+	for _, p := range profiles {
+		if p.accessPoint() || p.SSID == "" || !p.Autoconnect {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// inRange is the saved networks worth a join now, in the order
+// NetworkManager would try them: priority, then most recently connected.
+// A hidden network never shows up in a scan, so it always counts.
+func inRange(saved []wifiProfile, seen []seenAP) []wifiProfile {
+	var out []wifiProfile
+	for _, p := range saved {
+		if p.Hidden || seenSSID(seen, p.SSID) {
+			out = append(out, p)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Priority != out[j].Priority {
+			return out[i].Priority > out[j].Priority
+		}
+		return out[i].Timestamp > out[j].Timestamp
+	})
+	return out
+}
+
+// parseSurvey reads `nmcli -t -f surveyFields device wifi list`.
+func parseSurvey(text string) []seenAP {
+	var out []seenAP
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		fields := splitTerse(strings.TrimRight(line, "\r"))
+		if len(fields) < 5 {
+			continue
+		}
+		ap := seenAP{
+			InUse: strings.TrimSpace(fields[0]) == "*",
+			BSSID: strings.TrimSpace(fields[1]),
+			SSID:  fields[2],
+		}
+		// nmcli prints "--" when a network hides its name.
+		if ap.SSID == "--" {
+			ap.SSID = ""
+		}
+		ap.Channel, _ = strconv.Atoi(strings.TrimSpace(fields[3]))
+		ap.Signal, _ = strconv.Atoi(strings.TrimSpace(fields[4]))
+		if len(fields) > 5 {
+			if security := strings.TrimSpace(fields[5]); security != "--" {
+				ap.Security = security
+			}
+		}
+		out = append(out, ap)
+	}
+	return out
+}
+
+func seenSSID(seen []seenAP, ssid string) bool {
+	if ssid == "" {
+		return false
+	}
+	for _, ap := range seen {
+		if ap.SSID == ssid {
+			return true
+		}
+	}
+	return false
+}
+
+func seenBSSID(seen []seenAP, bssid string) bool {
+	for _, ap := range seen {
+		if strings.EqualFold(ap.BSSID, bssid) {
+			return true
+		}
+	}
+	return false
+}
+
+// standing finds the access point this radio is on and the strongest one
+// that carries the same network.
+func standing(seen []seenAP, ssid string) (current, best *seenAP) {
+	for i := range seen {
+		ap := &seen[i]
+		if ap.SSID != ssid {
+			continue
+		}
+		if ap.InUse {
+			current = ap
+		}
+		if best == nil || ap.Signal > best.Signal {
+			best = ap
+		}
+	}
+	return current, best
+}
+
+// networksFrom turns access points into the networks a person chooses
+// from. A network with several access points is listed once, with its
+// strongest signal, and stays marked connected when any of them is in use.
+func networksFrom(seen []seenAP) []WifiNetwork {
+	index := map[string]int{}
+	out := make([]WifiNetwork, 0, len(seen))
+	for _, ap := range seen {
+		ssid := strings.TrimSpace(ap.SSID)
+		if ssid == "" {
+			continue
+		}
+		at, known := index[ssid]
+		if !known {
+			index[ssid] = len(out)
+			out = append(out, WifiNetwork{SSID: ssid, Signal: ap.Signal, Security: ap.Security, Active: ap.InUse})
+			continue
+		}
+		if ap.Signal > out[at].Signal {
+			out[at].Signal = ap.Signal
+			out[at].Security = ap.Security
+		}
+		if ap.InUse {
+			out[at].Active = true
+		}
+	}
+	return out
+}
+
 // channelHit is one nearby network on a 2.4 GHz channel.
 type channelHit struct {
 	channel int
 	signal  int
+}
+
+func channelHits(seen []seenAP) []channelHit {
+	hits := make([]channelHit, 0, len(seen))
+	for _, ap := range seen {
+		hits = append(hits, channelHit{channel: ap.Channel, signal: ap.Signal})
+	}
+	return hits
 }
 
 // quietChannel picks 1, 6, or 11. Those are the 2.4 GHz channels that do
@@ -55,31 +312,7 @@ func quietChannel(hits []channelHit) int {
 	return best
 }
 
-func parseChannelSurvey(text string) []channelHit {
-	var hits []channelHit
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		fields := splitTerse(line)
-		if len(fields) < 2 {
-			continue
-		}
-		channel, err := strconv.Atoi(fields[0])
-		if err != nil {
-			continue
-		}
-		signal, err := strconv.Atoi(fields[1])
-		if err != nil {
-			continue
-		}
-		hits = append(hits, channelHit{channel: channel, signal: signal})
-	}
-	return hits
-}
-
-// WifiNetwork is one access point NetworkManager can see.
+// WifiNetwork is one network NetworkManager can see.
 type WifiNetwork struct {
 	SSID     string `json:"ssid"`
 	Signal   int    `json:"signal"`
@@ -96,15 +329,58 @@ type WifiAP struct {
 }
 
 // WifiState is how the radio is being used.
-// Mode is "client", "ap", or "down". Connection is the NetworkManager
-// profile name and stays off the API.
+// Mode is "client", "ap", or "down". Fallback is true when the server
+// started the access point because no saved network could be joined; it
+// then goes back to a saved network by itself. Connection and Device are
+// NetworkManager's names and stay off the API.
 type WifiState struct {
 	Connected  bool        `json:"connected"`
 	Mode       string      `json:"mode"`
 	Network    WifiNetwork `json:"network"`
 	AP         *WifiAP     `json:"ap,omitempty"`
 	Profile    *WifiAP     `json:"profile,omitempty"`
+	Fallback   bool        `json:"fallback,omitempty"`
 	Connection string      `json:"-"`
+	Device     string      `json:"-"`
+}
+
+// wifiStateOf describes the radio from NetworkManager's devices and profiles.
+func wifiStateOf(devices []WifiDevice, profiles []wifiProfile) WifiState {
+	state := WifiState{Mode: "down", Profile: &WifiAP{SSID: defaultAPSSID, Address: defaultAPAddress}}
+	if ap := profileNamed(profiles, defaultAPConnection); ap != nil {
+		if ap.SSID != "" {
+			state.Profile.SSID = ap.SSID
+		}
+		if ap.Address != "" {
+			state.Profile.Address = ap.Address
+		}
+		state.Profile.Secured = apSecured(ap.KeyMgmt)
+	}
+	radio, ok := chooseWifiDevice(devices)
+	if !ok {
+		return state
+	}
+	state.Device = radio.Device
+	state.Connection = radio.Connection
+	active := profileNamed(profiles, radio.Connection)
+	if active == nil {
+		if wifiConnected(radio.State) && radio.Connection != "" {
+			// Connected through a profile this account cannot read.
+			state.Mode = "client"
+			state.Connected = true
+			state.Network = WifiNetwork{SSID: radio.Connection, Active: true}
+		}
+		return state
+	}
+	state.Mode = wifiKind(radio.State, radio.Connection, active.Mode)
+	switch state.Mode {
+	case "client":
+		state.Connected = true
+		state.Network = WifiNetwork{SSID: active.SSID, Active: true}
+	case "ap":
+		state.AP = &WifiAP{SSID: active.SSID, Address: active.Address, Secured: apSecured(active.KeyMgmt)}
+	}
+	return state
 }
 
 // ValidAPPassword accepts a blank password for an open network.
@@ -131,83 +407,6 @@ type WifiDevice struct {
 	Type       string
 	State      string
 	Connection string
-}
-
-func parseWifiList(text string) []WifiNetwork {
-	var current WifiNetwork
-	var has bool
-	best := map[string]WifiNetwork{}
-	order := make([]string, 0)
-	flush := func() {
-		if !has {
-			return
-		}
-		ssid := strings.TrimSpace(current.SSID)
-		// nmcli prints "--" when a network hides its name.
-		if ssid == "" || ssid == "--" {
-			current = WifiNetwork{}
-			has = false
-			return
-		}
-		previous, seen := best[ssid]
-		if !seen {
-			order = append(order, ssid)
-			best[ssid] = current
-			current = WifiNetwork{}
-			has = false
-			return
-		}
-		// Keep the strongest signal. Any radio that is in use stays marked connected.
-		if current.Signal > previous.Signal {
-			if previous.Active {
-				current.Active = true
-			}
-			best[ssid] = current
-		} else if current.Active {
-			previous.Active = true
-			best[ssid] = previous
-		}
-		current = WifiNetwork{}
-		has = false
-	}
-	scanner := bufio.NewScanner(strings.NewReader(text))
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.TrimSpace(line) == "" {
-			flush()
-			continue
-		}
-		key, value, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		key = strings.TrimSpace(key)
-		value = strings.TrimSpace(value)
-		// nmcli does not put a blank line between networks. A new IN-USE
-		// line is the start of the next one.
-		if strings.EqualFold(key, "IN-USE") && has && strings.TrimSpace(current.SSID) != "" {
-			flush()
-		}
-		has = true
-		switch strings.ToUpper(key) {
-		case "IN-USE":
-			current.Active = value == "*" || strings.EqualFold(value, "yes")
-		case "SSID":
-			current.SSID = value
-		case "SIGNAL":
-			current.Signal, _ = strconv.Atoi(value)
-		case "SECURITY":
-			if value != "" && value != "--" {
-				current.Security = value
-			}
-		}
-	}
-	flush()
-	out := make([]WifiNetwork, 0, len(order))
-	for _, ssid := range order {
-		out = append(out, best[ssid])
-	}
-	return out
 }
 
 // splitTerse splits an nmcli --terse line. Colons inside a field are escaped.
@@ -277,6 +476,26 @@ func chooseWifiDevice(devices []WifiDevice) (WifiDevice, bool) {
 	return fallback, found
 }
 
+func hasRadio(devices []WifiDevice, name string) bool {
+	for _, dev := range devices {
+		if dev.Type == "wifi" && dev.Device == name {
+			return true
+		}
+	}
+	return false
+}
+
+// wiredUp reports a cable link that is up. USB gadget links count: they
+// are Ethernet to NetworkManager.
+func wiredUp(devices []WifiDevice) bool {
+	for _, dev := range devices {
+		if dev.Type == "ethernet" && wifiConnected(dev.State) {
+			return true
+		}
+	}
+	return false
+}
+
 func wifiConnected(state string) bool {
 	state = strings.ToLower(strings.TrimSpace(state))
 	return state == "connected" || strings.HasPrefix(state, "100")
@@ -297,12 +516,23 @@ func wifiKind(state, connection, wirelessMode string) string {
 	return "client"
 }
 
+// countStations counts the devices in `iw dev <radio> station dump`.
+func countStations(text string) int {
+	count := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "Station ") {
+			count++
+		}
+	}
+	return count
+}
+
 func hostAddress(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
-	if i := strings.IndexAny(raw, "\n|"); i >= 0 {
+	if i := strings.IndexAny(raw, "\n|,"); i >= 0 {
 		raw = strings.TrimSpace(raw[:i])
 	}
 	if i := strings.Index(raw, "/"); i >= 0 {

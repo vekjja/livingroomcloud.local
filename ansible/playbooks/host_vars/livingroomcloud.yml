@@ -46,12 +46,12 @@ files:
     - { src: 'dotfiles/.zshrc-common', dest: '~/.zshrc-common' }
     - { src: 'themes/oh-my-posh/kev.omp.json', dest: '~/.kev.omp.json' }
 
+# The access point the server shares when no saved network can be joined.
+# The server looks for the profile by this name, so ap_connection stays
+# livingroom-ap.
 wifi:
-  attempts: 6
   ap_prefix: 24
   ap_password: ""
-  attempt_seconds: 10
-  steer_seconds: 120
   ap_address: 10.0.0.10
   ap_connection: livingroom-ap
   ap_ssid: Living Room Cloud

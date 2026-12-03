@@ -95,9 +95,7 @@ export default function DeviceSettingsModal({
   const handleRestart = useCallback(async () => {
     setConfirmRestart(false);
     const name = config?.deviceName || "Living Room Cloud";
-    // In dev, buildApiUrl() defaults to localhost unless we pass a device host.
-    // Always target the device.
-    const restartUrl = buildApiUrl("/api/restart", config?.deviceName);
+    const restartUrl = buildApiUrl("/api/restart");
     try {
       const res = await fetch(restartUrl, getFetchOptions({ method: "POST" }));
       if (!res.ok) {
@@ -107,15 +105,20 @@ export default function DeviceSettingsModal({
         return;
       }
     } catch (error) {
-      // The device can drop the connection as it goes down. Wait for it below.
+      // The device answers before it goes down, so no answer means it was never asked.
       console.warn("🔄 restart request did not get an answer:", error?.message || error);
+      notify(`${name} did not answer. Check that it is on and connected.`, {
+        severity: "error",
+        title: "Could not restart",
+      });
+      return;
     }
     handleCloseModal();
     notify(`${name} is restarting. This page reloads when it is back.`, { title: "Restarting", duration: 60000 });
 
     // The device answers for a moment more, then goes away, then comes back.
     // Reload once it has been away, or after long enough that it must have been.
-    const infoUrl = buildApiUrl("/api/info", config?.deviceName);
+    const infoUrl = buildApiUrl("/api/info");
     const started = Date.now();
     let wentAway = false;
     const check = async () => {

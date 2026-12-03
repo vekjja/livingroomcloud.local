@@ -1,9 +1,0 @@
-#!/bin/bash
-# NetworkManager runs this when a device comes up. If the client just
-# joined an access point with a weak signal, move it to a stronger one.
-
-[ "$2" = "up" ] || exit 0
-[ -n "$1" ] || exit 0
-type=$(nmcli -g GENERAL.TYPE device show "$1" 2>/dev/null || true)
-[ "$type" = "wifi" ] || exit 0
-exec /usr/local/sbin/livingroom-wifi tune

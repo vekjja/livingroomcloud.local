@@ -7,9 +7,8 @@ import (
 	"fmt"
 )
 
-func WifiCurrent(context.Context) (WifiNetwork, bool) {
-	return WifiNetwork{}, false
-}
+// WatchWifi does nothing here. Wi-Fi is managed on the Pi.
+func WatchWifi(context.Context) {}
 
 func WifiStatus(context.Context) (WifiState, error) {
 	return WifiState{
@@ -26,6 +25,6 @@ func WifiScan(context.Context) ([]WifiNetwork, error) {
 	return nil, fmt.Errorf("Wi-Fi controls run on the host")
 }
 
-func WifiJoin(context.Context, string, string) error {
+func WifiJoin(context.Context, string, string, bool) error {
 	return fmt.Errorf("Wi-Fi controls run on the host")
 }

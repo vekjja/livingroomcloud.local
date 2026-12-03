@@ -39,7 +39,7 @@ and the layout is remembered.
 | 🎵 **Music player** | Plays the MP3, FLAC, M4A, AAC, OGG, and WAV files in your music folder, with shuffle and repeat. Music keeps playing while you use the rest of the dashboard. |
 | 📁 **File browser** | Upload from the device in your hand, make folders, rename, and delete. USB drives plugged into the Pi show up next to the built-in storage. |
 | 🧲 **Torrent downloader** | Search for a torrent, pick which of its files you want, and save them to your videos, your music, or any folder. The queue shows progress and speed, with pause, resume, and priority. Use it for files you have the right to download, such as Linux images and freely licensed media. |
-| 📶 **Wi-Fi setup** | Join a network from the dashboard, or turn the Pi into its own access point so devices connect to it directly where there is no router. |
+| 📶 **Wi-Fi setup** | Join a network from the dashboard, or turn the Pi into its own access point so devices connect to it directly where there is no router. When no saved network can be joined, the Pi shares that access point by itself so you can reach it and choose one. |
 | 📊 **System cards** | Processor, memory, network, and storage at a glance, a live log viewer, and the queue of video conversions. |
 | ⬆️ **Updates from the dashboard** | The Pi finds new releases on its own and offers to install them. Operating system packages update from the same screen, with a progress bar. |
 | 🔒 **Optional sign-in** | Turn on a username and password in Settings to keep the dashboard private on a shared network. |
@@ -47,7 +47,7 @@ and the layout is remembered.
 ## How it works
 
 One Go binary serves the dashboard, the API, and the media streams. It leans on
-three programs that provisioning installs next to it.
+four programs that provisioning installs next to it.
 
 ```mermaid
 flowchart LR
@@ -61,6 +61,7 @@ flowchart LR
         ffmpeg["ffmpeg<br/>video conversion"]
         postgres[("PostgreSQL<br/>library catalog")]
         qbit["qBittorrent<br/>downloads"]
+        nm["NetworkManager<br/>Wi-Fi · access point"]
     end
 
     browser <-->|"HTTP · WebSocket"| server
@@ -69,6 +70,7 @@ flowchart LR
     server --- ffmpeg
     server --- postgres
     server --- qbit
+    server --- nm
     server -. "checks twice a day" .-> releases
 ```
 
@@ -83,6 +85,10 @@ flowchart LR
 Video conversion uses the Pi's hardware encoder when the board has one and
 falls back to software when it does not. Posters and descriptions come from
 [OMDb](https://www.omdbapi.com/) when an API key is set.
+
+NetworkManager joins the saved Wi-Fi networks. The server watches the link and
+shares an access point when none can be joined. See
+[Wi-Fi at startup](#wi-fi-at-startup).
 
 ## Run it locally
 
@@ -118,6 +124,33 @@ pnpm deploy       # build this checkout and install it on the Pi
 
 After the first deploy the Pi keeps itself up to date from published releases.
 `pnpm deploy` remains the way to put an unreleased build on a device.
+
+### Wi-Fi at startup
+
+NetworkManager joins the saved Wi-Fi networks by itself. The server watches and
+only steps in when that does not work:
+
+- With no saved network, or none in range, the Pi shares the **Living Room
+  Cloud** access point within about half a minute of starting. Join it and open
+  `http://10.0.0.10` to choose a network.
+- A saved network that is in range but does not connect gets about 45 seconds
+  before the access point starts.
+- An access point the Pi started this way goes back to a saved network by
+  itself once one is in range and no device is connected to the access point.
+  An access point you start from Settings stays until you join a network or
+  restart the Pi.
+- With a network cable plugged in, the Pi does not start the access point by
+  itself.
+
+The server only manages Wi-Fi on a machine that has the `livingroom-ap`
+NetworkManager profile, which provisioning installs. Set
+`LIVINGROOM_WIFI=manual` in the server's environment to manage Wi-Fi yourself.
+
+A device set up before this was built into the server still has the old startup
+script, which has to go: it interrupts the join every ten seconds and ends up
+on the access point. A release installed from the dashboard cannot remove it,
+because the server has no root access. Run `pnpm deploy` or `pnpm provision`
+once on such a device.
 
 ## Configuration
 

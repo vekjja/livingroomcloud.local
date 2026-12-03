@@ -5,7 +5,10 @@ package system
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"strconv"
@@ -13,75 +16,202 @@ import (
 	"time"
 )
 
-func WifiCurrent(ctx context.Context) (WifiNetwork, bool) {
-	status, err := WifiStatus(ctx)
-	if err != nil || !status.Connected {
-		return WifiNetwork{}, false
+// WatchWifi runs the Wi-Fi supervisor until ctx ends. It does nothing on a
+// machine without NetworkManager, and LIVINGROOM_WIFI=manual turns it off.
+func WatchWifi(ctx context.Context) {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("LIVINGROOM_WIFI")), "manual") {
+		slog.Info("📶 Wi-Fi is left alone: LIVINGROOM_WIFI=manual")
+		return
 	}
-	return status.Network, true
+	if _, err := exec.LookPath("nmcli"); err != nil {
+		return
+	}
+	if _, err := os.Stat(oldStartupScript); err == nil {
+		// That script asks for the saved network again every ten seconds at
+		// startup, which stops each join, and then starts the access point.
+		// It runs as root, so the server cannot remove it.
+		slog.Warn("📶 the old Wi-Fi startup script is still installed and will fight this server; run pnpm deploy to remove it", "path", oldStartupScript)
+	}
+	runWifiWatch(ctx, newWifiWatch(nmHost{}, fallbackMark()))
 }
 
-func WifiStatus(ctx context.Context) (WifiState, error) {
-	state, err := readWifiState(ctx)
-	if err != nil {
-		return state, err
-	}
-	state.Profile = readAPProfile(ctx)
-	if state.Mode == "ap" && state.AP != nil && state.Profile != nil {
-		state.AP.Secured = state.Profile.Secured
-	}
-	return state, nil
-}
+// oldStartupScript is what the Ansible wifi role installed before the
+// server watched Wi-Fi itself.
+const oldStartupScript = "/usr/local/sbin/livingroom-wifi"
 
-func readWifiState(ctx context.Context) (WifiState, error) {
+// nmHost reaches NetworkManager through nmcli.
+type nmHost struct{}
+
+func (nmHost) Devices(ctx context.Context) ([]WifiDevice, error) {
 	text, err := nmcli(ctx, "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device")
 	if err != nil {
-		return WifiState{Mode: "down"}, err
+		return nil, err
 	}
-	dev, ok := chooseWifiDevice(parseDeviceLines(text))
-	if !ok {
-		return WifiState{Mode: "down"}, nil
+	return parseDeviceLines(text), nil
+}
+
+// Profiles reads every saved Wi-Fi profile in two nmcli calls.
+func (nmHost) Profiles(ctx context.Context) ([]wifiProfile, error) {
+	list, err := nmcli(ctx, "-t", "-f", "UUID,TYPE", "connection", "show")
+	if err != nil {
+		return nil, err
 	}
-	state := WifiState{Mode: "down", Connection: dev.Connection}
-	if !wifiConnected(dev.State) || dev.Connection == "" {
-		return state, nil
+	args := []string{"-t", "-f", profileFields, "connection", "show"}
+	fixed := len(args)
+	for _, line := range strings.Split(list, "\n") {
+		fields := splitTerse(strings.TrimSpace(line))
+		if len(fields) == 2 && fields[1] == "802-11-wireless" && fields[0] != "" {
+			args = append(args, fields[0])
+		}
 	}
-	mode, err := nmcli(ctx, "-g", "802-11-wireless.mode", "connection", "show", dev.Connection)
+	if len(args) == fixed {
+		return nil, nil
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+	}
+	// A profile deleted between the two calls makes nmcli fail, but it
+	// still prints the others.
+	stdout, stderr, err := execOut(ctx, "nmcli", args...)
+	if err != nil && strings.TrimSpace(stdout) == "" {
+		return nil, nmError(stderr, stdout)
+	}
+	return parseProfiles(stdout), nil
+}
+
+func (nmHost) Survey(ctx context.Context, dev string, mode scanMode) ([]seenAP, error) {
+	args := []string{"-t", "-f", surveyFields, "device", "wifi", "list"}
+	if dev != "" {
+		args = append(args, "ifname", dev)
+	}
+	args = append(args, "--rescan", string(mode))
+	text, err := nmcli(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	return parseSurvey(text), nil
+}
+
+// Up activates a profile and waits until it is connected or has failed.
+func (nmHost) Up(ctx context.Context, profile, dev string, wait time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, wait+5*time.Second)
+	defer cancel()
+	args := []string{"-w", strconv.Itoa(int(wait / time.Second)), "connection", "up", profile}
+	if dev != "" {
+		args = append(args, "ifname", dev)
+	}
+	_, err := nmcli(ctx, args...)
+	return err
+}
+
+func (nmHost) Down(ctx context.Context, profile string) error {
+	_, err := nmcli(ctx, "-w", "10", "connection", "down", profile)
+	return err
+}
+
+func (nmHost) Modify(ctx context.Context, profile string, settings ...string) error {
+	_, err := nmcli(ctx, append([]string{"connection", "modify", profile}, settings...)...)
+	return err
+}
+
+// Stations counts the devices connected to this machine's access point.
+func (nmHost) Stations(ctx context.Context, dev string) (int, error) {
+	iw := ""
+	for _, candidate := range []string{"/usr/sbin/iw", "/sbin/iw", "/usr/bin/iw"} {
+		if _, err := os.Stat(candidate); err == nil {
+			iw = candidate
+			break
+		}
+	}
+	if iw == "" {
+		return 0, errors.New("iw is not installed")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stdout, stderr, err := execOut(ctx, iw, "dev", dev, "station", "dump")
+	if err != nil {
+		return 0, nmError(stderr, stdout)
+	}
+	return countStations(stdout), nil
+}
+
+func (nmHost) RadioOn(ctx context.Context) error {
+	_, err := nmcli(ctx, "radio", "wifi", "on")
+	return err
+}
+
+// WifiStatus reads the radio without scanning. A scan stalls traffic for a
+// few seconds, and this runs every time the settings page opens.
+func WifiStatus(ctx context.Context) (WifiState, error) {
+	host := nmHost{}
+	state, err := readWifiState(ctx, host)
 	if err != nil {
 		return state, err
 	}
-	ssid, err := nmcli(ctx, "-g", "802-11-wireless.ssid", "connection", "show", dev.Connection)
-	if err != nil {
-		return state, err
-	}
-	state.Mode = wifiKind(dev.State, dev.Connection, mode)
-	state.Connection = dev.Connection
 	switch state.Mode {
 	case "client":
-		state.Connected = true
-		state.Network = WifiNetwork{SSID: strings.TrimSpace(ssid), Active: true}
-		if list, err := wifiList(ctx, false); err == nil {
-			for _, network := range list {
-				if network.Active {
-					state.Network = network
-					break
-				}
+		// The signal shown is the access point in use, not the strongest
+		// one that carries the same name.
+		if seen, err := host.Survey(ctx, state.Device, scanCached); err == nil {
+			if current, _ := standing(seen, state.Network.SSID); current != nil {
+				state.Network.Signal = current.Signal
+				state.Network.Security = current.Security
 			}
 		}
 	case "ap":
-		addr, _ := nmcli(ctx, "-g", "IP4.ADDRESS", "device", "show", dev.Device)
-		state.AP = &WifiAP{
-			SSID:    strings.TrimSpace(ssid),
-			Address: hostAddress(addr),
+		state.Fallback = fallbackMarked(fallbackMark())
+		if state.AP != nil && state.AP.Address == "" {
+			state.AP.Address = radioAddress(state.Device)
 		}
 	}
 	return state, nil
 }
 
-func WifiScan(ctx context.Context) ([]WifiNetwork, error) {
-	return wifiList(ctx, true)
+func readWifiState(ctx context.Context, host nmHost) (WifiState, error) {
+	devices, err := host.Devices(ctx)
+	if err != nil {
+		return WifiState{Mode: "down"}, err
+	}
+	profiles, err := host.Profiles(ctx)
+	if err != nil {
+		return WifiState{Mode: "down"}, err
+	}
+	return wifiStateOf(devices, profiles), nil
 }
 
+func radioAddress(dev string) string {
+	iface, err := net.InterfaceByName(dev)
+	if err != nil {
+		return ""
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return ""
+	}
+	for _, addr := range addrs {
+		if ipnet, ok := addr.(*net.IPNet); ok && ipnet.IP.To4() != nil {
+			return ipnet.IP.String()
+		}
+	}
+	return ""
+}
+
+func WifiScan(ctx context.Context) ([]WifiNetwork, error) {
+	seen, err := nmHost{}.Survey(ctx, "", scanFresh)
+	if err != nil {
+		message := err.Error()
+		if message == "" {
+			message = "could not list Wi-Fi networks"
+		}
+		return nil, fmt.Errorf("%s", message)
+	}
+	return networksFrom(seen), nil
+}
+
+// WifiStartAP shares the access point because a person asked for it. It
+// stays up until they join a network or the machine restarts.
 func WifiStartAP(ctx context.Context, password string) error {
 	if err := ValidAPPassword(password); err != nil {
 		return err
@@ -92,7 +222,11 @@ func WifiStartAP(ctx context.Context, password string) error {
 		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 	}
-	before, _ := WifiStatus(ctx)
+	wifiGate.Lock()
+	defer wifiGate.Unlock()
+	defer wifiChanged()
+	host := nmHost{}
+	before, _ := readWifiState(ctx, host)
 	name, err := ensureAPConnection(ctx)
 	if err != nil {
 		return err
@@ -101,10 +235,10 @@ func WifiStartAP(ctx context.Context, password string) error {
 		return err
 	}
 	surveyCtx, surveyCancel := context.WithTimeout(ctx, 15*time.Second)
-	hits := surveyChannels(surveyCtx)
+	seen, _ := host.Survey(surveyCtx, before.Device, scanFresh)
 	surveyCancel()
-	channel := quietChannel(hits)
-	if _, err := nmcli(ctx, "connection", "modify", name,
+	channel := quietChannel(channelHits(seen))
+	if err := host.Modify(ctx, name,
 		"802-11-wireless.band", "bg",
 		"802-11-wireless.channel", strconv.Itoa(channel),
 	); err != nil {
@@ -113,19 +247,19 @@ func WifiStartAP(ctx context.Context, password string) error {
 	if _, err := nmcli(ctx, "connection", "up", name); err != nil {
 		message := stripSecret(err.Error(), password)
 		if before.Mode == "client" && before.Connection != "" && before.Connection != name {
-			restoreCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			if _, restoreErr := nmcli(restoreCtx, "connection", "up", before.Connection); restoreErr != nil {
+			if restoreErr := host.Up(context.Background(), before.Connection, "", 20*time.Second); restoreErr != nil {
 				return fmt.Errorf("%s; the previous network did not come back", message)
 			}
 		}
 		return fmt.Errorf("%s", message)
 	}
+	// Without the mark the supervisor leaves this access point alone.
+	_ = os.Remove(fallbackMark())
 	return nil
 }
 
 func ensureAPConnection(ctx context.Context) (string, error) {
-	if _, err := nmcli(ctx, "connection", "show", defaultAPConnection); err == nil {
+	if _, err := nmcli(ctx, "-g", "connection.id", "connection", "show", defaultAPConnection); err == nil {
 		return defaultAPConnection, nil
 	}
 	if _, err := nmcli(ctx, "connection", "add",
@@ -137,8 +271,8 @@ func ensureAPConnection(ctx context.Context) (string, error) {
 	); err != nil {
 		return "", err
 	}
-	releaseWifiBinding(ctx, defaultAPConnection)
 	if _, err := nmcli(ctx, "connection", "modify", defaultAPConnection,
+		"connection.interface-name", "",
 		"802-11-wireless.mode", "ap",
 		"802-11-wireless.band", "bg",
 		"802-11-wireless.channel", "6", // replaced from a survey when the access point starts
@@ -177,25 +311,6 @@ func setAPPassword(ctx context.Context, name, password string) error {
 	return nil
 }
 
-func readAPProfile(ctx context.Context) *WifiAP {
-	profile := &WifiAP{SSID: defaultAPSSID, Address: defaultAPAddress}
-	ssid, err := nmcli(ctx, "-g", "802-11-wireless.ssid", "connection", "show", defaultAPConnection)
-	if err != nil {
-		return profile
-	}
-	if ssid = strings.TrimSpace(ssid); ssid != "" {
-		profile.SSID = ssid
-	}
-	if addr, err := nmcli(ctx, "-g", "ipv4.addresses", "connection", "show", defaultAPConnection); err == nil {
-		if host := hostAddress(addr); host != "" {
-			profile.Address = host
-		}
-	}
-	keyMgmt, _ := nmcli(ctx, "-g", "802-11-wireless-security.key-mgmt", "connection", "show", defaultAPConnection)
-	profile.Secured = apSecured(keyMgmt)
-	return profile
-}
-
 func securityAlreadyOpen(err error) bool {
 	message := strings.ToLower(err.Error())
 	return strings.Contains(message, "unknown setting") ||
@@ -211,33 +326,40 @@ func stripSecret(message, secret string) string {
 	return strings.ReplaceAll(message, secret, "")
 }
 
-func WifiJoin(ctx context.Context, ssid, password string) error {
+// WifiJoin joins a network because a person chose it. hidden marks a
+// network that does not broadcast its name. A join that fails puts the
+// radio back on what it had, so the dashboard stays reachable.
+func WifiJoin(ctx context.Context, ssid, password string, hidden bool) error {
 	ssid = strings.TrimSpace(ssid)
 	if ssid == "" {
 		return fmt.Errorf("choose a network")
 	}
-	before, _ := WifiStatus(ctx)
-	if err := wifiConnect(ctx, ssid, password); err != nil {
-		if before.Mode == "ap" && before.Connection != "" {
-			restoreCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			if _, restoreErr := nmcli(restoreCtx, "connection", "up", before.Connection); restoreErr != nil {
-				return fmt.Errorf("%s; the access point did not come back", err.Error())
-			}
-		}
-		return err
+	wifiGate.Lock()
+	defer wifiGate.Unlock()
+	defer wifiChanged()
+	host := nmHost{}
+	before, _ := readWifiState(ctx, host)
+	err := wifiConnect(ctx, host, ssid, password, hidden)
+	if err == nil {
+		return nil
 	}
-	return nil
+	if before.Mode != "down" && before.Connection != "" {
+		restoreErr := host.Up(context.Background(), before.Connection, "", 20*time.Second)
+		if restoreErr != nil && before.Mode == "ap" {
+			return fmt.Errorf("%s; the access point did not come back", err.Error())
+		}
+	}
+	return err
 }
 
-func wifiConnect(ctx context.Context, ssid, password string) error {
+func wifiConnect(ctx context.Context, host nmHost, ssid, password string, hidden bool) error {
 	password = strings.TrimSpace(password)
 	if strings.ContainsAny(password, "\r\n") {
 		return fmt.Errorf("that password cannot be used")
 	}
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 40*time.Second)
+		ctx, cancel = context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
 	}
 	// The service has no secret agent. `device wifi connect … password`
@@ -245,12 +367,29 @@ func wifiConnect(ctx context.Context, ssid, password string) error {
 	// by root is not readable by this user. `connection up` with a passwd-file
 	// is the prompt NetworkManager will accept. Leave an existing profile's
 	// stored secret alone so a wrong password cannot replace a working one.
-	name, saveAfter, err := ensureClientConnection(ctx, ssid, password)
+	name, created, saveAfter, err := ensureClientConnection(ctx, host, ssid, password, hidden)
 	if err != nil {
 		return err
 	}
+	if err := activateClient(ctx, name, password); err != nil {
+		if created {
+			// A network that never connected is not a saved network. Left
+			// behind, it would be tried again at every start.
+			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_, _ = nmcli(cleanup, "connection", "delete", name)
+			cancel()
+		}
+		return err
+	}
+	if saveAfter {
+		_ = rememberWifiPassword(ctx, name, password)
+	}
+	return nil
+}
+
+func activateClient(ctx context.Context, name, password string) error {
 	if password == "" {
-		_, err = nmcli(ctx, "-w", "30", "connection", "up", name)
+		_, err := nmcli(ctx, "-w", "30", "connection", "up", name)
 		return err
 	}
 	file, err := writeWifiSecret(password)
@@ -261,26 +400,47 @@ func wifiConnect(ctx context.Context, ssid, password string) error {
 	if _, err = nmcli(ctx, "-w", "30", "connection", "up", name, "passwd-file", file); err != nil {
 		return fmt.Errorf("%s", stripSecret(err.Error(), password))
 	}
-	if saveAfter {
-		_ = rememberWifiPassword(ctx, name, password)
-	}
 	return nil
 }
 
 // ensureClientConnection returns the client profile for ssid.
-// saveAfter is true when this call created that profile without storing the passphrase.
-func ensureClientConnection(ctx context.Context, ssid, password string) (string, bool, error) {
-	if name, ok, err := clientConnectionForSSID(ctx, ssid); err != nil {
-		return "", false, err
-	} else if ok {
-		return name, false, nil
+// created is true when this call made it. saveAfter is true when it was
+// made without storing the passphrase.
+func ensureClientConnection(ctx context.Context, host nmHost, ssid, password string, hidden bool) (name string, created, saveAfter bool, err error) {
+	profiles, err := host.Profiles(ctx)
+	if err != nil {
+		return "", false, false, err
+	}
+	// A network that does not broadcast its name is only joined by
+	// NetworkManager on its own when the profile says it is hidden. The
+	// dashboard sets hidden for a name that was typed in; a name the radio
+	// can see is not hidden after all.
+	if hidden {
+		if seen, err := host.Survey(ctx, "", scanCached); err == nil && seenSSID(seen, ssid) {
+			hidden = false
+		}
+	}
+	if existing := clientForSSID(profiles, ssid); existing != nil {
+		var settings []string
+		if existing.BSSID != "" {
+			// The supervisor pins a profile to one access point. A person
+			// joining again wants the best one there is now.
+			settings = append(settings, "802-11-wireless.bssid", "")
+		}
+		if hidden && !existing.Hidden {
+			settings = append(settings, "802-11-wireless.hidden", "yes")
+		}
+		if len(settings) > 0 {
+			_ = host.Modify(ctx, existing.Name, settings...)
+		}
+		return existing.Name, false, false, nil
 	}
 	iface := wifiIfname(ctx)
 	conName := ssid
-	if conName == defaultAPConnection {
+	if profileNamed(profiles, conName) != nil || conName == defaultAPConnection {
 		conName = ssid + " client"
 	}
-	args := []string{
+	base := []string{
 		"connection", "add",
 		"type", "wifi",
 		"ifname", iface,
@@ -288,8 +448,12 @@ func ensureClientConnection(ctx context.Context, ssid, password string) (string,
 		"ssid", ssid,
 		"connection.autoconnect", "yes",
 	}
+	if hidden {
+		base = append(base, "802-11-wireless.hidden", "yes")
+	}
+	args := base
 	if password != "" {
-		args = append(args,
+		args = append(append([]string{}, base...),
 			"802-11-wireless-security.key-mgmt", "wpa-psk",
 			"802-11-wireless-security.psk", password,
 			"802-11-wireless-security.psk-flags", "0",
@@ -297,87 +461,39 @@ func ensureClientConnection(ctx context.Context, ssid, password string) (string,
 		)
 	}
 	if _, err := nmcli(ctx, args...); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "already exists") {
-			return conName, false, nil
-		}
 		if password == "" {
-			return "", false, err
+			return "", false, false, err
 		}
 		// Creating the profile asked for a secret. Create it without one
 		// and let connection up supply the passphrase.
-		retry := []string{
-			"connection", "add",
-			"type", "wifi",
-			"ifname", iface,
-			"con-name", conName,
-			"ssid", ssid,
-			"connection.autoconnect", "yes",
+		retry := append(append([]string{}, base...),
 			"802-11-wireless-security.key-mgmt", "wpa-psk",
 			"802-11-wireless-security.psk-flags", "0",
 			"802-11-wireless-security.wep-key-flags", "4",
-		}
+		)
 		if _, err2 := nmcli(ctx, retry...); err2 != nil {
-			if strings.Contains(strings.ToLower(err2.Error()), "already exists") {
-				return conName, true, nil
-			}
-			return "", false, fmt.Errorf("%s", stripSecret(err2.Error(), password))
+			return "", false, false, fmt.Errorf("%s", stripSecret(err2.Error(), password))
 		}
-		releaseWifiBinding(ctx, conName)
-		return conName, true, nil
+		saveAfter = true
 	}
-	releaseWifiBinding(ctx, conName)
-	return conName, false, nil
+	// The same card may start on another board, so the profile is not left
+	// bound to this radio's name.
+	_ = host.Modify(ctx, conName, "connection.interface-name", "")
+	return conName, true, saveAfter, nil
 }
 
 // wifiIfname is a radio NetworkManager can use to create a profile.
 // The saved profile is not left bound to that name.
 func wifiIfname(ctx context.Context) string {
-	text, err := nmcli(ctx, "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device")
+	devices, err := nmHost{}.Devices(ctx)
 	if err != nil {
 		return "*"
 	}
-	dev, ok := chooseWifiDevice(parseDeviceLines(text))
+	dev, ok := chooseWifiDevice(devices)
 	if !ok || dev.Device == "" {
 		return "*"
 	}
 	return dev.Device
-}
-
-func releaseWifiBinding(ctx context.Context, name string) {
-	_, _ = nmcli(ctx, "connection", "modify", name, "connection.interface-name", "")
-}
-
-func clientConnectionForSSID(ctx context.Context, ssid string) (string, bool, error) {
-	text, err := nmcli(ctx, "-t", "-f", "NAME,TYPE", "connection", "show")
-	if err != nil {
-		return "", false, err
-	}
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		fields := splitTerse(line)
-		if len(fields) < 2 || fields[1] != "802-11-wireless" {
-			continue
-		}
-		name := fields[0]
-		if name == "" || name == defaultAPConnection {
-			continue
-		}
-		mode, _ := nmcli(ctx, "-g", "802-11-wireless.mode", "connection", "show", name)
-		if strings.EqualFold(strings.TrimSpace(mode), "ap") {
-			continue
-		}
-		got, err := nmcli(ctx, "-g", "802-11-wireless.ssid", "connection", "show", name)
-		if err != nil {
-			continue
-		}
-		if strings.TrimSpace(got) == ssid {
-			return name, true, nil
-		}
-	}
-	return "", false, nil
 }
 
 func rememberWifiPassword(ctx context.Context, name, password string) error {
@@ -416,44 +532,6 @@ func writeWifiSecret(password string) (string, error) {
 	return name, nil
 }
 
-func surveyChannels(ctx context.Context) []channelHit {
-	text, err := nmcli(ctx, "-t", "-f", "DEVICE,TYPE", "device")
-	if err != nil {
-		return nil
-	}
-	for _, line := range strings.Split(text, "\n") {
-		fields := splitTerse(strings.TrimSpace(line))
-		if len(fields) < 2 || fields[1] != "wifi" || fields[0] == "" || fields[0] == "--" {
-			continue
-		}
-		scan, err := nmcli(ctx, "-t", "-f", "CHAN,SIGNAL", "device", "wifi", "list", "ifname", fields[0], "--rescan", "yes")
-		if err != nil {
-			continue
-		}
-		hits := parseChannelSurvey(scan)
-		if len(hits) > 0 {
-			return hits
-		}
-	}
-	return nil
-}
-
-func wifiList(ctx context.Context, rescan bool) ([]WifiNetwork, error) {
-	args := []string{"-m", "multiline", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list"}
-	if rescan {
-		args = append(args, "--rescan", "yes")
-	}
-	text, err := nmcli(ctx, args...)
-	if err != nil {
-		message := err.Error()
-		if message == "" {
-			message = "could not list Wi-Fi networks"
-		}
-		return nil, fmt.Errorf("%s", message)
-	}
-	return parseWifiList(text), nil
-}
-
 func nmcli(ctx context.Context, args ...string) (string, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
@@ -469,6 +547,8 @@ func nmcli(ctx context.Context, args ...string) (string, error) {
 
 func execOut(ctx context.Context, name string, args ...string) (string, string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	// The supervisor reads device states by name, so they must not be translated.
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

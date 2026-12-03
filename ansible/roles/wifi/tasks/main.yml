@@ -6,6 +6,7 @@
       - dnsmasq-base
       - avahi-daemon
       - iproute2
+      - iw
     state: present
     update_cache: true
 
@@ -98,61 +99,45 @@
   when: ap_profile.changed
   changed_when: true
 
-- name: Install the Wi-Fi startup script
-  become: true
-  ansible.builtin.template:
-    src: livingroom-wifi.sh.j2
-    dest: /usr/local/sbin/livingroom-wifi
-    owner: root
-    group: root
-    mode: "0755"
-  register: wifi_script
-
-- name: Install the Wi-Fi startup service
-  become: true
-  ansible.builtin.template:
-    src: livingroom-wifi.service.j2
-    dest: /etc/systemd/system/livingroom-wifi.service
-    owner: root
-    group: root
-    mode: "0644"
-  register: wifi_unit
-
-- name: Enable Living Room Cloud Wi-Fi
+# The server watches the Wi-Fi link itself: it lets NetworkManager join the
+# saved networks and starts the access point when none can be joined. The
+# startup script, timer, and dispatcher hook it replaces asked for the saved
+# network again every few seconds, which stopped each join before it
+# finished. They are removed on a deploy too, so a new server never runs
+# next to them.
+- name: Stop the old Wi-Fi startup units
+  tags: [deploy]
   become: true
   ansible.builtin.systemd:
-    name: livingroom-wifi
-    enabled: true
-    daemon_reload: true
-    state: "{{ 'restarted' if (wifi_script.changed or wifi_unit.changed or ap_profile.changed) else 'started' }}"
-
-- name: Install the access-point check
-  become: true
-  ansible.builtin.template:
-    src: "{{ item.src }}"
-    dest: "{{ item.dest }}"
-    owner: root
-    group: root
-    mode: "{{ item.mode }}"
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
   loop:
-    - src: livingroom-wifi-steer.service.j2
-      dest: /etc/systemd/system/livingroom-wifi-steer.service
-      mode: "0644"
-    - src: livingroom-wifi-steer.timer.j2
-      dest: /etc/systemd/system/livingroom-wifi-steer.timer
-      mode: "0644"
-    - src: livingroom-wifi.dispatcher.j2
-      dest: /etc/NetworkManager/dispatcher.d/50-livingroom-wifi
-      mode: "0755"
-  register: wifi_steer
+    - livingroom-wifi-steer.timer
+    - livingroom-wifi-steer.service
+    - livingroom-wifi.service
+  failed_when: false
 
-- name: Move the client off a weak access point
+- name: Remove the old Wi-Fi startup files
+  tags: [deploy]
+  become: true
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/livingroom-wifi-steer.timer
+    - /etc/systemd/system/livingroom-wifi-steer.service
+    - /etc/systemd/system/livingroom-wifi.service
+    - /etc/NetworkManager/dispatcher.d/50-livingroom-wifi
+    - /usr/local/sbin/livingroom-wifi
+  register: old_wifi_files
+
+- name: Reload systemd after removing the old Wi-Fi units
+  tags: [deploy]
   become: true
   ansible.builtin.systemd:
-    name: livingroom-wifi-steer.timer
-    enabled: true
     daemon_reload: true
-    state: "{{ 'restarted' if (wifi_steer.results | default([]) | selectattr('changed') | list | length > 0) else 'started' }}"
+  when: old_wifi_files.changed
 
 - name: Enable Avahi
   become: true
