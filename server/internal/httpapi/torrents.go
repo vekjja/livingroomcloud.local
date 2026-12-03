@@ -111,17 +111,29 @@ func (s *Server) beginTorrent(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Hash  string `json:"hash"`
 		Dir   string `json:"dir"`
+		FS    string `json:"fs"`
 		Files []int  `json:"files"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing torrent"})
 		return
 	}
-	dir, err := s.downloadDir(body.Dir)
-	if err != nil {
-		slog.Warn("🧲 torrent folder rejected", "dir", body.Dir, "err", err)
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "choose a folder in the library"})
-		return
+	var dir string
+	var err error
+	if body.FS == "disk" {
+		dir, err = s.diskDownloadDir(body.Dir)
+		if err != nil {
+			slog.Warn("🧲 torrent folder rejected", "dir", body.Dir, "err", err)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+	} else {
+		dir, err = s.downloadDir(body.Dir)
+		if err != nil {
+			slog.Warn("🧲 torrent folder rejected", "dir", body.Dir, "err", err)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "choose a folder in the library"})
+			return
+		}
 	}
 	if err := s.Torrents.Begin(r.Context(), body.Hash, dir, body.Files); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
@@ -250,5 +262,27 @@ func (s *Server) downloadDir(virtual string) (string, error) {
 	if err := os.MkdirAll(full, 0o755); err != nil {
 		return "", err
 	}
+	return full, nil
+}
+
+// diskDownloadDir checks a folder picked in the file browser: it must be an
+// existing folder on one of the disks the browser may open, and one that can
+// be written. Downloads there stay out of the libraries, so they are neither
+// converted nor cataloged.
+func (s *Server) diskDownloadDir(path string) (string, error) {
+	full, err := s.Files.Resolve("disk", strings.TrimSpace(path))
+	if err != nil {
+		return "", errors.New("choose a folder on one of the disks")
+	}
+	info, err := os.Stat(full)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("that folder is no longer there")
+	}
+	probe, err := os.CreateTemp(full, ".livingroom-write-*")
+	if err != nil {
+		return "", errors.New("that folder cannot be written to")
+	}
+	probe.Close()
+	os.Remove(probe.Name())
 	return full, nil
 }

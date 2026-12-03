@@ -96,13 +96,15 @@ export async function stageTorrent(url) {
   return body;
 }
 
-export async function beginTorrent(hash, dir, files) {
+// dir is a library path such as "/Videos". With fs "disk" it is a folder
+// picked in the file browser instead.
+export async function beginTorrent(hash, dir, files, fs = "") {
   const res = await fetch(
     `${getApiUrl()}/api/torrents/begin`,
     getFetchOptions({
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ hash, dir, files }),
+      body: JSON.stringify(fs ? { hash, dir, fs, files } : { hash, dir, files }),
     })
   );
   const body = await res.json().catch(() => ({}));

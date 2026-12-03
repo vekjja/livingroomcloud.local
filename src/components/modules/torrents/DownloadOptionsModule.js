@@ -5,6 +5,7 @@ import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
+import FolderOpenOutlinedIcon from "@mui/icons-material/FolderOpenOutlined";
 import ImageOutlinedIcon from "@mui/icons-material/ImageOutlined";
 import InsertDriveFileOutlinedIcon from "@mui/icons-material/InsertDriveFileOutlined";
 import LibraryMusicOutlinedIcon from "@mui/icons-material/LibraryMusicOutlined";
@@ -21,6 +22,8 @@ import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { notify } from "../../../utils/notify";
 import { releaseName } from "../../../utils/releaseName";
+import { safeGetItem, safeSetItem } from "../../../utils/storage";
+import FileBrowserComponent from "../../toolbar/files/FileBrowser";
 import { beginTorrent, discardTorrent, stageTorrent } from "../../../utils/torrents";
 
 const MUTED = "rgba(255, 255, 255, 0.62)";
@@ -29,6 +32,21 @@ const places = [
   { id: "/Videos", label: "Videos", detail: "Movies and shows", Icon: VideoLibraryOutlinedIcon },
   { id: "/Music", label: "Music", detail: "Songs and albums", Icon: LibraryMusicOutlinedIcon },
 ];
+
+// A folder outside the libraries, picked in the file browser. The last one
+// chosen is kept so it is one tap away next time.
+const OTHER = "other";
+const OTHER_KEY = "livingroom.downloadFolder";
+const PICKER_CONFIG = {};
+
+function readOtherFolder() {
+  try {
+    const saved = JSON.parse(safeGetItem(OTHER_KEY) || "null");
+    return saved && typeof saved.path === "string" && saved.path ? { path: saved.path, name: String(saved.name || "") } : null;
+  } catch {
+    return null;
+  }
+}
 
 const downloadPaperSx = {
   ...infoCardSurfaceSx,
@@ -96,6 +114,8 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
   const kept = useRef(false);
   const hashRef = useRef("");
   const placeChosen = useRef(false);
+  const [other, setOther] = useState(readOtherFolder);
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -160,7 +180,8 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
     setSaving(true);
     setError("");
     try {
-      await beginTorrent(staged.hash, place, selected);
+      if (place === OTHER) await beginTorrent(staged.hash, other.path, selected, "disk");
+      else await beginTorrent(staged.hash, place, selected);
       kept.current = true;
       hashRef.current = "";
       console.log("🧲 download started:", name || url);
@@ -214,14 +235,38 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
       <Typography sx={{ fontSize: "0.6875rem", fontWeight: 700, letterSpacing: 0.8, textTransform: "uppercase", color: MUTED, mb: 0.75 }}>
         Save to
       </Typography>
-      <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1, mb: 1.5, flex: "0 0 auto" }}>
-        {places.map((item) => {
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(132px, 1fr))",
+          gap: 1,
+          mb: place === OTHER ? 0.75 : 1.5,
+          flex: "0 0 auto",
+        }}
+      >
+        {[
+          ...places,
+          {
+            id: OTHER,
+            label: other?.name || "Other folder",
+            detail: other ? other.path : "Choose a folder",
+            Icon: FolderOpenOutlinedIcon,
+          },
+        ].map((item) => {
           const active = place === item.id;
           return (
             <ButtonBase
               key={item.id}
               aria-pressed={active}
+              aria-label={item.id === OTHER ? (other ? `Other folder: ${other.path}. Change` : "Choose another folder") : undefined}
+              title={item.id === OTHER && other ? other.path : undefined}
+              disabled={saving}
               onClick={() => {
+                // The other folder always opens the chooser, at the folder used last.
+                if (item.id === OTHER) {
+                  setPicking(true);
+                  return;
+                }
                 placeChosen.current = true;
                 setPlace(item.id);
               }}
@@ -239,9 +284,11 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
                 "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },
               })}
             >
-              <item.Icon sx={{ fontSize: 22, color: active ? "primary.main" : MUTED }} />
+              <item.Icon sx={{ fontSize: 22, color: active ? "primary.main" : MUTED, flex: "0 0 auto" }} />
               <Box sx={{ minWidth: 0 }}>
-                <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, lineHeight: 1.25 }}>{item.label}</Typography>
+                <Typography noWrap sx={{ fontSize: "0.875rem", fontWeight: 700, lineHeight: 1.25 }}>
+                  {item.label}
+                </Typography>
                 <Typography noWrap sx={{ fontSize: "0.75rem", color: MUTED }}>
                   {item.detail}
                 </Typography>
@@ -250,6 +297,46 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
           );
         })}
       </Box>
+
+      {place === OTHER ? (
+        <Typography sx={{ fontSize: "0.75rem", color: MUTED, mb: 1.5, flex: "0 0 auto" }}>
+          Saved as it is. Only Videos and Music are added to the libraries.
+        </Typography>
+      ) : null}
+      {picking ? (
+        <SettingsModal
+          open
+          zIndex={1500}
+          onClose={() => setPicking(false)}
+          maxWidth={false}
+          fullWidth={false}
+          title={<SectionTitle icon={FolderOpenOutlinedIcon} title="Save to another folder" />}
+          paperSx={{
+            width: { xs: "100%", sm: 620 },
+            maxWidth: { xs: "100%", sm: "95vw" },
+            height: { xs: "100%", sm: "78vh" },
+            textAlign: "left",
+            "& .MuiDialogTitle-root": { textAlign: "left" },
+          }}
+          contentSx={{ overflowY: "hidden", p: 1.5, pt: 1.25 }}
+        >
+          <Box data-no-dnd="true" sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, height: "100%" }}>
+            <FileBrowserComponent
+              config={PICKER_CONFIG}
+              deviceOnline
+              startPath={other?.path || ""}
+              onCancelPick={() => setPicking(false)}
+              onPickFolder={(folder) => {
+                setOther(folder);
+                safeSetItem(OTHER_KEY, JSON.stringify(folder));
+                placeChosen.current = true;
+                setPlace(OTHER);
+                setPicking(false);
+              }}
+            />
+          </Box>
+        </SettingsModal>
+      ) : null}
 
       <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.75, mb: 0.75, flex: "0 0 auto", minHeight: 24 }}>
         <Typography sx={{ fontSize: "0.6875rem", fontWeight: 700, letterSpacing: 0.8, textTransform: "uppercase", color: MUTED, mr: "auto" }}>
