@@ -1,17 +1,26 @@
 import React, { useEffect, useState } from "react";
-import {
-  Box,
-  Button,
-  CircularProgress,
-  IconButton,
-  LinearProgress,
-  List,
-  ListItem,
-  Typography,
-} from "@mui/material";
+import { Box, Skeleton, Typography } from "@mui/material";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import VerticalAlignTopIcon from "@mui/icons-material/VerticalAlignTop";
+import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
+import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
+import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
+import ReplayRoundedIcon from "@mui/icons-material/ReplayRounded";
+import ScheduleRoundedIcon from "@mui/icons-material/ScheduleRounded";
+import DownloadingRoundedIcon from "@mui/icons-material/DownloadingRounded";
+import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
+import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
+import {
+  QueueAction,
+  QueueEmpty,
+  QueueLine,
+  QueueMenu,
+  QueueRow,
+  QueueSection,
+  StatusPill,
+} from "../../common/QueueRow";
+import { releaseName } from "../../../utils/releaseName";
 import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
@@ -55,61 +64,78 @@ function byQueue(a, b) {
   return label(a).localeCompare(label(b));
 }
 
-function StatusData({ item }) {
-  if (item.status === "converting" || item.status === "paused") {
-    const percent = Math.round((item.progress || 0) * 100);
-    const finishing = item.status === "converting" && percent >= 99;
-    return (
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
-        <LinearProgress
-          variant="determinate"
-          value={percent}
-          sx={{ flex: 1, height: 6, borderRadius: 1, backgroundColor: "background.paper" }}
-        />
-        <Typography variant="caption" sx={{ minWidth: finishing ? 64 : 34, textAlign: "right" }}>
-          {finishing ? "Finishing" : `${percent}%`}
-        </Typography>
-      </Box>
-    );
+function conversionState(item) {
+  const percent = Math.round((item.progress || 0) * 100);
+  if (item.status === "converting") {
+    return {
+      tone: "active",
+      label: percent >= 99 ? "Finishing" : "Converting",
+      icon: <AutorenewRoundedIcon sx={{ animation: "queueSpin 2.4s linear infinite", "@keyframes queueSpin": { to: { transform: "rotate(360deg)" } } }} />,
+    };
   }
-  if (item.status === "failed") {
-    return (
-      <Typography variant="caption" color="error.main" sx={{ display: "block", overflowWrap: "anywhere" }}>
-        {item.error || "Conversion failed"}
-      </Typography>
-    );
-  }
-  if (item.status === "copying") {
-    return (
-      <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-        Waiting for the copy or download to finish · {bytesToHumanReadable(item.size || 0)} so far
-      </Typography>
-    );
-  }
-  return (
-    <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-      Waiting
-    </Typography>
-  );
+  if (item.status === "paused") return { tone: "paused", label: "Paused", icon: <PauseRoundedIcon /> };
+  if (item.status === "failed") return { tone: "failed", label: "Failed", icon: <ErrorOutlineRoundedIcon /> };
+  if (item.status === "copying") return { tone: "waiting", label: "Waiting for download", icon: <DownloadingRoundedIcon /> };
+  return { tone: "waiting", label: "Queued", icon: <ScheduleRoundedIcon /> };
 }
 
-function StatusControl({ item, onRetry, onPause, onResume }) {
-  if (item.status === "converting" || item.status === "paused") {
-    const paused = item.status === "paused";
-    return (
-      <Button size="small" onClick={paused ? onResume : onPause}>
-        {paused ? "Resume" : "Pause"}
-      </Button>
-    );
+function ConversionRow({ item, place, last, onRetry, onPause, onResume, onPriority }) {
+  const state = conversionState(item);
+  const name = releaseName(item.path || item.name);
+  const working = item.status === "converting" || item.status === "paused";
+  const inLine = place != null;
+  const percent = Math.round((item.progress || 0) * 100);
+  const changes = Array.isArray(item.changes) ? item.changes : [];
+  const menu = inLine ? (
+    <QueueMenu
+      label={`${name.title} actions`}
+      items={[
+        { label: "Move to top", icon: <VerticalAlignTopIcon fontSize="small" />, disabled: place === 0, onClick: () => onPriority("top") },
+        { label: "Convert sooner", icon: <ArrowUpwardIcon fontSize="small" />, disabled: place === 0, onClick: () => onPriority("up") },
+        { label: "Convert later", icon: <ArrowDownwardIcon fontSize="small" />, disabled: last, onClick: () => onPriority("down") },
+      ]}
+    />
+  ) : null;
+  if (!working && item.status !== "failed") {
+    const caption = [
+      inLine ? `#${place + 1}` : "",
+      state.label,
+      item.status === "copying" ? `${bytesToHumanReadable(item.size || 0)} so far` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return <QueueLine icon={state.icon} tone={state.tone} title={name.title} detail={name.detail} caption={caption} menu={menu} />;
   }
-  if (item.status === "failed") {
-    return (
-      <Button size="small" onClick={onRetry}>
-        Retry
-      </Button>
-    );
-  }
-  return null;
+  const stats = working
+    ? [`${percent}%`, ...changes]
+    : item.status === "copying"
+    ? [`${bytesToHumanReadable(item.size || 0)} so far`]
+    : changes.length
+    ? changes
+    : null;
+  return (
+    <QueueRow
+      tone={state.tone}
+      icon={state.icon}
+      title={name.title}
+      detail={name.detail}
+      tags={name.tags}
+      status={<StatusPill tone={state.tone} label={state.label} />}
+      progress={working ? item.progress || 0 : null}
+      stats={stats}
+      note={item.status === "failed" ? item.error || "Conversion failed" : ""}
+      action={
+        item.status === "failed" ? (
+          <QueueAction label="Retry" icon={<ReplayRoundedIcon fontSize="small" />} onClick={onRetry} />
+        ) : item.status === "paused" ? (
+          <QueueAction label="Resume" icon={<PlayArrowRoundedIcon fontSize="small" />} onClick={onResume} />
+        ) : item.status === "converting" ? (
+          <QueueAction label="Pause" icon={<PauseRoundedIcon fontSize="small" />} onClick={onPause} />
+        ) : null
+      }
+      menu={menu}
+    />
+  );
 }
 
 export default function VideoConversionsModule({
@@ -192,6 +218,22 @@ export default function VideoConversionsModule({
 
   const customSize = module?.size === "custom" && Number(module.width) > 0;
 
+  const working = pending.filter((item) => item.status === "converting" || item.status === "paused");
+  const waiting = pending.filter((item) => item.status === "queued" || item.status === "copying");
+  const failed = pending.filter((item) => item.status === "failed");
+  const row = (item) => (
+    <ConversionRow
+      key={item.path}
+      item={item}
+      place={linePlace.get(item.path)}
+      last={linePlace.get(item.path) === line.length - 1}
+      onRetry={() => handleRetry(item.path)}
+      onPause={() => handleControl(item.path, "pause")}
+      onResume={() => handleControl(item.path, "resume")}
+      onPriority={(direction) => handlePriority(item.path, direction)}
+    />
+  );
+
   const queue = pending.length > 0 ? (
     <Box
       data-dnd-scroll="true"
@@ -201,65 +243,17 @@ export default function VideoConversionsModule({
         minHeight: 0,
         overflow: "auto",
         touchAction: "pan-y",
-        backgroundColor: "rgba(0, 0, 0, 0.1)",
-        borderRadius: 1,
+        pr: 0.5,
         ...moduleScrollbarSx,
       }}
     >
-      <List dense sx={{ py: 0.5 }}>
-        {pending.map((item) => (
-          <ListItem
-            key={item.path}
-            sx={{ display: "flex", flexDirection: "column", alignItems: "stretch", px: 1, py: 0.5 }}
-          >
-            <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-              {label(item)}
-            </Typography>
-            {item.changes?.length ? (
-              <Typography variant="caption" color="text.secondary" sx={{ display: "block", overflowWrap: "anywhere" }}>
-                {item.changes.join(" · ")}
-              </Typography>
-            ) : null}
-            <StatusData item={item} />
-            <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap" }}>
-              {["queued", "converting", "paused", "copying"].includes(item.status) ? (
-                <>
-                  <IconButton
-                    size="small"
-                    aria-label="Move to top"
-                    disabled={linePlace.get(item.path) === 0}
-                    onClick={() => handlePriority(item.path, "top")}
-                  >
-                    <VerticalAlignTopIcon fontSize="small" />
-                  </IconButton>
-                  <IconButton
-                    size="small"
-                    aria-label="Convert sooner"
-                    disabled={linePlace.get(item.path) === 0}
-                    onClick={() => handlePriority(item.path, "up")}
-                  >
-                    <ArrowUpwardIcon fontSize="small" />
-                  </IconButton>
-                  <IconButton
-                    size="small"
-                    aria-label="Convert later"
-                    disabled={linePlace.get(item.path) === line.length - 1}
-                    onClick={() => handlePriority(item.path, "down")}
-                  >
-                    <ArrowDownwardIcon fontSize="small" />
-                  </IconButton>
-                </>
-              ) : null}
-              <StatusControl
-                item={item}
-                onRetry={() => handleRetry(item.path)}
-                onPause={() => handleControl(item.path, "pause")}
-                onResume={() => handleControl(item.path, "resume")}
-              />
-            </Box>
-          </ListItem>
-        ))}
-      </List>
+      {working.length ? <QueueSection label="Converting">{working.map(row)}</QueueSection> : null}
+      {waiting.length ? (
+        <QueueSection label="Up next" count={waiting.length} gap={0.5}>
+          {waiting.map(row)}
+        </QueueSection>
+      ) : null}
+      {failed.length ? <QueueSection label="Failed" count={failed.length}>{failed.map(row)}</QueueSection> : null}
     </Box>
   ) : null;
 
@@ -303,6 +297,13 @@ export default function VideoConversionsModule({
         title={SECTIONS.conversions.title}
         icon={SECTIONS.conversions.icon}
         hideTitle={panel}
+        headerActions={
+          pending.length && !panel ? (
+            <Typography component="span" sx={{ fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}>
+              {pending.length} left
+            </Typography>
+          ) : null
+        }
       >
         <Box
           sx={{
@@ -317,26 +318,30 @@ export default function VideoConversionsModule({
           }}
         >
           {items === null && !error ? (
-            <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
-              <CircularProgress size={20} />
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              {[0, 1, 2].map((key) => (
+                <Skeleton key={key} variant="rounded" height={84} sx={{ borderRadius: 2 }} />
+              ))}
             </Box>
           ) : (
             <>
               {error ? (
-                <Typography variant="body2" color="error.main">
+                <Typography variant="body2" color="error.main" sx={{ textAlign: "left" }}>
                   {error}
                 </Typography>
               ) : null}
               {!ffmpeg ? (
-                <Typography variant="body2" color="warning.main">
+                <Typography variant="body2" color="warning.main" sx={{ textAlign: "left" }}>
                   ffmpeg is not installed on the server, so these videos cannot be converted.
                 </Typography>
               ) : null}
-              <Typography variant="caption" color="text.secondary">
-                {pending.length === 0
-                  ? "Nothing left to convert"
-                  : `${pending.length} left to convert`}
-              </Typography>
+              {pending.length === 0 ? (
+                <QueueEmpty
+                  icon={<TaskAltRoundedIcon />}
+                  title="All caught up"
+                  detail="New videos are converted here so every device can play them."
+                />
+              ) : null}
               {queue}
             </>
           )}
