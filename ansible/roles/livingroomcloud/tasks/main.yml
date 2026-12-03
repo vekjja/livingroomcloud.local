@@ -44,12 +44,18 @@
     content: |
       [Unit]
       Description=Living Room Cloud
-      After=livingroom-wifi.service postgresql.service
-      Wants=livingroom-wifi.service postgresql.service
+      # The server does not wait for the network. It is what starts the
+      # access point when no saved Wi-Fi network can be joined.
+      After=NetworkManager.service postgresql.service
+      Wants=postgresql.service
 
       [Service]
       User={{ ansible_facts.user_id }}
       Group={{ ansible_facts.user_id }}
+      # /run/livingroom holds what must not outlive a restart of the
+      # machine, such as the note that the server started the access point.
+      RuntimeDirectory=livingroom
+      RuntimeDirectoryPreserve=yes
       # The video group may open the Pi 4 and Zero 2 W H.264 encoder chip.
       SupplementaryGroups=video
       WorkingDirectory={{ livingroomcloud.server_dir | replace('~', ansible_facts.user_dir) }}

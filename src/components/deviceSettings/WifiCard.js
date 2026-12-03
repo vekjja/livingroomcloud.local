@@ -30,6 +30,7 @@ export default function WifiCard() {
   const [mode, setMode] = useState("down");
   const [loaded, setLoaded] = useState(false);
   const [ap, setAp] = useState(null);
+  const [fallback, setFallback] = useState(false);
   const [networks, setNetworks] = useState([]);
   const [searching, setSearching] = useState(false);
   const [joining, setJoining] = useState(false);
@@ -50,6 +51,7 @@ export default function WifiCard() {
     setLoaded(true);
     setMode(body?.mode || (body?.connected ? "client" : "down"));
     setAp(body?.ap || null);
+    setFallback(Boolean(body?.fallback));
     setProfile(body?.profile || null);
     setCurrent(body?.connected ? body.network : null);
   };
@@ -131,10 +133,12 @@ export default function WifiCard() {
   const join = async () => {
     const name = ssid.trim();
     if (!name) return;
-    await connect(name, password);
+    // A typed name that the search did not find is a hidden network.
+    const hidden = manual && !networks.some((network) => network.ssid === name);
+    await connect(name, password, hidden);
   };
 
-  const connect = async (name, secret) => {
+  const connect = async (name, secret, hidden = false) => {
     if (!name) return;
     setSsid(name);
     setJoining(true);
@@ -142,7 +146,7 @@ export default function WifiCard() {
     setNotice("");
     const wasAp = mode === "ap";
     try {
-      const body = await joinWifi(name, secret);
+      const body = await joinWifi(name, secret, hidden);
       if (body?.switching) {
         setNotice("The player is joining that network. This page disconnects while the radio switches. Open Living Room Cloud again on your home Wi-Fi. If that network does not come up, reconnect to this access point and try again.");
         watchForSwitch();
@@ -429,6 +433,12 @@ export default function WifiCard() {
           </Box>
         </Box>
       </Collapse>
+      {mode === "ap" && fallback && !joining && !notice ? (
+        <SettingsNote>
+          No saved network could be joined, so the player is sharing this access point. It goes back to a saved
+          network by itself once one is in range and no one is connected here.
+        </SettingsNote>
+      ) : null}
       {error ? <SettingsNote tone="error">{error}</SettingsNote> : null}
       {notice ? <SettingsNote>{notice}</SettingsNote> : null}
     </SettingsSection>

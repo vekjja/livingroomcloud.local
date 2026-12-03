@@ -41,6 +41,10 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	// The Wi-Fi supervisor starts before anything that can be slow. It is
+	// what brings up the access point when no saved network can be joined.
+	go system.WatchWifi(context.Background())
+
 	layout := httpapi.ApplyHost(httpapi.DefaultLayout(), host)
 	addr := httpapi.ListenAddr(*addrFlag, host.Listen)
 

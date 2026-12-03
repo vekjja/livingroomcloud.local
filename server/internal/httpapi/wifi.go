@@ -36,8 +36,11 @@ func (s *Server) wifiJoin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		SSID     string `json:"ssid"`
 		Password string `json:"password"`
+		// Hidden is set for a name that was typed in and is not in the
+		// list of nearby networks.
+		Hidden bool `json:"hidden"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.SSID == "" {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil || body.SSID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Choose a network"})
 		return
 	}
@@ -52,11 +55,10 @@ func (s *Server) wifiJoin(w http.ResponseWriter, r *http.Request) {
 	// the access point back so the app can be opened again.
 	if status.Mode == "ap" {
 		writeJSON(w, http.StatusAccepted, map[string]any{"switching": true, "mode": "ap"})
-		ssid, password := body.SSID, body.Password
-		go joinWifi(ssid, password)
+		go joinWifi(body.SSID, body.Password, body.Hidden)
 		return
 	}
-	if err := system.WifiJoin(r.Context(), body.SSID, body.Password); err != nil {
+	if err := system.WifiJoin(r.Context(), body.SSID, body.Password, body.Hidden); err != nil {
 		slog.Warn("📶 could not join Wi-Fi", "ssid", body.SSID, "err", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Could not join that network"})
 		return
@@ -99,11 +101,11 @@ func (s *Server) wifiAccessPoint(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
-func joinWifi(ssid, password string) {
+func joinWifi(ssid, password string, hidden bool) {
 	time.Sleep(500 * time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	if err := system.WifiJoin(ctx, ssid, password); err != nil {
+	if err := system.WifiJoin(ctx, ssid, password, hidden); err != nil {
 		slog.Warn("📶 could not join Wi-Fi", "ssid", ssid, "err", err)
 		return
 	}

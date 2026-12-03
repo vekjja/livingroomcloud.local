@@ -31,13 +31,15 @@ export async function startAccessPoint(password) {
   return body;
 }
 
-export async function joinWifi(ssid, password) {
+// hidden marks a network that does not broadcast its name. The player
+// can only rejoin such a network by itself when it is saved that way.
+export async function joinWifi(ssid, password, hidden = false) {
   const res = await fetch(
     `${getApiUrl()}/api/wifi/join`,
     getFetchOptions({
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ssid, password }),
+      body: JSON.stringify({ ssid, password, hidden }),
     })
   );
   const body = await res.json().catch(() => ({}));
