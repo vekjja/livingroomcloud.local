@@ -36,10 +36,12 @@ function bufferedRanges(video) {
 export function createVideoPlayback(video, hooks = {}) {
   // video.pause() makes the browser drop the download. Holding playback at
   // rate 0 keeps the element in the playing state, so the file keeps buffering
-  // while the picture stays still.
+  // while the picture stays still. Calling play() again on every pause restarts
+  // that download, which is what makes the picture stall over and over.
   let held = false;
-  let resumeTries = 0;
+  let wantPlay = false;
   let poll = 0;
+  let resumeTimer = 0;
   const reportBuffer = () => hooks.onBuffer?.(bufferedRanges(video));
   const stopPoll = () => {
     clearInterval(poll);
@@ -49,13 +51,18 @@ export function createVideoPlayback(video, hooks = {}) {
     if (poll) return;
     poll = setInterval(reportBuffer, 400);
   };
-  const hold = () => {
-    held = true;
-    resumeTries = 0;
-    video.playbackRate = 0;
-    startPoll();
+  const keepDownloading = () => {
+    if (!video.paused) return;
     const pending = video.play();
     if (pending && typeof pending.catch === "function") pending.catch(() => {});
+  };
+  const hold = () => {
+    held = true;
+    wantPlay = false;
+    clearTimeout(resumeTimer);
+    video.playbackRate = 0;
+    startPoll();
+    keepDownloading();
   };
   const onTime = () => {
     hooks.onTime?.(video.currentTime, video.duration || 0);
@@ -69,29 +76,40 @@ export function createVideoPlayback(video, hooks = {}) {
     reportBuffer();
     if (!held) return;
     video.playbackRate = 0;
-    if (video.paused) {
-      const pending = video.play();
-      if (pending && typeof pending.catch === "function") pending.catch(() => {});
-    }
+    keepDownloading();
   };
+  // A stall pauses the element on its own. Wait until the next piece of the
+  // file is ready, then continue from the same position. A real pause sets
+  // held first, so this does not undo it.
   const onPause = () => {
-    if (!held || resumeTries > 2) return;
-    resumeTries += 1;
-    video.playbackRate = 0;
-    const pending = video.play();
-    if (pending && typeof pending.catch === "function") pending.catch(() => {});
+    if (!wantPlay || held || video.ended || !video.getAttribute("src") || video.readyState >= 3) return;
+    clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(() => {
+      if (!wantPlay || held || video.ended || video.readyState < 2) return;
+      video.playbackRate = 1;
+      keepDownloading();
+    }, 400);
+  };
+  const onCanPlay = () => {
+    if (!wantPlay || held || video.ended || !video.paused || video.readyState < 3) return;
+    clearTimeout(resumeTimer);
+    video.playbackRate = 1;
+    keepDownloading();
   };
   video.addEventListener("timeupdate", onTime);
   video.addEventListener("progress", reportBuffer);
   video.addEventListener("loadeddata", reportBuffer);
   video.addEventListener("seeked", onSeeked);
   video.addEventListener("pause", onPause);
+  video.addEventListener("canplay", onCanPlay);
   video.addEventListener("ended", onEnded);
   video.addEventListener("error", onError);
 
   return {
     async load(url) {
       held = false;
+      wantPlay = false;
+      clearTimeout(resumeTimer);
       stopPoll();
       video.playbackRate = 1;
       video.preload = "auto";
@@ -101,9 +119,15 @@ export function createVideoPlayback(video, hooks = {}) {
       hooks.onReady?.({ duration: video.duration || 0 });
     },
     play() {
+      const alreadyPlaying = !video.paused && !video.ended;
       held = false;
+      wantPlay = true;
+      clearTimeout(resumeTimer);
       stopPoll();
       video.playbackRate = 1;
+      // The element is already playing while it is held. Setting the rate
+      // back to 1 continues the same download. play() would open it again.
+      if (alreadyPlaying) return Promise.resolve();
       return video.play();
     },
     pause: () => hold(),
@@ -142,6 +166,8 @@ export function createVideoPlayback(video, hooks = {}) {
     isPlaying: () => !held && !video.paused && !video.ended,
     stop() {
       held = false;
+      wantPlay = false;
+      clearTimeout(resumeTimer);
       stopPoll();
       video.playbackRate = 1;
       video.pause();
@@ -155,6 +181,7 @@ export function createVideoPlayback(video, hooks = {}) {
       video.removeEventListener("loadeddata", reportBuffer);
       video.removeEventListener("seeked", onSeeked);
       video.removeEventListener("pause", onPause);
+      video.removeEventListener("canplay", onCanPlay);
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("error", onError);
     },

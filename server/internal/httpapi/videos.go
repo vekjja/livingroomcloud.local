@@ -52,7 +52,12 @@ func (s *Server) streamVideo(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Range") == "" || strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") {
 		slog.Info("🎬 video stream", "path", virtual, "file", st.Name(), "size", st.Size())
 	}
+	// A 304 has no body. The player treats that as a broken read and buffers
+	// again from the start of the range. Always send the bytes.
+	r.Header.Del("If-Modified-Since")
+	r.Header.Del("If-None-Match")
 	w.Header().Set("Content-Type", "video/mp4")
+	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
 }
 

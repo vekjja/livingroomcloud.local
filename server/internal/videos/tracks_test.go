@@ -35,6 +35,16 @@ func TestConversionKeepsTheEnglishAudio(t *testing.T) {
 	}
 }
 
+func TestReencodeKeepsSeeksSmallAndTheRateSteady(t *testing.T) {
+	p := probe{Video: &stream{Index: 0, Codec: "hevc", PixFmt: "yuv420p"}}
+	args := strings.Join(ffmpegArgs("in.mkv", "out.mp4", p, planFor(p)), " ")
+	for _, piece := range []string{"-g:v:0 48", "-keyint_min:v:0 48", "-maxrate:v:0 8M", "-bufsize:v:0 16M"} {
+		if !strings.Contains(args, piece) {
+			t.Fatalf("missing %s in %s", piece, args)
+		}
+	}
+}
+
 func TestAudioSwitchPutsTheChosenTrackFirst(t *testing.T) {
 	p := probe{
 		Video:  &stream{Index: 0, Codec: "h264"},

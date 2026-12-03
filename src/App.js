@@ -8,6 +8,7 @@ import React, {
   lazy,
 } from "react";
 import { ThemeColorsProvider } from "./theme/themeColors";
+import Box from "@mui/material/Box";
 import Container from "@mui/material/Container";
 import LinearProgress from "@mui/material/LinearProgress";
 import CloudCircleIcon from "@mui/icons-material/CloudCircle";
@@ -636,6 +637,15 @@ function App() {
 
   return (
     <ThemeColorsProvider>
+      <Box
+        sx={{
+          height: "100dvh",
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+        }}
+      >
       {/* Show saving progress bar at the top when saving */}
       {saving && (
         <LinearProgress
@@ -702,6 +712,7 @@ function App() {
           width: "100%",
           position: "sticky",
           top: 0,
+          flexShrink: 0,
           boxSizing: "border-box",
           transition: "background-color 0.3s ease",
         }}
@@ -781,7 +792,17 @@ function App() {
           />
         </Suspense>
 
-        <Container maxWidth={false} disableGutters sx={{ width: "100%" }}>
+        <Container
+          className="dashboard-scroll"
+          maxWidth={false}
+          disableGutters
+          sx={{
+            width: "100%",
+            flex: "1 1 auto",
+            minHeight: 0,
+            overflow: "auto",
+          }}
+        >
           <Suspense fallback={<LinearProgress color="inherit" />}>
             <Modules
               config={effectiveConfig}
@@ -802,6 +823,7 @@ function App() {
           <Login onLoginSuccess={handleLoginSuccess} />
         </Suspense>
       )}
+      </Box>
     </ThemeColorsProvider>
   );
 }

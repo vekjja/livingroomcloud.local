@@ -228,9 +228,14 @@ func ffmpegArgs(in, out string, p probe, pl plan) []string {
 	if pl.copyVideo {
 		args = append(args, "-c:v:0", "copy")
 	} else {
+		// A keyframe every two seconds lets a seek start on the next small
+		// piece of the file. The rate cap stops an action scene from jumping
+		// past what the link can deliver, which is when the picture stalls.
 		args = append(args,
 			"-c:v:0", "libx264", "-preset:v:0", "veryfast", "-crf:v:0", "22",
 			"-pix_fmt:v:0", "yuv420p",
+			"-g:v:0", "48", "-keyint_min:v:0", "48", "-sc_threshold:v:0", "0",
+			"-maxrate:v:0", "8M", "-bufsize:v:0", "16M",
 			"-filter:v:0", "scale=-2:'min(1080,ih)'",
 		)
 	}

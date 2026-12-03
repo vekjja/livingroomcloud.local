@@ -508,6 +508,7 @@ export default function SettingsButtonBar({
       sx={{
         position: "sticky",
         top: "var(--app-header-height, 52px)",
+        flexShrink: 0,
         zIndex: 1000,
         backgroundColor: "background.paper",
         borderRadius: 0,

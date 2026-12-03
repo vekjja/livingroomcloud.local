@@ -554,7 +554,10 @@ export default function Module({
               maxHeight: "100%",
               margin: 0,
             }
-          : null),
+          : {
+              minHeight: 0,
+              maxHeight: "calc(100dvh - var(--app-chrome-bottom, 116px) - 20px)",
+            }),
       }}
     >
       <CardContent

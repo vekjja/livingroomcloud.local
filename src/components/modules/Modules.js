@@ -43,7 +43,7 @@ function estimateHeight(module) {
   return height + 20;
 }
 
-function moduleHeight(item, heights) {
+function moduleHeight(item, heights, viewHeight) {
   const measured = heights[String(item.key)];
   const customHeight =
     item.size === "custom" && Number(item.height) > 0
@@ -51,16 +51,22 @@ function moduleHeight(item, heights) {
       : 0;
   // The queue can be taller than the screen. Keep the opening card at the
   // visible dashboard instead of measuring every file into the slot.
+  let natural;
   if (item.type === "videoConversions" && !customHeight && !item.maximized) {
-    return viewableCardHeight() + MODULE_GUTTER * 2;
+    natural = viewableCardHeight() + MODULE_GUTTER * 2;
+  } else if (customHeight) {
+    natural = customHeight;
+  } else {
+    const presetHeight =
+      item.size && MODULE_SIZES[item.size] && !item.wide
+        ? MODULE_SIZES[item.size].height + MODULE_GUTTER * 2
+        : 0;
+    natural = Math.max(presetHeight, measured || 0) || estimateHeight(item);
   }
-  const presetHeight =
-    !customHeight && item.size && MODULE_SIZES[item.size] && !item.wide
-      ? MODULE_SIZES[item.size].height + MODULE_GUTTER * 2
-      : 0;
-  if (customHeight) return customHeight;
-  const preferred = presetHeight || 0;
-  return Math.max(preferred, measured || 0) || estimateHeight(item);
+  // A card taller than the area under the toolbar would make the page scroll
+  // and slide the card's top under the toolbar. Keep the slot on screen.
+  if (viewHeight > 0) return Math.min(natural, Math.round(viewHeight));
+  return natural;
 }
 
 function hasAnchor(item) {
@@ -120,21 +126,23 @@ function stackModules(items, heights, board, preview) {
   const boxes = new Map();
   let y = 0;
   items.forEach((item) => {
+    const viewHeight = Number(preview?.viewHeight) || 0;
     const previewHeight =
       preview && item.key === preview.key && Number(preview.height) > 0
         ? Math.max(1, Math.round(preview.height) + MODULE_GUTTER * 2)
         : 0;
-    const h = previewHeight || moduleHeight(item, heights);
+    let h = previewHeight || moduleHeight(item, heights, viewHeight);
+    if (viewHeight > 0) h = Math.min(h, Math.round(viewHeight));
     boxes.set(item.key, { x: 0, y, w: stackWidth(item, board, preview), h });
     y += h;
   });
   return { boxes, height: y, stacked: true };
 }
 
-function slotSize(item, heights, board, size) {
+function slotSize(item, heights, board, size, viewHeight) {
   const base = {
     w: Math.max(1, moduleSlotWidth(item, board) || board || 1),
-    h: moduleHeight(item, heights),
+    h: moduleHeight(item, heights, viewHeight),
   };
   if (!size) return base;
   const w = item?.wide
@@ -142,47 +150,51 @@ function slotSize(item, heights, board, size) {
     : Number(size.width) > 0
       ? Math.min(board, Math.max(1, Math.round(size.width)) + MODULE_GUTTER * 2)
       : base.w;
-  const h =
+  let h =
     Number(size.height) > 0
       ? Math.max(1, Math.round(size.height) + MODULE_GUTTER * 2)
       : base.h;
+  if (viewHeight > 0) h = Math.min(h, Math.round(viewHeight));
   return { w: Math.max(1, w), h };
 }
 
 // A new module opens in the middle of the visible dashboard. Later ones sit
 // a little aside so they can be grabbed. Nothing is packed into a column.
-function centerSlot(item, heights, board, boardTop, stagger) {
-  const { w, h } = slotSize(item, heights, board);
+function centerSlot(item, heights, board, boardTop, viewTop, viewHeight, stagger) {
+  const { w, h } = slotSize(item, heights, board, null, viewHeight);
   const shift = (stagger || 0) * 36;
-  const top = Number.isFinite(boardTop) ? boardTop : 0;
+  const origin = Number.isFinite(viewTop) ? viewTop : 0;
+  const top = Number.isFinite(boardTop) ? boardTop : origin;
+  const view =
+    viewHeight > 0 ? viewHeight : typeof window === "undefined" ? 800 : window.innerHeight;
   const x = (board - w) / 2 + shift;
-  const y = (typeof window === "undefined" ? 0 : window.innerHeight) / 2 - top - h / 2 + shift;
+  const y = origin + view / 2 - top - h / 2 + shift;
   return clampSlot(x, y, w, h, board);
 }
 
-// A maximized card covers the dashboard that is on screen and stays there
-// while the page scrolls. Its saved x/y/size are left alone for minimize.
-function visibleDashboardBox(board, boardTop, viewportHeight) {
-  const top = Number.isFinite(boardTop) ? boardTop : 0;
-  const y = Math.max(0, Math.round(-top));
-  const visibleTop = Math.max(0, top);
-  const view = viewportHeight > 0 ? viewportHeight : 800;
+// A maximized card fills the dashboard below the toolbar and stays there
+// while that area scrolls. Its saved x/y/size are left alone for minimize.
+function visibleDashboardBox(board, boardTop, viewTop, viewHeight) {
+  const origin = Number.isFinite(viewTop) ? viewTop : 0;
+  const top = Number.isFinite(boardTop) ? boardTop : origin;
+  const y = Math.max(0, Math.round(origin - top));
+  const view = viewHeight > 0 ? viewHeight : 800;
   return {
     x: 0,
     y,
     w: Math.max(1, board),
-    h: Math.max(160, Math.round(view - visibleTop)),
+    h: Math.max(160, Math.round(view)),
   };
 }
 
-function layoutModules(items, heights, boardWidth, preview, boardTop, viewportHeight) {
+function layoutModules(items, heights, boardWidth, preview, boardTop, viewTop, viewHeight) {
   const board = Math.max(0, Math.round(boardWidth || 0));
   const boxes = new Map();
   if (!board) return { boxes, height: 0, stacked: false };
   const cover = (item) =>
-    item?.maximized ? visibleDashboardBox(board, boardTop, viewportHeight) : null;
+    item?.maximized ? visibleDashboardBox(board, boardTop, viewTop, viewHeight) : null;
   if (board < STACK_WIDTH) {
-    const stacked = stackModules(items, heights, board, preview);
+    const stacked = stackModules(items, heights, board, { ...preview, viewHeight });
     items.forEach((item) => {
       const box = cover(item);
       if (!box) return;
@@ -196,7 +208,7 @@ function layoutModules(items, heights, boardWidth, preview, boardTop, viewportHe
     if (cover(item)) return;
     if (preview && item.key === preview.key) return;
     if (hasAnchor(item)) return;
-    boxes.set(item.key, centerSlot(item, heights, board, boardTop, stagger));
+    boxes.set(item.key, centerSlot(item, heights, board, boardTop, viewTop, viewHeight, stagger));
     stagger += 1;
   });
   items.forEach((item) => {
@@ -207,15 +219,21 @@ function layoutModules(items, heights, boardWidth, preview, boardTop, viewportHe
     }
     if (preview && item.key === preview.key) return;
     if (!hasAnchor(item)) return;
-    const { w, h } = slotSize(item, heights, board);
+    const { w, h } = slotSize(item, heights, board, null, viewHeight);
     boxes.set(item.key, clampSlot(item.x, item.y, w, h, board));
   });
   if (preview && !items.some((entry) => entry.key === preview.key && entry.maximized)) {
     const item = items.find((entry) => entry.key === preview.key) || {};
-    const { w, h } = slotSize(item, heights, board, {
-      width: preview.width,
-      height: preview.height,
-    });
+    const { w, h } = slotSize(
+      item,
+      heights,
+      board,
+      {
+        width: preview.width,
+        height: preview.height,
+      },
+      viewHeight
+    );
     boxes.set(preview.key, clampSlot(preview.x, preview.y, w, h, board));
   }
   let height = 0;
@@ -291,6 +309,7 @@ export default function Modules({
   const [viewportHeight, setViewportHeight] = useState(() =>
     typeof window === "undefined" ? 0 : window.innerHeight
   );
+  const [viewTop, setViewTop] = useState(0);
   const [boardTop, setBoardTop] = useState(0);
   const [heights, setHeights] = useState({});
   const [resizePreview, setResizePreview] = useState(null);
@@ -347,13 +366,13 @@ export default function Modules({
     const next = modules.map((module) => {
       const index = newcomers.findIndex((item) => item.key === module.key);
       if (index < 0) return module;
-      const box = centerSlot(module, heights, boardWidth, boardTop, index);
+      const box = centerSlot(module, heights, boardWidth, boardTop, viewTop, viewportHeight, index);
       return { ...module, x: box.x, y: box.y };
     });
     seenModuleKeysRef.current = new Set(keys);
     setModules(next);
     saveConfig({ modules: next });
-  }, [modules, boardWidth, heights, saveConfig]);
+  }, [modules, boardWidth, heights, boardTop, viewTop, viewportHeight, saveConfig]);
 
   // Use useMemo to ensure stable references
   const moduleItems = useMemo(() => modules, [modules]);
@@ -704,8 +723,14 @@ export default function Modules({
   }, []);
 
   useEffect(() => {
+    const scroller = boardRef.current?.closest(".dashboard-scroll") || null;
     const update = () => {
-      setViewportHeight(window.innerHeight);
+      const view = scroller ? scroller.getBoundingClientRect() : null;
+      setViewportHeight(view && view.height > 0 ? view.height : window.innerHeight);
+      setViewTop((prev) => {
+        const next = view ? view.top : 0;
+        return Math.abs(prev - next) < 1 ? prev : next;
+      });
       const top = boardRef.current?.getBoundingClientRect().top;
       if (Number.isFinite(top)) {
         setBoardTop((prev) => (Math.abs(prev - top) < 1 ? prev : top));
@@ -714,9 +739,11 @@ export default function Modules({
     update();
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, { passive: true });
+    scroller?.addEventListener("scroll", update, { passive: true });
     return () => {
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update);
+      scroller?.removeEventListener("scroll", update);
     };
   }, []);
 
@@ -772,9 +799,10 @@ export default function Modules({
         boardWidth,
         resizePreview,
         boardTop,
+        viewTop,
         viewportHeight
       ),
-    [placedItems, heights, boardWidth, resizePreview, boardTop, viewportHeight]
+    [placedItems, heights, boardWidth, resizePreview, boardTop, viewTop, viewportHeight]
   );
   layoutRef.current = layout;
 
