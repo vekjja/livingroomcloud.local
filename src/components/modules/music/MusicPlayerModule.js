@@ -37,6 +37,7 @@ import {
   unlockContext,
 } from "./streamAudio";
 import { useSessionState } from "../moduleSession";
+import { notify } from "../../../utils/notify";
 
 // The toolbar window and the dashboard card are separate mounts. Playback
 // lives here so moving the player does not pause the song.
@@ -109,6 +110,8 @@ export default function MusicPlayerModule({
     () => !!musicHandoff.snapshot?.isPaused
   );
   const [loading, setLoading] = useState(false);
+  // False until the first listing comes back, so an unread folder is not reported as empty.
+  const [listed, setListed] = useState(false);
   const [searchQuery, setSearchQuery] = useSessionState("music", "searchQuery", "");
   const [duration, setDuration] = useState(
     () => musicHandoff.snapshot?.duration ?? 0
@@ -323,6 +326,7 @@ export default function MusicPlayerModule({
       setMusicFiles([]);
     } finally {
       setLoading(false);
+      setListed(true);
     }
   };
 
@@ -899,15 +903,15 @@ export default function MusicPlayerModule({
   // Handle cast to external device (Chromecast, etc.)
   const handleCast = async () => {
     if (!audioRef.current || !currentTrack) {
-      alert("Please select and play a track before casting.");
+      notify("Select and play a track before casting.");
       return;
     }
 
     // Check if Remote Playback API is available
     if (!("remote" in audioRef.current)) {
-      alert(
-        "Casting is not supported by this browser. Try using Chrome or Edge on desktop."
-      );
+      notify("This browser cannot cast. Try Chrome or Edge on a computer.", {
+        severity: "warning",
+      });
       return;
     }
 
@@ -920,30 +924,24 @@ export default function MusicPlayerModule({
         await remote.prompt();
         console.log("🎵 Cast connected successfully");
       } else if (remote.state === "connecting") {
-        alert("Cast is connecting, please wait...");
+        notify("Cast is connecting. Please wait.");
       } else if (remote.state === "connected") {
-        alert("Already casting! Use your cast device to control playback.");
+        notify("Already casting. Use your cast device to control playback.");
       }
     } catch (error) {
       console.error("🎵 Cast error:", error);
 
       // Provide more specific error messages
       if (error.name === "NotSupportedError") {
-        alert(
-          "This audio format or source is not supported for casting. Try a different track or use the share button to play on another device."
-        );
+        notify("This track cannot be cast. Try a different track.", { severity: "error" });
       } else if (error.name === "AbortError") {
         console.log("🎵 Cast selection cancelled by user");
       } else if (error.name === "InvalidStateError") {
-        alert("Please start playing the track before attempting to cast.");
+        notify("Start playing the track before casting.");
       } else if (error.name === "NotAllowedError") {
-        alert("Casting was blocked. Check your browser permissions.");
+        notify("Casting was blocked. Check your browser permissions.", { severity: "error" });
       } else {
-        alert(
-          `Unable to cast: ${
-            error.message || "Unknown error"
-          }. The audio source may require authentication that cast devices cannot provide.`
-        );
+        notify(`Could not cast: ${error.message || "unknown error"}.`, { severity: "error" });
       }
     }
   };
@@ -1072,6 +1070,7 @@ export default function MusicPlayerModule({
                 <span>
                   <IconButton
                     onClick={() => setShowSearch(true)}
+                    aria-label="Search songs"
                     size="small"
                     sx={{
                       color: hasSearchFilter
@@ -1241,6 +1240,7 @@ export default function MusicPlayerModule({
                   <span>
                     <IconButton
                       onClick={handleSkipPrevious}
+                      aria-label="Previous Track"
                       disabled={musicFiles.length === 0 || !currentTrack}
                       size="small"
                       sx={{
@@ -1262,6 +1262,7 @@ export default function MusicPlayerModule({
                   <span>
                     <IconButton
                       onClick={handlePlayPause}
+                      aria-label={isPlaying && !isPaused ? "Pause" : "Play"}
                       disabled={musicFiles.length === 0}
                       sx={{
                         color:
@@ -1286,6 +1287,7 @@ export default function MusicPlayerModule({
                   <span>
                     <IconButton
                       onClick={handleStop}
+                      aria-label="Stop"
                       disabled={!isPlaying}
                       size="small"
                       sx={{
@@ -1304,6 +1306,7 @@ export default function MusicPlayerModule({
                   <span>
                     <IconButton
                       onClick={handleSkipNext}
+                      aria-label="Next Track"
                       disabled={musicFiles.length === 0 || !currentTrack}
                       size="small"
                       sx={{
@@ -1411,9 +1414,10 @@ export default function MusicPlayerModule({
                 sx={{
                   display: "flex",
                   alignItems: "center",
-                  flex: { xs: "1 1 auto", sm: "0 1 auto" },
+                  // Keeps its own width beside the seek bar so the cast button is never cut off.
+                  flex: { xs: "1 1 auto", sm: "0 0 auto" },
                   gap: 0.75,
-                  minWidth: 0,
+                  minWidth: { xs: 0, sm: "min-content" },
                   width: { xs: "100%", sm: "auto" },
                   maxWidth: { xs: "100%", sm: "46%" },
                   opacity: isCasting ? 0.5 : 1,
@@ -1458,6 +1462,7 @@ export default function MusicPlayerModule({
                     <span>
                       <IconButton
                         onClick={handleCast}
+                        aria-label={isCasting ? "Casting (click to disconnect)" : "Cast to Device"}
                         disabled={!currentTrack}
                         size="small"
                         sx={{
@@ -1496,7 +1501,7 @@ export default function MusicPlayerModule({
               ...moduleScrollbarSx,
             }}
           >
-            {loading ? (
+            {loading || (!listed && deviceOnline) ? (
               <Box
                 sx={{
                   display: "flex",
@@ -1507,7 +1512,7 @@ export default function MusicPlayerModule({
               >
                 <CircularProgress size={20} />
               </Box>
-            ) : filteredMusicFiles.length === 0 ? (
+            ) : !listed ? null : filteredMusicFiles.length === 0 ? (
               <Box sx={{ padding: { xs: 1, sm: 2 }, textAlign: "center" }}>
                 <Typography
                   variant="body2"

@@ -270,7 +270,6 @@ export default function VideoConversionsModule({
         moduleConfig: module,
         online: deviceOnline,
         onDelete: () => onDelete(module.key),
-        deleteTooltip: "Remove",
         onResize: (size) => onUpdate?.(module.key, resizedModule(size)),
         onToggleWide: () => onUpdate?.(module.key, { maximized: !module.maximized }),
         playback:

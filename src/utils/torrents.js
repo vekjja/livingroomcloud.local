@@ -1,5 +1,20 @@
 import { getApiUrl, getFetchOptions } from "./api";
 
+// A finished download leaves the list, and so does one the user removes.
+// The ones removed from this browser are kept here to tell the two apart.
+const removedHere = new Set();
+
+export function removedByUser(hash) {
+  return removedHere.has(String(hash || "").toLowerCase());
+}
+
+function markRemoved(hash, on = true) {
+  const key = String(hash || "").toLowerCase();
+  if (!key) return;
+  if (on) removedHere.add(key);
+  else removedHere.delete(key);
+}
+
 export async function fetchTorrents(dir) {
   const query = new URLSearchParams();
   if (dir) query.set("dir", dir);
@@ -38,6 +53,7 @@ export async function torrentSearchResults(id) {
 }
 
 export async function controlTorrent(hash, action) {
+  if (action === "remove") markRemoved(hash);
   const res = await fetch(
     `${getApiUrl()}/api/torrents/control`,
     getFetchOptions({
@@ -47,7 +63,10 @@ export async function controlTorrent(hash, action) {
     })
   );
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not update the download");
+  if (!res.ok) {
+    if (action === "remove") markRemoved(hash, false);
+    throw new Error(body.error || "Could not update the download");
+  }
 }
 
 export async function prioritizeTorrent(hash, direction) {
@@ -91,6 +110,7 @@ export async function beginTorrent(hash, dir, files) {
 }
 
 export async function discardTorrent(hash) {
+  markRemoved(hash);
   const res = await fetch(
     `${getApiUrl()}/api/torrents/discard`,
     getFetchOptions({

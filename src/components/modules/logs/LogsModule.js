@@ -46,7 +46,6 @@ export default function LogsModule({
       icon={DescriptionIcon}
       online={deviceOnline}
       onDelete={() => onDelete(module.key)}
-      deleteTooltip="Close"
       onResize={(size) => onUpdate?.(module.key, resizedModule(size))}
       onToggleWide={() => onUpdate?.(module.key, { maximized: !module.maximized })}
       sx={{ boxSizing: "border-box" }}

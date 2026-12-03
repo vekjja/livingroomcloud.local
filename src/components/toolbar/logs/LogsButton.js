@@ -1,7 +1,7 @@
 import DescriptionIcon from "@mui/icons-material/Description";
 import LogsSettingsModal from "./LogsSettingsModal";
 import ToolbarButton from "../ToolbarButton";
-import { activateDashboardModule, hasDashboardModule } from "../placeModule";
+import { activateDashboardModule, hasDashboardModule, showsDashboardModule } from "../placeModule";
 import { useToolbarPanel } from "../toolbarView";
 
 export default function LogsButton({
@@ -30,6 +30,7 @@ export default function LogsButton({
         onClick={handleClick}
         disabled={!deviceOnline}
         selected={panel.open}
+        placed={showsDashboardModule(config, "logs")}
       >
         <DescriptionIcon />
       </ToolbarButton>

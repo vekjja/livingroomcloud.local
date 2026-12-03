@@ -233,7 +233,7 @@ export default function DownloadOptionsModule({ module, onDelete, onUpdate, over
     <Module
       moduleConfig={module}
       onDelete={close}
-      deleteTooltip="Cancel"
+      closeLabel="Cancel"
       onResize={(size) => onUpdate?.(module.key, resizedModule(size))}
       onToggleWide={() => onUpdate?.(module.key, { maximized: !module.maximized })}
       sx={{

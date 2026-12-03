@@ -128,6 +128,7 @@ export default function AuthInfoCard({ config, onSave }) {
               endAdornment: (
                 <InputAdornment position="end">
                   <IconButton
+                    aria-label={showAuthPassword ? "Hide password" : "Show password"}
                     onClick={() => setShowAuthPassword(!showAuthPassword)}
                     edge="end"
                     size="small"

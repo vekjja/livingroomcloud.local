@@ -22,12 +22,16 @@ import {
   withBrowserModules,
 } from "./components/modules/moduleLayout";
 import { MusicPlayerProvider } from "./components/modules/music/MusicPlayerHost";
+import Notifications from "./components/common/Notifications";
 
 // A .local name can stall on its IPv6 lookup. Once the server reports its
 // address, later connections use that and can fail fast.
 const DEVICE_ADDRESS_KEY = "livingroom.deviceAddress";
 const NAME_CONNECT_TIMEOUT_MS = 8000;
 const ADDRESS_CONNECT_TIMEOUT_MS = 2000;
+// How long the page may sit at "starting" before a missing connection is
+// shown as lost. Longer than one connect attempt by name.
+const STARTUP_GRACE_MS = 12000;
 
 function isDeviceIpv4(value) {
   const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(value || "");
@@ -105,6 +109,16 @@ function App() {
   });
   const [controlStatus, setControlStatus] = useState("disconnected");
   const controlConnected = controlStatus === "connected";
+  // Nothing has been tried when the page opens, so "not connected" is not a
+  // failure yet. The banner turns red once the first attempt has an answer.
+  const [connectionSettled, setConnectionSettled] = useState(false);
+  useEffect(() => {
+    if (connectionSettled) return undefined;
+    // An unreachable device can leave the first attempt hanging. Past this,
+    // call it what it is.
+    const timer = setTimeout(() => setConnectionSettled(true), STARTUP_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [connectionSettled]);
   const [cloudDeviceConfig, setCloudDeviceConfig] = useState(null);
   const [cloudDeviceInfo, setCloudDeviceInfo] = useState(null);
   const [cloudLogs, setCloudLogs] = useState("");
@@ -477,6 +491,10 @@ function App() {
         if (down) {
           controlWsRef.current = null;
         }
+        // "disconnected" is this session being torn down, not an answer.
+        if (status !== "connecting" && status !== "disconnected") {
+          setConnectionSettled(true);
+        }
         setControlStatus(status);
       },
       onOpen: (ws) => {
@@ -635,6 +653,12 @@ function App() {
     wasWatchingSystemInfo.current = watching;
   }, [modulesWantInfo, settingsWantInfo]);
 
+  // Login is the next step when a token is required, so that is not "starting".
+  const starting = !connectionSettled && (!authChecked || authenticated);
+  const connectionLost = !controlConnected && !starting;
+  const playing = mediaPlaying(musicPlaybackState, videoPlaybackState);
+  const paused = mediaPaused(musicPlaybackState, videoPlaybackState);
+
   return (
     <ThemeColorsProvider>
       <Box
@@ -661,7 +685,7 @@ function App() {
       )}
 
       {/* Show connection progress bar while we're determining auth/config */}
-      {checkingAuth && !saving && (
+      {(checkingAuth || starting) && !saving && (
         <LinearProgress
           color="inherit"
           sx={{
@@ -680,19 +704,16 @@ function App() {
         maxWidth={false}
         sx={{
           fontFamily: (theme) => theme.typography.headerFontFamily,
-          backgroundColor: !controlConnected
+          backgroundColor: connectionLost
             ? "error.main"
-            : mediaPaused(musicPlaybackState, videoPlaybackState)
+            : starting
+            ? "secondary.light"
+            : paused
             ? "activity.paused"
-            : mediaPlaying(musicPlaybackState, videoPlaybackState)
+            : playing
             ? "activity.main"
             : "secondary.light",
-          color:
-            mediaPlaying(musicPlaybackState, videoPlaybackState) ||
-            mediaPaused(musicPlaybackState, videoPlaybackState) ||
-            !controlConnected
-              ? "white"
-              : "primary.main",
+          color: connectionLost || (!starting && (playing || paused)) ? "white" : "primary.main",
           fontSize: { xs: "0.7rem", sm: "0.8rem" },
           fontWeight: 500,
           letterSpacing: { xs: "0.02em", md: "0.04em" },
@@ -801,6 +822,8 @@ function App() {
             flex: "1 1 auto",
             minHeight: 0,
             overflow: "auto",
+            scrollbarWidth: "thin",
+            scrollbarColor: "rgba(255, 255, 255, 0.3) transparent",
           }}
         >
           <Suspense fallback={<LinearProgress color="inherit" />}>
@@ -823,6 +846,7 @@ function App() {
           <Login onLoginSuccess={handleLoginSuccess} />
         </Suspense>
       )}
+      <Notifications />
       </Box>
     </ThemeColorsProvider>
   );

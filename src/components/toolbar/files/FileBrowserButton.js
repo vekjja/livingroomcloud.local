@@ -34,6 +34,7 @@ export default function FileBrowserButton({
           open
           docked={panel.docked}
           onClose={panel.close}
+          closeButton
           title={
             <span
               style={{

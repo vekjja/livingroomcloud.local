@@ -34,11 +34,51 @@ function readAll() {
   }
 }
 
+// One save at a time per video, and only the latest time is sent. A pause,
+// a seek, and leaving the page can all ask at once; an older reply must not
+// write over a newer position, including a clear back to the start.
+const lanes = new Map();
+
 function postWatch(path, seconds) {
-  const query = new URLSearchParams({ path, seconds: String(seconds) });
-  return fetch(`${getApiUrl()}/api/videos/progress?${query}`, getFetchOptions({ method: "POST" })).then((res) => {
-    if (!res.ok) throw new Error(`Could not save the watch position (${res.status})`);
+  let lane = lanes.get(path);
+  if (!lane) {
+    lane = { sent: undefined, next: null, running: false };
+    lanes.set(path, lane);
+  }
+  if (lane.next == null && !lane.running && lane.sent === seconds) return Promise.resolve();
+  let resolve;
+  let reject;
+  const done = new Promise((ok, fail) => {
+    resolve = ok;
+    reject = fail;
   });
+  if (lane.next) lane.next.resolve();
+  lane.next = { seconds, resolve, reject };
+  const pump = () => {
+    if (lane.running || !lane.next) return;
+    const job = lane.next;
+    lane.next = null;
+    if (lane.sent === job.seconds) {
+      job.resolve();
+      pump();
+      return;
+    }
+    lane.running = true;
+    const query = new URLSearchParams({ path, seconds: String(job.seconds) });
+    fetch(`${getApiUrl()}/api/videos/progress?${query}`, getFetchOptions({ method: "POST", keepalive: true }))
+      .then((res) => {
+        if (!res.ok) throw new Error(`Could not save the watch position (${res.status})`);
+        lane.sent = job.seconds;
+        job.resolve();
+      })
+      .catch((err) => job.reject(err))
+      .finally(() => {
+        lane.running = false;
+        pump();
+      });
+  };
+  pump();
+  return done;
 }
 
 // Older browsers kept the resume point locally. Send those times once, then

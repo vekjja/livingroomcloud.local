@@ -94,8 +94,10 @@ function ensureNonRemovablesInPreferredPositions(list) {
  * @param {React.ReactNode} props.children - Button component
  */
 function SortableBarItem({ id, children }) {
+  // The sortable attributes would make this wrapper a second, unnamed button
+  // in the tab order ahead of the real one. Reordering is pointer-only, so
+  // only the pointer listeners are used.
   const {
-    attributes,
     listeners,
     setNodeRef,
     transform,
@@ -113,13 +115,15 @@ function SortableBarItem({ id, children }) {
     <Box
       ref={setNodeRef}
       style={style}
-      {...attributes}
       {...listeners}
       sx={{
         // Allow vertical scrolling while still supporting long-press drag
         touchAction: "pan-y",
         cursor: "grab",
         "@media (max-width: 599.95px)": {
+          // The buttons wrap to two rows here, and the bar itself never
+          // scrolls. Without this a drag to the other row is taken as a scroll.
+          touchAction: "none",
           flex: "1 1 calc((100% - 40px) / 6)",
           width: "auto",
           minWidth: 0,
@@ -171,7 +175,9 @@ export default function SettingsButtonBar({
    * to the device are disabled until it reconnects.
    */
   const offlineTitle =
-    controlStatus === "reconnecting" || controlStatus === "connecting"
+    controlStatus === "connecting"
+      ? "Connecting…"
+      : controlStatus === "reconnecting"
       ? "Reconnecting…"
       : "Control socket disconnected";
 

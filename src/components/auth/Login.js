@@ -79,6 +79,7 @@ const Login = ({ onLoginSuccess }) => {
           label="Username"
           variant="outlined"
           fullWidth
+          autoFocus
           value={username}
           onChange={(e) => setUsername(e.target.value)}
           required

@@ -63,17 +63,13 @@ func (s *Server) streamVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	// NewPlayReader closes f. When the index is already at the front this is
 	// the file itself, so the kernel can hand the bytes to the socket.
+	// The browser keeps that index and seeks with Range requests. ServeContent
+	// answers those, including a 304 when the cached copy is still current.
 	src := videos.NewPlayReader(f, st)
 	defer src.Close()
 	if r.Header.Get("Range") == "" || strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") {
 		slog.Info("🎬 video stream", "path", virtual, "file", st.Name(), "size", st.Size())
 	}
-	// A 304 has no body. The player treats that as a broken read and buffers
-	// again from the start of the range. Always send the bytes. A long max-age
-	// still lets the browser keep them, including the index at the front, so
-	// the next play of this same file can start from that copy.
-	r.Header.Del("If-Modified-Since")
-	r.Header.Del("If-None-Match")
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("Cache-Control", "private, max-age=604800")
 	http.ServeContent(w, r, st.Name(), st.ModTime(), src)

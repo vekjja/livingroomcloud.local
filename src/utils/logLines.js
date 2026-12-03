@@ -99,6 +99,20 @@ export function formatLogTime(iso) {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// A time for the volume chart. The span decides how much is worth showing:
+// seconds for a few minutes of logs, the date once they cover more than a day.
+export function formatChartTime(ms, span = 0) {
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (span >= 24 * 60 * 60 * 1000) return `${MONTHS[date.getMonth()]} ${date.getDate()} ${clock}`;
+  if (span >= 10 * 60 * 1000) return clock;
+  return `${clock}:${pad(date.getSeconds())}`;
+}
+
 export function lineMatches(line, { levels, query, filters }) {
   const key = levelKey(line.level);
   if (key && levels && levels[key] === false) return false;
@@ -141,12 +155,15 @@ export function fieldStats(lines) {
 
 const VOLUME_KEYS = ["error", "warn", "info", "debug"];
 
+// Each bucket carries the time it covers and `first`, the position in
+// `lines` of its earliest line (-1 when it has none), so a bar can be
+// labelled and can lead back to its lines.
 export function volumeBuckets(lines, buckets = 32) {
   const timed = [];
-  for (const line of lines) {
+  lines.forEach((line, index) => {
     const t = Date.parse(line.time);
-    if (!Number.isNaN(t)) timed.push({ t, level: levelKey(line.level) || "info" });
-  }
+    if (!Number.isNaN(t)) timed.push({ t, index, level: levelKey(line.level) || "info" });
+  });
   if (!timed.length) return [];
   let max = timed[0].t;
   for (const row of timed) {
@@ -156,12 +173,16 @@ export function volumeBuckets(lines, buckets = 32) {
   // instead of being stretched across the whole chart.
   const span = Math.max(max - timed.reduce((min, row) => Math.min(min, row.t), max), 60 * 1000);
   const start = max - span;
-  const out = Array.from({ length: buckets }, () => ({
+  const width = span / buckets;
+  const out = Array.from({ length: buckets }, (_, index) => ({
     debug: 0,
     info: 0,
     warn: 0,
     error: 0,
     total: 0,
+    start: start + index * width,
+    end: start + (index + 1) * width,
+    first: -1,
   }));
   for (const row of timed) {
     let index = Math.floor(((row.t - start) / span) * buckets);
@@ -170,6 +191,7 @@ export function volumeBuckets(lines, buckets = 32) {
     const key = VOLUME_KEYS.includes(row.level) ? row.level : "info";
     out[index][key] += 1;
     out[index].total += 1;
+    if (out[index].first < 0 || row.index < out[index].first) out[index].first = row.index;
   }
   return out;
 }

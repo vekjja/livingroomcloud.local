@@ -215,7 +215,7 @@ export default function MoviePlayerModule({
         if (second !== shownSecondRef.current) {
           shownSecondRef.current = second;
           setCurrentTime(time);
-          if (second > 0 && second % 5 === 0) rememberWatch(false);
+          if (second > 0 && second % 10 === 0) rememberWatch(false);
         }
         if (total > 0 && total !== durationRef.current) {
           durationRef.current = total;
@@ -548,6 +548,7 @@ export default function MoviePlayerModule({
       seekingRef.current = false;
       setCurrentTime(value);
       shownSecondRef.current = Math.floor(value);
+      rememberWatch(false);
     }).catch(() => {
       if (gen === seekGenRef.current) seekingRef.current = false;
     });
@@ -558,9 +559,17 @@ export default function MoviePlayerModule({
   }, [isPlaying, isPaused, onVideoPlaybackChange]);
 
   useEffect(() => {
+    const flush = () => rememberWatch(false);
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", flush);
     return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", flush);
       clearTimeout(clickTimerRef.current);
-      rememberWatch(false);
+      flush();
       onVideoPlaybackChange?.({ isPlaying: false, isPaused: false });
     };
   }, [onVideoPlaybackChange]);
@@ -655,6 +664,7 @@ export default function MoviePlayerModule({
         </Typography>
         <Slider
           size="small"
+          aria-label="Seek"
           min={0}
           max={duration > 0 ? duration : 0}
           step={0.1}
@@ -690,6 +700,7 @@ export default function MoviePlayerModule({
             <span>
               <IconButton
                 size="small"
+                aria-label="Previous"
                 onClick={() => stepMovie(-1)}
                 disabled={currentIndex <= 0}
                 sx={{ color: currentIndex <= 0 ? "text.disabled" : "primary.main" }}
@@ -702,6 +713,7 @@ export default function MoviePlayerModule({
             <span>
               <IconButton
                 size="small"
+                aria-label={isPlaying && !isPaused ? "Pause" : "Play"}
                 onClick={handlePlayPause}
                 sx={{ color: !current ? "text.disabled" : "primary.main" }}
               >
@@ -713,6 +725,7 @@ export default function MoviePlayerModule({
             <span>
               <IconButton
                 size="small"
+                aria-label="Stop"
                 onClick={handleStop}
                 disabled={!isPlaying}
                 sx={{ color: !isPlaying ? "text.disabled" : "error.main" }}
@@ -725,6 +738,7 @@ export default function MoviePlayerModule({
             <span>
               <IconButton
                 size="small"
+                aria-label="Next"
                 onClick={() => stepMovie(1)}
                 disabled={currentIndex < 0 || currentIndex >= movies.length - 1}
                 sx={{
@@ -752,6 +766,7 @@ export default function MoviePlayerModule({
           <VolumeUpIcon sx={{ fontSize: 18, color: "primary.main", mr: 0.5, flex: "0 0 auto" }} />
           <Slider
             size="small"
+            aria-label="Volume"
             min={0}
             max={1}
             step={0.01}

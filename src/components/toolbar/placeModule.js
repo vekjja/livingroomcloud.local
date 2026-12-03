@@ -7,6 +7,13 @@ export function hasDashboardModule(config, type, info) {
   );
 }
 
+// True while the card is on the dashboard and not minimized.
+export function showsDashboardModule(config, type, info) {
+  return (config?.modules || []).some(
+    (mod) => mod.type === type && (info == null || mod.info === info) && !mod.minimized
+  );
+}
+
 // A toolbar button opens its window until that card is on the dashboard.
 // After that, the same button brings the card forward.
 export function activateDashboardModule(config, panel, type, info) {

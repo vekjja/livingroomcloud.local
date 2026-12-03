@@ -32,6 +32,7 @@ import {
   LEVEL_COLOR,
   fieldStats,
   fieldText,
+  formatChartTime,
   formatLogTime,
   levelKey,
   lineMatches,
@@ -43,6 +44,10 @@ const MAX_LINES = 2000;
 const POLL_MS = 2000;
 
 const emptyLevels = () => ({ debug: true, info: true, warn: true, error: true });
+
+// Where the times sit under the volume chart, as a share of its width.
+const CHART_TICKS = [0, 0.25, 0.5, 0.75, 1];
+const JUMP_MARK_MS = 1600;
 
 export default function LogsSettingsModal({
   config,
@@ -64,6 +69,7 @@ export default function LogsSettingsModal({
   const [filters, setFilters] = useSessionState("logs", "filters", []);
   const [fieldsOpen, setFieldsOpen] = useState(false);
   const [openField, setOpenField] = useState("");
+  const [jumped, setJumped] = useState(-1);
   const logContainerRef = useRef(null);
   const nextRef = useRef(null);
   const partialRef = useRef("");
@@ -200,6 +206,8 @@ export default function LogsSettingsModal({
   const stats = useMemo(() => fieldStats(searched), [searched]);
   const buckets = useMemo(() => volumeBuckets(shown), [shown]);
   const peak = buckets.reduce((max, bucket) => Math.max(max, bucket.total), 0);
+  const chartStart = buckets.length ? buckets[0].start : 0;
+  const chartSpan = buckets.length ? buckets[buckets.length - 1].end - chartStart : 0;
 
   useEffect(() => {
     if (!follow) return undefined;
@@ -227,6 +235,26 @@ export default function LogsSettingsModal({
     el.scrollTop = 0;
     setFollow(false);
   };
+
+  // A bar leads to its first line. An empty stretch leads to the next line
+  // after it, or to the last one before it.
+  const jumpToBucket = (index) => {
+    const after = buckets.slice(index).find((bucket) => bucket.first >= 0);
+    const before = buckets.slice(0, index).reverse().find((bucket) => bucket.first >= 0);
+    const target = after ? after.first : before ? before.first : -1;
+    const el = logContainerRef.current;
+    const row = target < 0 ? null : el?.querySelector(`[data-line="${target}"]`);
+    if (!el || !row) return;
+    setFollow(false);
+    el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - 6;
+    setJumped(target);
+  };
+
+  useEffect(() => {
+    if (jumped < 0) return undefined;
+    const timer = setTimeout(() => setJumped(-1), JUMP_MARK_MS);
+    return () => clearTimeout(timer);
+  }, [jumped]);
 
   const toggleLevel = (key) => {
     setLevels((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -552,8 +580,6 @@ export default function LogsSettingsModal({
           {logError && <Alert severity="error">{logError}</Alert>}
 
           <Paper
-            ref={logContainerRef}
-            onScroll={handleLogScroll}
             sx={{
               flex: "1 1 auto",
               minHeight: 0,
@@ -561,113 +587,178 @@ export default function LogsSettingsModal({
               color: "grey.100",
               fontFamily: "monospace",
               textAlign: "left",
-              overflow: "auto",
-              ...moduleScrollbarSx,
-              px: "calc(10px * var(--module-scale, 1))",
-              py: "calc(8px * var(--module-scale, 1))",
+              display: "flex",
+              flexDirection: "column",
+              overflow: "hidden",
             }}
           >
+            {/* The chart sits above the scrolling lines so it stays in view. */}
             {buckets.length > 0 && (
-              <Box sx={{ mb: 1 }}>
-                <Box sx={{ display: "flex", alignItems: "flex-end", gap: "2px", height: 52 }}>
+              <Box
+                sx={{
+                  flex: "0 0 auto",
+                  px: "calc(10px * var(--module-scale, 1))",
+                  pt: "calc(8px * var(--module-scale, 1))",
+                }}
+              >
+                <Box sx={{ display: "flex", alignItems: "stretch", gap: "2px", height: 52 }}>
                   {buckets.map((bucket, index) => (
                     <Box
                       key={index}
-                      title={`${bucket.total} lines`}
+                      data-no-dnd="true"
+                      onClick={() => jumpToBucket(index)}
+                      title={`${formatChartTime(bucket.start, chartSpan / buckets.length)} – ${formatChartTime(bucket.end, chartSpan / buckets.length)} · ${bucket.total} ${bucket.total === 1 ? "line" : "lines"}`}
                       sx={{
                         flex: "1 1 0",
-                        height: peak ? `${Math.max((bucket.total / peak) * 100, bucket.total ? 6 : 0)}%` : 0,
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "flex-end",
                         minWidth: 0,
+                        display: "flex",
+                        alignItems: "flex-end",
+                        cursor: "pointer",
+                        borderRadius: "2px",
+                        "&:hover": { backgroundColor: "action.hover" },
                       }}
                     >
-                      {["debug", "info", "warn", "error"].map((name) =>
-                        bucket[name] ? (
-                          <Box
-                            key={name}
-                            sx={{
-                              height: `${(bucket[name] / bucket.total) * 100}%`,
-                              bgcolor: LEVEL_COLOR[name],
-                              minHeight: 1,
-                            }}
-                          />
-                        ) : null
-                      )}
+                      <Box
+                        sx={{
+                          width: "100%",
+                          height: peak ? `${Math.max((bucket.total / peak) * 100, bucket.total ? 6 : 0)}%` : 0,
+                          display: "flex",
+                          flexDirection: "column",
+                          justifyContent: "flex-end",
+                        }}
+                      >
+                        {["debug", "info", "warn", "error"].map((name) =>
+                          bucket[name] ? (
+                            <Box
+                              key={name}
+                              sx={{
+                                height: `${(bucket[name] / bucket.total) * 100}%`,
+                                bgcolor: LEVEL_COLOR[name],
+                                minHeight: 1,
+                              }}
+                            />
+                          ) : null
+                        )}
+                      </Box>
+                    </Box>
+                  ))}
+                </Box>
+                <Box
+                  sx={{
+                    position: "relative",
+                    height: 16,
+                    mt: "2px",
+                    color: "grey.500",
+                    fontSize: "0.6875rem",
+                    lineHeight: "16px",
+                    fontVariantNumeric: "tabular-nums",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {CHART_TICKS.map((at, index) => (
+                    <Box
+                      key={at}
+                      component="span"
+                      sx={{
+                        position: "absolute",
+                        left: `${at * 100}%`,
+                        transform: `translateX(-${at * 100}%)`,
+                        // A narrow chart keeps the start, middle, and end.
+                        ...(index % 2 === 1
+                          ? { "@container logs (max-width: 560px)": { display: "none" } }
+                          : null),
+                      }}
+                    >
+                      {formatChartTime(chartStart + chartSpan * at, chartSpan)}
                     </Box>
                   ))}
                 </Box>
               </Box>
             )}
 
-            {shown.length === 0 ? (
-              <Typography color="text.secondary">
-                {logLoading ? "Loading logs…" : "No log lines."}
-              </Typography>
-            ) : (
-              shown.map((line, index) => {
-                const key = levelKey(line.level);
-                const entries = Object.entries(line.fields || {});
-                return (
-                  <Box
-                    key={`${line.time}-${index}`}
-                    sx={{
-                      display: "flex",
-                      gap: 1,
-                      alignItems: "baseline",
-                      justifyContent: "flex-start",
-                      width: "100%",
-                      py: "3px",
-                      fontSize: "clamp(0.8125rem, 2.6cqw, 0.9375rem)",
-                      lineHeight: 1.5,
-                      textAlign: "left",
-                      whiteSpace: lineWrap ? "pre-wrap" : "pre",
-                      wordBreak: lineWrap ? "break-word" : "normal",
-                    }}
-                  >
-                    <Box sx={{ color: "grey.500", flex: "0 0 auto" }} title={line.time}>
-                      {formatLogTime(line.time) || "—"}
-                    </Box>
+            <Box
+              ref={logContainerRef}
+              onScroll={handleLogScroll}
+              sx={{
+                flex: "1 1 auto",
+                minHeight: 0,
+                overflow: "auto",
+                ...moduleScrollbarSx,
+                px: "calc(10px * var(--module-scale, 1))",
+                py: "calc(8px * var(--module-scale, 1))",
+              }}
+            >
+              {shown.length === 0 ? (
+                <Typography color="text.secondary">
+                  {logLoading ? "Loading logs…" : "No log lines."}
+                </Typography>
+              ) : (
+                shown.map((line, index) => {
+                  const key = levelKey(line.level);
+                  const entries = Object.entries(line.fields || {});
+                  return (
                     <Box
+                      key={`${line.time}-${index}`}
+                      data-line={index}
                       sx={{
-                        color: LEVEL_COLOR[key] || "grey.400",
-                        fontWeight: 700,
-                        flex: "0 0 3.4rem",
-                        textTransform: "uppercase",
+                        display: "flex",
+                        gap: 1,
+                        alignItems: "baseline",
+                        justifyContent: "flex-start",
+                        width: "100%",
+                        py: "3px",
+                        fontSize: "clamp(0.8125rem, 2.6cqw, 0.9375rem)",
+                        lineHeight: 1.5,
+                        textAlign: "left",
+                        whiteSpace: lineWrap ? "pre-wrap" : "pre",
+                        wordBreak: lineWrap ? "break-word" : "normal",
+                        backgroundColor: index === jumped ? "action.selected" : "transparent",
+                        transition: "background-color 300ms ease",
                       }}
                     >
-                      {line.level || "log"}
+                      <Box sx={{ color: "grey.500", flex: "0 0 auto" }} title={line.time}>
+                        {formatLogTime(line.time) || "—"}
+                      </Box>
+                      <Box
+                        sx={{
+                          color: LEVEL_COLOR[key] || "grey.400",
+                          fontWeight: 700,
+                          flex: "0 0 3.4rem",
+                          textTransform: "uppercase",
+                        }}
+                      >
+                        {line.level || "log"}
+                      </Box>
+                      <Box sx={{ flex: "1 1 auto", minWidth: 0, textAlign: "left" }}>
+                        <Box component="span">{line.msg}</Box>
+                        {entries.map(([name, value]) => {
+                          const text = fieldText(value);
+                          const selected = filters.some(
+                            (filter) => filter.key === name && filter.value === text
+                          );
+                          return (
+                            <Box
+                              key={name}
+                              component="span"
+                              onClick={() => toggleFilter(name, text)}
+                              sx={{
+                                ml: 1,
+                                color: selected ? "primary.main" : "grey.500",
+                                cursor: "pointer",
+                                "&:hover": { color: "grey.300" },
+                              }}
+                              title={`${name}=${text}`}
+                            >
+                              {` ${name}=${text}`}
+                            </Box>
+                          );
+                        })}
+                      </Box>
                     </Box>
-                    <Box sx={{ flex: "1 1 auto", minWidth: 0, textAlign: "left" }}>
-                      <Box component="span">{line.msg}</Box>
-                      {entries.map(([name, value]) => {
-                        const text = fieldText(value);
-                        const selected = filters.some(
-                          (filter) => filter.key === name && filter.value === text
-                        );
-                        return (
-                          <Box
-                            key={name}
-                            component="span"
-                            onClick={() => toggleFilter(name, text)}
-                            sx={{
-                              ml: 1,
-                              color: selected ? "primary.main" : "grey.500",
-                              cursor: "pointer",
-                              "&:hover": { color: "grey.300" },
-                            }}
-                            title={`${name}=${text}`}
-                          >
-                            {` ${name}=${text}`}
-                          </Box>
-                        );
-                      })}
-                    </Box>
-                  </Box>
-                );
-              })
-            )}
+                  );
+                })
+              )}
+            </Box>
           </Paper>
         </CardContent>
       </Card>
@@ -699,6 +790,7 @@ export default function LogsSettingsModal({
       open={open}
       docked={docked}
       onClose={onClose}
+      closeButton
       title={
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 1, width: "100%" }}>
           <DescriptionIcon color="primary" />

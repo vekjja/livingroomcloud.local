@@ -1,19 +1,25 @@
-// Plays a server-prepared MP4 in a <video> element. The server only lists
-// videos as ready once they are H.264 with AAC or MP3, so every browser can
-// play them over plain HTTP, and seeking is a Range request.
+// Plays a browser-ready MP4 with one address. The server puts the index at
+// the front of that file, and the element asks for byte ranges when it
+// starts, buffers, and seeks. Pausing leaves the buffer in place.
 
 function waitFor(video, ok, ...fail) {
-  return new Promise((resolve, reject) => {
-    const done = (fn, value) => {
+  let cancel = () => {};
+  const promise = new Promise((resolve, reject) => {
+    const cleanup = () => {
       video.removeEventListener(ok, onOk);
       fail.forEach((name) => video.removeEventListener(name, onFail));
+    };
+    const finish = (fn, value) => {
+      cleanup();
       fn(value);
     };
-    const onOk = () => done(resolve);
-    const onFail = () => done(reject, new Error(mediaError(video)));
+    const onOk = () => finish(resolve);
+    const onFail = () => finish(reject, new Error(mediaError(video)));
+    cancel = () => finish(resolve);
     video.addEventListener(ok, onOk);
     fail.forEach((name) => video.addEventListener(name, onFail));
   });
+  return { promise, cancel };
 }
 
 function mediaError(video) {
@@ -41,163 +47,123 @@ function bufferedRanges(video) {
 }
 
 export function createVideoPlayback(video, hooks = {}) {
-  // video.pause() makes the browser drop the download. Holding playback at
-  // rate 0 keeps the element in the playing state, so the file keeps buffering
-  // while the picture stays still. Calling play() again on every pause restarts
-  // that download, which is what makes the picture stall over and over.
-  let held = false;
   let wantPlay = false;
-  let poll = 0;
-  let resumeTimer = 0;
-  let pendingAt = null;
+  let applied = "";
+  let startAt = 0;
+  let needStart = false;
+
   const reportBuffer = () => hooks.onBuffer?.(bufferedRanges(video));
-  const stopPoll = () => {
-    clearInterval(poll);
-    poll = 0;
+  const duration = () => {
+    const total = video.duration;
+    return Number.isFinite(total) && total > 0 ? total : 0;
   };
-  const startPoll = () => {
-    if (poll) return;
-    poll = setInterval(reportBuffer, 400);
+  const onDuration = () => {
+    const total = duration();
+    if (total > 0) hooks.onReady?.({ duration: total });
   };
-  const keepDownloading = () => {
-    if (!video.paused) return;
-    const pending = video.play();
-    if (pending && typeof pending.catch === "function") pending.catch(() => {});
-  };
-  const hold = () => {
-    held = true;
-    wantPlay = false;
-    clearTimeout(resumeTimer);
-    video.playbackRate = 0;
-    startPoll();
-    keepDownloading();
-  };
+  // loadedmetadata is the new file. A later duration change must not seek
+  // back to the resume point once playback has moved on.
   const onMeta = () => {
-    hooks.onReady?.({ duration: video.duration || 0 });
-    reportBuffer();
-    if (pendingAt == null || video.readyState < 1) return;
-    const target = pendingAt;
-    pendingAt = null;
-    if (Math.abs((video.currentTime || 0) - target) > 0.5) video.currentTime = target;
-  };
-  const onTime = () => {
-    hooks.onTime?.(video.currentTime, video.duration || 0);
+    onDuration();
+    if (needStart) {
+      needStart = false;
+      if (!video.seeking && Math.abs((video.currentTime || 0) - startAt) > 0.75) video.currentTime = startAt;
+    }
     reportBuffer();
   };
+  const onTime = () => hooks.onTime?.(video.currentTime || 0, duration());
   const onEnded = () => hooks.onEnded?.();
   const onError = () => {
     if (video.getAttribute("src")) hooks.onError?.(new Error(mediaError(video)));
   };
-  const onSeeked = () => {
-    reportBuffer();
-    if (!held) return;
-    video.playbackRate = 0;
-    keepDownloading();
-  };
-  // A stall pauses the element on its own. Wait until the next piece of the
-  // file is ready, then continue from the same position. A real pause sets
-  // held first, so this does not undo it.
-  const onPause = () => {
-    if (video.seeking || !wantPlay || held || video.ended || !video.getAttribute("src") || video.readyState >= 3) return;
-    clearTimeout(resumeTimer);
-    resumeTimer = setTimeout(() => {
-      if (!wantPlay || held || video.ended || video.readyState < 2) return;
-      video.playbackRate = 1;
-      keepDownloading();
-    }, 400);
-  };
-  const onCanPlay = () => {
-    if (video.seeking || !wantPlay || held || video.ended || !video.paused || video.readyState < 3) return;
-    clearTimeout(resumeTimer);
-    video.playbackRate = 1;
-    keepDownloading();
-  };
+
   video.addEventListener("timeupdate", onTime);
+  video.addEventListener("durationchange", onDuration);
   video.addEventListener("progress", reportBuffer);
   video.addEventListener("loadedmetadata", onMeta);
-  video.addEventListener("loadeddata", reportBuffer);
-  video.addEventListener("seeked", onSeeked);
-  video.addEventListener("pause", onPause);
-  video.addEventListener("canplay", onCanPlay);
+  video.addEventListener("seeked", reportBuffer);
   video.addEventListener("ended", onEnded);
   video.addEventListener("error", onError);
 
-  const sourceOf = (url, at) => withStart(url, at);
   const assign = (url, at) => {
-    const next = sourceOf(url, at);
-    if (video.getAttribute("src") === next) return false;
-    held = false;
-    clearTimeout(resumeTimer);
-    stopPoll();
-    pendingAt = null;
-    video.playbackRate = 1;
+    startAt = Math.max(0, Number(at) || 0);
+    const next = withStart(url, startAt);
+    if (!next) return false;
+    // The same file keeps its download. A new start time is a seek. Changing
+    // only the #t= fragment does not make the browser open the file again.
+    const base = next.split("#")[0];
+    if (applied.split("#")[0] === base && video.getAttribute("src")) {
+      applied = next;
+      if (video.readyState < 1) {
+        needStart = startAt > 0.5;
+        return false;
+      }
+      needStart = false;
+      if (!video.seeking && Math.abs((video.currentTime || 0) - startAt) > 0.75) video.currentTime = startAt;
+      return false;
+    }
+    needStart = startAt > 0.5;
+    applied = next;
     video.preload = "auto";
-    // Setting src starts the request. video.load() would abort the play()
-    // call that follows it in the same turn as the click.
     video.src = next;
     return true;
+  };
+  const playEl = () => {
+    const pending = video.play();
+    return pending && typeof pending.then === "function" ? pending : Promise.resolve();
+  };
+  const land = async (target) => {
+    if (video.seeking) await waitFor(video, "seeked", "error").promise;
+    if (!(target > 0.5) || Math.abs((video.currentTime || 0) - target) <= 0.75) return;
+    const wait = waitFor(video, "seeked", "error");
+    video.currentTime = target;
+    if (!video.seeking) wait.cancel();
+    await wait.promise;
   };
 
   return {
     async load(url, at = 0) {
       wantPlay = false;
-      const fresh = assign(url, at);
-      if (fresh || video.readyState < 1) {
-        await waitFor(video, "loadedmetadata", "error", "abort");
-      }
-      if (at > 0 && video.seeking) await waitFor(video, "seeked", "error");
+      assign(url, at);
+      if (video.readyState < 1) await waitFor(video, "loadedmetadata", "error", "abort").promise;
+      await land(startAt);
     },
-    // prime starts the download when the row is pressed. playFrom then begins
-    // the same request instead of opening it a second time.
+    // prime starts the download when the row is pressed. playFrom then uses
+    // that same request. A movie that is already playing is left alone until
+    // the click actually switches to it.
     prime(url, at = 0) {
-      if (!url || video.getAttribute("src") === sourceOf(url, at)) return;
-      wantPlay = false;
+      if (!url || wantPlay) return;
+      const base = String(url).split("#")[0];
+      if (applied && applied.split("#")[0] === base) return;
       assign(url, at);
     },
     playFrom(url, at = 0) {
       wantPlay = true;
-      const fresh = assign(url, at);
-      if (!fresh) {
-        held = false;
-        clearTimeout(resumeTimer);
-        stopPoll();
-        video.playbackRate = 1;
-      }
-      const pending = video.play();
-      return pending && typeof pending.then === "function" ? pending : Promise.resolve();
+      assign(url, at);
+      return playEl();
     },
     play() {
-      const alreadyPlaying = !video.paused && !video.ended;
-      held = false;
       wantPlay = true;
-      clearTimeout(resumeTimer);
-      stopPoll();
-      video.playbackRate = 1;
-      // The element is already playing while it is held. Setting the rate
-      // back to 1 continues the same download. play() would open it again.
-      if (alreadyPlaying) return Promise.resolve();
-      return video.play();
+      if (!video.paused && !video.ended) return Promise.resolve();
+      return playEl();
     },
-    pause: () => hold(),
-    holding: () => held,
+    pause() {
+      wantPlay = false;
+      video.pause();
+    },
+    holding: () => video.paused && !video.ended && !!video.getAttribute("src"),
     seek(seconds) {
       const target = Math.max(0, Number(seconds) || 0);
       if (!Number.isFinite(target)) return Promise.resolve();
-      clearTimeout(resumeTimer);
-      // Metadata is still on the way. Apply the seek as soon as it arrives
-      // instead of waiting out here, where a missing seeked event would stall.
-      if (video.readyState < 1) {
-        pendingAt = target;
-        return Promise.resolve();
-      }
-      pendingAt = null;
-      if (!video.seeking && Math.abs((video.currentTime || 0) - target) < 0.25) {
-        return Promise.resolve();
-      }
-      const seeked = waitFor(video, "seeked", "error");
+      startAt = target;
+      needStart = target > 0.5;
+      if (video.readyState < 1) return Promise.resolve();
+      needStart = false;
+      if (!video.seeking && Math.abs((video.currentTime || 0) - target) < 0.25) return Promise.resolve();
+      const wait = waitFor(video, "seeked", "error");
       video.currentTime = target;
-      if (!video.seeking) return Promise.resolve();
-      return seeked;
+      if (!video.seeking) wait.cancel();
+      return wait.promise;
     },
     setVolume(value) {
       video.volume = Math.max(0, Math.min(1, value));
@@ -225,26 +191,23 @@ export function createVideoPlayback(video, hooks = {}) {
       video.appendChild(node);
       show();
     },
-    isPlaying: () => !held && !video.paused && !video.ended,
+    isPlaying: () => wantPlay && !video.paused && !video.ended,
     stop() {
-      held = false;
       wantPlay = false;
-      clearTimeout(resumeTimer);
-      stopPoll();
-      video.playbackRate = 1;
+      applied = "";
+      startAt = 0;
+      needStart = false;
       video.pause();
-      video.removeAttribute("src");
+      if (video.getAttribute("src")) video.removeAttribute("src");
       video.load();
     },
     dispose() {
       this.stop();
       video.removeEventListener("timeupdate", onTime);
+      video.removeEventListener("durationchange", onDuration);
       video.removeEventListener("progress", reportBuffer);
       video.removeEventListener("loadedmetadata", onMeta);
-      video.removeEventListener("loadeddata", reportBuffer);
-      video.removeEventListener("seeked", onSeeked);
-      video.removeEventListener("pause", onPause);
-      video.removeEventListener("canplay", onCanPlay);
+      video.removeEventListener("seeked", reportBuffer);
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("error", onError);
     },

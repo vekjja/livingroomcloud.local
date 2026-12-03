@@ -625,7 +625,6 @@ export default function SystemInfoModule({
         moduleConfig: module,
         online: deviceOnline,
         onDelete: () => onDelete(module.key),
-        deleteTooltip: "Remove",
         deletePlacement: "start",
         onResize: (size) => onUpdate?.(module.key, resizedModule(size)),
         onToggleWide: () => onUpdate?.(module.key, { maximized: !module.maximized }),

@@ -23,6 +23,22 @@ const WINDOW_ICON_SX = {
   "& .MuiSvgIcon-root": { fontSize: 16, color: "primary.main" },
 };
 
+// The icons stay 16px. The area that takes the click is 24px so the corner
+// controls are not a precision target. A side that touches another control
+// is left alone so the two do not overlap.
+function hitArea({ left = true, right = true } = {}) {
+  return {
+    "&::after": {
+      content: '""',
+      position: "absolute",
+      top: -4,
+      bottom: -4,
+      left: left ? -4 : 0,
+      right: right ? -4 : 0,
+    },
+  };
+}
+
 const MIN_MODULE_WIDTH = 120;
 const MIN_MODULE_HEIGHT = 88;
 const RESIZE_EDGE = 14;
@@ -141,7 +157,7 @@ export default function Module({
   onDelete,
   onReconnect,
   settingsTooltip = "Settings",
-  deleteTooltip = "Delete",
+  closeLabel = "Close",
   reconnectTooltip = "Reconnect",
   reconnectIcon = RestartAltIcon,
   reconnectColor = "secondary",
@@ -532,9 +548,10 @@ export default function Module({
           padding: "10px",
           borderRadius: "12px",
           boxShadow: "0 10px 28px rgba(0, 0, 0, 0.28)",
+          // A width set on a wider screen is kept up to the width of the phone.
           ...(Number(liveSize?.width) > 0 ||
           (moduleConfig?.size === "custom" && Number(moduleConfig?.width) > 0)
-            ? null
+            ? { maxWidth: "100%", minWidth: 0 }
             : { width: "100%", maxWidth: "100%", minWidth: 0 }),
         },
         ...(flooredHeight > 0 && !maximized
@@ -615,10 +632,9 @@ export default function Module({
               <IButton
                 color="inherit"
                 onClick={onDelete}
-                tooltip={deleteTooltip === "Delete" ? "Close" : deleteTooltip}
-                tooltipPlacement="bottom"
+                label={closeLabel}
                 Icon={CloseIcon}
-                sx={WINDOW_ICON_SX}
+                sx={{ ...WINDOW_ICON_SX, ...hitArea({ right: !onSettings }) }}
               />
             )}
             {onSettings && (
@@ -629,7 +645,7 @@ export default function Module({
                 tooltipPlacement="bottom"
                 Icon={SettingsIcon}
                 disabled={settingsDisabled}
-                sx={WINDOW_ICON_SX}
+                sx={{ ...WINDOW_ICON_SX, ...hitArea({ left: !onDelete }) }}
               />
             )}
           </div>
@@ -649,7 +665,7 @@ export default function Module({
                 Icon={reconnectIcon}
                 color={reconnectColor}
                 tooltipPlacement="bottom"
-                sx={{ ...FOOTER_ICON_SX, mr: 0.5 }}
+                sx={{ ...FOOTER_ICON_SX, mr: 0.5, ...hitArea({ right: !onToggleWide }) }}
               />
             )}
             {onToggleWide && (
@@ -658,12 +674,11 @@ export default function Module({
                   event.stopPropagation();
                   onToggleWide();
                 }}
-                tooltip={maximized ? "Minimize" : "Maximize"}
+                tooltip={maximized ? "Restore" : "Maximize"}
                 tooltipPlacement="bottom"
                 Icon={PhotoSizeSelectSmallIcon}
-                aria-label={maximized ? "Minimize" : "Maximize"}
                 color="inherit"
-                sx={WINDOW_ICON_SX}
+                sx={{ ...WINDOW_ICON_SX, ...hitArea() }}
               />
             )}
           </div>

@@ -21,6 +21,10 @@ import { bytesToHumanReadable } from "../../../utils/format";
 import { fetchTorrents, searchTorrents, torrentSearchResults } from "../../../utils/torrents";
 import { useSessionState } from "../moduleSession";
 
+// A touch screen would raise its keyboard over the window, so only a mouse gets the cursor placed.
+const finePointer = () =>
+  typeof window !== "undefined" && !!window.matchMedia?.("(hover: hover) and (pointer: fine)").matches;
+
 function resultName(name) {
   return String(name || "").replace(/\.[^./]+$/, "");
 }
@@ -179,6 +183,7 @@ export default function TorrentModule({
           size="small"
           fullWidth
           placeholder="Search torrents"
+          autoFocus={panel && finePointer()}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           data-no-dnd="true"
@@ -296,7 +301,6 @@ export default function TorrentModule({
       moduleConfig={module}
       online={deviceOnline}
       onDelete={() => onDelete?.(module.key)}
-      deleteTooltip="Remove"
       onResize={(size) => onUpdate?.(module.key, resizedModule(size))}
       onToggleWide={() => onUpdate?.(module.key, { maximized: !module.maximized })}
       sx={{

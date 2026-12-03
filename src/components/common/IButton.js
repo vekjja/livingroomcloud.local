@@ -7,6 +7,7 @@ import Tooltip from "@mui/material/Tooltip";
  * Props:
  *   - onClick: function
  *   - tooltip: string (optional)
+ *   - label: string (optional) accessible name for a button with no tooltip
  *   - Icon: React component (icon)
  *   - color: MUI color (default: "default")
  *   - sx: style overrides
@@ -17,6 +18,7 @@ import Tooltip from "@mui/material/Tooltip";
 const IButton = ({
   onClick,
   tooltip,
+  label,
   Icon,
   color = "default",
   sx = {},
@@ -36,6 +38,8 @@ const IButton = ({
       size="small"
       className={className}
       id={id}
+      // The tooltip names the wrapper. The button needs the name itself.
+      aria-label={label || (typeof tooltip === "string" && tooltip ? tooltip : undefined)}
       {...rest}
     >
       {Icon && <Icon />}

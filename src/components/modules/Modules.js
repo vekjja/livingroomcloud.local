@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import { MusicPlayerSlot } from "./music/MusicPlayerHost";
 import MoviePlayerModule from "./movie/MoviePlayerModule";
 import VideoLibraryModule from "./movie/VideoLibraryModule";
@@ -243,7 +243,12 @@ function layoutModules(items, heights, boardWidth, preview, boardTop, viewTop, v
   return { boxes, height, stacked: false };
 }
 
-function PlacedModule({ module, box, front, onSelect, onMoveStart, children }) {
+// The card in use is on top, then a maximized card, then the rest in the
+// order they were last used. All of it stays under the toolbar and its sheets.
+const FRONT_Z = 600;
+const MAXIMIZED_Z = 500;
+
+function PlacedModule({ module, box, front, rank = 0, onSelect, onMoveStart, children }) {
   const nodeRef = useRef(null);
   // A flat translate keeps the card's own composited contents (a playing
   // video, a download progress bar) inside this layer so a higher z-index
@@ -268,7 +273,7 @@ function PlacedModule({ module, box, front, onSelect, onMoveStart, children }) {
     top: box.y,
     width: box.w,
     ...(lockHeight ? { height: box.h, overflow: "hidden" } : null),
-    zIndex: front ? 9 : module.maximized ? 8 : 1,
+    zIndex: front ? FRONT_Z : module.maximized ? MAXIMIZED_Z : 1 + rank,
     isolation: "isolate",
     boxSizing: "border-box",
     display: module.minimized ? "none" : "flow-root",
@@ -314,6 +319,16 @@ export default function Modules({
   const [heights, setHeights] = useState({});
   const [resizePreview, setResizePreview] = useState(null);
   const [frontKey, setFrontKey] = useState(null);
+  // Keys in the order the cards were last used, most recent last. A card that
+  // loses the front stays above the ones used before it.
+  const [recent, setRecent] = useState([]);
+  const bringToFront = useCallback((key) => {
+    setFrontKey(key);
+    if (key == null) return;
+    setRecent((prev) =>
+      prev[prev.length - 1] === key ? prev : [...prev.filter((item) => item !== key), key]
+    );
+  }, []);
   const pendingFocusRef = useRef(null);
   const moveRef = useRef(null);
   const seenModuleKeysRef = useRef(null);
@@ -341,25 +356,43 @@ export default function Modules({
           }));
       }
 
+      // The cards saved in this browser are not new. Anything after the first
+      // load is, including the first card on an empty dashboard. A key that
+      // left the config is forgotten so a later card can reuse it.
+      const configKeys = new Set(modulesArray.map((mod) => mod.key));
+      const seen = seenModuleKeysRef.current;
+      if (seen == null) {
+        seenModuleKeysRef.current = configKeys;
+      } else {
+        seen.forEach((key) => {
+          if (!configKeys.has(key)) seen.delete(key);
+        });
+      }
       setModules(modulesArray);
     }
   }, [config]);
 
   // A module that was just added opens in the center. Its position is saved
   // so a later layout leaves it where it was put, including after a drag.
+  // It also comes to the front and scrolls into view, so a card that returns
+  // to a remembered spot below the fold is not added out of sight.
   useEffect(() => {
-    if (!modules.length) return;
-    const keys = modules.map((module) => module.key);
-    if (seenModuleKeysRef.current == null) {
-      seenModuleKeysRef.current = new Set(keys);
-      return;
+    const seen = seenModuleKeysRef.current;
+    if (seen == null) return;
+    // This can run on a module list older than the config that set `seen`,
+    // so keys are only added here. Removal is handled where a card leaves.
+    const markSeen = () => modules.forEach((module) => seen.add(module.key));
+    const added = modules.filter((module) => !seen.has(module.key) && !module.minimized);
+    if (added.length) {
+      const latest = added[added.length - 1].key;
+      pendingFocusRef.current = latest;
+      bringToFront(latest);
     }
     const newcomers = modules.filter(
-      (module) =>
-        !seenModuleKeysRef.current.has(module.key) && !hasAnchor(module)
+      (module) => !seen.has(module.key) && !hasAnchor(module)
     );
     if (!newcomers.length || !boardWidth || moveRef.current != null) {
-      if (!newcomers.length) seenModuleKeysRef.current = new Set(keys);
+      if (!newcomers.length) markSeen();
       return;
     }
     const boardTop = boardRef.current?.getBoundingClientRect().top ?? 0;
@@ -369,10 +402,10 @@ export default function Modules({
       const box = centerSlot(module, heights, boardWidth, boardTop, viewTop, viewportHeight, index);
       return { ...module, x: box.x, y: box.y };
     });
-    seenModuleKeysRef.current = new Set(keys);
+    markSeen();
     setModules(next);
     saveConfig({ modules: next });
-  }, [modules, boardWidth, heights, boardTop, viewTop, viewportHeight, saveConfig]);
+  }, [modules, boardWidth, heights, boardTop, viewTop, viewportHeight, saveConfig, bringToFront]);
 
   // Use useMemo to ensure stable references
   const moduleItems = useMemo(() => modules, [modules]);
@@ -464,7 +497,7 @@ export default function Modules({
           node.dataset.dragging = "true";
           node.style.willChange = "transform";
         }
-        setFrontKey(key);
+        bringToFront(key);
       }
       const slot = clampSlot(
         current.x + dx,
@@ -623,7 +656,7 @@ export default function Modules({
         saveConfig({ modules: next });
       }
       pendingFocusRef.current = existing.key;
-      setFrontKey(existing.key);
+      bringToFront(existing.key);
     });
   }, [modules, saveConfig, frontKey]);
 
@@ -640,7 +673,7 @@ export default function Modules({
         saveConfig({ modules: next });
       }
       pendingFocusRef.current = existing.key;
-      setFrontKey(existing.key);
+      bringToFront(existing.key);
       return;
     }
     requestLibrary();
@@ -702,13 +735,17 @@ export default function Modules({
 
     setModules(updatedModules);
     saveConfig({ modules: updatedModules });
-    if (moduleState.maximized) setFrontKey(moduleKey);
+    if (moduleState.maximized) bringToFront(moduleKey);
   };
 
   const deleteModule = (moduleKey) => {
     const removed = modules.find((module) => module.key === moduleKey);
     if (removed) rememberModuleLayout(removed);
     const updatedModules = modules.filter((module) => module.key !== moduleKey);
+    // A later card can reuse this key. It must open as a new card and must
+    // not inherit this one's place in the stack.
+    seenModuleKeysRef.current?.delete(moduleKey);
+    setRecent((prev) => prev.filter((key) => key !== moduleKey));
     setModules(updatedModules);
     saveConfig({ modules: updatedModules });
   };
@@ -911,7 +948,8 @@ export default function Modules({
         module={module}
         box={box}
         front={module.key === frontKey}
-        onSelect={setFrontKey}
+        rank={recent.indexOf(module.key) + 1}
+        onSelect={bringToFront}
         onMoveStart={startMove}
       >
         {child}

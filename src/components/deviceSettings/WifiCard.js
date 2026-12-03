@@ -246,7 +246,7 @@ export default function WifiCard() {
     <InfoCard {...SECTIONS.wifi} gridSize={{ xs: 12 }}>
       <Box>
         <Typography variant="caption" color="text.secondary" sx={{ letterSpacing: 0.4, textTransform: "uppercase" }}>
-          {mode === "ap" ? "Sharing" : "Connected"}
+          {mode === "ap" ? "Sharing" : current?.ssid ? "Connected" : "Wi-Fi"}
         </Typography>
         <Typography variant="body1">{connectedName}</Typography>
         {mode === "client" && current?.signal ? (

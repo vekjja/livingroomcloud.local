@@ -8,6 +8,8 @@ import {
   useTheme,
   useMediaQuery,
 } from "@mui/material";
+import CloseIcon from "@mui/icons-material/Close";
+import IButton from "./IButton";
 
 export default function SettingsModal({
   open,
@@ -24,6 +26,7 @@ export default function SettingsModal({
   docked = false,
   zIndex,
   keepMounted = false,
+  closeButton = false,
 }) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
@@ -41,6 +44,7 @@ export default function SettingsModal({
       disableAutoFocus={sheet}
       disableEscapeKeyDown={disableEscapeKeyDown}
       disableRestoreFocus={true}
+      keepMounted={keepMounted}
       PaperProps={{
         sx: {
           bgcolor: "background.paper",
@@ -121,8 +125,20 @@ export default function SettingsModal({
           lineHeight: 1.3,
           overflowWrap: "anywhere",
           color: "text.primary",
+          position: "relative",
         }}
       >
+        {/* Same corner as a dashboard card. A docked sheet closes from its toolbar button. */}
+        {closeButton && !sheet ? (
+          <Box sx={{ position: "absolute", top: 11, left: 12, display: "flex" }}>
+            <IButton
+              Icon={CloseIcon}
+              onClick={onClose}
+              label="Close"
+              sx={{ color: "primary.main", "& .MuiSvgIcon-root": { fontSize: 20 } }}
+            />
+          </Box>
+        ) : null}
         {title}
       </DialogTitle>
       {tabs && (

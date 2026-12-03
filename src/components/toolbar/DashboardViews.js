@@ -17,7 +17,12 @@ import TorrentDownloadsModule from "../modules/torrents/TorrentDownloadsModule";
 import VideoConversionsModule from "../modules/conversions/VideoConversionsModule";
 import SystemInfoModule from "../modules/systemInfo/SystemInfoModule";
 import ToolbarButton from "./ToolbarButton";
-import { activateDashboardModule, addDashboardModule, hasDashboardModule } from "./placeModule";
+import {
+  activateDashboardModule,
+  addDashboardModule,
+  hasDashboardModule,
+  showsDashboardModule,
+} from "./placeModule";
 import { useToolbarPanel } from "./toolbarView";
 import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
 
@@ -33,12 +38,15 @@ function ViewModal({
   wide = false,
   screen = false,
   docked = false,
+  keepMounted = false,
 }) {
   return (
     <SettingsModal
       open={open}
       onClose={onClose}
       docked={docked}
+      keepMounted={keepMounted}
+      closeButton
       maxWidth={wide || screen ? false : "md"}
       paperSx={
         screen
@@ -105,6 +113,7 @@ export function SearchButton({ config, deviceOnline, offlineTitle, saveConfig, s
         title={!deviceOnline ? offlineTitle : "Torrent Search"}
         disabled={!deviceOnline}
         selected={panel.open}
+        placed={showsDashboardModule(config, "torrents")}
         onClick={() => activateDashboardModule(config, panel, "torrents")}
       >
         <SearchIcon />
@@ -141,6 +150,7 @@ export function LibraryButton({ config, deviceOnline, offlineTitle, saveConfig, 
         title={!deviceOnline ? offlineTitle : "Video Library"}
         disabled={!deviceOnline}
         selected={panel.open}
+        placed={showsDashboardModule(config, "videoLibrary")}
         onClick={() => activateDashboardModule(config, panel, "videoLibrary")}
       >
         <VideoLibraryIcon />
@@ -201,6 +211,7 @@ export function MusicButton({
         disabled={!deviceOnline}
         selected={panel.open}
         activity={deviceOnline ? mediaActivity(playback) : ""}
+        placed={showsDashboardModule(config, "musicPlayer")}
         onClick={() => activateDashboardModule(config, panel, "musicPlayer")}
       >
         <LibraryMusicIcon />
@@ -239,6 +250,7 @@ export function DownloadsButton({ config, deviceOnline, offlineTitle, saveConfig
         disabled={!deviceOnline}
         selected={panel.open}
         activity={activity}
+        placed={showsDashboardModule(config, "torrentDownloads")}
         onClick={() => activateDashboardModule(config, panel, "torrentDownloads")}
       >
         <DownloadingIcon />
@@ -276,6 +288,7 @@ export function ConversionsButton({ config, deviceOnline, offlineTitle, saveConf
         disabled={!deviceOnline}
         selected={panel.open}
         activity={activity}
+        placed={showsDashboardModule(config, "videoConversions")}
         onClick={() => activateDashboardModule(config, panel, "videoConversions")}
       >
         <AutorenewIcon />
@@ -324,6 +337,7 @@ export function SystemButton({
         title={!deviceOnline ? offlineTitle : "System"}
         disabled={!deviceOnline}
         selected={panel.open}
+        placed={showsDashboardModule(config, "systemInfo", "system")}
         onClick={() => activateDashboardModule(config, panel, "systemInfo", "system")}
       >
         <QueryStatsIcon />

@@ -136,7 +136,6 @@ export default function TorrentDownloadsModule({
         moduleConfig: module,
         online: deviceOnline,
         onDelete: () => onDelete?.(module.key),
-        deleteTooltip: "Remove",
         onResize: (size) => onUpdate?.(module.key, resizedModule(size)),
         onToggleWide: () => onUpdate?.(module.key, { maximized: !module.maximized }),
         playback: downloads.some((item) => item.active && !item.paused)

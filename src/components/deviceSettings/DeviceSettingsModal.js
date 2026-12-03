@@ -5,7 +5,15 @@
  */
 
 import React, { useState, useEffect, useCallback } from "react";
-import { Box } from "@mui/material";
+import {
+  Box,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Typography,
+} from "@mui/material";
 import RestartIcon from "@mui/icons-material/RestartAlt";
 import LogoutIcon from "@mui/icons-material/Logout";
 import SettingsIcon from "@mui/icons-material/Settings";
@@ -15,6 +23,7 @@ import SettingsModal from "../common/SettingsModal";
 import DeviceSettingsInfoTab from "./DeviceSettingsInfoTab";
 import { buildApiUrl, getFetchOptions } from "../../utils/api";
 import { clearAuthToken } from "../../utils/auth";
+import { notify } from "../../utils/notify";
 
 export default function DeviceSettingsModal({
   config,
@@ -29,6 +38,7 @@ export default function DeviceSettingsModal({
   const [deviceInfo, setDeviceInfo] = useState(null);
   const [infoLoading, setInfoLoading] = useState(false);
   const [infoError, setInfoError] = useState("");
+  const [confirmRestart, setConfirmRestart] = useState(false);
 
   /**
    * Initialize state from config when it changes
@@ -85,6 +95,8 @@ export default function DeviceSettingsModal({
    * Restart device
    */
   const handleRestart = useCallback(() => {
+    setConfirmRestart(false);
+    notify("Restarting. This page reloads in a few seconds.");
     // In dev, buildApiUrl() defaults to localhost unless we pass a device host.
     // Always target the device.
     const restartUrl = buildApiUrl("/api/restart", config?.deviceName);
@@ -126,7 +138,7 @@ export default function DeviceSettingsModal({
         <Box sx={{ flex: 1 }} />
         <IButton
           Icon={RestartIcon}
-          onClick={handleRestart}
+          onClick={() => setConfirmRestart(true)}
           tooltip={"Restart Device"}
         />
         {config?.auth?.enabled && (
@@ -138,7 +150,7 @@ export default function DeviceSettingsModal({
         )}
       </Box>
     );
-  }, [config, docked, handleRestart, handleLogout, handleCloseModal]);
+  }, [config, docked, handleLogout, handleCloseModal]);
 
   /**
    * Update JSON config when modal opens
@@ -151,6 +163,7 @@ export default function DeviceSettingsModal({
   }, [open, deviceInfoOverride]);
 
   return (
+    <>
     <SettingsModal
       open={open}
       docked={docked}
@@ -196,5 +209,21 @@ export default function DeviceSettingsModal({
         mode={config?.wifi?.mode || "client"}
       />
     </SettingsModal>
+    <Dialog open={confirmRestart} onClose={() => setConfirmRestart(false)}>
+      <DialogTitle>Restart device</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2">
+          Restart {config?.deviceName || "Living Room Cloud"}? Playback stops and this page
+          reloads in a few seconds.
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => setConfirmRestart(false)}>Cancel</Button>
+        <Button color="error" onClick={handleRestart}>
+          Restart
+        </Button>
+      </DialogActions>
+    </Dialog>
+    </>
   );
 }

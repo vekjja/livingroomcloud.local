@@ -995,6 +995,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
           </Button>
 
           <IconButton
+            aria-label="Refresh"
             onClick={() => fetchFiles(currentPath, fileSystem)}
             disabled={loading || isUploading || isDownloading}
             size="small"
@@ -1287,6 +1288,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
                 <ListItemSecondaryAction>
                   <IconButton
                     edge="end"
+                    aria-label={`Actions for ${file.name}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       handleContextMenu(e, file);
