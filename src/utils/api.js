@@ -18,6 +18,14 @@ const isPrivateIp = (hostname) => {
   return false;
 };
 
+// Callers pass the device's name as a host. That name is what the user typed
+// in settings, such as "Living Room Cloud", so it is only used as a host when
+// it could be one. Anything else falls back to the usual API address.
+const hostOrNull = (name) => {
+  const host = String(name || "").trim();
+  return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(host) ? host : null;
+};
+
 // The dashboard dev server also listens on 3000. Opening it by this
 // computer's LAN address is not the device, so API and sockets stay pointed
 // at the device host.
@@ -150,7 +158,7 @@ export const getWebSocketUrl = (mdnsHostname = null) => {
   // Use the hostname as given. Callers may already pass a full name.
   // Otherwise use environment variables, falling back to the current page host.
   const hostname =
-    (canUseForcedHost ? forcedHost : null) || mdnsHostname || null;
+    (canUseForcedHost ? forcedHost : null) || hostOrNull(mdnsHostname) || null;
 
   // If we're not forcing a host, use window.location.host so port matches the
   // current origin (important for https :443).
@@ -175,12 +183,15 @@ export const buildApiUrl = (path, mdnsHostname = null) => {
     return `${getApiUrl()}${path}`;
   }
 
+  // A page served by the device talks to the device it came from.
+  const host = isDeviceHostedOrigin() ? null : hostOrNull(mdnsHostname);
+
   // If mDNS hostname is provided, use it with port 80
-  if (mdnsHostname) {
+  if (host) {
     const protocol = normalizeProtocol(
       process.env.REACT_APP_API_PROTOCOL || "http:"
     );
-    return `${protocol}//${mdnsHostname}:80${path}`;
+    return `${protocol}//${host}:80${path}`;
   }
 
   // Always use getApiUrl() - it handles both development and production correctly
