@@ -31,6 +31,9 @@ export default function WifiCard() {
   const [loaded, setLoaded] = useState(false);
   const [ap, setAp] = useState(null);
   const [fallback, setFallback] = useState(false);
+  // Networks the player already has a password for.
+  const [saved, setSaved] = useState([]);
+  const [newPassword, setNewPassword] = useState(false);
   const [networks, setNetworks] = useState([]);
   const [searching, setSearching] = useState(false);
   const [joining, setJoining] = useState(false);
@@ -52,6 +55,7 @@ export default function WifiCard() {
     setMode(body?.mode || (body?.connected ? "client" : "down"));
     setAp(body?.ap || null);
     setFallback(Boolean(body?.fallback));
+    setSaved(Array.isArray(body?.saved) ? body.saved : []);
     setProfile(body?.profile || null);
     setCurrent(body?.connected ? body.network : null);
   };
@@ -90,6 +94,7 @@ export default function WifiCard() {
     setManual(false);
     setSsid(network.ssid);
     setPassword("");
+    setNewPassword(false);
     setError("");
     setNotice("");
   };
@@ -98,11 +103,12 @@ export default function WifiCard() {
     setManual(true);
     setSsid("");
     setPassword("");
+    setNewPassword(false);
     setError("");
     setNotice("");
   };
 
-  const watchForSwitch = () => {
+  const watchForSwitch = (name) => {
     if (pollRef.current) clearInterval(pollRef.current);
     const started = Date.now();
     pollRef.current = setInterval(async () => {
@@ -115,6 +121,7 @@ export default function WifiCard() {
           setNotice("Joined the network.");
           setSsid("");
           setPassword("");
+          setNewPassword(false);
           setNetworks([]);
           return;
         }
@@ -125,6 +132,12 @@ export default function WifiCard() {
         clearInterval(pollRef.current);
         pollRef.current = null;
         setJoining(false);
+        if (saved.includes(name)) {
+          // The saved password did not work, so ask for the current one.
+          setNewPassword(true);
+          setNotice("Still sharing this access point. That network did not connect. If its password changed, enter the new one.");
+          return;
+        }
         setNotice("Still sharing this access point. That network did not connect. Check the name and password.");
       }
     }, 2000);
@@ -135,7 +148,8 @@ export default function WifiCard() {
     if (!name) return;
     // A typed name that the search did not find is a hidden network.
     const hidden = manual && !networks.some((network) => network.ssid === name);
-    await connect(name, password, hidden);
+    // A saved network joins with the password the player already has.
+    await connect(name, askPassword ? password : "", hidden);
   };
 
   const connect = async (name, secret, hidden = false) => {
@@ -149,19 +163,26 @@ export default function WifiCard() {
       const body = await joinWifi(name, secret, hidden);
       if (body?.switching) {
         setNotice("The player is joining that network. This page disconnects while the radio switches. Open Living Room Cloud again on your home Wi-Fi. If that network does not come up, reconnect to this access point and try again.");
-        watchForSwitch();
+        watchForSwitch(name);
         return;
       }
       applyStatus(body);
       setSsid("");
       setPassword("");
+      setNewPassword(false);
       setNetworks([]);
       setJoining(false);
     } catch (err) {
       setJoining(false);
       if (wasAp) {
         setNotice("The player is joining that network. This page may disconnect. Open Living Room Cloud on your home Wi-Fi if it comes up. If it does not, reconnect to this access point and try again.");
-        watchForSwitch();
+        watchForSwitch(name);
+        return;
+      }
+      if (saved.includes(name) && !secret) {
+        // The saved password did not work, so ask for the current one.
+        setNewPassword(true);
+        setError("Could not join that network. If its password changed, enter the new one.");
         return;
       }
       setError(err?.message || "Could not join that network");
@@ -223,8 +244,20 @@ export default function WifiCard() {
     }
   };
 
-  const known = networks.find((network) => network.ssid === ssid.trim());
-  const needsPassword = known ? Boolean(known.security) : false;
+  const chosen = ssid.trim();
+  const known = networks.find((network) => network.ssid === chosen);
+  const secured = known ? Boolean(known.security) : false;
+  const isSaved = saved.includes(chosen);
+  // A saved network is not asked for its password again, unless the person
+  // wants to give a new one or the saved one just failed.
+  const askPassword = newPassword || (!isSaved && (manual || secured));
+  const passwordMissing = (newPassword || (secured && !isSaved)) && !password;
+  // Before a search, the saved networks are offered so one can be rejoined
+  // in a tap. That matters on the access point, where a search may not work.
+  const rows =
+    networks.length > 0
+      ? networks
+      : saved.filter((name) => name !== current?.ssid).map((name) => ({ ssid: name, remembered: true }));
   const connectedName = mode === "ap" ? ap?.ssid || "Access point" : current?.ssid || "Not connected";
   const apAddress = ap?.address ? `http://${ap.address}` : "";
   const showJoinFields = Boolean(ssid) || manual;
@@ -324,13 +357,15 @@ export default function WifiCard() {
               Search may be unavailable while the access point is on. Enter the network name instead.
             </Typography>
           ) : null}
-          {networks.length > 0 ? (
+          {rows.length > 0 ? (
             <Box sx={{ maxHeight: 280, overflowY: "auto", borderRadius: 1.5, bgcolor: "rgba(0,0,0,0.2)" }}>
-              {networks.map((network) => {
+              {rows.map((network) => {
                 const selected = !manual && ssid === network.ssid;
                 const strength = Number(network.signal) || 0;
-                const Bars =
-                  strength >= 75
+                const remembered = saved.includes(network.ssid);
+                const Bars = network.remembered
+                  ? WifiRoundedIcon
+                  : strength >= 75
                     ? SignalWifi4BarRoundedIcon
                     : strength >= 50
                     ? NetworkWifi3BarRoundedIcon
@@ -356,7 +391,11 @@ export default function WifiCard() {
                     <Box sx={{ flex: "1 1 auto", minWidth: 0 }}>
                       <Typography noWrap sx={{ fontSize: "0.9375rem" }}>{network.ssid}</Typography>
                       <Typography sx={{ fontSize: "0.75rem", color: MUTED }}>
-                        {network.active ? "Connected" : network.security || "Open"}
+                        {network.active
+                          ? "Connected"
+                          : network.remembered
+                          ? "Saved"
+                          : `${remembered ? "Saved · " : ""}${network.security || "Open"}`}
                       </Typography>
                     </Box>
                     {network.security ? <LockIcon sx={{ fontSize: 16, color: MUTED }} /> : null}
@@ -380,15 +419,30 @@ export default function WifiCard() {
               ) : (
                 <Typography sx={{ fontWeight: 600 }}>{ssid}</Typography>
               )}
-              {manual || needsPassword
+              {askPassword
                 ? passwordField("Password", password, setPassword, showPassword, () => setShowPassword((now) => !now))
                 : null}
+              {isSaved && !newPassword ? (
+                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+                  <Typography sx={{ fontSize: "0.8125rem", color: MUTED }}>
+                    Saved network. The player uses the password it has.
+                  </Typography>
+                  <Button
+                    size="small"
+                    onClick={() => setNewPassword(true)}
+                    disabled={joining || starting}
+                    sx={{ textTransform: "none", flexShrink: 0 }}
+                  >
+                    Use another password
+                  </Button>
+                </Box>
+              ) : null}
               <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
                 <Button
                   variant="contained"
                   size="small"
                   onClick={join}
-                  disabled={joining || starting || !ssid.trim() || (needsPassword && !password)}
+                  disabled={joining || starting || !chosen || passwordMissing}
                   sx={{ textTransform: "none", borderRadius: 5, color: "#000", fontWeight: 700, px: 2.5, boxShadow: "none" }}
                 >
                   {joining ? "Joining" : "Join"}

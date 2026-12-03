@@ -144,6 +144,27 @@ func joinable(profiles []wifiProfile) []wifiProfile {
 	return out
 }
 
+// savedNames lists the networks a person can join again without typing
+// the password, most recently connected first.
+func savedNames(profiles []wifiProfile) []string {
+	var clients []wifiProfile
+	for _, p := range profiles {
+		if !p.accessPoint() && p.SSID != "" {
+			clients = append(clients, p)
+		}
+	}
+	sort.SliceStable(clients, func(i, j int) bool { return clients[i].Timestamp > clients[j].Timestamp })
+	var names []string
+	seen := map[string]bool{}
+	for _, p := range clients {
+		if !seen[p.SSID] {
+			seen[p.SSID] = true
+			names = append(names, p.SSID)
+		}
+	}
+	return names
+}
+
 // inRange is the saved networks worth a join now, in the order
 // NetworkManager would try them: priority, then most recently connected.
 // A hidden network never shows up in a scan, so it always counts.
@@ -331,7 +352,9 @@ type WifiAP struct {
 // WifiState is how the radio is being used.
 // Mode is "client", "ap", or "down". Fallback is true when the server
 // started the access point because no saved network could be joined; it
-// then goes back to a saved network by itself. Connection and Device are
+// then goes back to a saved network by itself. Saved is the names of the
+// networks this machine has a password for, most recently used first, so
+// the dashboard does not ask for one again. Connection and Device are
 // NetworkManager's names and stay off the API.
 type WifiState struct {
 	Connected  bool        `json:"connected"`
@@ -340,6 +363,7 @@ type WifiState struct {
 	AP         *WifiAP     `json:"ap,omitempty"`
 	Profile    *WifiAP     `json:"profile,omitempty"`
 	Fallback   bool        `json:"fallback,omitempty"`
+	Saved      []string    `json:"saved,omitempty"`
 	Connection string      `json:"-"`
 	Device     string      `json:"-"`
 }
@@ -356,6 +380,7 @@ func wifiStateOf(devices []WifiDevice, profiles []wifiProfile) WifiState {
 		}
 		state.Profile.Secured = apSecured(ap.KeyMgmt)
 	}
+	state.Saved = savedNames(profiles)
 	radio, ok := chooseWifiDevice(devices)
 	if !ok {
 		return state

@@ -179,9 +179,18 @@ func TestWifiStateOf(t *testing.T) {
 	if client.Profile == nil || client.Profile.SSID != "Living Room Cloud" || client.Profile.Address != "10.0.0.10" || client.Profile.Secured {
 		t.Fatalf("profile = %#v", client.Profile)
 	}
+	// The saved networks are listed without the access point, the one
+	// used last first.
+	if len(client.Saved) != 2 || client.Saved[0] != "connectedness" || client.Saved[1] != "connectedness5GHz" {
+		t.Fatalf("saved = %#v", client.Saved)
+	}
 	sharing := wifiStateOf(parseDeviceLines("wlan0:wifi:connected:livingroom-ap\n"), profiles)
 	if sharing.Mode != "ap" || sharing.Connected || sharing.AP == nil || sharing.AP.SSID != "Living Room Cloud" || sharing.AP.Address != "10.0.0.10" {
 		t.Fatalf("sharing = %#v ap=%#v", sharing, sharing.AP)
+	}
+	// They are still listed while sharing, which is when they are needed.
+	if len(sharing.Saved) != 2 {
+		t.Fatalf("saved while sharing = %#v", sharing.Saved)
 	}
 	joining := wifiStateOf(parseDeviceLines("wlan0:wifi:connecting (getting IP configuration):connectedness\n"), profiles)
 	if joining.Mode != "down" || joining.Connected {
