@@ -23,6 +23,13 @@ function mediaError(video) {
   return video.error?.message || "Playback failed";
 }
 
+function withStart(url, at) {
+  const base = String(url || "").split("#")[0];
+  const start = Math.floor(Number(at) || 0);
+  if (start > 0) return `${base}#t=${start}`;
+  return base;
+}
+
 function bufferedRanges(video) {
   const ranges = [];
   const list = video.buffered;
@@ -41,7 +48,7 @@ export function createVideoPlayback(video, hooks = {}) {
   let held = false;
   let wantPlay = false;
   let poll = 0;
-  let resumeTimer = 0;
+  let pendingAt = null;
   const reportBuffer = () => hooks.onBuffer?.(bufferedRanges(video));
   const stopPoll = () => {
     clearInterval(poll);
@@ -56,13 +63,13 @@ export function createVideoPlayback(video, hooks = {}) {
     const pending = video.play();
     if (pending && typeof pending.catch === "function") pending.catch(() => {});
   };
-  const hold = () => {
-    held = true;
-    wantPlay = false;
-    clearTimeout(resumeTimer);
-    video.playbackRate = 0;
-    startPoll();
-    keepDownloading();
+  const onMeta = () => {
+    hooks.onReady?.({ duration: video.duration || 0 });
+    reportBuffer();
+    if (pendingAt == null || video.readyState < 1) return;
+    const target = pendingAt;
+    pendingAt = null;
+    if (Math.abs((video.currentTime || 0) - target) > 0.5) video.currentTime = target;
   };
   const onTime = () => {
     hooks.onTime?.(video.currentTime, video.duration || 0);
@@ -98,6 +105,7 @@ export function createVideoPlayback(video, hooks = {}) {
   };
   video.addEventListener("timeupdate", onTime);
   video.addEventListener("progress", reportBuffer);
+  video.addEventListener("loadedmetadata", onMeta);
   video.addEventListener("loadeddata", reportBuffer);
   video.addEventListener("seeked", onSeeked);
   video.addEventListener("pause", onPause);
@@ -105,18 +113,30 @@ export function createVideoPlayback(video, hooks = {}) {
   video.addEventListener("ended", onEnded);
   video.addEventListener("error", onError);
 
+  const assign = (url, at) => {
+    held = false;
+    stopPoll();
+    pendingAt = null;
+    video.playbackRate = 1;
+    video.preload = "auto";
+    // Setting src starts the request. video.load() would abort the play()
+    // call that follows it in the same turn as the click.
+    video.src = withStart(url, at);
+  };
+
   return {
-    async load(url) {
-      held = false;
-      wantPlay = false;
-      clearTimeout(resumeTimer);
-      stopPoll();
-      video.playbackRate = 1;
-      video.preload = "auto";
-      video.src = url;
-      video.load();
+    async load(url, at = 0) {
+      assign(url, at);
       await waitFor(video, "loadedmetadata", "error", "abort");
-      hooks.onReady?.({ duration: video.duration || 0 });
+      if (at > 0 && video.seeking) await waitFor(video, "seeked", "error");
+    },
+    // playFrom starts the download and playback in this turn. A resume point
+    // is a media fragment, so the browser seeks as soon as it has the index
+    // instead of buffering from the beginning and seeking later.
+    playFrom(url, at = 0) {
+      assign(url, at);
+      const pending = video.play();
+      return pending && typeof pending.then === "function" ? pending : Promise.resolve();
     },
     play() {
       const alreadyPlaying = !video.paused && !video.ended;
@@ -132,10 +152,23 @@ export function createVideoPlayback(video, hooks = {}) {
     },
     pause: () => hold(),
     holding: () => held,
-    async seek(seconds) {
+    seek(seconds) {
+      const target = Math.max(0, Number(seconds) || 0);
+      if (!Number.isFinite(target)) return Promise.resolve();
+      // Metadata is still on the way. Apply the seek as soon as it arrives
+      // instead of waiting out here, where a missing seeked event would stall.
+      if (video.readyState < 1) {
+        pendingAt = target;
+        if (video.readyState < 1) return Promise.resolve();
+      }
+      pendingAt = null;
+      if (!video.seeking && Math.abs((video.currentTime || 0) - target) < 0.25) {
+        return Promise.resolve();
+      }
       const seeked = waitFor(video, "seeked", "error");
-      video.currentTime = seconds;
-      await seeked;
+      video.currentTime = target;
+      if (!video.seeking) return Promise.resolve();
+      return seeked;
     },
     setVolume(value) {
       video.volume = Math.max(0, Math.min(1, value));
@@ -178,6 +211,7 @@ export function createVideoPlayback(video, hooks = {}) {
       this.stop();
       video.removeEventListener("timeupdate", onTime);
       video.removeEventListener("progress", reportBuffer);
+      video.removeEventListener("loadedmetadata", onMeta);
       video.removeEventListener("loadeddata", reportBuffer);
       video.removeEventListener("seeked", onSeeked);
       video.removeEventListener("pause", onPause);
