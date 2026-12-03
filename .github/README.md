@@ -195,39 +195,46 @@ use another file. Every setting is optional.
 
 ## Releases and updates
 
-**The git tag is the version.** Nothing else is edited to make a release.
+**A release is a pull request.** Work lands on `dev`. A pull request from `dev`
+into `main` titled `Release v0.2.0` is the release: the title is the version
+and the description is the release notes.
 
 ```sh
-git tag v0.5.0
-git push origin v0.5.0
+gh pr create --base main --head dev --title "Release v0.2.0"
+gh pr merge --merge
 ```
 
-Pushing the tag runs [`release.yml`](workflows/release.yml). It tests the
-server, builds the dashboard and the server with that version stamped into
-both, and publishes a GitHub release:
+```mermaid
+flowchart LR
+    work["feature branches<br/>and small commits"]
+    dev["dev<br/>the next release"]
+    main["main<br/>the latest release"]
+    release["GitHub release<br/>tag · bundles · notes"]
+    pi["Every installed Pi"]
+
+    work -->|"pull request or push"| dev
+    dev -->|"pull request titled<br/>Release v0.2.0"| main
+    main -->|"on merge"| release
+    release -. "offered as an update" .-> pi
+    main -. "dev catches up" .-> dev
+```
+
+Merging runs [`release.yml`](workflows/release.yml). It tests the server,
+builds the dashboard and the server with the version stamped into both, tags
+the merge commit, and publishes a GitHub release:
 
 ```
-livingroom-0.5.0-linux-arm64.tar.gz    64-bit Raspberry Pi OS
-livingroom-0.5.0-linux-arm.tar.gz      32-bit Raspberry Pi OS
+livingroom-0.2.0-linux-arm64.tar.gz    64-bit Raspberry Pi OS
+livingroom-0.2.0-linux-arm.tar.gz      32-bit Raspberry Pi OS
 SHA256SUMS
 ```
 
-Each bundle holds the server as `livingroom` and the dashboard as `dashboard/`.
-Run `sh scripts/build-release.sh` to build the same files locally into `dist/`.
+**The git tag is the version.** Nothing in the repository is edited to make a
+release, and nobody creates the tag by hand.
 
-Versions follow [semantic versioning](https://semver.org):
-
-| Tag | Use it for |
-| --- | --- |
-| `v0.5.1` | A fix. |
-| `v0.6.0` | A new feature. |
-| `v1.0.0` | A change that needs work on the device. |
-| `v0.6.0-rc.1` | A pre-release. It is published, but never offered to a device. |
-
-A build that is not on a tag is named after the last tag and its distance from
-it, for example `0.5.0+3.gabc1234`. It is not offered `0.5.0` as an update, and
-it is offered `0.5.1`. Before the first tag exists, a build is `0.0.0` plus the
-commit, and any release is newer.
+[**RELEASING.md**](RELEASING.md) has the whole process: the branches, writing
+the release notes, choosing a version, pre-releases, hotfixes, and what to do
+when a release goes wrong.
 
 ### How a device updates
 
@@ -238,14 +245,14 @@ sequenceDiagram
     participant G as GitHub Releases
 
     S->>G: Is there a newer release?
-    G-->>S: v0.5.0
+    G-->>S: v0.2.0
     S-->>D: Show the update popup
     D->>S: Update now
     S->>G: Download the bundle and SHA256SUMS
     S->>S: Verify checksum, test-run the new server, swap files
     S-->>D: Restarting
     Note over S: systemd starts the new version
-    D->>D: Reload into 0.5.0
+    D->>D: Reload into 0.2.0
 ```
 
 - **Checks** happen a minute after the server starts and every twelve hours
