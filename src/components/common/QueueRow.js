@@ -18,6 +18,7 @@ export const TONES = {
 const NEUTRAL = "rgba(255, 255, 255, 0.62)";
 
 function toneColor(theme, tone) {
+  if (tone === "paused") return theme.palette.activity?.paused || theme.palette.primary.alt;
   const key = TONES[tone] || tone;
   if (key === "neutral") return NEUTRAL;
   return (theme.palette[key] || theme.palette.primary).main;

@@ -367,13 +367,16 @@ function NetworkTile({ deviceInfo, grow }) {
   );
 
   return (
-    <Box sx={{ ...tileSx, display: "flex", flexDirection: "column", gap: 1, flex: grow ? "1 1 auto" : "0 0 auto", minHeight: grow ? 150 : 0 }}>
+    // The tile takes the spare height but never shrinks below its own
+    // contents. A narrow card stacks the two readings, and a tile squeezed
+    // smaller than that pushed the chart out over the storage bar.
+    <Box sx={{ ...tileSx, display: "flex", flexDirection: "column", gap: 1, flex: grow ? "1 0 auto" : "0 0 auto", overflow: "hidden" }}>
       <TileLabel icon={SECTIONS.network.icon}>Network</TileLabel>
-      <Box sx={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
+      <Box sx={{ display: "flex", columnGap: 3, rowGap: 0.75, flexWrap: "wrap", flex: "0 0 auto" }}>
         {legend(downColor, "Download", latest.down, peakDown)}
         {legend(upColor, "Upload", latest.up, peakUp)}
       </Box>
-      <Box ref={boxRef} sx={{ position: "relative", flex: grow ? "1 1 auto" : "0 0 auto", height: grow ? "auto" : 96, minHeight: 60, mx: -0.5 }}>
+      <Box ref={boxRef} sx={{ position: "relative", flex: grow ? "1 0 72px" : "0 0 auto", height: grow ? "auto" : 96, minHeight: 60, mx: -0.5 }}>
         <svg width={w} height={h} style={{ position: "absolute", inset: 0, display: "block", overflow: "visible" }} aria-hidden="true">
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -409,8 +412,8 @@ function StorageTile({ disks }) {
           const color = usageColor(theme, percent);
           return (
             <Box key={disk.id || disk.mount || disk.name || index} sx={{ minWidth: 0 }}>
-              <Box sx={{ display: "flex", alignItems: "baseline", gap: 1, mb: 0.5 }}>
-                <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, flex: "1 1 auto", minWidth: 0 }} noWrap>
+              <Box sx={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", columnGap: 1, mb: 0.5 }}>
+                <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, flex: "1 0 auto", minWidth: 0, maxWidth: "100%" }} noWrap>
                   {disk.name || disk.mount || "Disk"}
                 </Typography>
                 <Typography sx={{ fontSize: "0.75rem", color: MUTED, fontVariantNumeric: "tabular-nums" }} noWrap>
@@ -455,7 +458,7 @@ function SystemBody({ deviceInfo, config, bound = false, grow = false }) {
         overflow: stretch ? "auto" : "visible",
       }}
     >
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0, flexWrap: "wrap", textAlign: "left" }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0, flexWrap: "wrap", textAlign: "left", flex: "0 0 auto" }}>
         <Typography sx={{ fontSize: "1rem", fontWeight: 700, minWidth: 0 }} noWrap>
           {name}
         </Typography>
@@ -464,7 +467,7 @@ function SystemBody({ deviceInfo, config, bound = false, grow = false }) {
           {[uptime ? `Up ${uptime}` : "", deviceInfo.ip || ""].filter(Boolean).join(" · ")}
         </Typography>
       </Box>
-      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))", gap: 1.25 }}>
+      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))", gap: 1.25, flex: "0 0 auto" }}>
         <UsageTile
           icon={SECTIONS.cpu.icon}
           label="CPU"

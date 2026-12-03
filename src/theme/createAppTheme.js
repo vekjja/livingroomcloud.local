@@ -50,13 +50,15 @@ export function createAppTheme(overrides = {}) {
         main: colors.warning,
       },
       // Playing media, an active download, and a running conversion share this.
+      // Anything paused takes the accent color: the header, the toolbar
+      // buttons, the card borders, and the rows inside the cards.
       activity: {
         main: colors.activity,
-        paused: colors.warning,
+        paused: colors.accent,
       },
       musicPlayer: {
         playing: colors.activity,
-        paused: colors.warning,
+        paused: colors.accent,
         stopped: colors.surface,
       },
     },
