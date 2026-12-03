@@ -144,8 +144,14 @@ const formatBytes = (bytes) => {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
 };
 
-const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
+/**
+ * The file browser. Given onPickFolder it becomes a folder chooser: folders
+ * open, files are shown but do nothing, and a button hands back the folder
+ * that is open. startPath is the folder the chooser opens at.
+ */
+const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, onCancelPick, startPath = "" }) => {
   const theme = useTheme();
+  const picking = typeof onPickFolder === "function";
   const DeleteIcon = getDeleteIcon(theme);
   const EditIcon = getEditIcon(theme);
 
@@ -708,7 +714,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
           ? currentPath + file.name
           : currentPath + "/" + file.name);
       fetchFiles(newPath, fileSystem);
-    } else {
+    } else if (!picking) {
       openFileWithAuth(file);
     }
   };
@@ -759,6 +765,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
   // Context menu handlers
   const handleContextMenu = (event, file) => {
     event.preventDefault();
+    if (picking) return;
     setContextMenu({
       mouseX: event.clientX - 2,
       mouseY: event.clientY - 4,
@@ -930,11 +937,13 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
     if (!config) return;
     if (openedRef.current) return;
     openedRef.current = true;
-    fetchFiles("/", "disk").then((listed) => {
+    fetchFiles("/", "disk").then(async (listed) => {
       const home = (listed || []).find((file) => file.home && file.path);
+      // A folder chosen last time may be gone. Home is the fallback.
+      if (startPath && (await fetchFiles(startPath, "disk"))) return;
       if (home) fetchFiles(home.path, "disk");
     });
-  }, [deviceOnline, config, fetchFiles]);
+  }, [deviceOnline, config, fetchFiles, startPath]);
 
   // Show offline message but don't block the component
   const showOfflineWarning = !deviceOnline && files.length === 0;
@@ -1101,7 +1110,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
           sx={{
             display: "flex",
             alignItems: "center",
-            flex: "1 1 200px",
+            flex: picking ? "1 1 120px" : "1 1 200px",
             minWidth: 0,
             height: 34,
             px: 0.75,
@@ -1151,7 +1160,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
             gap: 0.75,
             px: 1.25,
             height: 34,
-            flex: "0 1 200px",
+            flex: picking ? "0 1 140px" : "0 1 200px",
             minWidth: 120,
             borderRadius: 5,
             bgcolor: "rgba(255,255,255,0.07)",
@@ -1187,25 +1196,29 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
         >
           <span className="tool-label">New folder</span>
         </Button>
-        <Button
-          variant="contained"
-          size="small"
-          component="label"
-          startIcon={<UploadRoundedIcon />}
-          disabled={busy || atRoot}
-          aria-label="Upload"
-          sx={{ ...toolButtonSx, color: "#000", boxShadow: "none" }}
-        >
-          <span className="tool-label">Upload</span>
-          <input type="file" hidden multiple onChange={handleUpload} />
-        </Button>
-        <Tooltip title="Refresh">
-          <span>
-            <IconButton aria-label="Refresh" size="small" onClick={() => fetchFiles(currentPath, fileSystem)} disabled={busy}>
-              <RefreshRoundedIcon fontSize="small" />
-            </IconButton>
-          </span>
-        </Tooltip>
+        {picking ? null : (
+          <Button
+            variant="contained"
+            size="small"
+            component="label"
+            startIcon={<UploadRoundedIcon />}
+            disabled={busy || atRoot}
+            aria-label="Upload"
+            sx={{ ...toolButtonSx, color: "#000", boxShadow: "none" }}
+          >
+            <span className="tool-label">Upload</span>
+            <input type="file" hidden multiple onChange={handleUpload} />
+          </Button>
+        )}
+        {picking ? null : (
+          <Tooltip title="Refresh">
+            <span>
+              <IconButton aria-label="Refresh" size="small" onClick={() => fetchFiles(currentPath, fileSystem)} disabled={busy}>
+                <RefreshRoundedIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
+        )}
       </Box>
 
       {showOfflineWarning ? (
@@ -1221,7 +1234,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
 
       {/* Files */}
       <Box
-        {...dropHandlers}
+        {...(picking ? null : dropHandlers)}
         sx={{
           position: "relative",
           flex: "1 1 auto",
@@ -1259,18 +1272,26 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
                 {query ? "Nothing matches" : atRoot ? "No disks found" : "This folder is empty"}
               </Typography>
               <Typography sx={{ fontSize: "0.875rem", mt: 0.5 }}>
-                {query ? `No names here contain “${filter.trim()}”.` : atRoot ? "" : "Drop files here or press Upload."}
+                {query
+                  ? `No names here contain “${filter.trim()}”.`
+                  : atRoot
+                  ? ""
+                  : picking
+                  ? "Downloads can be saved here."
+                  : "Drop files here or press Upload."}
               </Typography>
             </Box>
           ) : (
             shown.map((file) => {
               const kind = fileKind(file, atRoot);
+              // In the folder chooser a file is only there to show what the folder holds.
+              const inert = picking && !file.isDirectory;
               return (
                 <Box
                   key={file.path || file.name}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`${file.isDirectory ? "Open folder" : "Open"} ${file.name}`}
+                  role={inert ? undefined : "button"}
+                  tabIndex={inert ? undefined : 0}
+                  aria-label={inert ? undefined : `${file.isDirectory ? "Open folder" : "Open"} ${file.name}`}
                   onClick={() => handleFileClick(file)}
                   onKeyDown={(event) => {
                     if (event.target !== event.currentTarget) return;
@@ -1285,9 +1306,10 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
                     minHeight: 44,
                     px: 1,
                     borderRadius: 1.5,
-                    cursor: "pointer",
+                    cursor: inert ? "default" : "pointer",
+                    opacity: inert ? 0.45 : 1,
                     transition: "background-color 120ms ease",
-                    "&:hover": { bgcolor: "rgba(255,255,255,0.06)" },
+                    "&:hover": inert ? null : { bgcolor: "rgba(255,255,255,0.06)" },
                     "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 },
                   }}
                 >
@@ -1341,7 +1363,9 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
                       <span className="col-modified" />
                     </>
                   ) : null}
-                  {atRoot ? (
+                  {inert ? (
+                    <span />
+                  ) : atRoot || picking ? (
                     <ChevronRightRoundedIcon sx={{ fontSize: 20, color: MUTED, justifySelf: "end" }} />
                   ) : (
                     <IconButton
@@ -1431,6 +1455,31 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
           </>
         ) : null}
       </Box>
+      {picking ? (
+        <Box sx={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 1, flex: "0 0 auto" }}>
+          <Button onClick={() => onCancelPick?.()} sx={{ textTransform: "none" }}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            disabled={atRoot || loading}
+            onClick={() => onPickFolder({ path: currentPath, name: folderName })}
+            sx={{
+              textTransform: "none",
+              fontWeight: 700,
+              borderRadius: 5,
+              px: 2.25,
+              color: "#000",
+              boxShadow: "none",
+              maxWidth: "70%",
+            }}
+          >
+            <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {atRoot ? "Open a folder" : `Save to ${folderName}`}
+            </Box>
+          </Button>
+        </Box>
+      ) : null}
 
       {/* Context Menu */}
       <Menu

@@ -92,21 +92,60 @@ export default function DeviceSettingsModal({
   /**
    * Restart device
    */
-  const handleRestart = useCallback(() => {
+  const handleRestart = useCallback(async () => {
     setConfirmRestart(false);
-    notify("Restarting. This page reloads in a few seconds.");
+    const name = config?.deviceName || "Living Room Cloud";
     // In dev, buildApiUrl() defaults to localhost unless we pass a device host.
     // Always target the device.
     const restartUrl = buildApiUrl("/api/restart", config?.deviceName);
-    fetch(restartUrl, getFetchOptions({ method: "POST" })).catch((error) => {
-      // Ignore errors since device will restart
-    });
-
+    try {
+      const res = await fetch(restartUrl, getFetchOptions({ method: "POST" }));
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const reason = String(body.error || `The device answered ${res.status}.`);
+        notify(reason.charAt(0).toUpperCase() + reason.slice(1), { severity: "error", title: "Could not restart" });
+        return;
+      }
+    } catch (error) {
+      // The device can drop the connection as it goes down. Wait for it below.
+      console.warn("🔄 restart request did not get an answer:", error?.message || error);
+    }
     handleCloseModal();
-    // Give the host a moment to come back after a restart.
-    setTimeout(() => {
-      window.location.reload();
-    }, 5000);
+    notify(`${name} is restarting. This page reloads when it is back.`, { title: "Restarting", duration: 60000 });
+
+    // The device answers for a moment more, then goes away, then comes back.
+    // Reload once it has been away, or after long enough that it must have been.
+    const infoUrl = buildApiUrl("/api/info", config?.deviceName);
+    const started = Date.now();
+    let wentAway = false;
+    const check = async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      let up = false;
+      try {
+        const res = await fetch(infoUrl, getFetchOptions({ signal: controller.signal, cache: "no-store" }));
+        up = res.ok || res.status === 401;
+      } catch {
+        up = false;
+      } finally {
+        clearTimeout(timer);
+      }
+      const waited = Date.now() - started;
+      if (!up) wentAway = true;
+      if (up && (wentAway || waited > 90000)) {
+        window.location.reload();
+        return;
+      }
+      if (waited > 5 * 60 * 1000) {
+        notify(`${name} has not come back after five minutes. Check that it has power.`, {
+          severity: "error",
+          title: "Still restarting",
+        });
+        return;
+      }
+      setTimeout(check, 2000);
+    };
+    setTimeout(check, 3000);
   }, [config, handleCloseModal]);
 
   /**
@@ -201,8 +240,8 @@ export default function DeviceSettingsModal({
       <DialogTitle>Restart device</DialogTitle>
       <DialogContent>
         <Typography variant="body2">
-          Restart {config?.deviceName || "Living Room Cloud"}? Playback stops and this page
-          reloads in a few seconds.
+          Restart {config?.deviceName || "Living Room Cloud"}? The whole device reboots. Playback,
+          downloads and conversions stop until it is back, in about a minute.
         </Typography>
       </DialogContent>
       <DialogActions>
