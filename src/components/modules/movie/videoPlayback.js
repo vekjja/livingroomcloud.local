@@ -48,6 +48,7 @@ export function createVideoPlayback(video, hooks = {}) {
   let held = false;
   let wantPlay = false;
   let poll = 0;
+  let resumeTimer = 0;
   let pendingAt = null;
   const reportBuffer = () => hooks.onBuffer?.(bufferedRanges(video));
   const stopPoll = () => {
@@ -62,6 +63,14 @@ export function createVideoPlayback(video, hooks = {}) {
     if (!video.paused) return;
     const pending = video.play();
     if (pending && typeof pending.catch === "function") pending.catch(() => {});
+  };
+  const hold = () => {
+    held = true;
+    wantPlay = false;
+    clearTimeout(resumeTimer);
+    video.playbackRate = 0;
+    startPoll();
+    keepDownloading();
   };
   const onMeta = () => {
     hooks.onReady?.({ duration: video.duration || 0 });
@@ -89,7 +98,7 @@ export function createVideoPlayback(video, hooks = {}) {
   // file is ready, then continue from the same position. A real pause sets
   // held first, so this does not undo it.
   const onPause = () => {
-    if (!wantPlay || held || video.ended || !video.getAttribute("src") || video.readyState >= 3) return;
+    if (video.seeking || !wantPlay || held || video.ended || !video.getAttribute("src") || video.readyState >= 3) return;
     clearTimeout(resumeTimer);
     resumeTimer = setTimeout(() => {
       if (!wantPlay || held || video.ended || video.readyState < 2) return;
@@ -98,7 +107,7 @@ export function createVideoPlayback(video, hooks = {}) {
     }, 400);
   };
   const onCanPlay = () => {
-    if (!wantPlay || held || video.ended || !video.paused || video.readyState < 3) return;
+    if (video.seeking || !wantPlay || held || video.ended || !video.paused || video.readyState < 3) return;
     clearTimeout(resumeTimer);
     video.playbackRate = 1;
     keepDownloading();
@@ -113,28 +122,47 @@ export function createVideoPlayback(video, hooks = {}) {
   video.addEventListener("ended", onEnded);
   video.addEventListener("error", onError);
 
+  const sourceOf = (url, at) => withStart(url, at);
   const assign = (url, at) => {
+    const next = sourceOf(url, at);
+    if (video.getAttribute("src") === next) return false;
     held = false;
+    clearTimeout(resumeTimer);
     stopPoll();
     pendingAt = null;
     video.playbackRate = 1;
     video.preload = "auto";
     // Setting src starts the request. video.load() would abort the play()
     // call that follows it in the same turn as the click.
-    video.src = withStart(url, at);
+    video.src = next;
+    return true;
   };
 
   return {
     async load(url, at = 0) {
-      assign(url, at);
-      await waitFor(video, "loadedmetadata", "error", "abort");
+      wantPlay = false;
+      const fresh = assign(url, at);
+      if (fresh || video.readyState < 1) {
+        await waitFor(video, "loadedmetadata", "error", "abort");
+      }
       if (at > 0 && video.seeking) await waitFor(video, "seeked", "error");
     },
-    // playFrom starts the download and playback in this turn. A resume point
-    // is a media fragment, so the browser seeks as soon as it has the index
-    // instead of buffering from the beginning and seeking later.
-    playFrom(url, at = 0) {
+    // prime starts the download when the row is pressed. playFrom then begins
+    // the same request instead of opening it a second time.
+    prime(url, at = 0) {
+      if (!url || video.getAttribute("src") === sourceOf(url, at)) return;
+      wantPlay = false;
       assign(url, at);
+    },
+    playFrom(url, at = 0) {
+      wantPlay = true;
+      const fresh = assign(url, at);
+      if (!fresh) {
+        held = false;
+        clearTimeout(resumeTimer);
+        stopPoll();
+        video.playbackRate = 1;
+      }
       const pending = video.play();
       return pending && typeof pending.then === "function" ? pending : Promise.resolve();
     },
@@ -155,11 +183,12 @@ export function createVideoPlayback(video, hooks = {}) {
     seek(seconds) {
       const target = Math.max(0, Number(seconds) || 0);
       if (!Number.isFinite(target)) return Promise.resolve();
+      clearTimeout(resumeTimer);
       // Metadata is still on the way. Apply the seek as soon as it arrives
       // instead of waiting out here, where a missing seeked event would stall.
       if (video.readyState < 1) {
         pendingAt = target;
-        if (video.readyState < 1) return Promise.resolve();
+        return Promise.resolve();
       }
       pendingAt = null;
       if (!video.seeking && Math.abs((video.currentTime || 0) - target) < 0.25) {

@@ -45,7 +45,7 @@ import {
   underRoot,
   videoPosterUrl,
 } from "../../../utils/videoLibrary";
-import { requestVideoPlay } from "./videoPlayRequest";
+import { primeVideoPlay, requestVideoPlay } from "./videoPlayRequest";
 import { useSessionState } from "../moduleSession";
 
 const REFRESH_MS = 2000;
@@ -172,7 +172,7 @@ function showYear(show) {
   return 0;
 }
 
-function LibraryRow({ file, primary, depth, scale, compact, onOpen, onEdit }) {
+function LibraryRow({ file, primary, depth, scale, compact, onOpen, onPrime, onEdit }) {
   const detail = file?.season > 0 ? "" : libraryDetail(file);
   const link = imdbUrl(file.imdbId);
   const plot = String(file?.plot || "").trim();
@@ -195,6 +195,9 @@ function LibraryRow({ file, primary, depth, scale, compact, onOpen, onEdit }) {
       }
     >
       <ListItemButton
+        onPointerDown={(event) => {
+          if (event.pointerType === "mouse" && event.button === 0) onPrime?.(file);
+        }}
         onClick={() => onOpen(file)}
         sx={{ ...libraryRowSx(depth, compact), minHeight: compact ? 0 : 56 }}
       >
@@ -860,6 +863,7 @@ export default function VideoLibraryModule({
                                         scale={thumbScale}
                                         compact={compact}
                                         onOpen={openVideo}
+                                        onPrime={primeVideoPlay}
                                         onEdit={openEditor}
                                       />
                                     ))
@@ -880,6 +884,7 @@ export default function VideoLibraryModule({
                     scale={thumbScale}
                     compact={compact}
                     onOpen={openVideo}
+                    onPrime={primeVideoPlay}
                     onEdit={openEditor}
                   />
                 ))}

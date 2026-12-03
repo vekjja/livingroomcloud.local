@@ -21,6 +21,20 @@ export function subscribeVideoPlay(fn) {
   return () => listeners.delete(fn);
 }
 
+const primers = new Set();
+
+// primeVideoPlay starts the file moving as soon as the row is pressed,
+// before the click that actually begins playback.
+export function primeVideoPlay(file) {
+  if (!file?.path) return;
+  primers.forEach((fn) => fn(file));
+}
+
+export function subscribeVideoPrime(fn) {
+  primers.add(fn);
+  return () => primers.delete(fn);
+}
+
 const playerListeners = new Set();
 
 export function requestPlayer() {

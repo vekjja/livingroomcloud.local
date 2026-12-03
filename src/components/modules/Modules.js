@@ -268,7 +268,7 @@ function PlacedModule({ module, box, front, onSelect, onMoveStart, children }) {
     top: box.y,
     width: box.w,
     ...(lockHeight ? { height: box.h, overflow: "hidden" } : null),
-    zIndex: module.maximized ? 8 : front ? 5 : 1,
+    zIndex: front ? 9 : module.maximized ? 8 : 1,
     isolation: "isolate",
     boxSizing: "border-box",
     display: module.minimized ? "none" : "flow-root",
@@ -601,7 +601,10 @@ export default function Modules({
         (module) => module.type === target.type && (target.info == null || module.info === target.info)
       );
       if (!existing) return;
-      if (!existing.minimized && frontKey === existing.key) {
+      // A maximized card covers the dashboard. The toolbar button for another
+      // card only has to put that card in front of it.
+      const covered = modules.some((module) => module.maximized);
+      if (!covered && !existing.minimized && frontKey === existing.key) {
         const next = modules.map((module) =>
           module.key === existing.key ? hideModule(module) : module
         );
@@ -611,11 +614,9 @@ export default function Modules({
         saveConfig({ modules: next });
         return;
       }
-      const next = modules.map((module) => {
-        if (module.key === existing.key) return showModule(module);
-        if (module.maximized) return { ...module, maximized: false };
-        return module;
-      });
+      const next = modules.map((module) =>
+        module.key === existing.key ? showModule(module) : module
+      );
       const changed = next.some((module, index) => module !== modules[index]);
       if (changed) {
         setModules(next);

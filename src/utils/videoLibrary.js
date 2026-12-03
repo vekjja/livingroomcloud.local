@@ -127,9 +127,13 @@ export function videoPosterUrl(path) {
   return `${getApiUrl()}/api/videos/poster?${query}`;
 }
 
-export function videoStreamUrl(path, audio = 0) {
+export function videoStreamUrl(path, audio = 0, size = 0) {
   const query = new URLSearchParams({ path });
   if (Number(audio) > 0) query.set("audio", String(audio));
+  // The size is part of the address so a replaced file is not played from
+  // an old cached copy. The same file keeps one address, and the browser
+  // can reuse the index it already stored.
+  if (Number(size) > 0) query.set("v", String(size));
   const token = getAuthToken();
   if (token) query.set("token", token);
   return `${getApiUrl()}/api/videos/stream?${query}`;

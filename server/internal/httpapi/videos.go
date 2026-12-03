@@ -69,11 +69,13 @@ func (s *Server) streamVideo(w http.ResponseWriter, r *http.Request) {
 		slog.Info("🎬 video stream", "path", virtual, "file", st.Name(), "size", st.Size())
 	}
 	// A 304 has no body. The player treats that as a broken read and buffers
-	// again from the start of the range. Always send the bytes.
+	// again from the start of the range. Always send the bytes. A long max-age
+	// still lets the browser keep them, including the index at the front, so
+	// the next play of this same file can start from that copy.
 	r.Header.Del("If-Modified-Since")
 	r.Header.Del("If-None-Match")
 	w.Header().Set("Content-Type", "video/mp4")
-	w.Header().Set("Cache-Control", "private, no-transform")
+	w.Header().Set("Cache-Control", "private, max-age=604800")
 	http.ServeContent(w, r, st.Name(), st.ModTime(), src)
 }
 

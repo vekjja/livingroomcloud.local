@@ -26,7 +26,7 @@ import MoviePlayerSettingsModal from "./MoviePlayerSettingsModal";
 import { libraryLabel } from "../../../utils/libraryFiles";
 import { episodeCode, fetchVideoTracks, fetchVideos, underRoot, videoStreamUrl, videoSubtitleUrl } from "../../../utils/videoLibrary";
 import { createVideoPlayback } from "./videoPlayback";
-import { subscribeVideoPlay, takeVideoPlay } from "./videoPlayRequest";
+import { subscribeVideoPlay, subscribeVideoPrime, takeVideoPlay } from "./videoPlayRequest";
 import { clearWatchPosition, peekResume, resumeAt, saveWatchPosition } from "../../../utils/watchProgress";
 
 const REFRESH_MS = 15000;
@@ -353,8 +353,8 @@ export default function MoviePlayerModule({
       if (autoplay) console.log("🎬 Playing:", file.path);
       placePlayhead(at);
       const pending = autoplay
-        ? player.playFrom(videoStreamUrl(file.path), at)
-        : player.load(videoStreamUrl(file.path), at);
+        ? player.playFrom(videoStreamUrl(file.path, 0, file.size), at)
+        : player.load(videoStreamUrl(file.path, 0, file.size), at);
       if (autoplay && hinted == null) {
         resumeAt(file.path).then((serverAt) => {
           if (seq !== seqRef.current || !(serverAt > 0)) return;
@@ -373,12 +373,12 @@ export default function MoviePlayerModule({
         setIsPaused(true);
       }
       // The track list is an ffprobe of the same disk the movie is reading.
-      // Wait until the opening buffer has a head start.
+      // Give the opening pictures and the first seek that disk first.
       const tracksPath = file.path;
       clearTimeout(tracksTimerRef.current);
       tracksTimerRef.current = setTimeout(() => {
         if (seqRef.current === seq && watchPathRef.current === tracksPath) readTracks(tracksPath);
-      }, 1500);
+      }, 4000);
     } catch (err) {
       if (seq !== seqRef.current) return;
       console.error(autoplay ? "🎬 Playback failed:" : "🎬 Could not restore the video:", err);
@@ -417,7 +417,17 @@ export default function MoviePlayerModule({
       const last = lastVideoRef.current;
       if (last?.path) restoreMovieRef.current(last);
     }
-    return subscribeVideoPlay(play);
+    const prime = (file) => {
+      if (!file?.path) return;
+      const hinted = peekResume(file.path, file);
+      playerRef.current?.prime(videoStreamUrl(file.path, 0, file.size), hinted == null ? 0 : hinted);
+    };
+    const stopPrime = subscribeVideoPrime(prime);
+    const stopPlay = subscribeVideoPlay(play);
+    return () => {
+      stopPrime();
+      stopPlay();
+    };
   }, [deviceOnline]);
 
   const chooseAudio = async (index) => {
@@ -440,7 +450,7 @@ export default function MoviePlayerModule({
     setAudioIndex(index);
     tracksRef.current.audioIndex = index;
     try {
-      await player.load(videoStreamUrl(current.path, index), time > 1 ? time : 0);
+      await player.load(videoStreamUrl(current.path, index, current.size), time > 1 ? time : 0);
       if (seq !== seqRef.current) return;
       if (time > 1) {
         watchTimeRef.current = time;
