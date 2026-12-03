@@ -247,13 +247,13 @@ func (r recordList) Position(_ context.Context, path string) (int, error) {
 	return r.watch[path], nil
 }
 
-func (r recordList) Positions(context.Context) (map[string]int, error) {
+func (r recordList) Positions(context.Context) (map[string]WatchMark, error) {
 	if r.watch == nil {
-		return map[string]int{}, nil
+		return map[string]WatchMark{}, nil
 	}
-	out := make(map[string]int, len(r.watch))
+	out := make(map[string]WatchMark, len(r.watch))
 	for path, seconds := range r.watch {
-		out[path] = seconds
+		out[path] = WatchMark{Seconds: seconds}
 	}
 	return out, nil
 }

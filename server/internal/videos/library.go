@@ -130,6 +130,9 @@ type Item struct {
 	// Resume is the saved watch position in seconds. Nil means this response
 	// did not look it up, so the player asks on its own.
 	Resume *int `json:"resume,omitempty"`
+	// WatchedAt is when the resume point was last saved, in Unix
+	// milliseconds. Zero or absent means it has not been watched.
+	WatchedAt int64 `json:"watchedAt,omitempty"`
 }
 
 type entry struct {
@@ -260,9 +263,9 @@ func (l *Library) Items() []Item {
 // WatchAll is every saved resume position, keyed by virtual path. A video
 // with no row is absent. The player uses this so choosing a video can open
 // it at the resume point without a second request.
-func (l *Library) WatchAll(ctx context.Context) (map[string]int, error) {
+func (l *Library) WatchAll(ctx context.Context) (map[string]WatchMark, error) {
 	if l == nil || l.Catalog == nil {
-		return map[string]int{}, nil
+		return map[string]WatchMark{}, nil
 	}
 	return l.Catalog.Positions(ctx)
 }

@@ -22,8 +22,12 @@ func (s *Server) listVideos(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("🎬 could not read resume positions", "err", err)
 	} else {
 		for i := range items {
-			n := pos[items[i].Path]
+			mark := pos[items[i].Path]
+			n := mark.Seconds
 			items[i].Resume = &n
+			if !mark.At.IsZero() {
+				items[i].WatchedAt = mark.At.UnixMilli()
+			}
 		}
 	}
 	writePolledJSON(w, r, map[string]any{

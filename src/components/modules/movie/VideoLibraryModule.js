@@ -7,28 +7,30 @@ import {
   Box,
   Typography,
   Button,
+  ButtonBase,
+  Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   IconButton,
-  Tooltip,
-  TextField,
-  InputAdornment,
-  List,
-  ListItem,
-  ListItemText,
-  ListItemButton,
+  InputBase,
+  LinearProgress,
   Menu,
   MenuItem,
-  CircularProgress,
+  Skeleton,
+  Tooltip,
+  TextField,
 } from "@mui/material";
+import { alpha } from "@mui/material/styles";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import CloseIcon from "@mui/icons-material/Close";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
+import MovieOutlinedIcon from "@mui/icons-material/MovieOutlined";
+import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import SearchIcon from "@mui/icons-material/Search";
-import CloseIcon from "@mui/icons-material/Close";
-import UnfoldLessIcon from "@mui/icons-material/UnfoldLess";
-import { libraryLabel } from "../../../utils/libraryFiles";
+import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import {
   deleteVideo,
   deleteVideoGroup,
@@ -36,20 +38,35 @@ import {
   refreshVideoMetadata,
   renameVideo,
   renameVideoGroup,
-  episodeCode,
   fetchVideoTracks,
   fetchVideos,
   imdbUrl,
   switchVideoAudio,
-  shownRating,
   underRoot,
-  videoPosterUrl,
 } from "../../../utils/videoLibrary";
 import { primeVideoPlay, requestVideoPlay } from "./videoPlayRequest";
 import { useSessionState } from "../moduleSession";
+import {
+  continueWatching,
+  episodeName,
+  groupLibrary,
+  isEpisode,
+  libraryTitle,
+  matchesQuery,
+  movieArt,
+  nextUp,
+  posterSrc,
+  remainingLabel,
+  runtimeLabel,
+  shortCode,
+  showArt,
+  stillArt,
+  videoRoot,
+  watchedShare,
+} from "./libraryModel";
 
 const REFRESH_MS = 2000;
-const COMPACT_WIDTH = 420;
+const COMPACT_WIDTH = 460;
 
 const editPaperSx = {
   ...infoCardSurfaceSx,
@@ -72,243 +89,662 @@ const editFieldSx = {
   },
 };
 
-function libraryRowSx(depth, compact) {
-  const indent = depth > 1 ? 5 : depth > 0 ? 3 : 1;
-  return {
-    pl: compact ? Math.min(indent, 2) : indent,
-    pr: compact ? 1.5 : 6,
-    gap: compact ? 0.75 : 1.25,
-    py: 0.75,
-    flexDirection: compact ? "column" : "row",
-    alignItems: compact ? "stretch" : "center",
-  };
-}
+// Touch screens have no hover, so overlay buttons stay visible there.
+const HOVER = "@media (hover: hover) and (pointer: fine)";
 
-function libraryItemSx(compact) {
-  if (!compact) return undefined;
-  return {
-    "& .MuiListItemSecondaryAction-root": {
-      top: 8,
-      transform: "none",
-    },
-  };
-}
+const shelfLabelSx = {
+  fontSize: "0.75rem",
+  fontWeight: 700,
+  letterSpacing: 0.8,
+  textTransform: "uppercase",
+  color: "text.secondary",
+  textAlign: "left",
+  mb: 1,
+};
 
-function posterSrc(path, stamp) {
-  if (!path) return "";
-  const url = videoPosterUrl(path);
-  return stamp ? `${url}&v=${stamp}` : url;
-}
-
-function Thumb({ path, stamp, scale = 1, wide = false }) {
+function Art({ path, stamp, cover = true, children, sx }) {
   const src = posterSrc(path, stamp);
-  const width = Math.round((wide ? 148 : 76) * scale);
-  const height = Math.round((wide ? 84 : 112) * scale);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
   return (
     <Box
       sx={{
-        width,
-        height,
-        borderRadius: 0.5,
-        flex: "0 0 auto",
-        bgcolor: "rgba(0, 0, 0, 0.35)",
+        position: "relative",
         overflow: "hidden",
+        bgcolor: "rgba(255, 255, 255, 0.06)",
+        ...sx,
       }}
     >
-      {src ? (
+      {src && !failed ? (
         <Box
           component="img"
           src={src}
           alt=""
-          sx={{ width: "100%", height: "100%", objectFit: "contain", objectPosition: "center", display: "block" }}
+          loading="lazy"
+          draggable={false}
+          onError={() => setFailed(true)}
+          className="library-art"
+          sx={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            objectFit: cover ? "cover" : "contain",
+            display: "block",
+            transition: "transform 240ms ease",
+          }}
         />
+      ) : (
+        <Box
+          sx={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: "text.disabled",
+          }}
+        >
+          <MovieOutlinedIcon sx={{ fontSize: 32 }} />
+        </Box>
+      )}
+      {children}
+    </Box>
+  );
+}
+
+function WatchBar({ file }) {
+  const share = watchedShare(file);
+  if (!share) return null;
+  return (
+    <LinearProgress
+      variant="determinate"
+      value={share * 100}
+      sx={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: 4,
+        bgcolor: "rgba(255, 255, 255, 0.25)",
+        "& .MuiLinearProgress-bar": { bgcolor: "primary.main" },
+      }}
+    />
+  );
+}
+
+function PlayBadge({ size = 44 }) {
+  return (
+    <Box
+      className="library-play"
+      sx={{
+        position: "absolute",
+        inset: 0,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        opacity: 0,
+        transition: "opacity 160ms ease",
+        bgcolor: "rgba(0, 0, 0, 0.35)",
+        pointerEvents: "none",
+      }}
+    >
+      <Box
+        sx={{
+          width: size,
+          height: size,
+          borderRadius: "50%",
+          bgcolor: "primary.main",
+          color: "#000",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          boxShadow: "0 4px 16px rgba(0, 0, 0, 0.5)",
+        }}
+      >
+        <PlayArrowRoundedIcon sx={{ fontSize: size * 0.7 }} />
+      </Box>
+    </Box>
+  );
+}
+
+function OverlayMenuButton({ label, onClick }) {
+  return (
+    <IconButton
+      className="library-menu"
+      aria-label={label}
+      size="small"
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick(event);
+      }}
+      onPointerDown={(event) => event.stopPropagation()}
+      sx={{
+        position: "absolute",
+        top: 6,
+        right: 6,
+        bgcolor: "rgba(0, 0, 0, 0.6)",
+        color: "#fff",
+        backdropFilter: "blur(4px)",
+        "&:hover": { bgcolor: "rgba(0, 0, 0, 0.8)" },
+        [HOVER]: { opacity: 0, transition: "opacity 160ms ease" },
+      }}
+    >
+      <MoreVertIcon fontSize="small" />
+    </IconButton>
+  );
+}
+
+// Lift the art and show the overlay buttons when the card is hovered or focused.
+const cardHoverSx = {
+  [HOVER]: {
+    "&:hover .library-art": { transform: "scale(1.05)" },
+    "&:hover .library-play, &:focus-visible .library-play": { opacity: 1 },
+    "&:hover .library-menu, &:focus-within .library-menu": { opacity: 1 },
+  },
+  "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },
+};
+
+function metaLine(parts) {
+  return parts.filter(Boolean).join(" · ");
+}
+
+function Rating({ value }) {
+  if (!value) return null;
+  return (
+    <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.25 }}>
+      <StarRoundedIcon sx={{ fontSize: "1.05em", color: "#f5c518" }} />
+      {value}
+    </Box>
+  );
+}
+
+function PosterCard({ item, onOpen, onPrime, onMenu }) {
+  const show = item.kind === "show";
+  const art = show ? showArt(item) : movieArt(item.file);
+  const seasons = show ? item.seasons.length : 0;
+  const detail = show
+    ? metaLine([item.year ? String(item.year) : "", `${seasons} ${seasons === 1 ? "season" : "seasons"}`])
+    : metaLine([item.year ? String(item.year) : "", runtimeLabel(item.file)]);
+  return (
+    <Box sx={{ position: "relative", minWidth: 0, ...cardHoverSx }}>
+      <ButtonBase
+        focusRipple
+        aria-label={show ? `Open ${item.title}` : `Play ${item.title}`}
+        onPointerDown={(event) => {
+          if (!show && event.pointerType === "mouse" && event.button === 0) onPrime?.(item.file);
+        }}
+        onClick={() => onOpen(item)}
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "stretch",
+          width: "100%",
+          textAlign: "left",
+          borderRadius: 1.5,
+          ...cardHoverSx,
+        }}
+      >
+        <Art
+          path={art.path}
+          stamp={art.stamp}
+          sx={{
+            width: "100%",
+            aspectRatio: "2 / 3",
+            borderRadius: 1.5,
+            boxShadow: "0 6px 18px rgba(0, 0, 0, 0.45)",
+          }}
+        >
+          {show ? null : <PlayBadge />}
+          {show ? null : <WatchBar file={item.file} />}
+          {show && item.current ? (
+            <Box
+              sx={{
+                position: "absolute",
+                left: 6,
+                bottom: 6,
+                px: 0.75,
+                py: 0.25,
+                borderRadius: 1,
+                fontSize: "0.6875rem",
+                fontWeight: 700,
+                bgcolor: "primary.main",
+                color: "#000",
+              }}
+            >
+              {shortCode(item.current)}
+            </Box>
+          ) : null}
+        </Art>
+        <Box sx={{ pt: 1, px: 0.25, minWidth: 0 }}>
+          <Typography
+            sx={{
+              fontSize: "0.875rem",
+              fontWeight: 600,
+              lineHeight: 1.3,
+              overflow: "hidden",
+              display: "-webkit-box",
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: "vertical",
+            }}
+          >
+            {item.title}
+          </Typography>
+          <Typography
+            component="div"
+            noWrap
+            sx={{ fontSize: "0.75rem", color: "text.secondary", display: "flex", gap: 0.75, mt: 0.25 }}
+          >
+            <span>{detail}</span>
+            <Rating value={item.rating} />
+          </Typography>
+        </Box>
+      </ButtonBase>
+      <OverlayMenuButton label={`${item.title} actions`} onClick={(event) => onMenu(event, item)} />
+    </Box>
+  );
+}
+
+function ContinueCard({ entry, root, width, onPlay, onPrime }) {
+  const { file, show } = entry;
+  const art = stillArt(file);
+  const title = show ? show.title : libraryTitle(file, root);
+  const subtitle = show ? metaLine([shortCode(file), file.episodeTitle]) : remainingLabel(file);
+  return (
+    <ButtonBase
+      focusRipple
+      aria-label={`Continue ${title}`}
+      onPointerDown={(event) => {
+        if (event.pointerType === "mouse" && event.button === 0) onPrime?.(file);
+      }}
+      onClick={() => onPlay(file)}
+      sx={{
+        flex: "0 0 auto",
+        width,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "stretch",
+        textAlign: "left",
+        borderRadius: 1.5,
+        scrollSnapAlign: "start",
+        ...cardHoverSx,
+      }}
+    >
+      <Art
+        path={art.path}
+        stamp={art.stamp}
+        sx={{ width: "100%", aspectRatio: "16 / 9", borderRadius: 1.5, boxShadow: "0 6px 18px rgba(0, 0, 0, 0.45)" }}
+      >
+        <Box
+          sx={{
+            position: "absolute",
+            inset: 0,
+            background: "linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0) 60%)",
+          }}
+        />
+        <PlayBadge size={40} />
+        <Box sx={{ position: "absolute", left: 10, right: 10, bottom: 10, minWidth: 0 }}>
+          <Typography noWrap sx={{ fontSize: "0.875rem", fontWeight: 700, color: "#fff" }}>
+            {title}
+          </Typography>
+          <Typography noWrap sx={{ fontSize: "0.75rem", color: "rgba(255,255,255,0.75)" }}>
+            {subtitle}
+          </Typography>
+        </Box>
+        <WatchBar file={file} />
+      </Art>
+    </ButtonBase>
+  );
+}
+
+function EpisodeRow({ file, label, compact, onPlay, onPrime, onEdit }) {
+  const name = label || episodeName(file);
+  const art = stillArt(file);
+  const plot = String(file?.plot || "").trim();
+  const details = remainingLabel(file) || runtimeLabel(file);
+  return (
+    <Box sx={{ position: "relative", ...cardHoverSx }}>
+      <ButtonBase
+        aria-label={`Play ${name}`}
+        onPointerDown={(event) => {
+          if (event.pointerType === "mouse" && event.button === 0) onPrime?.(file);
+        }}
+        onClick={() => onPlay(file)}
+        sx={{
+          width: "100%",
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "flex-start",
+          textAlign: "left",
+          gap: compact ? 1.25 : 2,
+          p: 1,
+          pr: 6,
+          borderRadius: 1.5,
+          transition: "background-color 160ms ease",
+          "&:hover": { bgcolor: "rgba(255, 255, 255, 0.05)" },
+          ...cardHoverSx,
+        }}
+      >
+        <Art
+          path={art.path}
+          stamp={art.stamp}
+          sx={{ flex: "0 0 auto", width: compact ? 128 : 176, aspectRatio: "16 / 9", borderRadius: 1 }}
+        >
+          <PlayBadge size={34} />
+          <WatchBar file={file} />
+        </Art>
+        <Box sx={{ minWidth: 0, flex: "1 1 auto", pt: 0.25 }}>
+          <Typography sx={{ fontSize: "0.9375rem", fontWeight: 600, lineHeight: 1.3 }}>
+            {name}
+          </Typography>
+          {details ? (
+            <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mt: 0.25 }}>{details}</Typography>
+          ) : null}
+          {plot && !compact ? (
+            <Typography
+              sx={{
+                fontSize: "0.8125rem",
+                color: "text.secondary",
+                lineHeight: 1.45,
+                mt: 0.5,
+                display: "-webkit-box",
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: "vertical",
+                overflow: "hidden",
+              }}
+            >
+              {plot}
+            </Typography>
+          ) : null}
+        </Box>
+      </ButtonBase>
+      <IconButton
+        aria-label={`${name} actions`}
+        size="small"
+        onClick={() => onEdit(file)}
+        sx={{ position: "absolute", top: 8, right: 4 }}
+      >
+        <MoreVertIcon fontSize="small" />
+      </IconButton>
+    </Box>
+  );
+}
+
+function ShowDetail({ show, season, onSeason, compact, onBack, onPlay, onPrime, onEdit, onGroupMenu }) {
+  const chosen = show.seasons.find((entry) => entry.season === season) || show.seasons[0];
+  const art = showArt(show);
+  const up = nextUp(show);
+  const link = imdbUrl(show.imdbId);
+  const episodeCount = show.episodes.length;
+  const facts = metaLine([
+    show.year ? String(show.year) : "",
+    `${show.seasons.length} ${show.seasons.length === 1 ? "season" : "seasons"}`,
+    `${episodeCount} ${episodeCount === 1 ? "episode" : "episodes"}`,
+  ]);
+  return (
+    <Box>
+      <Button
+        startIcon={<ArrowBackIcon />}
+        onClick={onBack}
+        size="small"
+        sx={{ textTransform: "none", fontWeight: 600, color: "text.secondary", mb: 1, ml: -0.5, "&:hover": { color: "primary.main" } }}
+      >
+        Library
+      </Button>
+      <Box
+        sx={{
+          position: "relative",
+          overflow: "hidden",
+          borderRadius: 2,
+          mb: 2,
+        }}
+      >
+        <Box
+          sx={{
+            position: "absolute",
+            inset: -40,
+            backgroundImage: art.path ? `url("${posterSrc(art.path, art.stamp)}")` : "none",
+            backgroundSize: "cover",
+            backgroundPosition: "center 30%",
+            filter: "blur(28px) saturate(1.4)",
+            opacity: 0.7,
+          }}
+        />
+        <Box
+          sx={{
+            position: "absolute",
+            inset: 0,
+            background: "linear-gradient(90deg, rgba(18,18,18,0.9) 0%, rgba(18,18,18,0.55) 55%, rgba(18,18,18,0.3) 100%)",
+          }}
+        />
+        <Box
+          sx={{
+            position: "relative",
+            display: "flex",
+            gap: compact ? 1.5 : 2.5,
+            p: compact ? 1.5 : 2.5,
+            alignItems: "flex-end",
+          }}
+        >
+          <Art
+            path={art.path}
+            stamp={art.stamp}
+            sx={{
+              flex: "0 0 auto",
+              width: compact ? 88 : 132,
+              aspectRatio: "2 / 3",
+              borderRadius: 1.5,
+              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.6)",
+            }}
+          />
+          <Box sx={{ minWidth: 0, flex: "1 1 auto" }}>
+            <Typography sx={{ fontSize: compact ? "1.25rem" : "1.75rem", fontWeight: 700, lineHeight: 1.15 }}>
+              {show.title}
+            </Typography>
+            <Typography
+              component="div"
+              sx={{
+                fontSize: "0.8125rem",
+                color: "text.secondary",
+                mt: 0.75,
+                display: "flex",
+                flexWrap: "wrap",
+                columnGap: 1,
+                rowGap: 0.25,
+                alignItems: "center",
+              }}
+            >
+              <span>{facts}</span>
+              <Rating value={show.rating} />
+              {link ? (
+                <Box
+                  component="a"
+                  href={link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  sx={{ color: "primary.main", fontWeight: 600, textDecoration: "none", "&:hover": { textDecoration: "underline" } }}
+                >
+                  IMDb
+                </Box>
+              ) : null}
+            </Typography>
+            {show.genre ? (
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, mt: 1 }}>
+                {show.genre.split(",").map((genre) => (
+                  <Chip
+                    key={genre}
+                    label={genre.trim()}
+                    size="small"
+                    variant="outlined"
+                    sx={{ height: 22, fontSize: "0.6875rem", borderColor: "rgba(255,255,255,0.25)", color: "text.secondary" }}
+                  />
+                ))}
+              </Box>
+            ) : null}
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1.75 }}>
+              {up ? (
+                <Button
+                  variant="contained"
+                  startIcon={<PlayArrowRoundedIcon />}
+                  onPointerDown={(event) => {
+                    if (event.pointerType === "mouse" && event.button === 0) onPrime?.(up);
+                  }}
+                  onClick={() => onPlay(up)}
+                  sx={{
+                    textTransform: "none",
+                    fontWeight: 700,
+                    borderRadius: 5,
+                    px: 2,
+                    color: "#000",
+                    boxShadow: "none",
+                  }}
+                >
+                  {show.current ? `Resume ${shortCode(up)}` : `Play ${shortCode(up)}`}
+                </Button>
+              ) : null}
+              <Tooltip title="Show actions">
+                <IconButton
+                  aria-label={`${show.title} actions`}
+                  onClick={(event) => onGroupMenu(event, { scope: "show", title: show.title, year: show.year })}
+                  sx={{ border: "1px solid rgba(255,255,255,0.2)" }}
+                >
+                  <MoreVertIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            </Box>
+          </Box>
+        </Box>
+      </Box>
+
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
+        <Box
+          sx={{
+            display: "flex",
+            gap: 0.75,
+            overflowX: "auto",
+            flex: "1 1 auto",
+            pb: 0.5,
+            ...moduleScrollbarSx,
+          }}
+        >
+          {show.seasons.map((entry) => {
+            const active = entry.season === chosen?.season;
+            return (
+              <Chip
+                key={entry.season}
+                label={`Season ${entry.season}`}
+                onClick={() => onSeason(entry.season)}
+                color={active ? "primary" : "default"}
+                variant={active ? "filled" : "outlined"}
+                sx={{
+                  fontWeight: 600,
+                  flex: "0 0 auto",
+                  ...(active ? { color: "#000" } : { borderColor: "rgba(255,255,255,0.2)" }),
+                }}
+              />
+            );
+          })}
+        </Box>
+        {chosen ? (
+          <Tooltip title={`Season ${chosen.season} actions`}>
+            <IconButton
+              size="small"
+              aria-label={`${show.title} season ${chosen.season} actions`}
+              onClick={(event) =>
+                onGroupMenu(event, { scope: "season", title: show.title, season: chosen.season, year: show.year })
+              }
+            >
+              <MoreVertIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        ) : null}
+      </Box>
+
+      {chosen ? (
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+          {chosen.episodes.map((file) => (
+            <EpisodeRow
+              key={file.path || file.name}
+              file={file}
+              compact={compact}
+              onPlay={onPlay}
+              onPrime={onPrime}
+              onEdit={onEdit}
+            />
+          ))}
+        </Box>
       ) : null}
     </Box>
   );
 }
 
-function episodeLabel(file) {
-  const episode = Number(file?.episode) || 0;
-  const end = Number(file?.episodeTo) || 0;
-  let name = episode > 0 ? `Episode ${episode}` : "Episode";
-  if (end > episode) name = `Episode ${episode}–${end}`;
-  if (file?.episodeTitle) name = `${name} · ${file.episodeTitle}`;
-  return name;
-}
-
-function showThumb(show) {
-  for (const season of show.seasons) {
-    for (const file of season.episodes) {
-      if (file.showPoster) return { path: file.showPoster, stamp: file.showPosterStamp };
-    }
-  }
-  for (const season of show.seasons) {
-    for (const file of season.episodes) {
-      if (file.seasonPoster) return { path: file.seasonPoster, stamp: file.seasonPosterStamp };
-    }
-  }
-  return { path: "", stamp: 0 };
-}
-
-function seasonThumb(show, season) {
-  for (const file of season.episodes) {
-    if (file.seasonPoster) return { path: file.seasonPoster, stamp: file.seasonPosterStamp };
-  }
-  return showThumb(show);
-}
-
-function episodeArt(file) {
-  if (file?.poster) return { path: file.poster, stamp: file.posterStamp };
-  if (file?.seasonPoster) return { path: file.seasonPoster, stamp: file.seasonPosterStamp };
-  return { path: file?.showPoster, stamp: file?.showPosterStamp };
-}
-
-function showYear(show) {
-  for (const season of show.seasons) {
-    for (const file of season.episodes) {
-      if (Number(file.year) > 0) return Number(file.year);
-    }
-  }
-  return 0;
-}
-
-function LibraryRow({ file, primary, depth, scale, compact, onOpen, onPrime, onEdit }) {
-  const detail = file?.season > 0 ? "" : libraryDetail(file);
-  const link = imdbUrl(file.imdbId);
-  const plot = String(file?.plot || "").trim();
-  const art = episodeArt(file);
+function SearchField({ value, onChange }) {
   return (
-    <ListItem
-      disablePadding
-      sx={libraryItemSx(compact)}
-      secondaryAction={
-        <IconButton
-          edge="end"
-          aria-label="Video actions"
-          onClick={(event) => {
-            event.stopPropagation();
-            onEdit(file);
-          }}
-        >
-          <MoreVertIcon fontSize="small" />
-        </IconButton>
-      }
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 1,
+        px: 1.5,
+        height: 38,
+        borderRadius: 5,
+        bgcolor: "rgba(255, 255, 255, 0.07)",
+        border: "1px solid transparent",
+        transition: "border-color 160ms ease, background-color 160ms ease",
+        "&:focus-within": { borderColor: "primary.main", bgcolor: "rgba(255, 255, 255, 0.1)" },
+        flex: "1 1 220px",
+        minWidth: 0,
+        maxWidth: 420,
+      }}
     >
-      <ListItemButton
-        onPointerDown={(event) => {
-          if (event.pointerType === "mouse" && event.button === 0) onPrime?.(file);
+      <SearchIcon sx={{ fontSize: 20, color: "text.secondary" }} />
+      <InputBase
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onChange("");
         }}
-        onClick={() => onOpen(file)}
-        sx={{ ...libraryRowSx(depth, compact), minHeight: compact ? 0 : 56 }}
-      >
-        <Thumb path={art.path} stamp={art.stamp} scale={scale} wide={Number(file?.season) > 0} />
-        <ListItemText
-          primary={primary}
-          secondary={
-            detail || link || plot ? (
-              <Box component="span" sx={{ display: "block" }}>
-                {detail || link ? (
-                  <Box component="span" sx={{ display: "block" }}>
-                    {detail ? <span>{detail}</span> : null}
-                    {link ? (
-                      <>
-                        {detail ? " · " : null}
-                        <Box
-                          component="span"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            window.open(link, "_blank", "noopener,noreferrer");
-                          }}
-                          sx={{ color: "primary.main", textDecoration: "underline" }}
-                        >
-                          IMDb
-                        </Box>
-                      </>
-                    ) : null}
-                  </Box>
-                ) : null}
-                {plot ? (
-                  <Box
-                    component="span"
-                    sx={{
-                      display: "-webkit-box",
-                      WebkitLineClamp: 3,
-                      WebkitBoxOrient: "vertical",
-                      overflow: "hidden",
-                      mt: detail || link ? 0.25 : 0,
-                    }}
-                  >
-                    {plot}
-                  </Box>
-                ) : null}
-              </Box>
-            ) : null
-          }
-          sx={compact ? { width: "100%" } : undefined}
-          primaryTypographyProps={{
-            sx: { fontSize: "0.9375rem", lineHeight: 1.35, overflowWrap: "break-word" },
-          }}
-          secondaryTypographyProps={{
-            component: "div",
-            sx: { fontSize: "0.8125rem", lineHeight: 1.4 },
-          }}
-        />
-      </ListItemButton>
-    </ListItem>
+        placeholder="Search shows, movies, episodes"
+        inputProps={{ "aria-label": "Search videos" }}
+        sx={{ flex: "1 1 auto", fontSize: "0.875rem", minWidth: 0 }}
+      />
+      {value ? (
+        <IconButton size="small" aria-label="Clear search" onClick={() => onChange("")} sx={{ mr: -0.75 }}>
+          <CloseIcon fontSize="small" />
+        </IconButton>
+      ) : null}
+    </Box>
   );
 }
 
-function stripExtension(name) {
-  return String(name || "").replace(/\.[^./]+$/, "");
+const FILTERS = [
+  ["all", "All"],
+  ["shows", "Shows"],
+  ["movies", "Movies"],
+];
+
+function GridSkeleton({ columns }) {
+  return (
+    <Box sx={{ display: "grid", gridTemplateColumns: columns, gap: 2 }}>
+      {Array.from({ length: 8 }, (_, index) => (
+        <Box key={index}>
+          <Skeleton variant="rounded" sx={{ width: "100%", height: "auto", aspectRatio: "2 / 3", borderRadius: 1.5 }} />
+          <Skeleton width="70%" sx={{ mt: 1 }} />
+          <Skeleton width="40%" />
+        </Box>
+      ))}
+    </Box>
+  );
 }
 
-function videoRoot(config) {
-  const raw = String(config?.videoDir || config?.movieDir || "/Videos");
-  const trimmed = raw.replace(/\/+$/, "") || "/Videos";
-  if (/^\/(movies|movie)$/i.test(trimmed)) return "/Videos";
-  return trimmed;
-}
-
-function libraryTitle(file, root) {
-  if (file?.title) return file.title;
-  return stripExtension(libraryLabel(file, root));
-}
-
-function libraryDetail(file) {
-  const code = episodeCode(file);
-  if (code) return code;
-  return [file?.year ? String(file.year) : "", shownRating(file)].filter(Boolean).join(" · ");
-}
-
-function groupLibrary(files, root) {
-  const movies = [];
-  const shows = new Map();
-  files.forEach((file) => {
-    const series = Number(file.season) > 0 && Number(file.episode) > 0;
-    if (!series) {
-      movies.push(file);
-      return;
-    }
-    const title = libraryTitle(file, root);
-    if (!shows.has(title)) shows.set(title, new Map());
-    const seasons = shows.get(title);
-    const season = Number(file.season);
-    if (!seasons.has(season)) seasons.set(season, []);
-    seasons.get(season).push(file);
-  });
-  movies.sort((a, b) => libraryTitle(a, root).localeCompare(libraryTitle(b, root)));
-  const series = [...shows.entries()]
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([title, seasons]) => ({
-      title,
-      seasons: [...seasons.entries()]
-        .sort((a, b) => a[0] - b[0])
-        .map(([season, episodes]) => ({
-          season,
-          episodes: [...episodes].sort((a, b) => Number(a.episode) - Number(b.episode)),
-        })),
-    }));
-  return { movies, series };
+function EmptyState({ title, detail }) {
+  return (
+    <Box sx={{ py: 6, px: 2, textAlign: "center", color: "text.secondary" }}>
+      <MovieOutlinedIcon sx={{ fontSize: 40, mb: 1, opacity: 0.6 }} />
+      <Typography sx={{ fontWeight: 600, color: "text.primary" }}>{title}</Typography>
+      {detail ? <Typography variant="body2" sx={{ mt: 0.5 }}>{detail}</Typography> : null}
+    </Box>
+  );
 }
 
 export default function VideoLibraryModule({
@@ -324,11 +760,9 @@ export default function VideoLibraryModule({
   const [pendingCount, setPendingCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useSessionState("videoLibrary", "searchQuery", "");
-  const [showSearch, setShowSearch] = useSessionState("videoLibrary", "showSearch", false);
-  const [openShows, setOpenShows] = useSessionState("videoLibrary", "openShows", {});
-  const [openSeasons, setOpenSeasons] = useSessionState("videoLibrary", "openSeasons", {});
-  const [foldSearch, setFoldSearch] = useState(false);
-  const searchInputRef = useRef(null);
+  const [filter, setFilter] = useSessionState("videoLibrary", "filter", "all");
+  const [openShow, setOpenShow] = useSessionState("videoLibrary", "openShow", "");
+  const [openSeason, setOpenSeason] = useSessionState("videoLibrary", "openSeason", {});
   const [pendingDelete, setPendingDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -342,22 +776,16 @@ export default function VideoLibraryModule({
   const [editBusy, setEditBusy] = useState("");
   const [editError, setEditError] = useState("");
   const listedRef = useRef(null);
-  const seenPathsRef = useRef(null);
   const root = videoRoot(config);
-  const listRef = useRef(null);
-  const [thumbScale, setThumbScale] = useState(1);
-  const [compact, setCompact] = useState(false);
+  const scrollRef = useRef(null);
+  const [width, setWidth] = useState(640);
 
   useLayoutEffect(() => {
-    const node = listRef.current;
+    const node = scrollRef.current;
     if (!node) return undefined;
     const measure = () => {
-      const width = node.clientWidth;
-      if (width <= 0) return;
-      const next = Math.round(Math.min(2.6, Math.max(0.65, width / 480)) * 100) / 100;
-      setThumbScale((prev) => (Math.abs(prev - next) < 0.03 ? prev : next));
-      const narrow = width < COMPACT_WIDTH;
-      setCompact((prev) => (prev === narrow ? prev : narrow));
+      const next = node.clientWidth;
+      if (next > 0) setWidth((prev) => (Math.abs(prev - next) < 4 ? prev : next));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -365,83 +793,43 @@ export default function VideoLibraryModule({
     return () => observer.disconnect();
   }, []);
 
-  const filtered = useMemo(() => {
-    const q = (searchQuery || "").trim().toLowerCase();
-    const rows = [...movies].sort((a, b) => {
-      const title = libraryTitle(a, root).localeCompare(libraryTitle(b, root));
-      if (title) return title;
-      const season = (Number(a.season) || 0) - (Number(b.season) || 0);
-      if (season) return season;
-      return (Number(a.episode) || 0) - (Number(b.episode) || 0);
-    });
-    if (!q) return rows;
-    return rows.filter((file) => {
-      const blob = [
-        libraryTitle(file, root),
-        file.episodeTitle,
-        file.year,
-        episodeCode(file),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return blob.includes(q);
-    });
-  }, [movies, searchQuery, root]);
+  const compact = width < COMPACT_WIDTH;
+  const posterMin = compact ? 104 : width > 1100 ? 168 : 144;
+  const gridColumns = `repeat(auto-fill, minmax(${posterMin}px, 1fr))`;
+  const continueWidth = Math.round(Math.min(320, Math.max(200, width * (compact ? 0.72 : 0.3))));
 
-  const grouped = useMemo(() => groupLibrary(filtered, root), [filtered, root]);
-  const searching = Boolean((searchQuery || "").trim());
-  const expandedSearch = searching && !foldSearch;
+  const query = (searchQuery || "").trim().toLowerCase();
+  const library = useMemo(() => groupLibrary(movies, root), [movies, root]);
+  const watching = useMemo(() => continueWatching(library), [library]);
 
-  useEffect(() => {
-    setFoldSearch(false);
-  }, [searchQuery]);
-
-  useEffect(() => {
-    if (showSearch) searchInputRef.current?.focus();
-  }, [showSearch]);
-
-  useEffect(() => {
-    const paths = new Set(movies.map((file) => file.path).filter(Boolean));
-    const previous = seenPathsRef.current;
-    seenPathsRef.current = paths;
-    if (!previous || previous.size === 0) return;
-    const added = movies.filter((file) => file.path && !previous.has(file.path));
-    if (!added.length) return;
-    setOpenShows((current) => {
-      const next = { ...current };
-      added.forEach((file) => {
-        if (Number(file.season) > 0) next[libraryTitle(file, root)] = true;
-      });
-      return next;
-    });
-    setOpenSeasons((current) => {
-      const next = { ...current };
-      added.forEach((file) => {
-        const season = Number(file.season) || 0;
-        if (season > 0) next[`${libraryTitle(file, root)}:${season}`] = true;
-      });
-      return next;
-    });
-  }, [movies, root]);
-
-  const closeSearch = () => {
-    setShowSearch(false);
-    setSearchQuery("");
-  };
-
-  const collapseAll = () => {
-    setOpenShows({});
-    setOpenSeasons({});
-    setFoldSearch(true);
-  };
-
-  const anythingOpen =
-    expandedSearch ||
-    grouped.series.some(
-      (show) =>
-        openShows[show.title] ||
-        show.seasons.some((season) => openSeasons[`${show.title}:${season.season}`])
+  const shelf = useMemo(() => {
+    const showMatches = library.series.filter(
+      (show) => !query || show.title.toLowerCase().includes(query) || show.episodes.some((file) => matchesQuery(file, root, query))
     );
+    const movieMatches = library.movies.filter((movie) => matchesQuery(movie.file, root, query));
+    const items = [
+      ...(filter === "movies" ? [] : showMatches),
+      ...(filter === "shows" ? [] : movieMatches),
+    ].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }));
+    const episodes = query
+      ? movies
+          .filter((file) => isEpisode(file) && matchesQuery(file, root, query) && !libraryTitle(file, root).toLowerCase().includes(query))
+          .slice(0, 24)
+      : [];
+    return { items, episodes };
+  }, [library, movies, query, filter, root]);
+
+  const shownShow = openShow ? library.series.find((show) => show.title === openShow) : null;
+  const hasBoth = library.series.length > 0 && library.movies.length > 0;
+
+  // A show that was renamed or deleted closes its page.
+  useEffect(() => {
+    if (openShow && !loading && movies.length && !shownShow) setOpenShow("");
+  }, [openShow, shownShow, loading, movies.length, setOpenShow]);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo?.({ top: 0 });
+  }, [openShow]);
 
   useEffect(() => {
     if (!deviceOnline) return undefined;
@@ -456,7 +844,7 @@ export default function VideoLibraryModule({
         const ready = mine.filter((item) => item.status === "ready");
         const listed = ready
           .map((item) =>
-            [item.path, item.poster, item.posterStamp, item.showPoster, item.showPosterStamp, item.seasonPoster, item.seasonPosterStamp, item.year, item.season, item.episode, item.episodeTo, item.rating, item.imdbId, item.episodeTitle, item.title, item.plot].join("\t")
+            [item.path, item.poster, item.posterStamp, item.showPoster, item.showPosterStamp, item.seasonPoster, item.seasonPosterStamp, item.year, item.season, item.episode, item.episodeTo, item.rating, item.imdbId, item.episodeTitle, item.title, item.plot, item.genre, item.runtime, item.duration, item.resume, item.watchedAt].join("\t")
           )
           .join("\n");
         if (listed !== listedRef.current) {
@@ -482,6 +870,21 @@ export default function VideoLibraryModule({
   const openVideo = (file) => {
     onPlay?.(file, root);
     requestVideoPlay(file);
+  };
+
+  const openItem = (item) => {
+    if (item.kind === "movie") {
+      openVideo(item.file);
+      return;
+    }
+    setSearchQuery("");
+    setOpenShow(item.title);
+  };
+
+  const showSeason = (show) => {
+    const saved = Number(openSeason?.[show.title]) || 0;
+    if (saved && show.seasons.some((entry) => entry.season === saved)) return saved;
+    return Number(show.current?.season) || show.seasons[0]?.season || 0;
   };
 
   const loadAudioTracks = (path) => {
@@ -538,6 +941,14 @@ export default function VideoLibraryModule({
     setActionMenu({ anchor: event.currentTarget, ...target });
   };
 
+  const openCardMenu = (event, item) => {
+    if (item.kind === "movie") {
+      openEditor(item.file);
+      return;
+    }
+    openGroupMenu(event, { scope: "show", title: item.title, year: item.year });
+  };
+
   const closeGroupMenu = () => setActionMenu(null);
 
   const renameGroup = () => {
@@ -590,6 +1001,7 @@ export default function VideoLibraryModule({
     try {
       if (grouped) {
         await renameVideoGroup(editing.title, editing.season || 0, editName.trim(), year);
+        if (editing.scope === "show" && openShow === editing.title) setOpenShow(editName.trim());
         listedRef.current = null;
         setEditing(null);
         return;
@@ -630,6 +1042,7 @@ export default function VideoLibraryModule({
             return Number(item.season) <= 0;
           })
         );
+        if (target.scope === "show") setOpenShow("");
       } else {
         await deleteVideo(target.path);
         console.log("🗑️ video deleted:", target.path);
@@ -664,6 +1077,104 @@ export default function VideoLibraryModule({
         onDelete: () => onDelete?.(moduleKey),
       };
 
+  const browsing = !shownShow;
+  const total = library.series.length + library.movies.length;
+
+  let body;
+  if (loading && movies.length === 0) {
+    body = <GridSkeleton columns={gridColumns} />;
+  } else if (movies.length === 0) {
+    body =
+      pendingCount > 0 ? (
+        <EmptyState
+          title="Getting your videos ready"
+          detail={`${pendingCount} ${pendingCount === 1 ? "video is" : "videos are"} being prepared for streaming`}
+        />
+      ) : (
+        <EmptyState title="No videos yet" detail={`Add videos to ${root} and they will show up here.`} />
+      );
+  } else if (shownShow) {
+    body = (
+      <ShowDetail
+        show={shownShow}
+        season={showSeason(shownShow)}
+        onSeason={(season) => setOpenSeason((current) => ({ ...current, [shownShow.title]: season }))}
+        compact={compact}
+        onBack={() => setOpenShow("")}
+        onPlay={openVideo}
+        onPrime={primeVideoPlay}
+        onEdit={openEditor}
+        onGroupMenu={openGroupMenu}
+      />
+    );
+  } else {
+    body = (
+      <>
+        {!query && watching.length > 0 ? (
+          <Box sx={{ mb: 3 }}>
+            <Typography sx={shelfLabelSx}>Continue watching</Typography>
+            <Box
+              sx={{
+                display: "flex",
+                gap: 1.5,
+                overflowX: "auto",
+                scrollSnapType: "x mandatory",
+                pb: 1,
+                mx: -0.5,
+                px: 0.5,
+                ...moduleScrollbarSx,
+              }}
+            >
+              {watching.map((entry) => (
+                <ContinueCard
+                  key={entry.key}
+                  entry={entry}
+                  root={root}
+                  width={continueWidth}
+                  onPlay={openVideo}
+                  onPrime={primeVideoPlay}
+                />
+              ))}
+            </Box>
+          </Box>
+        ) : null}
+        {shelf.items.length > 0 ? (
+          <>
+            <Typography sx={shelfLabelSx}>
+              {query ? "Results" : filter === "shows" ? "Shows" : filter === "movies" ? "Movies" : "Library"}
+            </Typography>
+            <Box sx={{ display: "grid", gridTemplateColumns: gridColumns, columnGap: 2, rowGap: 2.5 }}>
+              {shelf.items.map((item) => (
+                <PosterCard key={item.key} item={item} onOpen={openItem} onPrime={primeVideoPlay} onMenu={openCardMenu} />
+              ))}
+            </Box>
+          </>
+        ) : null}
+        {shelf.episodes.length > 0 ? (
+          <Box sx={{ mt: shelf.items.length ? 3 : 0 }}>
+            <Typography sx={shelfLabelSx}>Episodes</Typography>
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+              {shelf.episodes.map((file) => (
+                <EpisodeRow
+                  key={file.path}
+                  file={file}
+                  label={metaLine([libraryTitle(file, root), shortCode(file), file.episodeTitle])}
+                  compact={compact}
+                  onPlay={openVideo}
+                  onPrime={primeVideoPlay}
+                  onEdit={openEditor}
+                />
+              ))}
+            </Box>
+          </Box>
+        ) : null}
+        {shelf.items.length === 0 && shelf.episodes.length === 0 ? (
+          <EmptyState title="Nothing matches" detail={query ? `No shows, movies, or episodes match “${searchQuery.trim()}”.` : ""} />
+        ) : null}
+      </>
+    );
+  }
+
   return (
     <>
       <Frame {...frameProps}>
@@ -674,222 +1185,71 @@ export default function VideoLibraryModule({
           icon={SECTIONS.library.icon}
           hideTitle={panel}
           headerActions={
-            <Box component="span" sx={{ display: "inline-flex" }}>
-              {grouped.series.length > 0 ? (
-                <Tooltip title="Collapse all">
-                  <span>
-                    <IconButton
-                      onClick={collapseAll}
-                      size="small"
-                      disabled={!anythingOpen}
-                      aria-label="Collapse all"
-                      sx={{ color: "primary.main" }}
-                    >
-                      <UnfoldLessIcon fontSize="small" />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              ) : null}
-              {showSearch ? (
-                <Box sx={{ width: 34, height: 34 }} />
-              ) : (
-                <Tooltip title="Search videos">
-                  <span>
-                    <IconButton
-                      onClick={() => setShowSearch(true)}
-                      size="small"
-                      sx={{ color: searchQuery ? "secondary.main" : "primary.main" }}
-                    >
-                      <SearchIcon />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              )}
-              <Box
-                component="span"
-                sx={{
-                  position: "absolute",
-                  right: 0,
-                  top: "50%",
-                  transform: "translateY(-50%)",
-                  zIndex: 2,
-                  display: showSearch ? "block" : "none",
-                  width: "min(100%, 360px)",
-                }}
-              >
-                <TextField
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search…"
-                  size="small"
-                  inputRef={searchInputRef}
-                  sx={{
-                    width: "100%",
-                    "& .MuiInputBase-root": {
-                      height: 36,
-                      backgroundColor: "background.paper",
-                    },
-                  }}
-                  InputProps={{
-                    endAdornment: (
-                      <InputAdornment position="end">
-                        <IconButton size="small" aria-label="Close search" onClick={closeSearch}>
-                          <CloseIcon fontSize="small" />
-                        </IconButton>
-                      </InputAdornment>
-                    ),
-                  }}
-                />
-              </Box>
-            </Box>
+            total > 0 && !panel ? (
+              <Typography component="span" sx={{ fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}>
+                {metaLine([
+                  library.series.length ? `${library.series.length} ${library.series.length === 1 ? "show" : "shows"}` : "",
+                  library.movies.length ? `${library.movies.length} ${library.movies.length === 1 ? "movie" : "movies"}` : "",
+                ])}
+              </Typography>
+            ) : null
           }
         >
+          {browsing && movies.length > 0 ? (
+            <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mb: 2, flex: "0 0 auto" }}>
+              <SearchField value={searchQuery || ""} onChange={setSearchQuery} />
+              {hasBoth ? (
+                <Box sx={{ display: "flex", gap: 0.75 }}>
+                  {FILTERS.map(([value, label]) => {
+                    const active = (filter || "all") === value;
+                    return (
+                      <Chip
+                        key={value}
+                        label={label}
+                        onClick={() => setFilter(value)}
+                        color={active ? "primary" : "default"}
+                        variant={active ? "filled" : "outlined"}
+                        sx={{ fontWeight: 600, ...(active ? { color: "#000" } : { borderColor: "rgba(255,255,255,0.2)" }) }}
+                      />
+                    );
+                  })}
+                </Box>
+              ) : null}
+              {pendingCount > 0 ? (
+                <Chip
+                  size="small"
+                  label={`${pendingCount} preparing`}
+                  sx={{ ml: "auto", bgcolor: (theme) => alpha(theme.palette.primary.main, 0.12), color: "primary.main" }}
+                />
+              ) : null}
+            </Box>
+          ) : null}
           {groupBusy ? (
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
               Updating metadata…
             </Typography>
           ) : null}
-          {deleteError ? (
+          {deleteError && !pendingDelete ? (
             <Typography variant="body2" color="error.main" sx={{ mb: 1 }}>
               {deleteError}
             </Typography>
           ) : null}
           <Box
-            ref={listRef}
+            ref={scrollRef}
             data-dnd-scroll="true"
             sx={{
               width: "100%",
-              overflow: "auto",
+              overflowY: "auto",
+              overflowX: "hidden",
               touchAction: "pan-y",
-              backgroundColor: "rgba(0, 0, 0, 0.1)",
-              borderRadius: 1,
               flex: "1 1 auto",
               minHeight: 0,
+              pr: 0.5,
+              textAlign: "left",
               ...moduleScrollbarSx,
             }}
           >
-            {loading ? (
-              <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
-                <CircularProgress size={20} />
-              </Box>
-            ) : filtered.length === 0 ? (
-              <Box sx={{ p: 2, textAlign: "center" }}>
-                <Typography variant="body2" color="text.secondary">
-                  {movies.length > 0
-                    ? "No matches"
-                    : pendingCount > 0
-                    ? `${pendingCount} ${pendingCount === 1 ? "video is" : "videos are"} being prepared for streaming`
-                    : `No videos found in ${root}`}
-                </Typography>
-              </Box>
-            ) : (
-              <List dense sx={{ py: 0.5, width: "100%" }}>
-                {grouped.series.map((show) => {
-                  const showKey = show.title;
-                  const expanded = expandedSearch || Boolean(openShows[showKey]);
-                  const thumb = showThumb(show);
-                  const year = showYear(show);
-                  return (
-                    <React.Fragment key={showKey}>
-                      <ListItem
-                        disablePadding
-                        sx={libraryItemSx(compact)}
-                        secondaryAction={
-                          <IconButton
-                            edge="end"
-                            aria-label={`${show.title} actions`}
-                            onClick={(event) =>
-                              openGroupMenu(event, { scope: "show", title: show.title, year })
-                            }
-                          >
-                            <MoreVertIcon fontSize="small" />
-                          </IconButton>
-                        }
-                      >
-                        <ListItemButton
-                          onClick={() => setOpenShows((current) => ({ ...current, [showKey]: !current[showKey] }))}
-                          sx={libraryRowSx(0, compact)}
-                        >
-                          <Thumb path={thumb.path} stamp={thumb.stamp} scale={thumbScale} />
-                          <Typography variant="body2" sx={{ overflowWrap: "break-word" }}>
-                            {show.title}
-                          </Typography>
-                        </ListItemButton>
-                      </ListItem>
-                      {expanded
-                        ? show.seasons.map((season) => {
-                            const seasonKey = `${showKey}:${season.season}`;
-                            const seasonOpen = expandedSearch || Boolean(openSeasons[seasonKey]);
-                            const art = seasonThumb(show, season);
-                            return (
-                              <React.Fragment key={seasonKey}>
-                                <ListItem
-                                  disablePadding
-                                  sx={libraryItemSx(compact)}
-                                  secondaryAction={
-                                    <IconButton
-                                      edge="end"
-                                      aria-label={`${show.title} season ${season.season} actions`}
-                                      onClick={(event) =>
-                                        openGroupMenu(event, {
-                                          scope: "season",
-                                          title: show.title,
-                                          season: season.season,
-                                          year,
-                                        })
-                                      }
-                                    >
-                                      <MoreVertIcon fontSize="small" />
-                                    </IconButton>
-                                  }
-                                >
-                                  <ListItemButton
-                                    onClick={() =>
-                                      setOpenSeasons((current) => ({ ...current, [seasonKey]: !current[seasonKey] }))
-                                    }
-                                    sx={libraryRowSx(1, compact)}
-                                  >
-                                    <Thumb path={art.path} stamp={art.stamp} scale={thumbScale} />
-                                    <Typography variant="body2">Season {season.season}</Typography>
-                                  </ListItemButton>
-                                </ListItem>
-                                {seasonOpen
-                                  ? season.episodes.map((file) => (
-                                      <LibraryRow
-                                        key={file.path || file.name}
-                                        file={file}
-                                        primary={episodeLabel(file)}
-                                        depth={2}
-                                        scale={thumbScale}
-                                        compact={compact}
-                                        onOpen={openVideo}
-                                        onPrime={primeVideoPlay}
-                                        onEdit={openEditor}
-                                      />
-                                    ))
-                                  : null}
-                              </React.Fragment>
-                            );
-                          })
-                        : null}
-                    </React.Fragment>
-                  );
-                })}
-                {grouped.movies.map((file) => (
-                  <LibraryRow
-                    key={file.path || file.name}
-                    file={file}
-                    primary={libraryTitle(file, root)}
-                    depth={0}
-                    scale={thumbScale}
-                    compact={compact}
-                    onOpen={openVideo}
-                    onPrime={primeVideoPlay}
-                    onEdit={openEditor}
-                  />
-                ))}
-              </List>
-            )}
+            {body}
           </Box>
         </InfoCard>
       </Frame>

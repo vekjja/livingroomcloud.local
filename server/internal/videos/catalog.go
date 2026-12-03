@@ -42,8 +42,15 @@ type Catalog interface {
 	Forget(context.Context, string) error
 	Position(context.Context, string) (int, error)
 	// Positions is every resume point, so the library list can carry them.
-	Positions(context.Context) (map[string]int, error)
+	Positions(context.Context) (map[string]WatchMark, error)
 	Relocate(context.Context, string, string) error
+}
+
+// WatchMark is a saved resume point and when it was last saved, so the
+// library can list what was watched most recently first.
+type WatchMark struct {
+	Seconds int
+	At      time.Time
 }
 
 // Postgres is the movie catalog. The pool connects on the first save.
@@ -163,23 +170,23 @@ func (p *Postgres) Forget(ctx context.Context, path string) error {
 }
 
 // Positions is every saved resume time, keyed by virtual path.
-func (p *Postgres) Positions(ctx context.Context) (map[string]int, error) {
+func (p *Postgres) Positions(ctx context.Context) (map[string]WatchMark, error) {
 	if err := p.connect(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := p.pool.Query(ctx, `SELECT path, seconds FROM watch`)
+	rows, err := p.pool.Query(ctx, `SELECT path, seconds, updated_at FROM watch`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]int{}
+	out := map[string]WatchMark{}
 	for rows.Next() {
 		var path string
-		var seconds int
-		if err := rows.Scan(&path, &seconds); err != nil {
+		var mark WatchMark
+		if err := rows.Scan(&path, &mark.Seconds, &mark.At); err != nil {
 			return nil, err
 		}
-		out[path] = seconds
+		out[path] = mark
 	}
 	return out, rows.Err()
 }
