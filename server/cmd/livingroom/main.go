@@ -47,6 +47,10 @@ func main() {
 		Addr:              addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		// A phone that walks away leaves its connections open. Without this
+		// they are kept until the phone comes back. There is no write
+		// timeout on purpose: a movie is one response that lasts for hours.
+		IdleTimeout: 2 * time.Minute,
 	}
 
 	errCh := make(chan error, 1)

@@ -50,6 +50,8 @@
       [Service]
       User={{ ansible_facts.user_id }}
       Group={{ ansible_facts.user_id }}
+      # The video group may open the Pi 4 and Zero 2 W H.264 encoder chip.
+      SupplementaryGroups=video
       WorkingDirectory={{ livingroomcloud.server_dir | replace('~', ansible_facts.user_dir) }}
       ExecStart={{ livingroomcloud.server_dir | replace('~', ansible_facts.user_dir) }}/livingroom
       Restart=on-failure

@@ -3,29 +3,24 @@ import Module from "../Module";
 import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
-import {
-  Box,
-  Typography,
-  IconButton,
-  Tooltip,
-  TextField,
-  InputAdornment,
-  List,
-  ListItem,
-  ListItemText,
-  ListItemButton,
-  CircularProgress,
-  Slider,
-} from "@mui/material";
-import PlayArrowIcon from "@mui/icons-material/PlayArrow";
-import PauseIcon from "@mui/icons-material/Pause";
-import StopIcon from "@mui/icons-material/Stop";
-import SkipNextIcon from "@mui/icons-material/SkipNext";
-import SkipPreviousIcon from "@mui/icons-material/SkipPrevious";
-import CastIcon from "@mui/icons-material/Cast";
-import SearchIcon from "@mui/icons-material/Search";
+import { Box, ButtonBase, IconButton, InputBase, Skeleton, Slider, Tooltip, Typography } from "@mui/material";
+import { alpha } from "@mui/material/styles";
+import CastRoundedIcon from "@mui/icons-material/CastRounded";
 import CloseIcon from "@mui/icons-material/Close";
-import VolumeUpIcon from "@mui/icons-material/VolumeUp";
+import LibraryMusicOutlinedIcon from "@mui/icons-material/LibraryMusicOutlined";
+import MusicNoteRoundedIcon from "@mui/icons-material/MusicNoteRounded";
+import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
+import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
+import RepeatOneRoundedIcon from "@mui/icons-material/RepeatOneRounded";
+import RepeatRoundedIcon from "@mui/icons-material/RepeatRounded";
+import SearchIcon from "@mui/icons-material/Search";
+import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
+import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
+import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
+import StopRoundedIcon from "@mui/icons-material/StopRounded";
+import VolumeDownRoundedIcon from "@mui/icons-material/VolumeDownRounded";
+import VolumeOffRoundedIcon from "@mui/icons-material/VolumeOffRounded";
+import VolumeUpRoundedIcon from "@mui/icons-material/VolumeUpRounded";
 import { buildWebSocketUrl } from "../../../utils/api";
 import { libraryLabel, listLibraryFiles } from "../../../utils/libraryFiles";
 import {
@@ -38,6 +33,11 @@ import {
 } from "./streamAudio";
 import { useSessionState } from "../moduleSession";
 import { notify } from "../../../utils/notify";
+import { Scrubber } from "../movie/PlayerControls";
+import { ArtTile, Equalizer, formatFileSize, formatTime, parseTrack, trackHue } from "./musicUi";
+
+const MUTED = "rgba(255, 255, 255, 0.62)";
+const REPEAT_MODES = ["all", "one", "off"];
 
 // The toolbar window and the dashboard card are separate mounts. Playback
 // lives here so moving the player does not pause the song.
@@ -127,12 +127,11 @@ export default function MusicPlayerModule({
   const [isCasting, setIsCasting] = useState(
     () => !!musicHandoff.snapshot?.isCasting
   );
-  const [showSearch, setShowSearch] = useSessionState("music", "showSearch", false);
-  const searchInputRef = useRef(null);
-
-  useEffect(() => {
-    if (showSearch) searchInputRef.current?.focus();
-  }, [showSearch]);
+  // "all" goes round the list, which is what the player always did. "one"
+  // plays the same song again, and "off" stops after the last song.
+  const [shuffle, setShuffle] = useSessionState("music", "shuffle", false);
+  const [repeat, setRepeat] = useSessionState("music", "repeat", "all");
+  const lastVolumeRef = useRef(0.7);
 
   const shared = musicRefs();
   const audioRef = shared.audio;
@@ -813,19 +812,55 @@ export default function MusicPlayerModule({
     stopInProgressRef.current = false;
   };
 
+  const randomIndex = () => {
+    if (musicFiles.length < 2) return 0;
+    let next = currentTrackIndex;
+    while (next === currentTrackIndex) next = Math.floor(Math.random() * musicFiles.length);
+    return next;
+  };
+
   // Handle skip next
   const handleSkipNext = () => {
     if (musicFiles.length === 0) return;
-    const nextIndex = (currentTrackIndex + 1) % musicFiles.length;
+    const nextIndex = shuffle ? randomIndex() : (currentTrackIndex + 1) % musicFiles.length;
     handleSelectTrack(musicFiles[nextIndex], nextIndex);
   };
 
-  // Handle skip previous
+  // A song that reaches its end follows the repeat setting. The Next button
+  // always moves on.
+  const handleTrackEnded = () => {
+    if (musicFiles.length === 0) return;
+    if (repeat === "one" && currentTrack) {
+      handleSelectTrack(currentTrack, currentTrackIndex);
+      return;
+    }
+    if (repeat === "off" && !shuffle && currentTrackIndex >= musicFiles.length - 1) {
+      handleStop();
+      return;
+    }
+    handleSkipNext();
+  };
+
+  // Previous goes back to the start of the song first, then to the song before.
   const handleSkipPrevious = () => {
     if (musicFiles.length === 0) return;
+    if (currentTime > 3 && applySeek(0)) return;
     const prevIndex =
       currentTrackIndex <= 0 ? musicFiles.length - 1 : currentTrackIndex - 1;
     handleSelectTrack(musicFiles[prevIndex], prevIndex);
+  };
+
+  const cycleRepeat = () => {
+    setRepeat((mode) => REPEAT_MODES[(REPEAT_MODES.indexOf(mode) + 1) % REPEAT_MODES.length]);
+  };
+
+  const toggleMute = () => {
+    if (volume > 0) {
+      lastVolumeRef.current = volume;
+      handleVolumeChange(null, 0);
+    } else {
+      handleVolumeChange(null, (lastVolumeRef.current || 0.7) * 100);
+    }
   };
 
   // Handle volume change
@@ -970,18 +1005,9 @@ export default function MusicPlayerModule({
     }
   }, [isPlaying, isPaused, onMusicPlaybackChange]);
 
-  // Format time in MM:SS
-  const formatTime = (seconds) => {
-    if (!seconds || isNaN(seconds) || !isFinite(seconds)) return "0:00";
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${mins}:${secs.toString().padStart(2, "0")}`;
-  };
-
   const trackMetaLabel = (() => {
     if (!currentTrack) return "";
     const parts = [];
-    if (duration > 0) parts.push(formatTime(duration));
     if (trackMeta?.bitrate > 0) {
       parts.push(`${Math.round(trackMeta.bitrate / 1000)} kbps`);
     }
@@ -992,13 +1018,6 @@ export default function MusicPlayerModule({
     return parts.join(" · ");
   })();
 
-  // Format file size
-  const formatFileSize = (bytes) => {
-    if (bytes < 1024) return bytes + " B";
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
-    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
-  };
-
   musicHandoff.ui = {
     owner,
     setDuration,
@@ -1007,7 +1026,7 @@ export default function MusicPlayerModule({
     setIsPaused,
     setTrackMeta,
     setIsCasting,
-    skipNext: handleSkipNext,
+    skipNext: handleTrackEnded,
   };
   musicHandoff.snapshot = {
     currentTrack,
@@ -1042,6 +1061,390 @@ export default function MusicPlayerModule({
         onDelete: handleDeleteModule,
       };
 
+  const root = config?.musicDir || "/music";
+  const playing = isPlaying && !isPaused;
+  const hasTracks = musicFiles.length > 0;
+  const nowInfo = currentTrack ? parseTrack(currentTrack, root) : null;
+  const shownTime = isSeekingRef.current && seekPreviewTime !== null ? seekPreviewTime : currentTime;
+  const quiet = volume === 0;
+  const VolumeIcon = quiet ? VolumeOffRoundedIcon : volume < 0.5 ? VolumeDownRoundedIcon : VolumeUpRoundedIcon;
+  const WIDE = "@container music (min-width: 720px)";
+
+  const smallButton = (label, onClick, icon, { active = false, disabled = false, tone } = {}) => (
+    <Tooltip title={label} disableTouchListener>
+      <span>
+        <IconButton
+          aria-label={label}
+          onClick={onClick}
+          disabled={disabled}
+          sx={{
+            width: 40,
+            height: 40,
+            color: active ? tone || "primary.main" : "rgba(255,255,255,0.75)",
+            "&:hover": { bgcolor: "rgba(255,255,255,0.08)" },
+            "&.Mui-disabled": { color: "rgba(255,255,255,0.25)" },
+            "& svg": { fontSize: 22 },
+          }}
+        >
+          {icon}
+        </IconButton>
+      </span>
+    </Tooltip>
+  );
+
+  const nowPlaying = (
+    <Box
+      sx={{
+        position: "relative",
+        overflow: "hidden",
+        flex: "0 0 auto",
+        boxSizing: "border-box",
+        display: "flex",
+        flexDirection: "column",
+        gap: 1,
+        p: 1.5,
+        borderRadius: 2,
+        bgcolor: "rgba(255,255,255,0.035)",
+        border: "1px solid rgba(255,255,255,0.06)",
+        [WIDE]: { width: 320, alignSelf: "stretch", justifyContent: "center", gap: 1.5, p: 2 },
+      }}
+    >
+      {nowInfo ? (
+        <Box
+          aria-hidden="true"
+          sx={{
+            position: "absolute",
+            inset: 0,
+            pointerEvents: "none",
+            opacity: 0.22,
+            background: `radial-gradient(120% 90% at 0% 0%, hsl(${trackHue(nowInfo)} 70% 50%), transparent 60%)`,
+          }}
+        />
+      ) : null}
+      <Box
+        sx={{
+          position: "relative",
+          display: "flex",
+          alignItems: "center",
+          gap: 1.5,
+          minWidth: 0,
+          [WIDE]: { flexDirection: "column", textAlign: "center", gap: 2 },
+        }}
+      >
+        {nowInfo ? (
+          <ArtTile info={nowInfo} size={64} sx={{ [WIDE]: { width: 168, height: 168, fontSize: 64 } }} />
+        ) : (
+          <Box
+            sx={{
+              width: 64,
+              height: 64,
+              flex: "0 0 auto",
+              borderRadius: 2,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              bgcolor: "rgba(255,255,255,0.06)",
+              color: "rgba(255,255,255,0.4)",
+              [WIDE]: { width: 168, height: 168, "& svg": { fontSize: 64 } },
+            }}
+          >
+            <MusicNoteRoundedIcon sx={{ fontSize: 30 }} />
+          </Box>
+        )}
+        <Box sx={{ minWidth: 0, flex: "1 1 auto", [WIDE]: { width: "100%" } }}>
+          <Typography
+            sx={{
+              fontSize: "1.0625rem",
+              fontWeight: 700,
+              lineHeight: 1.3,
+              overflow: "hidden",
+              display: "-webkit-box",
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: "vertical",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {nowInfo ? nowInfo.title : "Nothing playing"}
+          </Typography>
+          <Typography noWrap sx={{ fontSize: "0.875rem", color: MUTED }}>
+            {nowInfo ? nowInfo.artist || "Unknown artist" : hasTracks ? "Pick a song to start" : "Your songs will show up here"}
+          </Typography>
+          {trackMetaLabel || isCasting ? (
+            <Typography
+              noWrap
+              sx={{ fontSize: "0.75rem", color: "rgba(255,255,255,0.45)", mt: 0.25, fontVariantNumeric: "tabular-nums" }}
+            >
+              {[isCasting ? "Casting" : "", trackMetaLabel].filter(Boolean).join(" · ")}
+            </Typography>
+          ) : null}
+        </Box>
+        {playing ? (
+          <Box sx={{ color: "primary.main", display: "flex", [WIDE]: { display: "none" } }}>
+            <Equalizer size={18} />
+          </Box>
+        ) : null}
+      </Box>
+
+      <Box sx={{ position: "relative" }}>
+        <Scrubber
+          value={Math.min(shownTime, duration || 0)}
+          duration={duration}
+          disabled={!currentTrack || !(duration > 0)}
+          onScrub={(value) => handleSeekChange(null, value)}
+          onCommit={(value) => handleSeekCommit(null, value)}
+        />
+        <Box
+          sx={{
+            display: "flex",
+            justifyContent: "space-between",
+            mt: -0.25,
+            fontSize: "0.75rem",
+            color: MUTED,
+            fontVariantNumeric: "tabular-nums",
+            opacity: duration > 0 ? 1 : 0.6,
+          }}
+        >
+          <span>{formatTime(shownTime)}</span>
+          <span>{formatTime(duration)}</span>
+        </Box>
+      </Box>
+
+      <Box sx={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center", gap: 0.5 }}>
+        {smallButton(shuffle ? "Shuffle is on" : "Shuffle", () => setShuffle((on) => !on), <ShuffleRoundedIcon />, {
+          active: shuffle,
+          disabled: !hasTracks,
+        })}
+        {smallButton("Previous", handleSkipPrevious, <SkipPreviousRoundedIcon sx={{ fontSize: "28px !important" }} />, {
+          active: true,
+          tone: "#fff",
+          disabled: !hasTracks || !currentTrack,
+        })}
+        <Tooltip title={playing ? "Pause" : "Play"} disableTouchListener>
+          <span>
+            <IconButton
+              aria-label={playing ? "Pause" : "Play"}
+              onClick={handlePlayPause}
+              disabled={!hasTracks}
+              sx={{
+                width: 56,
+                height: 56,
+                mx: 0.5,
+                bgcolor: "primary.main",
+                color: "#000",
+                boxShadow: "0 6px 18px rgba(0,0,0,0.4)",
+                transition: "transform 120ms ease, background-color 160ms ease",
+                "&:hover": { bgcolor: "primary.light", transform: "scale(1.05)" },
+                "&:active": { transform: "scale(0.96)" },
+                "&.Mui-disabled": { bgcolor: "rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.3)", boxShadow: "none" },
+                "& svg": { fontSize: 34 },
+              }}
+            >
+              {playing ? <PauseRoundedIcon /> : <PlayArrowRoundedIcon />}
+            </IconButton>
+          </span>
+        </Tooltip>
+        {smallButton("Next", handleSkipNext, <SkipNextRoundedIcon sx={{ fontSize: "28px !important" }} />, {
+          active: true,
+          tone: "#fff",
+          disabled: !hasTracks || !currentTrack,
+        })}
+        {smallButton(
+          repeat === "one" ? "Repeating this song" : repeat === "all" ? "Repeating all songs" : "Repeat is off",
+          cycleRepeat,
+          repeat === "one" ? <RepeatOneRoundedIcon /> : <RepeatRoundedIcon />,
+          { active: repeat !== "off", disabled: !hasTracks }
+        )}
+      </Box>
+
+      <Box sx={{ position: "relative", display: "flex", alignItems: "center", gap: 0.5, opacity: isCasting ? 0.6 : 1 }}>
+        {smallButton(quiet ? "Unmute" : "Mute", toggleMute, <VolumeIcon />, { disabled: isCasting })}
+        <Slider
+          aria-label="Volume"
+          value={volume * 100}
+          onChange={handleVolumeChange}
+          disabled={isCasting}
+          min={0}
+          max={100}
+          step={1}
+          size="small"
+          sx={{
+            flex: "1 1 auto",
+            minWidth: 0,
+            maxWidth: 160,
+            mx: 0.75,
+            color: "#fff",
+            "& .MuiSlider-rail": { opacity: 0.25 },
+            "& .MuiSlider-thumb": {
+              width: 12,
+              height: 12,
+              "&:hover, &.Mui-focusVisible, &.Mui-active": { boxShadow: "0 0 0 6px rgba(255,255,255,0.16)" },
+            },
+          }}
+        />
+        <Box sx={{ flex: "1 1 auto" }} />
+        {smallButton("Stop", handleStop, <StopRoundedIcon />, { disabled: !isPlaying })}
+        {smallButton(isCasting ? "Casting" : "Cast to a device", handleCast, <CastRoundedIcon />, {
+          active: isCasting,
+          tone: "success.main",
+          disabled: !currentTrack,
+        })}
+      </Box>
+    </Box>
+  );
+
+  const trackList = (
+    <Box sx={{ flex: "1 1 auto", minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 1 }}>
+      {hasTracks ? (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flex: "0 0 auto" }}>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              px: 1.5,
+              height: 36,
+              flex: "1 1 auto",
+              minWidth: 0,
+              borderRadius: 5,
+              bgcolor: "rgba(255,255,255,0.07)",
+              border: "1px solid transparent",
+              "&:focus-within": { borderColor: "primary.main", bgcolor: "rgba(255,255,255,0.1)" },
+            }}
+          >
+            <SearchIcon sx={{ fontSize: 20, color: MUTED }} />
+            <InputBase
+              value={searchQuery || ""}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setSearchQuery("");
+              }}
+              placeholder="Search songs"
+              autoComplete="off"
+              inputProps={{ "aria-label": "Search songs" }}
+              sx={{ flex: "1 1 auto", minWidth: 0, fontSize: "0.875rem" }}
+            />
+            {hasSearchFilter ? (
+              <IconButton size="small" aria-label="Clear search" onClick={() => setSearchQuery("")} sx={{ mr: -0.75 }}>
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            ) : null}
+          </Box>
+          <Typography sx={{ fontSize: "0.75rem", color: MUTED, whiteSpace: "nowrap", flex: "0 0 auto" }}>
+            {hasSearchFilter ? `${filteredMusicFiles.length} of ${musicFiles.length}` : `${musicFiles.length} ${musicFiles.length === 1 ? "song" : "songs"}`}
+          </Typography>
+        </Box>
+      ) : null}
+
+      {/* A finger scroll stays a scroll. A mouse drag moves the card. */}
+      <Box
+        data-dnd-scroll="true"
+        sx={{
+          flex: "1 1 auto",
+          minHeight: 0,
+          overflowY: "auto",
+          overflowX: "hidden",
+          touchAction: "pan-y",
+          pr: 0.5,
+          ...moduleScrollbarSx,
+        }}
+      >
+        {loading || (!listed && deviceOnline) ? (
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
+            {[0, 1, 2, 3, 4].map((key) => (
+              <Box key={key} sx={{ display: "flex", alignItems: "center", gap: 1.25, px: 1, py: 0.75 }}>
+                <Skeleton variant="rounded" width={40} height={40} sx={{ borderRadius: 1.25, flex: "0 0 auto" }} />
+                <Box sx={{ flex: "1 1 auto" }}>
+                  <Skeleton width="60%" />
+                  <Skeleton width="35%" />
+                </Box>
+              </Box>
+            ))}
+          </Box>
+        ) : !listed ? null : filteredMusicFiles.length === 0 ? (
+          <Box sx={{ py: 5, px: 2, textAlign: "center", color: MUTED }}>
+            <LibraryMusicOutlinedIcon sx={{ fontSize: 40, opacity: 0.6, mb: 1 }} />
+            <Typography sx={{ fontWeight: 600, color: "text.primary" }}>
+              {hasTracks ? "No songs match" : "No music yet"}
+            </Typography>
+            <Typography sx={{ fontSize: "0.875rem", mt: 0.5 }}>
+              {hasTracks ? `Nothing matches “${(searchQuery || "").trim()}”.` : `Add songs to ${root} and they will show up here.`}
+            </Typography>
+          </Box>
+        ) : (
+          <Box role="list" sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
+            {filteredMusicFiles.map((file) => {
+              const info = parseTrack(file, root);
+              const active = currentTrack?.path === file?.path;
+              return (
+                <ButtonBase
+                  key={file?.path || file?.name}
+                  role="listitem"
+                  aria-current={active ? "true" : undefined}
+                  aria-label={`Play ${info.title}${info.artist ? ` by ${info.artist}` : ""}`}
+                  onClick={() =>
+                    handleSelectTrack(
+                      file,
+                      musicFiles.findIndex((f) => f?.path === file?.path)
+                    )
+                  }
+                  sx={(theme) => ({
+                    width: "100%",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "flex-start",
+                    gap: 1.25,
+                    px: 1,
+                    py: 0.75,
+                    minHeight: 52,
+                    borderRadius: 1.5,
+                    textAlign: "left",
+                    bgcolor: active ? alpha(theme.palette.primary.main, 0.1) : "transparent",
+                    transition: "background-color 160ms ease",
+                    "&:hover": { bgcolor: active ? alpha(theme.palette.primary.main, 0.14) : "rgba(255,255,255,0.05)" },
+                    "&:hover .row-play": { opacity: 1 },
+                    "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 },
+                  })}
+                >
+                  <Box sx={{ position: "relative", width: 40, height: 40, flex: "0 0 auto" }}>
+                    <ArtTile info={info} size={40} />
+                    <Box
+                      className={active ? undefined : "row-play"}
+                      sx={{
+                        position: "absolute",
+                        inset: 0,
+                        borderRadius: 1.25,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        bgcolor: "rgba(0,0,0,0.6)",
+                        color: active ? "primary.main" : "#fff",
+                        opacity: active ? 1 : 0,
+                        transition: "opacity 160ms ease",
+                      }}
+                    >
+                      {active ? <Equalizer moving={playing} size={16} /> : <PlayArrowRoundedIcon sx={{ fontSize: 24 }} />}
+                    </Box>
+                  </Box>
+                  <Box sx={{ minWidth: 0, flex: "1 1 auto" }}>
+                    <Typography noWrap sx={{ fontSize: "0.9375rem", fontWeight: 600, lineHeight: 1.3, color: active ? "primary.main" : "text.primary" }}>
+                      {info.title}
+                    </Typography>
+                    <Typography noWrap sx={{ fontSize: "0.8125rem", color: MUTED, lineHeight: 1.35 }}>
+                      {info.artist || "Unknown artist"}
+                    </Typography>
+                  </Box>
+                  <Typography sx={{ fontSize: "0.75rem", color: "rgba(255,255,255,0.45)", flex: "0 0 auto", fontVariantNumeric: "tabular-nums" }}>
+                    {formatFileSize(file.size)}
+                  </Typography>
+                </ButtonBase>
+              );
+            })}
+          </Box>
+        )}
+      </Box>
+    </Box>
+  );
+
   return (
     <>
       <Frame {...frameProps}>
@@ -1051,542 +1454,36 @@ export default function MusicPlayerModule({
           title={SECTIONS.music.title}
           icon={SECTIONS.music.icon}
           hideTitle={panel}
-          headerActions={
-            <Box
-              component="span"
-              sx={{
-                position: "static",
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                width: { xs: 34, sm: 40 },
-                height: { xs: 34, sm: 40 },
-              }}
-            >
-              {showSearch ? (
-                <Box sx={{ width: { xs: 34, sm: 40 }, height: { xs: 34, sm: 40 } }} />
-              ) : (
-              <Tooltip title="Search songs">
-                <span>
-                  <IconButton
-                    onClick={() => setShowSearch(true)}
-                    aria-label="Search songs"
-                    size="small"
-                    sx={{
-                      color: hasSearchFilter
-                        ? "secondary.main"
-                        : "primary.main",
-                      padding: { xs: "4px", sm: 1 },
-                      minWidth: 0,
-                    }}
-                  >
-                    <SearchIcon sx={{ fontSize: { xs: 18, sm: 22 } }} />
-                  </IconButton>
-                </span>
-              </Tooltip>
-              )}
-
-              <Box
-                component="span"
-                sx={{
-                  position: "absolute",
-                  right: 0,
-                  top: "50%",
-                  transform: "translateY(-50%)",
-                  zIndex: 2,
-                  boxSizing: "border-box",
-                  display: showSearch ? "block" : "none",
-                  width: "min(100%, 360px)",
-                  maxWidth: "100%",
-                }}
-              >
-                <TextField
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search…"
-                  size="small"
-                  autoComplete="off"
-                  inputRef={searchInputRef}
-                  sx={{
-                    width: "100%",
-                    maxWidth: "100%",
-                    minWidth: 0,
-                    boxSizing: "border-box",
-                    "& .MuiInputBase-root": {
-                      boxSizing: "border-box",
-                      height: { xs: 32, sm: 36 },
-                      fontSize: { xs: "0.8rem", sm: "0.85rem" },
-                      backgroundColor: "background.paper",
-                    },
-                  }}
-                  InputProps={{
-                    endAdornment: (
-                      <InputAdornment position="end">
-                        <Tooltip title="Close search">
-                          <span>
-                            <IconButton
-                              size="small"
-                              aria-label="Close search"
-                              onClick={() => {
-                                setShowSearch(false);
-                                setSearchQuery("");
-                              }}
-                              sx={{
-                                color: hasSearchFilter
-                                  ? "secondary.main"
-                                  : "primary.main",
-                              }}
-                            >
-                              <CloseIcon fontSize="small" />
-                            </IconButton>
-                          </span>
-                        </Tooltip>
-                      </InputAdornment>
-                    ),
-                  }}
-                />
-              </Box>
-            </Box>
-          }
         >
-        <Box
-          sx={{
-            width: "100%",
-            maxWidth: "100%",
-            boxSizing: "border-box",
-            flex: "1 1 auto",
-            minHeight: 0,
-            display: "flex",
-            flexDirection: "column",
-            gap: { xs: 0.5, sm: 1 },
-            overflow: "hidden",
-          }}
-        >
-          {/* Current track display */}
           <Box
             sx={{
               width: "100%",
               maxWidth: "100%",
               boxSizing: "border-box",
-              flex: "0 0 auto",
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "stretch",
-              justifyContent: "flex-start",
-              backgroundColor: "rgba(0, 0, 0, 0.12)",
-              borderRadius: 1,
-              padding: { xs: "6px", sm: 1.25 },
-              position: "relative",
-            }}
-          >
-            <Typography
-              variant="body2"
-              align="center"
-              sx={{
-                fontWeight: "bold",
-                fontSize: { xs: "1rem", sm: "0.9rem" },
-                lineHeight: 1.35,
-                width: "100%",
-                flex: "0 0 auto",
-                whiteSpace: "normal",
-                overflowWrap: "anywhere",
-                textAlign: "center",
-              }}
-            >
-              {currentTrack ? currentTrack.name : "No track selected"}
-            </Typography>
-            {trackMetaLabel ? (
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                align="center"
-                sx={{
-                  fontSize: { xs: "0.8125rem", sm: "0.75rem" },
-                  lineHeight: 1.3,
-                  width: "100%",
-                  flex: "0 0 auto",
-                  mt: 0.25,
-                  textAlign: "center",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {trackMetaLabel}
-              </Typography>
-            ) : null}
-
-            <Box
-              sx={{
-                width: "100%",
-                maxWidth: "100%",
-                boxSizing: "border-box",
-                mt: 0.25,
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "stretch",
-                gap: 0.5,
-              }}
-            >
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: { xs: 0.5, sm: 1 },
-                }}
-              >
-                <Tooltip
-                  title={!deviceOnline ? "Device Offline" : "Previous Track"}
-                >
-                  <span>
-                    <IconButton
-                      onClick={handleSkipPrevious}
-                      aria-label="Previous Track"
-                      disabled={musicFiles.length === 0 || !currentTrack}
-                      size="small"
-                      sx={{
-                        color:
-                          musicFiles.length === 0 || !currentTrack
-                            ? "text.disabled"
-                            : "primary.main",
-                        padding: { xs: "8px", sm: 1 },
-                        minWidth: 44,
-                        minHeight: 44,
-                      }}
-                    >
-                      <SkipPreviousIcon sx={{ fontSize: { xs: 24, sm: 22 } }} />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-
-                <Tooltip title={isPlaying && !isPaused ? "Pause" : "Play"}>
-                  <span>
-                    <IconButton
-                      onClick={handlePlayPause}
-                      aria-label={isPlaying && !isPaused ? "Pause" : "Play"}
-                      disabled={musicFiles.length === 0}
-                      sx={{
-                        color:
-                          musicFiles.length === 0
-                            ? "text.disabled"
-                            : "primary.main",
-                        padding: { xs: "8px", sm: 1 },
-                        minWidth: 48,
-                        minHeight: 48,
-                      }}
-                    >
-                      {isPlaying && !isPaused ? (
-                        <PauseIcon sx={{ fontSize: { xs: 36, sm: 36 } }} />
-                      ) : (
-                        <PlayArrowIcon sx={{ fontSize: { xs: 36, sm: 36 } }} />
-                      )}
-                    </IconButton>
-                  </span>
-                </Tooltip>
-
-                <Tooltip title="Stop">
-                  <span>
-                    <IconButton
-                      onClick={handleStop}
-                      aria-label="Stop"
-                      disabled={!isPlaying}
-                      size="small"
-                      sx={{
-                        color: !isPlaying ? "text.disabled" : "error.main",
-                        padding: { xs: "8px", sm: 1 },
-                        minWidth: 44,
-                        minHeight: 44,
-                      }}
-                    >
-                      <StopIcon sx={{ fontSize: { xs: 24, sm: 22 } }} />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-
-                <Tooltip title="Next Track">
-                  <span>
-                    <IconButton
-                      onClick={handleSkipNext}
-                      aria-label="Next Track"
-                      disabled={musicFiles.length === 0 || !currentTrack}
-                      size="small"
-                      sx={{
-                        color:
-                          musicFiles.length === 0 || !currentTrack
-                            ? "text.disabled"
-                            : "primary.main",
-                        padding: { xs: "8px", sm: 1 },
-                        minWidth: 44,
-                        minHeight: 44,
-                      }}
-                    >
-                      <SkipNextIcon sx={{ fontSize: { xs: 24, sm: 22 } }} />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              </Box>
-
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: { xs: "column", sm: "row" },
-                  alignItems: "center",
-                  gap: { xs: 0.5, sm: 0.75 },
-                  width: "100%",
-                  minWidth: 0,
-                }}
-              >
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1,
-                  width: "100%",
-                  minWidth: 0,
-                  flex: { sm: "1 1 auto" },
-                }}
-              >
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                sx={{
-                  fontSize: { xs: "0.8125rem", sm: "0.7rem" },
-                  flex: "0 0 auto",
-                  textAlign: "left",
-                  opacity: duration > 0 ? 1 : 0.6,
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {formatTime(
-                  isSeekingRef.current && seekPreviewTime !== null
-                    ? seekPreviewTime
-                    : currentTime
-                )}
-              </Typography>
-
-              <Slider
-                value={
-                  isSeekingRef.current && seekPreviewTime !== null
-                    ? seekPreviewTime
-                    : currentTime
-                }
-                onChange={handleSeekChange}
-                onChangeCommitted={handleSeekCommit}
-                min={0}
-                max={duration > 0 ? duration : 0}
-                step={0.25}
-                size="small"
-                disabled={!currentTrack || !(duration > 0)}
-                sx={{
-                  flex: "1 1 auto",
-                  width: "auto",
-                  minWidth: 0,
-                  mx: 0.25,
-                  "& .MuiSlider-thumb": {
-                    width: { xs: 16, sm: 12 },
-                    height: { xs: 16, sm: 12 },
-                  },
-                  "& .MuiSlider-track": {
-                    height: { xs: 4, sm: 3 },
-                  },
-                  "& .MuiSlider-rail": {
-                    height: { xs: 4, sm: 3 },
-                    opacity: 0.3,
-                  },
-                }}
-              />
-
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                sx={{
-                  fontSize: { xs: "0.8125rem", sm: "0.7rem" },
-                  flex: "0 0 auto",
-                  textAlign: "right",
-                  opacity: duration > 0 ? 1 : 0.6,
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {formatTime(duration)}
-              </Typography>
-              </Box>
-
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  // Keeps its own width beside the seek bar so the cast button is never cut off.
-                  flex: { xs: "1 1 auto", sm: "0 0 auto" },
-                  gap: 0.75,
-                  minWidth: { xs: 0, sm: "min-content" },
-                  width: { xs: "100%", sm: "auto" },
-                  maxWidth: { xs: "100%", sm: "46%" },
-                  opacity: isCasting ? 0.5 : 1,
-                }}
-              >
-                  <VolumeUpIcon sx={{ fontSize: { xs: 22, sm: 20 }, flex: "0 0 auto" }} />
-                  <Slider
-                    value={volume * 100}
-                    onChange={handleVolumeChange}
-                    disabled={isCasting}
-                    min={0}
-                    max={100}
-                    step={1}
-                    size="small"
-                    color="secondary"
-                    sx={{
-                      width: "auto",
-                      flex: "1 1 72px",
-                      minWidth: { xs: 0, sm: 48 },
-                      maxWidth: { xs: "none", sm: 96 },
-                      "& .MuiSlider-thumb": {
-                        width: { xs: 16, sm: 12 },
-                        height: { xs: 16, sm: 12 },
-                      },
-                      "& .MuiSlider-track": {
-                        height: { xs: 4, sm: 3 },
-                      },
-                      "& .MuiSlider-rail": {
-                        height: { xs: 4, sm: 3 },
-                        opacity: 0.3,
-                      },
-                    }}
-                  />
-                  <Tooltip
-                    title={
-                      isCasting
-                        ? "Casting (click to disconnect)"
-                        : "Cast to Device"
-                    }
-                    disableTouchListener
-                  >
-                    <span>
-                      <IconButton
-                        onClick={handleCast}
-                        aria-label={isCasting ? "Casting (click to disconnect)" : "Cast to Device"}
-                        disabled={!currentTrack}
-                        size="small"
-                        sx={{
-                          color: !currentTrack
-                            ? "text.disabled"
-                            : isCasting
-                            ? "success.main"
-                            : "primary.main",
-                          padding: { xs: "8px", sm: 0.75 },
-                          minWidth: { xs: 44, sm: 0 },
-                          minHeight: { xs: 44, sm: 0 },
-                        }}
-                      >
-                        <CastIcon sx={{ fontSize: { xs: 22, sm: 22 } }} />
-                      </IconButton>
-                    </span>
-                  </Tooltip>
-              </Box>
-              </Box>
-            </Box>
-          </Box>
-
-          {/* Track list. A finger scroll stays a scroll. A mouse drag moves the card. */}
-          <Box
-            data-dnd-scroll="true"
-            sx={{
-              width: "100%",
-              maxWidth: "100%",
-              boxSizing: "border-box",
-              overflow: "auto",
-              touchAction: "pan-y",
-              backgroundColor: "rgba(0, 0, 0, 0.1)",
-              borderRadius: 1,
               flex: "1 1 auto",
               minHeight: 0,
-              ...moduleScrollbarSx,
+              display: "flex",
+              overflow: "hidden",
+              textAlign: "left",
+              containerType: "inline-size",
+              containerName: "music",
             }}
           >
-            {loading || (!listed && deviceOnline) ? (
-              <Box
-                sx={{
-                  display: "flex",
-                  justifyContent: "center",
-                  alignItems: "center",
-                  padding: { xs: 1.5, sm: 4 },
-                }}
-              >
-                <CircularProgress size={20} />
-              </Box>
-            ) : !listed ? null : filteredMusicFiles.length === 0 ? (
-              <Box sx={{ padding: { xs: 1, sm: 2 }, textAlign: "center" }}>
-                <Typography
-                  variant="body2"
-                  color="text.secondary"
-                  sx={{ fontSize: { xs: "0.9375rem", sm: "0.875rem" }, lineHeight: 1.4 }}
-                >
-                  {musicFiles.length === 0
-                    ? `No music files found in ${config?.musicDir || "/music"}`
-                    : "No matches"}
-                </Typography>
-              </Box>
-            ) : (
-              <List dense sx={{ py: { xs: 0, sm: 1 }, width: "100%" }}>
-                {filteredMusicFiles.map((file) => (
-                  <ListItem
-                    key={file?.path || file?.name}
-                    disablePadding
-                    sx={{ width: "100%" }}
-                  >
-                    <ListItemButton
-                      selected={currentTrack?.path === file?.path}
-                      onClick={() =>
-                        handleSelectTrack(
-                          file,
-                          musicFiles.findIndex((f) => f?.path === file?.path)
-                        )
-                      }
-                      sx={{
-                        py: { xs: 1, sm: 1 },
-                        px: { xs: 1.25, sm: 2 },
-                        minHeight: { xs: 48, sm: 48 },
-                        width: "100%",
-                        overflow: "hidden",
-                      }}
-                    >
-                      <ListItemText
-                        primary={libraryLabel(file, config?.musicDir || "/music")}
-                        secondary={formatFileSize(file.size)}
-                        sx={{
-                          overflow: "hidden",
-                          width: "100%",
-                          flex: "1 1 auto",
-                        }}
-                        primaryTypographyProps={{
-                          sx: {
-                            fontSize: { xs: "0.9375rem", sm: "0.875rem" },
-                            lineHeight: 1.3,
-                            whiteSpace: "normal",
-                            overflowWrap: "anywhere",
-                            display: "-webkit-box",
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: "vertical",
-                            overflow: "hidden",
-                            width: "100%",
-                          },
-                        }}
-                        secondaryTypographyProps={{
-                          sx: {
-                            fontSize: { xs: "0.8125rem", sm: "0.75rem" },
-                            lineHeight: { xs: 1.35, sm: 1.5 },
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                            display: "block",
-                          },
-                        }}
-                      />
-                    </ListItemButton>
-                  </ListItem>
-                ))}
-              </List>
-            )}
+            <Box
+              sx={{
+                flex: "1 1 auto",
+                minWidth: 0,
+                minHeight: 0,
+                display: "flex",
+                flexDirection: "column",
+                gap: 1.5,
+                [WIDE]: { flexDirection: "row", gap: 2 },
+              }}
+            >
+              {nowPlaying}
+              {trackList}
+            </Box>
           </Box>
-        </Box>
         </InfoCard>
       </Frame>
     </>

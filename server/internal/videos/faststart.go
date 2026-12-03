@@ -40,6 +40,32 @@ type headerCache struct {
 	inflight map[string]*headerWait
 }
 
+// headerBudget is how many bytes of moved indexes are kept in memory. One
+// index is a few megabytes for a long movie and can be 32. A board with
+// 512 MB cannot spare what a board with 8 GB can.
+func headerBudget() int {
+	if smallMachine() {
+		return 24 << 20
+	}
+	return 96 << 20
+}
+
+// trim drops the oldest indexes until the rest fit the budget. The newest
+// one always stays, even when it is over the budget on its own: the video
+// that is playing needs it for every seek.
+func (c *headerCache) trim(budget int) {
+	total := 0
+	for _, key := range c.order {
+		total += len(c.items[key].prefix)
+	}
+	for len(c.order) > 1 && (len(c.order) > 8 || total > budget) {
+		drop := c.order[0]
+		total -= len(c.items[drop].prefix)
+		c.order = c.order[1:]
+		delete(c.items, drop)
+	}
+}
+
 func (c *headerCache) get(key string, build func() *playHeader) *playHeader {
 	c.mu.Lock()
 	if h, ok := c.items[key]; ok {
@@ -65,11 +91,7 @@ func (c *headerCache) get(key string, build func() *playHeader) *playHeader {
 	if _, ok := c.items[key]; !ok {
 		c.items[key] = h
 		c.order = append(c.order, key)
-		if len(c.order) > 8 {
-			drop := c.order[0]
-			c.order = c.order[1:]
-			delete(c.items, drop)
-		}
+		c.trim(headerBudget())
 	}
 	close(w.done)
 	c.mu.Unlock()
@@ -339,15 +361,14 @@ func (r *relocated) Read(p []byte) (int, error) {
 			return n, nil
 		}
 	}
+	// One positioned read. The file's own offset is never moved, so a read
+	// costs a single system call instead of a seek and a read.
 	disk := r.dataOff + (r.pos - int64(len(r.prefix)))
-	if _, err := r.f.Seek(disk, io.SeekStart); err != nil {
-		return n, err
-	}
 	want := r.size - r.pos
 	if int64(len(p)) > want {
 		p = p[:want]
 	}
-	copied, err := r.f.Read(p)
+	copied, err := r.f.ReadAt(p, disk)
 	r.pos += int64(copied)
 	n += copied
 	if err == io.EOF && n > 0 {

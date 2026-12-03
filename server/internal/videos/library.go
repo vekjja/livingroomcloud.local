@@ -137,20 +137,24 @@ type Item struct {
 
 type entry struct {
 	Item
-	full      string
-	stamp     string
-	since     time.Time
-	target    string
-	legacy    string
-	moveOnly  bool
-	info      MovieInfo
-	probe     probe
-	started   time.Time
-	proc      *os.Process
-	limit     *cpuLimit
-	part      string
-	held      bool
-	waiting   bool
+	full     string
+	stamp    string
+	since    time.Time
+	target   string
+	legacy   string
+	moveOnly bool
+	info     MovieInfo
+	probe    probe
+	started  time.Time
+	proc     *os.Process
+	limit    *cpuLimit
+	part     string
+	held     bool
+	waiting  bool
+	// hardware: the running encode uses the encoder chip.
+	// software: the chip failed on this video, so it is not tried again.
+	hardware  bool
+	software  bool
 	removed   bool
 	done      chan error
 	yield     chan struct{}
@@ -190,6 +194,9 @@ type Library struct {
 	entries     map[string]*entry
 	wake        chan struct{}
 	posterTried map[string]bool
+	// life is Run's context. Work that outlasts one request stops with it.
+	life         context.Context
+	tracksPruned time.Time
 
 	scanned  bool
 	summary  string
@@ -1214,6 +1221,9 @@ func (l *Library) poke() {
 // so new files show up without a restart, or every 10 while a file is still
 // copying. It returns when ctx is done.
 func (l *Library) Run(ctx context.Context) {
+	l.mu.Lock()
+	l.life = ctx
+	l.mu.Unlock()
 	for {
 		l.scan(ctx)
 		for ctx.Err() == nil {
@@ -1496,6 +1506,7 @@ func (l *Library) scan(ctx context.Context) {
 	if len(files) > 0 {
 		l.prune(keep)
 	}
+	l.pruneTracks()
 }
 
 // applyCatalog fills season and episode data that the file name no longer shows.
@@ -2039,10 +2050,7 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 	} else if e.proc != nil && e.part != "" {
 		tmp = e.part
 		slog.Info("🎬 video convert resumed", "path", e.Path, "progress", e.Progress)
-		err = l.transcode(ctx, e, tmp)
-		if err == nil {
-			err = verify(ctx, tmp, e.Duration)
-		}
+		err = l.transcodeChecked(ctx, e, tmp)
 	} else if tmp == "" {
 		if mkErr := os.MkdirAll(filepath.Dir(e.target), 0o755); mkErr != nil {
 			err = mkErr
@@ -2052,10 +2060,7 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 			e.part = tmp
 			l.mu.Unlock()
 			slog.Info("🎬 video convert", "path", e.Path, "to", e.target, "changes", strings.Join(e.Changes, ", "))
-			err = l.transcode(ctx, e, tmp)
-			if err == nil {
-				err = verify(ctx, tmp, e.Duration)
-			}
+			err = l.transcodeChecked(ctx, e, tmp)
 		}
 	}
 	if errors.Is(err, errSuspended) {
@@ -2879,8 +2884,57 @@ func (l *Library) onShelf(full string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
+// transcode starts the encode, or continues the one that was paused. The
+// encoder is chosen when the process starts and stays with it.
 func (l *Library) transcode(ctx context.Context, e *entry, out string) error {
-	return l.encode(ctx, e, out, ffmpegArgs(e.full, out, e.probe, planFor(e.probe)))
+	if e.proc != nil {
+		return l.encode(ctx, e, out, nil)
+	}
+	pl := planFor(e.probe)
+	enc := encoderFor(ctx)
+	l.mu.Lock()
+	if e.software {
+		enc.hardware = false
+	}
+	e.hardware = usesHardware(e.probe, pl, enc)
+	chip := e.hardware
+	l.mu.Unlock()
+	if chip {
+		slog.Info("🎬 video convert uses the encoder chip", "path", e.Path)
+	}
+	return l.encode(ctx, e, out, ffmpegArgsFor(e.full, out, e.probe, pl, enc))
+}
+
+// transcodeChecked converts a video and checks the result. A hardware encode
+// that fails, or that writes a file which does not check out, is done again
+// with libx264. The chip is the fast path and never the only one.
+func (l *Library) transcodeChecked(ctx context.Context, e *entry, out string) error {
+	err := l.transcode(ctx, e, out)
+	if err == nil {
+		err = verify(ctx, out, e.Duration)
+	}
+	l.mu.Lock()
+	chip := e.hardware
+	l.mu.Unlock()
+	// A video deleted while it converts ends its encode with an error too.
+	// That is not the chip failing, and there is nothing left to convert.
+	if !chip || errors.Is(err, errSuspended) || ctx.Err() != nil || l.wasRemoved(e) {
+		return err
+	}
+	noteHardware(err == nil)
+	if err == nil {
+		return nil
+	}
+	slog.Warn("🎬 the encoder chip could not convert this video; converting it in software", "path", e.Path, "err", oneLine(err))
+	_ = os.Remove(out)
+	l.mu.Lock()
+	e.hardware, e.software, e.Progress = false, true, 0
+	l.mu.Unlock()
+	err = l.transcode(ctx, e, out)
+	if err == nil {
+		err = verify(ctx, out, e.Duration)
+	}
+	return err
 }
 
 func (l *Library) encode(ctx context.Context, e *entry, out string, args []string) error {
@@ -2950,7 +3004,9 @@ func (l *Library) encode(ctx context.Context, e *entry, out string, args []strin
 		done <- err
 	}()
 	// Stay behind the dashboard, and never take more than 80% of the machine.
+	// The disk is yielded too, so a video being watched is read first.
 	_ = syscall.Setpriority(syscall.PRIO_PROCESS, cmd.Process.Pid, 10)
+	yieldDisk(cmd.Process.Pid)
 	return l.waitEncode(ctx, e, false)
 }
 

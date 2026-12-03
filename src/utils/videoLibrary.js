@@ -190,6 +190,8 @@ export async function fetchVideoTracks(path) {
   return {
     audios: Array.isArray(body?.audios) ? body.audios : [],
     subs: Array.isArray(body?.subs) ? body.subs : [],
+    // The picture's codec: { codec, width, height, tenBit }, or null.
+    video: body?.video && typeof body.video === "object" ? body.video : null,
   };
 }
 

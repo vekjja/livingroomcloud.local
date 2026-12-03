@@ -3,28 +3,29 @@ import Module from "../Module";
 import { resizedModule } from "../moduleConfig";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
-import {
-  Box,
-  Typography,
-  IconButton,
-  Tooltip,
-  CircularProgress,
-  Menu,
-  MenuItem,
-  Slider,
-} from "@mui/material";
-import PlayArrowIcon from "@mui/icons-material/PlayArrow";
-import PauseIcon from "@mui/icons-material/Pause";
-import StopIcon from "@mui/icons-material/Stop";
-import SkipNextIcon from "@mui/icons-material/SkipNext";
-import SkipPreviousIcon from "@mui/icons-material/SkipPrevious";
-import VolumeUpIcon from "@mui/icons-material/VolumeUp";
-import FullscreenIcon from "@mui/icons-material/Fullscreen";
-import AudiotrackIcon from "@mui/icons-material/Audiotrack";
-import ClosedCaptionIcon from "@mui/icons-material/ClosedCaption";
+import { Box, Button, CircularProgress, ListItemIcon, Menu, MenuItem, Typography } from "@mui/material";
+import AudiotrackRoundedIcon from "@mui/icons-material/AudiotrackRounded";
+import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
+import ClosedCaptionRoundedIcon from "@mui/icons-material/ClosedCaptionRounded";
+import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
+import Forward10RoundedIcon from "@mui/icons-material/Forward10Rounded";
+import FullscreenExitRoundedIcon from "@mui/icons-material/FullscreenExitRounded";
+import FullscreenRoundedIcon from "@mui/icons-material/FullscreenRounded";
+import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
+import PictureInPictureAltRoundedIcon from "@mui/icons-material/PictureInPictureAltRounded";
+import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
+import Replay10RoundedIcon from "@mui/icons-material/Replay10Rounded";
+import ReplayRoundedIcon from "@mui/icons-material/ReplayRounded";
+import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
+import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
+import StopRoundedIcon from "@mui/icons-material/StopRounded";
+import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
 import { libraryLabel } from "../../../utils/libraryFiles";
 import { episodeCode, fetchVideoTracks, fetchVideos, underRoot, videoStreamUrl, videoSubtitleUrl } from "../../../utils/videoLibrary";
 import { createVideoPlayback } from "./videoPlayback";
+import { bindMediaSession, describeMedia, setMediaPosition, setMediaState } from "./mediaSession";
+import { posterSrc, stillArt } from "./libraryModel";
+import { ControlButton, PlayerPortal, Scrubber, VolumeControl, formatClock } from "./PlayerControls";
 import { subscribeVideoPlay, subscribeVideoPrime, takeVideoPlay } from "./videoPlayRequest";
 import { clearWatchPosition, peekResume, resumeAt, resumeIsFresh, saveWatchPosition } from "../../../utils/watchProgress";
 
@@ -34,13 +35,25 @@ function stripExtension(name) {
   return String(name || "").replace(/\.[^./]+$/, "");
 }
 
-function movieLabel(file, root) {
-  const title = file?.title || stripExtension(libraryLabel(file, root));
-  const code = episodeCode(file);
-  if (code) {
-    return file.episodeTitle ? `${title} · ${code} ${file.episodeTitle}` : `${title} · ${code}`;
+function shelfTitle(file, root) {
+  return file?.title || stripExtension(libraryLabel(file, root));
+}
+
+// The two lines over the picture: the show or movie, then the episode or year.
+function titleParts(file, root) {
+  const title = shelfTitle(file, root);
+  const season = Number(file?.season) || 0;
+  const episode = Number(file?.episode) || 0;
+  if (season > 0 && episode > 0) {
+    return { title, subtitle: [`S${season} · E${episode}`, file.episodeTitle].filter(Boolean).join(" · ") };
   }
-  return file?.year ? `${title} (${file.year})` : title;
+  return { title, subtitle: file?.year ? String(file.year) : "" };
+}
+
+function sameShow(a, b, root) {
+  if (!a || !b) return false;
+  if (!(Number(a.season) > 0) || !(Number(b.season) > 0)) return false;
+  return shelfTitle(a, root) === shelfTitle(b, root);
 }
 
 // Next and Previous follow the shelf the way the library shows it: by title,
@@ -54,37 +67,60 @@ function byShelfOrder(root) {
     String(a.path).localeCompare(String(b.path));
 }
 
-function bufferRail(ranges, duration) {
-  if (!duration || !ranges?.length) return "none";
-  const pct = (seconds) => Math.max(0, Math.min(100, (seconds / duration) * 100));
-  const stops = [];
-  let cursor = 0;
-  [...ranges]
-    .sort((a, b) => a.start - b.start)
-    .forEach((range) => {
-      const start = pct(range.start);
-      const end = pct(range.end);
-      if (end <= cursor) return;
-      const from = Math.max(start, cursor);
-      if (from > cursor) stops.push(`transparent ${cursor}%`, `transparent ${from}%`);
-      stops.push(`rgba(255,255,255,0.55) ${from}%`, `rgba(255,255,255,0.55) ${end}%`);
-      cursor = end;
-    });
-  if (!stops.length) return "none";
-  if (cursor < 100) stops.push(`transparent ${cursor}%`, `transparent 100%`);
-  return `linear-gradient(to right, ${stops.join(", ")})`;
+// mediaDescription is what the lock screen and the media keys' panel show:
+// the episode with its show underneath, or the movie with its year.
+function mediaDescription(file, root) {
+  if (!file?.path) return null;
+  const title = file.title || stripExtension(libraryLabel(file, root));
+  const code = episodeCode(file);
+  if (code) {
+    const art = file.showPoster
+      ? posterSrc(file.showPoster, file.showPosterStamp)
+      : file.seasonPoster
+        ? posterSrc(file.seasonPoster, file.seasonPosterStamp)
+        : posterSrc(file.poster, file.posterStamp);
+    return {
+      title: file.episodeTitle ? `${code} · ${file.episodeTitle}` : code,
+      subtitle: title,
+      album: `Season ${Number(file.season) || 0}`,
+      artwork: art,
+    };
+  }
+  return {
+    title,
+    subtitle: file.year ? String(file.year) : "",
+    album: "",
+    artwork: posterSrc(file.poster, file.posterStamp),
+  };
 }
 
-function formatClock(seconds) {
-  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
-  const whole = Math.floor(seconds);
-  const h = Math.floor(whole / 3600);
-  const m = Math.floor((whole % 3600) / 60);
-  const s = whole % 60;
-  const ss = String(s).padStart(2, "0");
-  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${ss}`;
-  return `${m}:${ss}`;
+// The library keeps HEVC video as it is, because converting it on a
+// Raspberry Pi takes hours. Chrome and Safari play it. A browser that has
+// no HEVC decoder gets this instead of "format not supported".
+const HEVC_HELP = "This browser cannot play HEVC video. Open this video in Chrome or Safari.";
+
+function canPlayHevc(tenBit) {
+  const probe = document.createElement("video");
+  const type = tenBit ? 'video/mp4; codecs="hvc1.2.4.L120.90"' : 'video/mp4; codecs="hvc1.1.6.L120.90"';
+  return probe.canPlayType(type) !== "";
 }
+
+const SKIP_SECONDS = 10;
+const VOLUME_STEP = 0.05;
+
+// How long the "up next" card waits before it starts the next episode.
+const UP_NEXT_SECONDS = 10;
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+const menuPaperSx = {
+  minWidth: 180,
+  bgcolor: "rgba(24, 24, 24, 0.96)",
+  backgroundImage: "none",
+  backdropFilter: "blur(12px)",
+  border: "1px solid rgba(255,255,255,0.1)",
+  borderRadius: 2,
+  "& .MuiMenuItem-root": { fontSize: "0.875rem", minHeight: 36 },
+};
 
 function videoRoot(config) {
   const raw = String(config?.videoDir || config?.movieDir || "/Videos");
@@ -129,6 +165,7 @@ export default function MoviePlayerModule({
   const [currentTime, setCurrentTime] = useState(0);
   const [buffered, setBuffered] = useState([]);
   const [volume, setVolume] = useState(0.7);
+  const [muted, setMuted] = useState(false);
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
   const [audios, setAudios] = useState([]);
@@ -137,6 +174,14 @@ export default function MoviePlayerModule({
   const [subIndex, setSubIndex] = useState(-1);
   const [audioMenu, setAudioMenu] = useState(null);
   const [subMenu, setSubMenu] = useState(null);
+  const [speedMenu, setSpeedMenu] = useState(null);
+  const [rate, setRate] = useState(1);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [ended, setEnded] = useState(false);
+  const [nextOff, setNextOff] = useState(false);
+  const [nextIn, setNextIn] = useState(null);
+  const [flash, setFlash] = useState(null);
+  const [pip, setPip] = useState(false);
 
   const videoRef = useRef(null);
   const stageRef = useRef(null);
@@ -150,6 +195,11 @@ export default function MoviePlayerModule({
   const listedRef = useRef(null);
   const hideControlsRef = useRef(null);
   const clickTimerRef = useRef(null);
+  // The pointer is resting on the control bar, so the bar stays up.
+  const holdControlsRef = useRef(false);
+  const controlsVisibleRef = useRef(false);
+  const tapRef = useRef({ touch: false, hidden: false });
+  const flashSeqRef = useRef(0);
   const watchPathRef = useRef("");
   const watchTimeRef = useRef(0);
   const openedAtRef = useRef(-1);
@@ -220,11 +270,47 @@ export default function MoviePlayerModule({
     };
   }, []);
 
+  const armHideControls = () => {
+    clearTimeout(hideControlsRef.current);
+    hideControlsRef.current = setTimeout(() => {
+      if (holdControlsRef.current) {
+        armHideControls();
+        return;
+      }
+      setControlsOn(false);
+    }, 2500);
+  };
+
+  // explainFailure looks at what the failed video holds. When the picture is
+  // HEVC and this browser cannot decode it, the message says so.
+  const explainFailure = async (path) => {
+    if (!path) return;
+    try {
+      const tracks = await fetchVideoTracks(path);
+      if (currentRef.current?.path !== path) return;
+      if (tracks.video?.codec === "hevc" && !canPlayHevc(tracks.video.tenBit)) setError(HEVC_HELP);
+    } catch {
+      // The first message stays.
+    }
+  };
+
   const revealControls = () => {
     setControlsOn(true);
-    clearTimeout(hideControlsRef.current);
-    hideControlsRef.current = setTimeout(() => setControlsOn(false), 2500);
+    armHideControls();
   };
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return undefined;
+    const onEnter = () => setPip(true);
+    const onLeave = () => setPip(false);
+    video.addEventListener("enterpictureinpicture", onEnter);
+    video.addEventListener("leavepictureinpicture", onLeave);
+    return () => {
+      video.removeEventListener("enterpictureinpicture", onEnter);
+      video.removeEventListener("leavepictureinpicture", onLeave);
+    };
+  }, []);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -257,6 +343,7 @@ export default function MoviePlayerModule({
         rememberWatch(true);
         setIsPlaying(false);
         setIsPaused(false);
+        setEnded(true);
       },
       onStall: (stalled) => setBuffering(stalled && !primedRef.current),
       onReady: ({ duration: total, warning: note }) => {
@@ -269,10 +356,12 @@ export default function MoviePlayerModule({
         console.error("🎬 Video element error:", err?.message || err);
         if (primedRef.current) return;
         // Keep the place, so Play can pick the video up again from here.
+        const failed = watchPathRef.current || currentRef.current?.path;
         rememberWatch(false);
         setError(err?.message || "Playback failed");
         setIsPlaying(false);
         setIsPaused(false);
+        explainFailure(failed);
       },
     });
     playerRef.current = player;
@@ -370,6 +459,8 @@ export default function MoviePlayerModule({
     setCurrent(file);
     setError("");
     setWarning("");
+    setEnded(false);
+    setNextOff(false);
     setOpening(true);
     setIsPlaying(false);
     setIsPaused(false);
@@ -430,6 +521,7 @@ export default function MoviePlayerModule({
       setError(err?.message || "Playback failed");
       setIsPlaying(false);
       setIsPaused(false);
+      explainFailure(file.path);
     } finally {
       if (seq === seqRef.current) setOpening(false);
     }
@@ -577,6 +669,7 @@ export default function MoviePlayerModule({
     setOpening(false);
     setBuffering(false);
     setError("");
+    setEnded(false);
     setCurrentTime(0);
     setBuffered([]);
     shownSecondRef.current = 0;
@@ -620,6 +713,123 @@ export default function MoviePlayerModule({
       if (gen === seekGenRef.current) seekingRef.current = false;
     });
   };
+
+  const seekBy = (delta) => {
+    const total = durationRef.current;
+    if (!current || !(total > 0) || primedRef.current) return;
+    const target = Math.max(0, Math.min(total, watchTimeRef.current + delta));
+    setCurrentTime(target);
+    handleSeek(target);
+    flashSeqRef.current += 1;
+    setFlash({ id: flashSeqRef.current, back: delta < 0 });
+  };
+
+  const applyVolume = (value) => {
+    const next = Math.max(0, Math.min(1, Number(value) || 0));
+    setVolume(next);
+    playerRef.current?.setVolume(next);
+    if (next > 0 && muted) {
+      setMuted(false);
+      playerRef.current?.setMuted(false);
+    }
+  };
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    playerRef.current?.setMuted(next);
+  };
+
+  // The default rate is what the element goes back to when it opens the
+  // next file, so the chosen speed carries over to the next episode.
+  const chooseRate = (value) => {
+    setSpeedMenu(null);
+    setRate(value);
+    const video = videoRef.current;
+    if (!video) return;
+    video.defaultPlaybackRate = value;
+    video.playbackRate = value;
+  };
+
+  const pipSupported = typeof document !== "undefined" && Boolean(document.pictureInPictureEnabled);
+  const togglePip = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const pending = document.pictureInPictureElement
+      ? document.exitPictureInPicture?.()
+      : video.requestPictureInPicture?.();
+    if (pending?.catch) pending.catch((err) => console.warn("🎬 Picture in picture:", err?.message || err));
+  };
+
+  // The system's controls and the keyboard reach the newest handlers
+  // through this, so they are connected once and not on every render.
+  const controlsRef = useRef({});
+  controlsRef.current = { playPause: handlePlayPause, step: stepMovie, seekBy, seekTo: handleSeek };
+
+  useEffect(() => {
+    const open = () => Boolean(currentRef.current);
+    const release = bindMediaSession({
+      play: () => {
+        if (open() && !playerRef.current?.isPlaying()) controlsRef.current.playPause();
+      },
+      pause: () => {
+        if (open() && playerRef.current?.isPlaying()) controlsRef.current.playPause();
+      },
+      seekbackward: (details) => controlsRef.current.seekBy(-(details?.seekOffset || SKIP_SECONDS)),
+      seekforward: (details) => controlsRef.current.seekBy(details?.seekOffset || SKIP_SECONDS),
+      seekto: (details) => {
+        if (open() && Number.isFinite(details?.seekTime)) controlsRef.current.seekTo(details.seekTime);
+      },
+      previoustrack: () => controlsRef.current.step(-1),
+      nexttrack: () => controlsRef.current.step(1),
+    });
+    return () => {
+      release();
+      describeMedia(null);
+      setMediaState("none");
+      setMediaPosition(0, 0);
+    };
+  }, []);
+
+  // The saved last video has no poster. The library's copy of it does.
+  const listedFile = current ? movies.find((file) => file.path === current.path) || current : null;
+  const mediaInfo = mediaDescription(listedFile, videoRoot(config));
+  const mediaKey = mediaInfo ? [mediaInfo.title, mediaInfo.subtitle, mediaInfo.album, mediaInfo.artwork].join("\n") : "";
+  useEffect(() => {
+    describeMedia(mediaKey ? mediaInfo : null);
+  }, [mediaKey]);
+
+  useEffect(() => {
+    setMediaState(isPlaying ? (isPaused ? "paused" : "playing") : "none");
+  }, [isPlaying, isPaused]);
+
+  useEffect(() => {
+    setMediaPosition(isPlaying ? duration : 0, currentTime);
+  }, [isPlaying, duration, currentTime]);
+
+  // When an episode ends and the next one of the same show is on the shelf,
+  // a card counts down and then plays it. A movie, or the last episode,
+  // just stops.
+  const root = videoRoot(config);
+  const nextFile = currentIndex >= 0 && currentIndex < movies.length - 1 ? movies[currentIndex + 1] : null;
+  const nextEpisode = sameShow(listedFile, nextFile, root) ? nextFile : null;
+  const upNext = ended && !nextOff ? nextEpisode : null;
+  const upNextRef = useRef(upNext);
+  upNextRef.current = upNext;
+  const upNextPath = upNext?.path || "";
+  useEffect(() => {
+    if (!upNextPath) return undefined;
+    setNextIn(UP_NEXT_SECONDS);
+    const timer = setInterval(() => setNextIn((left) => (left > 0 ? left - 1 : 0)), 1000);
+    return () => {
+      clearInterval(timer);
+      setNextIn(null);
+    };
+  }, [upNextPath]);
+  useEffect(() => {
+    if (nextIn !== 0 || !upNextRef.current) return;
+    playMovieRef.current(upNextRef.current);
+  }, [nextIn]);
 
   useEffect(() => {
     onVideoPlaybackChange?.({ isPlaying, isPaused });
@@ -685,6 +895,13 @@ export default function MoviePlayerModule({
   };
 
   const handleStageClick = () => {
+    // On a touch screen the first tap on a playing video brings the
+    // controls up. The next tap pauses.
+    if (tapRef.current.touch && tapRef.current.hidden && current) {
+      tapRef.current = { touch: true, hidden: false };
+      revealControls();
+      return;
+    }
     if (clickTimerRef.current) {
       clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
@@ -704,184 +921,195 @@ export default function MoviePlayerModule({
     handleFullscreen();
   };
 
+  // Space or K plays and pauses, the arrows skip and change the volume,
+  // M mutes and F fills the screen. A key pressed in a slider or a text box
+  // belongs to that control.
+  const handleStageKey = (event) => {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("input, textarea, select, [role='slider'], .MuiSlider-root")) return;
+    switch (event.key) {
+      case " ":
+      case "Spacebar":
+        // On a button, Space presses that button.
+        if (target?.closest("button, a, [role='button']")) return;
+        handlePlayPause();
+        break;
+      case "k":
+      case "K":
+        handlePlayPause();
+        break;
+      case "ArrowLeft":
+      case "j":
+      case "J":
+        seekBy(-SKIP_SECONDS);
+        break;
+      case "ArrowRight":
+      case "l":
+      case "L":
+        seekBy(SKIP_SECONDS);
+        break;
+      case "ArrowUp":
+        applyVolume(volume + VOLUME_STEP);
+        break;
+      case "ArrowDown":
+        applyVolume(volume - VOLUME_STEP);
+        break;
+      case "m":
+      case "M":
+        toggleMute();
+        break;
+      case "f":
+      case "F":
+        handleFullscreen();
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    revealControls();
+  };
+
+  const playing = isPlaying && !isPaused;
+  const seekable = Boolean(current) && duration > 0;
+  const menuOpen = Boolean(audioMenu || subMenu || speedMenu);
+  // The controls stay up while the video is not moving, a menu is open, or
+  // the bar is being dragged. While it plays they hide after a moment.
+  const controlsVisible = Boolean(current) && (controlsOn || !playing || menuOpen || scrubbing);
+  controlsVisibleRef.current = controlsVisible;
+  const parts = current ? titleParts(listedFile || current, root) : null;
+  const nextLabel = nextEpisode ? `Next: S${Number(nextEpisode.season)} · E${Number(nextEpisode.episode)}` : "Next";
+
   const playbackControls = (
     <Box
       data-no-dnd="true"
       onClick={(event) => event.stopPropagation()}
-      sx={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 0.25,
-        minWidth: 0,
-        "& .MuiIconButton-root": { p: 0.75 },
-        "& .MuiSvgIcon-root": { fontSize: 24 },
-        "@container (max-width: 260px)": {
-          "& .player-volume": { display: "none" },
-          "& .MuiIconButton-root": { p: 0.25 },
-          "& .MuiSvgIcon-root": { fontSize: 18 },
-        },
+      onDoubleClick={(event) => event.stopPropagation()}
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") holdControlsRef.current = true;
       }}
+      onPointerLeave={() => {
+        holdControlsRef.current = false;
+      }}
+      sx={{ display: "flex", flexDirection: "column", minWidth: 0, pointerEvents: controlsVisible ? "auto" : "none" }}
     >
-      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
+      <Scrubber
+        value={Math.min(currentTime, duration || 0)}
+        duration={duration}
+        buffered={buffered}
+        disabled={!seekable}
+        onScrub={(value) => {
+          seekingRef.current = true;
+          setCurrentTime(value);
+        }}
+        onCommit={handleSeek}
+        onActive={setScrubbing}
+      />
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, minWidth: 0, overflow: "hidden" }}>
+        <ControlButton className="pc-prev" label="Previous" onClick={() => stepMovie(-1)} disabled={currentIndex <= 0}>
+          <SkipPreviousRoundedIcon />
+        </ControlButton>
+        <ControlButton label={playing ? "Pause" : "Play"} hint="Space" onClick={handlePlayPause}>
+          {playing ? <PauseRoundedIcon /> : <PlayArrowRoundedIcon />}
+        </ControlButton>
+        <ControlButton className="pc-next" label={nextLabel} onClick={() => stepMovie(1)} disabled={!nextFile}>
+          <SkipNextRoundedIcon />
+        </ControlButton>
+        <ControlButton className="pc-skip" label="Back 10 seconds" hint="←" onClick={() => seekBy(-SKIP_SECONDS)} disabled={!seekable}>
+          <Replay10RoundedIcon />
+        </ControlButton>
+        <ControlButton className="pc-skip" label="Forward 10 seconds" hint="→" onClick={() => seekBy(SKIP_SECONDS)} disabled={!seekable}>
+          <Forward10RoundedIcon />
+        </ControlButton>
+        <VolumeControl volume={volume} muted={muted} onVolume={applyVolume} onToggleMute={toggleMute} />
         <Typography
-          variant="caption"
-          sx={{ flex: "0 0 auto", color: "common.white", fontSize: "0.8125rem", fontVariantNumeric: "tabular-nums" }}
+          className="pc-time"
+          sx={{
+            flex: "0 0 auto",
+            ml: 0.5,
+            color: "#fff",
+            fontSize: "0.8125rem",
+            fontWeight: 600,
+            fontVariantNumeric: "tabular-nums",
+            whiteSpace: "nowrap",
+          }}
         >
           {formatClock(currentTime)}
+          <Box component="span" className="pc-total" sx={{ color: "rgba(255,255,255,0.6)", fontWeight: 500 }}>
+            {" / "}
+            {formatClock(duration)}
+          </Box>
         </Typography>
-        <Slider
-          size="small"
-          aria-label="Seek"
-          min={0}
-          max={duration > 0 ? duration : 0}
-          step={0.1}
-          value={Math.min(currentTime, duration || 0)}
-          disabled={!current || duration <= 0}
-          onChange={(_, value) => {
-            seekingRef.current = true;
-            setCurrentTime(value);
-          }}
-          onChangeCommitted={(_, value) => handleSeek(value)}
-          sx={{
-            flex: "1 1 auto",
-            minWidth: 0,
-            py: 0.5,
-            mx: 0,
-            "& .MuiSlider-rail": {
-              opacity: 1,
-              backgroundColor: "rgba(255,255,255,0.22)",
-              backgroundImage: bufferRail(buffered, duration),
-            },
-          }}
-        />
-        <Typography
-          variant="caption"
-          sx={{ flex: "0 0 auto", color: "common.white", fontSize: "0.8125rem", fontVariantNumeric: "tabular-nums" }}
+        <Box sx={{ flex: "1 1 auto", minWidth: 0 }} />
+        <ControlButton
+          className="pc-speed"
+          label="Playback speed"
+          active={rate !== 1}
+          onClick={(event) => setSpeedMenu(event.currentTarget)}
         >
-          {formatClock(duration)}
-        </Typography>
-      </Box>
-      <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, minWidth: 0 }}>
-        <Box sx={{ display: "flex", alignItems: "center", flex: "0 0 auto" }}>
-          <Tooltip title="Previous">
-            <span>
-              <IconButton
-                size="small"
-                aria-label="Previous"
-                onClick={() => stepMovie(-1)}
-                disabled={currentIndex <= 0}
-                sx={{ color: currentIndex <= 0 ? "text.disabled" : "primary.main" }}
-              >
-                <SkipPreviousIcon />
-              </IconButton>
-            </span>
-          </Tooltip>
-          <Tooltip title={isPlaying && !isPaused ? "Pause" : "Play"}>
-            <span>
-              <IconButton
-                size="small"
-                aria-label={isPlaying && !isPaused ? "Pause" : "Play"}
-                onClick={handlePlayPause}
-                sx={{ color: !current ? "text.disabled" : "primary.main" }}
-              >
-                {isPlaying && !isPaused ? <PauseIcon /> : <PlayArrowIcon />}
-              </IconButton>
-            </span>
-          </Tooltip>
-          <Tooltip title="Stop">
-            <span>
-              <IconButton
-                size="small"
-                aria-label="Stop"
-                onClick={handleStop}
-                disabled={!isPlaying}
-                sx={{ color: !isPlaying ? "text.disabled" : "error.main" }}
-              >
-                <StopIcon />
-              </IconButton>
-            </span>
-          </Tooltip>
-          <Tooltip title="Next">
-            <span>
-              <IconButton
-                size="small"
-                aria-label="Next"
-                onClick={() => stepMovie(1)}
-                disabled={currentIndex < 0 || currentIndex >= movies.length - 1}
-                sx={{
-                  color:
-                    currentIndex < 0 || currentIndex >= movies.length - 1
-                      ? "text.disabled"
-                      : "primary.main",
-                }}
-              >
-                <SkipNextIcon />
-              </IconButton>
-            </span>
-          </Tooltip>
-        </Box>
-        <Box
-          className="player-volume"
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            flex: "0 0 auto",
-            width: 96,
-            ml: "auto",
-          }}
-        >
-          <VolumeUpIcon sx={{ fontSize: 18, color: "primary.main", mr: 0.5, flex: "0 0 auto" }} />
-          <Slider
-            size="small"
-            aria-label="Volume"
-            min={0}
-            max={1}
-            step={0.01}
-            value={volume}
-            onChange={(_, value) => {
-              setVolume(value);
-              playerRef.current?.setVolume(value);
-            }}
-            sx={{ width: 72, flex: "0 0 72px", py: 0.5, mx: 0 }}
-          />
-        </Box>
+          <Box component="span" sx={{ fontSize: "0.8125rem", fontWeight: 700 }}>
+            {rate}×
+          </Box>
+        </ControlButton>
         {audios.length > 1 ? (
-          <Tooltip title="Audio">
-            <IconButton
-              size="small"
-              aria-label="Audio"
-              onClick={(event) => setAudioMenu(event.currentTarget)}
-              sx={{ color: "primary.main" }}
-            >
-              <AudiotrackIcon />
-            </IconButton>
-          </Tooltip>
+          <ControlButton label="Audio" onClick={(event) => setAudioMenu(event.currentTarget)}>
+            <AudiotrackRoundedIcon />
+          </ControlButton>
         ) : null}
         {subs.length > 0 ? (
-          <Tooltip title="Subtitles">
-            <IconButton
-              size="small"
-              aria-label="Subtitles"
-              onClick={(event) => setSubMenu(event.currentTarget)}
-              sx={{ color: subIndex >= 0 ? "primary.main" : "common.white" }}
-            >
-              <ClosedCaptionIcon />
-            </IconButton>
-          </Tooltip>
+          <ControlButton label="Subtitles" active={subIndex >= 0} onClick={(event) => setSubMenu(event.currentTarget)}>
+            <ClosedCaptionRoundedIcon />
+          </ControlButton>
         ) : null}
-        <Tooltip title="Fullscreen" disableTouchListener>
-          <IconButton
-            size="small"
-            aria-label="Fullscreen"
-            onClick={handleFullscreen}
-            sx={{ color: "primary.main", flex: "0 0 auto" }}
-          >
-            <FullscreenIcon />
-          </IconButton>
-        </Tooltip>
+        {pipSupported ? (
+          <ControlButton className="pc-pip" label={pip ? "Back to the page" : "Picture in picture"} active={pip} onClick={togglePip} disabled={!seekable}>
+            <PictureInPictureAltRoundedIcon />
+          </ControlButton>
+        ) : null}
+        <ControlButton className="pc-stop" label="Stop and close" onClick={handleStop} disabled={!isPlaying}>
+          <StopRoundedIcon />
+        </ControlButton>
+        <ControlButton label={fullscreen ? "Exit full screen" : "Full screen"} hint="F" onClick={handleFullscreen}>
+          {fullscreen ? <FullscreenExitRoundedIcon /> : <FullscreenRoundedIcon />}
+        </ControlButton>
       </Box>
     </Box>
   );
+
+  const centerBadgeSx = {
+    width: 72,
+    height: 72,
+    borderRadius: "50%",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    color: "#fff",
+    bgcolor: "rgba(0,0,0,0.55)",
+    backdropFilter: "blur(6px)",
+    "@container (max-height: 200px)": { width: 48, height: 48, "& svg": { fontSize: 28 } },
+  };
+  const centerSx = {
+    position: "absolute",
+    inset: 0,
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 1,
+    px: 2,
+    textAlign: "center",
+    pointerEvents: "none",
+  };
+  const upNextArt = upNext ? stillArt(upNext) : null;
+  const tick = (on) => (
+    <ListItemIcon sx={{ minWidth: 28, color: "primary.main" }}>{on ? <CheckRoundedIcon fontSize="small" /> : null}</ListItemIcon>
+  );
+  const menuProps = {
+    container: fullscreen ? stageRef.current : undefined,
+    anchorOrigin: { vertical: "top", horizontal: "center" },
+    transformOrigin: { vertical: "bottom", horizontal: "center" },
+    slotProps: { paper: { sx: menuPaperSx } },
+  };
 
   return (
     <>
@@ -904,13 +1132,20 @@ export default function MoviePlayerModule({
           <Box
             ref={stageRef}
             data-dnd-scroll="true"
+            tabIndex={0}
+            aria-label="Video player"
+            onKeyDown={handleStageKey}
             onClick={handleStageClick}
             onDoubleClick={handleStageDoubleClick}
             onMouseEnter={revealControls}
             onMouseMove={revealControls}
             onMouseLeave={() => {
               clearTimeout(hideControlsRef.current);
+              holdControlsRef.current = false;
               setControlsOn(false);
+            }}
+            onPointerDown={(event) => {
+              tapRef.current = { touch: event.pointerType !== "mouse", hidden: !controlsVisibleRef.current };
             }}
             sx={{
               position: "relative",
@@ -922,8 +1157,10 @@ export default function MoviePlayerModule({
               bgcolor: "black",
               borderRadius: 1,
               overflow: "hidden",
-              cursor: fullscreen && !controlsOn ? "none" : "pointer",
-              "&:fullscreen": { borderRadius: 0 },
+              cursor: current && !controlsVisible ? "none" : "pointer",
+              outline: "none",
+              "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px" },
+              "&:fullscreen": { borderRadius: 0, outline: "none" },
             }}
           >
             <video
@@ -944,62 +1181,192 @@ export default function MoviePlayerModule({
                 ...(front ? null : { filter: "saturate(1)" }),
               }}
             />
-            {(opening || buffering || error || (!current && !opening)) && (
+            {!current && !opening ? (
+              <Box sx={centerSx}>
+                <VideoLibraryRoundedIcon sx={{ fontSize: 44, color: "rgba(255,255,255,0.45)" }} />
+                <Typography sx={{ color: "#fff", fontWeight: 700 }}>Nothing playing</Typography>
+                <Typography className="player-hint" sx={{ color: "rgba(255,255,255,0.6)", fontSize: "0.8125rem" }}>
+                  Pick something from your library
+                </Typography>
+                <Box
+                  sx={{
+                    mt: 0.5,
+                    px: 2,
+                    py: 0.75,
+                    borderRadius: 5,
+                    bgcolor: "primary.main",
+                    color: "#000",
+                    fontSize: "0.875rem",
+                    fontWeight: 700,
+                  }}
+                >
+                  Open library
+                </Box>
+              </Box>
+            ) : null}
+            {error && !opening ? (
+              <Box sx={centerSx}>
+                <ErrorOutlineRoundedIcon sx={{ fontSize: 40, color: "error.main" }} />
+                <Typography sx={{ color: "#fff", fontWeight: 600, fontSize: "0.9375rem" }}>{error}</Typography>
+                <Typography sx={{ color: "rgba(255,255,255,0.6)", fontSize: "0.8125rem" }}>Press play to try again</Typography>
+              </Box>
+            ) : null}
+            {opening || (buffering && !error) ? (
+              <Box sx={centerSx}>
+                <Box sx={centerBadgeSx}>
+                  <CircularProgress size={34} thickness={4} />
+                </Box>
+              </Box>
+            ) : null}
+            {current && !playing && !opening && !buffering && !error && !upNext ? (
+              <Box sx={centerSx}>
+                <Box
+                  sx={{
+                    ...centerBadgeSx,
+                    bgcolor: "primary.main",
+                    color: "#000",
+                    boxShadow: "0 8px 28px rgba(0,0,0,0.5)",
+                    "& svg": { fontSize: 44 },
+                  }}
+                >
+                  {ended ? <ReplayRoundedIcon /> : <PlayArrowRoundedIcon />}
+                </Box>
+              </Box>
+            ) : null}
+            {flash ? (
+              <Box
+                key={flash.id}
+                sx={{
+                  ...centerBadgeSx,
+                  position: "absolute",
+                  top: "50%",
+                  [flash.back ? "left" : "right"]: "14%",
+                  pointerEvents: "none",
+                  animation: "playerFlash 650ms ease forwards",
+                  "@keyframes playerFlash": {
+                    "0%": { opacity: 0, transform: "translateY(-50%) scale(0.8)" },
+                    "20%": { opacity: 1, transform: "translateY(-50%) scale(1)" },
+                    "100%": { opacity: 0, transform: "translateY(-50%) scale(1.08)" },
+                  },
+                  "& svg": { fontSize: 36 },
+                }}
+              >
+                {flash.back ? <Replay10RoundedIcon /> : <Forward10RoundedIcon />}
+              </Box>
+            ) : null}
+            {parts ? (
               <Box
                 sx={{
                   position: "absolute",
-                  inset: 0,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  px: 2,
-                  textAlign: "center",
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  px: 1.5,
+                  pt: 1.25,
+                  pb: 4,
+                  textAlign: "left",
+                  background: "linear-gradient(rgba(0,0,0,0.72), transparent)",
+                  opacity: controlsVisible ? 1 : 0,
+                  transition: "opacity 200ms ease",
                   pointerEvents: "none",
+                  "@container (max-height: 200px)": { display: "none" },
                 }}
               >
-                {opening || (buffering && !error) ? (
-                  <CircularProgress size={28} />
-                ) : (
-                  <Typography variant="body2" sx={{ color: error ? "error.main" : "grey.400" }}>
-                    {error || "Choose a video"}
+                <Typography noWrap sx={{ color: "#fff", fontSize: "1rem", fontWeight: 700, lineHeight: 1.3 }}>
+                  {parts.title}
+                </Typography>
+                {parts.subtitle ? (
+                  <Typography noWrap sx={{ color: "rgba(255,255,255,0.8)", fontSize: "0.8125rem" }}>
+                    {parts.subtitle}
                   </Typography>
-                )}
+                ) : null}
               </Box>
-            )}
+            ) : null}
+            {upNext ? (
+              <Box
+                data-no-dnd="true"
+                onClick={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                sx={{
+                  position: "absolute",
+                  right: 12,
+                  bottom: 84,
+                  width: "min(340px, calc(100% - 24px))",
+                  boxSizing: "border-box",
+                  display: "flex",
+                  gap: 1.25,
+                  p: 1.25,
+                  borderRadius: 2,
+                  textAlign: "left",
+                  bgcolor: "rgba(20,20,20,0.94)",
+                  backdropFilter: "blur(10px)",
+                  border: "1px solid rgba(255,255,255,0.12)",
+                  boxShadow: "0 10px 30px rgba(0,0,0,0.5)",
+                  cursor: "default",
+                  "@container (max-width: 380px)": { "& .up-next-art": { display: "none" } },
+                }}
+              >
+                {upNextArt?.path ? (
+                  <Box
+                    className="up-next-art"
+                    component="img"
+                    alt=""
+                    src={posterSrc(upNextArt.path, upNextArt.stamp)}
+                    sx={{ width: 112, aspectRatio: "16 / 9", objectFit: "cover", borderRadius: 1, flex: "0 0 auto", bgcolor: "#000" }}
+                  />
+                ) : null}
+                <Box sx={{ minWidth: 0, flex: "1 1 auto" }}>
+                  <Typography sx={{ fontSize: "0.6875rem", fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: "primary.main" }}>
+                    Up next{nextIn != null ? ` in ${nextIn}` : ""}
+                  </Typography>
+                  <Typography noWrap sx={{ color: "#fff", fontSize: "0.875rem", fontWeight: 600 }}>
+                    {titleParts(upNext, root).subtitle}
+                  </Typography>
+                  <Box sx={{ display: "flex", gap: 0.75, mt: 0.75 }}>
+                    <Button
+                      size="small"
+                      variant="contained"
+                      onClick={() => playMovie(upNext)}
+                      sx={{ textTransform: "none", fontWeight: 700, borderRadius: 5, color: "#000", boxShadow: "none", py: 0.25 }}
+                    >
+                      Play now
+                    </Button>
+                    <Button
+                      size="small"
+                      onClick={() => setNextOff(true)}
+                      sx={{ textTransform: "none", borderRadius: 5, color: "rgba(255,255,255,0.8)", py: 0.25 }}
+                    >
+                      Cancel
+                    </Button>
+                  </Box>
+                </Box>
+              </Box>
+            ) : null}
             <Box
-              onClick={(event) => event.stopPropagation()}
-              onDoubleClick={(event) => event.stopPropagation()}
               sx={{
                 position: "absolute",
                 left: 0,
                 right: 0,
                 bottom: 0,
-                maxHeight: "100%",
                 boxSizing: "border-box",
-                overflow: "hidden",
-                px: 1,
-                pb: 0.5,
-                background: "linear-gradient(transparent, rgba(0,0,0,0.78))",
-                opacity: controlsOn ? 1 : 0,
-                transition: "opacity 160ms ease",
-                pointerEvents: controlsOn ? "auto" : "none",
-                "@container (max-height: 150px)": {
-                  "& .player-title": { display: "none" },
-                  "& .MuiIconButton-root": { p: 0 },
-                  "& .MuiSvgIcon-root": { fontSize: 16 },
-                },
+                px: 1.25,
+                pt: 4,
+                pb: 0.75,
+                background: "linear-gradient(transparent, rgba(0,0,0,0.85))",
+                opacity: controlsVisible ? 1 : 0,
+                transform: controlsVisible ? "none" : "translateY(8px)",
+                transition: "opacity 200ms ease, transform 200ms ease",
+                pointerEvents: "none",
+                "@container (max-width: 660px)": { "& .pc-volume-slider, & .pc-prev": { display: "none" } },
+                "@container (max-width: 540px)": { "& .pc-pip, & .pc-total": { display: "none" } },
+                "@container (max-width: 440px)": { "& .pc-speed, & .pc-skip": { display: "none" } },
+                "@container (max-width: 330px)": { "& .pc-stop": { display: "none" } },
+                "@container (max-width: 270px)": { "& .pc-volume, & .pc-next": { display: "none" } },
+                "@container (max-width: 220px)": { "& .pc-time": { display: "none" } },
+                "@container (max-height: 150px)": { pt: 1, pb: 0.25 },
               }}
             >
-              {current ? (
-                <Typography
-                  className="player-title"
-                  variant="body2"
-                  sx={{ color: "common.white", mb: 0.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                >
-                  {movieLabel(current, videoRoot(config))}
-                </Typography>
-              ) : null}
-              {playbackControls}
+              <PlayerPortal.Provider value={fullscreen ? stageRef.current : null}>{playbackControls}</PlayerPortal.Provider>
             </Box>
           </Box>
 
@@ -1011,19 +1378,30 @@ export default function MoviePlayerModule({
 
         </InfoCard>
       </Module>
-      <Menu anchorEl={audioMenu} open={Boolean(audioMenu)} onClose={() => setAudioMenu(null)}>
+      <Menu anchorEl={speedMenu} open={Boolean(speedMenu)} onClose={() => setSpeedMenu(null)} {...menuProps}>
+        {SPEEDS.map((value) => (
+          <MenuItem key={value} selected={value === rate} onClick={() => chooseRate(value)}>
+            {tick(value === rate)}
+            {value === 1 ? "Normal" : `${value}×`}
+          </MenuItem>
+        ))}
+      </Menu>
+      <Menu anchorEl={audioMenu} open={Boolean(audioMenu)} onClose={() => setAudioMenu(null)} {...menuProps}>
         {audios.map((track) => (
           <MenuItem key={track.index} selected={track.index === audioIndex} onClick={() => chooseAudio(track.index)}>
+            {tick(track.index === audioIndex)}
             {track.label}
           </MenuItem>
         ))}
       </Menu>
-      <Menu anchorEl={subMenu} open={Boolean(subMenu)} onClose={() => setSubMenu(null)}>
+      <Menu anchorEl={subMenu} open={Boolean(subMenu)} onClose={() => setSubMenu(null)} {...menuProps}>
         <MenuItem selected={subIndex < 0} onClick={() => chooseSubtitle(-1)}>
+          {tick(subIndex < 0)}
           Off
         </MenuItem>
         {subs.map((track) => (
           <MenuItem key={track.index} selected={track.index === subIndex} onClick={() => chooseSubtitle(track.index)}>
+            {tick(track.index === subIndex)}
             {track.label}
           </MenuItem>
         ))}

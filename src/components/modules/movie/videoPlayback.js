@@ -1,6 +1,13 @@
 // Plays a browser-ready MP4 with one address. The server puts the index at
 // the front of that file, and the element asks for byte ranges when it
 // starts, buffers, and seeks. Pausing leaves the buffer in place.
+//
+// A download that breaks in the middle of a movie is opened again at the
+// same second, a few times, before the failure is shown. The Pi's Wi-Fi
+// changing channel or a phone moving between access points lasts a few
+// seconds, and the browser gives up sooner than that.
+const RETRY_MS = [1000, 3000, 8000];
+const NETWORK_ERROR = 2;
 
 function waitFor(video, ok, ...fail) {
   let cancel = () => {};
@@ -51,6 +58,14 @@ export function createVideoPlayback(video, hooks = {}) {
   let applied = "";
   let startAt = 0;
   let needStart = false;
+  // loaded: the file in the element has shown its index at least once.
+  // recovering: a broken download is being opened again.
+  let loaded = false;
+  let recovering = false;
+  let retries = 0;
+  let retryTimer = 0;
+  let lastTime = 0;
+  let recoveredAt = 0;
 
   const reportBuffer = () => hooks.onBuffer?.(bufferedRanges(video));
   const duration = () => {
@@ -64,6 +79,11 @@ export function createVideoPlayback(video, hooks = {}) {
   // loadedmetadata is the new file. A later duration change must not seek
   // back to the resume point once playback has moved on.
   const onMeta = () => {
+    loaded = true;
+    if (recovering) {
+      recovering = false;
+      if (!wantPlay) setStalled(false);
+    }
     onDuration();
     if (needStart) {
       needStart = false;
@@ -71,10 +91,57 @@ export function createVideoPlayback(video, hooks = {}) {
     }
     reportBuffer();
   };
-  const onTime = () => hooks.onTime?.(video.currentTime || 0, duration());
+  const onTime = () => {
+    // The element is empty while its file is being reopened. Its clock
+    // reads zero then, and that must not be shown or saved as the place.
+    if (recovering) return;
+    const time = video.currentTime || 0;
+    if (time > 0) {
+      lastTime = time;
+      // The reopened file has played on, so the next break gets every try.
+      if (retries && time > recoveredAt + 5) retries = 0;
+    }
+    hooks.onTime?.(time, duration());
+  };
   const onEnded = () => hooks.onEnded?.();
+  const forgetRecovery = () => {
+    clearTimeout(retryTimer);
+    retryTimer = 0;
+    recovering = false;
+    retries = 0;
+  };
+  const retryNow = () => {
+    clearTimeout(retryTimer);
+    retryTimer = 0;
+    const base = applied.split("#")[0];
+    if (!base) return;
+    recoveredAt = lastTime;
+    applied = "";
+    loaded = false;
+    assign(base, lastTime, wantPlay ? "auto" : "metadata");
+    if (wantPlay) playEl().catch(() => {});
+  };
   const onError = () => {
-    if (video.getAttribute("src")) hooks.onError?.(new Error(mediaError(video)));
+    if (!video.getAttribute("src")) return;
+    // Only a file that had been playing is tried again. One that never
+    // opened is missing or not playable, and asking again will not help.
+    const broken = loaded && video.error?.code === NETWORK_ERROR;
+    if ((broken || recovering) && retries < RETRY_MS.length) {
+      recovering = true;
+      clearTimeout(stallTimer);
+      stallTimer = 0;
+      hooks.onStall?.(true);
+      retryTimer = setTimeout(retryNow, RETRY_MS[retries]);
+      retries += 1;
+      return;
+    }
+    forgetRecovery();
+    hooks.onStall?.(false);
+    hooks.onError?.(new Error(mediaError(video)));
+  };
+  // The network is back: do not sit out the rest of the wait.
+  const onOnline = () => {
+    if (retryTimer) retryNow();
   };
   // The picture stopped because the download fell behind. A seek stops it
   // for a moment too, so the report waits a little before it is sent.
@@ -88,7 +155,12 @@ export function createVideoPlayback(video, hooks = {}) {
   const onWaiting = () => {
     if (wantPlay) setStalled(true);
   };
-  const onSettled = () => setStalled(false);
+  // While a broken download is being reopened the spinner stays, through
+  // the error and the emptied element, until the picture moves again.
+  const onSettled = (event) => {
+    if (recovering && event.type !== "playing") return;
+    setStalled(false);
+  };
   const SETTLED = ["playing", "pause", "ended", "emptied", "error"];
 
   video.addEventListener("timeupdate", onTime);
@@ -100,6 +172,7 @@ export function createVideoPlayback(video, hooks = {}) {
   video.addEventListener("error", onError);
   video.addEventListener("waiting", onWaiting);
   SETTLED.forEach((name) => video.addEventListener(name, onSettled));
+  window.addEventListener("online", onOnline);
 
   // preload is "auto" for a video that is about to play, so the browser
   // keeps downloading ahead of the picture. A video that is only put back
@@ -126,6 +199,8 @@ export function createVideoPlayback(video, hooks = {}) {
     }
     needStart = startAt > 0.5;
     applied = next;
+    loaded = false;
+    lastTime = startAt;
     video.preload = preload;
     video.src = next;
     return true;
@@ -146,6 +221,7 @@ export function createVideoPlayback(video, hooks = {}) {
   return {
     async load(url, at = 0) {
       wantPlay = false;
+      forgetRecovery();
       assign(url, at, "metadata");
       if (video.readyState < 1) await waitFor(video, "loadedmetadata", "error", "abort").promise;
       await land(startAt);
@@ -158,10 +234,12 @@ export function createVideoPlayback(video, hooks = {}) {
       if (!url || wantPlay) return false;
       const base = String(url).split("#")[0];
       if (applied && applied.split("#")[0] === base) return false;
+      forgetRecovery();
       return assign(url, at, "auto");
     },
     playFrom(url, at = 0) {
       wantPlay = true;
+      forgetRecovery();
       assign(url, at, "auto");
       return playEl();
     },
@@ -180,6 +258,8 @@ export function createVideoPlayback(video, hooks = {}) {
       const target = Math.max(0, Number(seconds) || 0);
       if (!Number.isFinite(target)) return Promise.resolve();
       startAt = target;
+      // A seek made while the file is being reopened is where it reopens.
+      lastTime = target;
       needStart = target > 0.5;
       if (video.readyState < 1) return Promise.resolve();
       needStart = false;
@@ -191,6 +271,9 @@ export function createVideoPlayback(video, hooks = {}) {
     },
     setVolume(value) {
       video.volume = Math.max(0, Math.min(1, value));
+    },
+    setMuted(on) {
+      video.muted = Boolean(on);
     },
     selectAudio(index) {
       const list = video.audioTracks;
@@ -218,9 +301,12 @@ export function createVideoPlayback(video, hooks = {}) {
     isPlaying: () => wantPlay && !video.paused && !video.ended,
     stop() {
       wantPlay = false;
+      forgetRecovery();
       applied = "";
       startAt = 0;
       needStart = false;
+      loaded = false;
+      lastTime = 0;
       video.pause();
       if (video.getAttribute("src")) video.removeAttribute("src");
       video.load();
@@ -228,6 +314,7 @@ export function createVideoPlayback(video, hooks = {}) {
     dispose() {
       this.stop();
       clearTimeout(stallTimer);
+      window.removeEventListener("online", onOnline);
       video.removeEventListener("waiting", onWaiting);
       SETTLED.forEach((name) => video.removeEventListener(name, onSettled));
       video.removeEventListener("timeupdate", onTime);
