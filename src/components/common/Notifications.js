@@ -1,85 +1,197 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Box, Fade, IconButton, Paper, Typography } from "@mui/material";
+import { Box, Button, IconButton, Typography } from "@mui/material";
+import { alpha } from "@mui/material/styles";
 import CloseIcon from "@mui/icons-material/Close";
-import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
-import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
-import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
-import WarningAmberIcon from "@mui/icons-material/WarningAmber";
+import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
+import ErrorRoundedIcon from "@mui/icons-material/ErrorRounded";
+import InfoRoundedIcon from "@mui/icons-material/InfoRounded";
+import WarningRoundedIcon from "@mui/icons-material/WarningRounded";
 import { subscribeNotifications } from "../../utils/notify";
 
 const MAX_SHOWN = 4;
-const LEAVE_MS = 200;
+const LEAVE_MS = 220;
+const SWIPE_DISMISS = 90;
 
 const TONES = {
-  info: { Icon: InfoOutlinedIcon, color: "primary.main" },
-  success: { Icon: CheckCircleOutlineIcon, color: "success.main" },
-  warning: { Icon: WarningAmberIcon, color: "warning.main" },
-  error: { Icon: ErrorOutlineIcon, color: "error.main" },
+  info: { Icon: InfoRoundedIcon, palette: "primary" },
+  success: { Icon: CheckCircleRoundedIcon, palette: "success" },
+  warning: { Icon: WarningRoundedIcon, palette: "warning" },
+  error: { Icon: ErrorRoundedIcon, palette: "error" },
 };
 
 function Note({ note, onDone }) {
-  const [shown, setShown] = useState(true);
+  const [leaving, setLeaving] = useState(false);
   const [held, setHeld] = useState(false);
+  const [dragX, setDragX] = useState(0);
+  const dragRef = useRef(null);
   const tone = TONES[note.severity] || TONES.info;
 
   // The same message sent again while this one is leaving brings it back.
   useEffect(() => {
-    setShown(true);
+    setLeaving(false);
   }, [note.stamp]);
 
   // The count restarts when the same message is sent again, and waits while
   // the pointer is over the message so it can be read.
   useEffect(() => {
-    if (held || !shown) return undefined;
-    const timer = setTimeout(() => setShown(false), note.duration);
+    if (held || leaving) return undefined;
+    const timer = setTimeout(() => setLeaving(true), note.duration);
     return () => clearTimeout(timer);
-  }, [held, shown, note.duration, note.stamp]);
+  }, [held, leaving, note.duration, note.stamp]);
 
   useEffect(() => {
-    if (shown) return undefined;
+    if (!leaving) return undefined;
     const timer = setTimeout(() => onDone(note.id), LEAVE_MS);
     return () => clearTimeout(timer);
-  }, [shown, note.id, onDone]);
+  }, [leaving, note.id, onDone]);
+
+  // A sideways swipe dismisses the message on touch screens.
+  const onPointerDown = (event) => {
+    if (event.pointerType === "mouse" || event.target.closest("button")) return;
+    dragRef.current = { x: event.clientX, id: event.pointerId };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setHeld(true);
+  };
+  const onPointerMove = (event) => {
+    if (!dragRef.current || dragRef.current.id !== event.pointerId) return;
+    setDragX(event.clientX - dragRef.current.x);
+  };
+  const onPointerUp = (event) => {
+    if (!dragRef.current || dragRef.current.id !== event.pointerId) return;
+    dragRef.current = null;
+    setHeld(false);
+    if (Math.abs(dragX) > SWIPE_DISMISS) setLeaving(true);
+    else setDragX(0);
+  };
 
   return (
-    <Fade in={shown} timeout={LEAVE_MS}>
-      <Paper
-        elevation={6}
-        role={note.severity === "error" ? "alert" : "status"}
-        onPointerEnter={() => setHeld(true)}
-        onPointerLeave={() => setHeld(false)}
-        sx={{
+    <Box
+      role={note.severity === "error" ? "alert" : "status"}
+      onPointerEnter={(event) => event.pointerType === "mouse" && setHeld(true)}
+      onPointerLeave={(event) => event.pointerType === "mouse" && setHeld(false)}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      sx={(theme) => {
+        const color = theme.palette[tone.palette].main;
+        return {
           pointerEvents: "auto",
+          position: "relative",
+          overflow: "hidden",
           display: "flex",
           alignItems: "flex-start",
-          gap: 1,
+          gap: 1.25,
           width: "100%",
           boxSizing: "border-box",
-          pl: 1.5,
-          pr: 0.5,
-          py: 1,
-          bgcolor: "background.paper",
-          backgroundImage: "none",
-          border: "1px solid",
-          borderColor: tone.color,
-          borderRadius: "5px",
+          p: 1.25,
+          pr: 0.75,
+          borderRadius: 3,
           textAlign: "left",
-        }}
+          color: "text.primary",
+          bgcolor: "rgba(28, 30, 32, 0.92)",
+          backdropFilter: "blur(14px) saturate(1.4)",
+          border: `1px solid ${alpha(color, 0.35)}`,
+          boxShadow: `0 12px 32px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.04) inset`,
+          touchAction: "pan-y",
+          transform: `translateX(${dragX}px)`,
+          opacity: leaving ? 0 : 1 - Math.min(0.6, Math.abs(dragX) / 300),
+          transition: dragRef.current
+            ? "none"
+            : `opacity ${LEAVE_MS}ms ease, transform ${LEAVE_MS}ms ease`,
+          animation: "noteIn 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2)",
+          "@keyframes noteIn": {
+            from: { opacity: 0, transform: "translateY(16px) scale(0.97)" },
+            to: { opacity: 1, transform: "translateY(0) scale(1)" },
+          },
+          ...(leaving ? { transform: `translateX(${dragX}px) translateY(8px) scale(0.98)` } : null),
+        };
+      }}
+    >
+      <Box
+        sx={(theme) => ({
+          flex: "0 0 auto",
+          width: 32,
+          height: 32,
+          borderRadius: 2,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: theme.palette[tone.palette].main,
+          bgcolor: alpha(theme.palette[tone.palette].main, 0.16),
+        })}
       >
-        <tone.Icon sx={{ color: tone.color, fontSize: 20, mt: "2px", flex: "0 0 auto" }} />
-        <Typography variant="body2" sx={{ flex: "1 1 auto", minWidth: 0, py: "2px", overflowWrap: "anywhere" }}>
-          {note.message}
-        </Typography>
-        <IconButton
-          size="small"
-          aria-label="Dismiss"
-          onClick={() => setShown(false)}
-          sx={{ flex: "0 0 auto", color: "text.secondary", p: 0.5 }}
+        <tone.Icon sx={{ fontSize: 20 }} />
+      </Box>
+      <Box sx={{ flex: "1 1 auto", minWidth: 0, py: 0.25 }}>
+        {note.title ? (
+          <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, lineHeight: 1.35 }}>{note.title}</Typography>
+        ) : null}
+        <Typography
+          sx={{
+            fontSize: "0.875rem",
+            lineHeight: 1.45,
+            color: note.title ? "rgba(255,255,255,0.75)" : "text.primary",
+            overflowWrap: "anywhere",
+          }}
         >
-          <CloseIcon sx={{ fontSize: 16 }} />
-        </IconButton>
-      </Paper>
-    </Fade>
+          {note.message}
+          {note.count > 1 ? (
+            <Box
+              component="span"
+              sx={{
+                ml: 0.75,
+                px: 0.6,
+                borderRadius: 1,
+                fontSize: "0.6875rem",
+                fontWeight: 700,
+                bgcolor: "rgba(255,255,255,0.1)",
+                color: "rgba(255,255,255,0.75)",
+                verticalAlign: "1px",
+              }}
+            >
+              ×{note.count}
+            </Box>
+          ) : null}
+        </Typography>
+        {note.action ? (
+          <Button
+            size="small"
+            onClick={() => {
+              note.action.onClick();
+              setLeaving(true);
+            }}
+            sx={{ mt: 0.5, ml: -0.75, textTransform: "none", fontWeight: 700, color: `${tone.palette}.main` }}
+          >
+            {note.action.label}
+          </Button>
+        ) : null}
+      </Box>
+      <IconButton
+        size="small"
+        aria-label="Dismiss"
+        onClick={() => setLeaving(true)}
+        sx={{ flex: "0 0 auto", color: "rgba(255,255,255,0.5)", p: 0.5, "&:hover": { color: "text.primary" } }}
+      >
+        <CloseIcon sx={{ fontSize: 16 }} />
+      </IconButton>
+      <Box
+        key={note.stamp}
+        aria-hidden="true"
+        sx={(theme) => ({
+          position: "absolute",
+          left: 0,
+          bottom: 0,
+          height: 2,
+          width: "100%",
+          transformOrigin: "left center",
+          bgcolor: alpha(theme.palette[tone.palette].main, 0.7),
+          animation: `noteTimer ${note.duration}ms linear forwards`,
+          animationPlayState: held ? "paused" : "running",
+          "@keyframes noteTimer": { from: { transform: "scaleX(1)" }, to: { transform: "scaleX(0)" } },
+        })}
+      />
+    </Box>
   );
 }
 
@@ -101,9 +213,11 @@ export default function Notifications() {
             (item) => item.message === note.message && item.severity === note.severity
           );
           if (repeat) {
-            return prev.map((item) => (item === repeat ? { ...item, stamp } : item));
+            return prev.map((item) =>
+              item === repeat ? { ...item, stamp, count: (item.count || 1) + 1 } : item
+            );
           }
-          return [...prev, { ...note, stamp }].slice(-MAX_SHOWN);
+          return [...prev, { ...note, stamp, count: 1 }].slice(-MAX_SHOWN);
         });
       }),
     []
@@ -121,14 +235,19 @@ export default function Notifications() {
       sx={{
         position: "fixed",
         zIndex: (theme) => theme.zIndex.snackbar,
+        bottom: "max(16px, env(safe-area-inset-bottom))",
         left: "50%",
         transform: "translateX(-50%)",
-        bottom: "max(16px, env(safe-area-inset-bottom))",
-        width: "min(420px, calc(100vw - 24px))",
+        width: "min(400px, calc(100vw - 24px))",
         display: "flex",
         flexDirection: "column",
         gap: 1,
         pointerEvents: "none",
+        "@media (min-width: 900px)": {
+          left: "auto",
+          right: 20,
+          transform: "none",
+        },
       }}
     >
       {notes.map((note) => (

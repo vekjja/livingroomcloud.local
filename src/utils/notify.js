@@ -10,15 +10,19 @@ let nextId = 1;
  * @param {string} message - What happened, in a sentence.
  * @param {Object} [options]
  * @param {"info"|"success"|"warning"|"error"} [options.severity="info"]
+ * @param {string} [options.title] - A short heading above the message.
+ * @param {{label: string, onClick: Function}} [options.action] - One button, such as "Open".
  * @param {number} [options.duration] - Milliseconds on screen. Errors stay longer by default.
  */
-export function notify(message, { severity = "info", duration } = {}) {
+export function notify(message, { severity = "info", duration, title, action } = {}) {
   const text = String(message || "").trim();
   if (!text) return;
   const note = {
     id: nextId++,
     message: text,
+    title: title ? String(title).trim() : "",
     severity,
+    action: action && action.label && typeof action.onClick === "function" ? action : null,
     duration: duration > 0 ? duration : severity === "error" || severity === "warning" ? 9000 : 6000,
   };
   listeners.forEach((listener) => listener(note));

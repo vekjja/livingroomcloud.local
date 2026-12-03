@@ -1,48 +1,24 @@
 /**
- * @file NetworkInfoCard.js
- * @brief Network information display card
- *
- * Displays the device name, hostname, mDNS name, IP address, and MAC address.
+ * Addresses this player answers on, each with a copy button.
  */
 
 import React from "react";
-import { Grid } from "@mui/material";
-import InfoCard from "../common/InfoCard";
-import InfoRow from "../common/InfoRow";
-import { SECTIONS } from "../common/SectionTitle";
+import BadgeRoundedIcon from "@mui/icons-material/BadgeRounded";
+import DnsRoundedIcon from "@mui/icons-material/DnsRounded";
+import LanRoundedIcon from "@mui/icons-material/LanRounded";
+import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
+import MemoryRoundedIcon from "@mui/icons-material/MemoryRounded";
+import { SettingsSection, ValueRow } from "./settingsUi";
 
-/**
- * NetworkInfoCard Component
- *
- * @param {Object} props - Component props
- * @param {Object} props.deviceInfo - Device network information
- * @param {Object} props.config - Device configuration
- * @returns {JSX.Element} The rendered network info card
- */
 export default function NetworkInfoCard({ deviceInfo, config }) {
+  const mdns = deviceInfo?.mdns || "";
   return (
-    <InfoCard {...SECTIONS.network} gridSize={{ xs: 12 }}>
-      <Grid container spacing={2}>
-        <Grid item xs={12} sm={4}>
-          <InfoRow
-            label="Device Name:"
-            value={config?.deviceName || "Living Room Cloud"}
-          />
-        </Grid>
-        <Grid item xs={12} sm={4}>
-          <InfoRow label="Hostname:" value={deviceInfo?.hostname || "N/A"} />
-        </Grid>
-        <Grid item xs={12} sm={4}>
-          <InfoRow label="mDNS Hostname:" value={deviceInfo?.mdns || "N/A"} />
-        </Grid>
-
-        <Grid item xs={12} sm={4}>
-          <InfoRow label="IP Address:" value={deviceInfo?.ip || "N/A"} />
-        </Grid>
-        <Grid item xs={12} sm={4}>
-          <InfoRow label="MAC Address:" value={deviceInfo?.mac || "N/A"} />
-        </Grid>
-      </Grid>
-    </InfoCard>
+    <SettingsSection title="Addresses" description="Open the dashboard from another device with any of these.">
+      <ValueRow icon={<BadgeRoundedIcon />} label="Device name" value={config?.deviceName || "Living Room Cloud"} copy={false} />
+      <ValueRow icon={<LinkRoundedIcon />} label="Local address" value={mdns ? `http://${mdns}` : ""} />
+      <ValueRow icon={<LanRoundedIcon />} label="IP address" value={deviceInfo?.ip} />
+      <ValueRow icon={<DnsRoundedIcon />} label="Hostname" value={deviceInfo?.hostname} />
+      <ValueRow icon={<MemoryRoundedIcon />} label="MAC address" value={deviceInfo?.mac} />
+    </SettingsSection>
   );
 }

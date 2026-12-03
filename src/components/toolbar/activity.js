@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { fetchTorrents, removedByUser } from "../../utils/torrents";
 import { fetchVideos } from "../../utils/videoLibrary";
 import { notify } from "../../utils/notify";
+import { releaseName } from "../../utils/releaseName";
 
 export function mediaActivity(state) {
   if (!state?.isPlaying) return "";
@@ -49,10 +50,11 @@ function usePolledActivity(enabled, read, reset) {
   return activity;
 }
 
+// A readable name: "South Park · S1 · E5 · Pinkeye" instead of the file name.
 function shortName(name) {
-  return String(name || "")
-    .replace(/^.*\//, "")
-    .replace(/\.[^./]+$/, "");
+  const parsed = releaseName(name);
+  return [parsed.title, parsed.detail].filter(Boolean).join(" · ") ||
+    String(name || "").replace(/^.*\//, "").replace(/\.[^./]+$/, "");
 }
 
 // The toolbar already polls these lists for its button colors. The same
@@ -88,7 +90,7 @@ async function readDownloadActivity() {
   // An error comes back as an empty list. That is not a list of finished downloads.
   if (next.configured && !next.error) {
     for (const item of finishedDownloads(lastDownloads, next.items)) {
-      notify(`Download finished: ${shortName(item.name)}`, { severity: "success" });
+      notify(shortName(item.name), { severity: "success", title: "Download finished" });
     }
     lastDownloads = new Map(
       next.items.map((item) => [
@@ -104,8 +106,11 @@ async function readConversionActivity() {
   const next = await fetchVideos();
   for (const { item, failed } of conversionChanges(lastConversions, next.items)) {
     const name = shortName(item.path || item.name);
-    if (failed) notify(`Conversion failed: ${name}`, { severity: "error" });
-    else notify(`Conversion finished: ${name}`, { severity: "success" });
+    if (failed) {
+      notify(item.error ? `${name}. ${item.error}` : name, { severity: "error", title: "Conversion failed" });
+    } else {
+      notify(name, { severity: "success", title: "Ready to watch" });
+    }
   }
   lastConversions = new Map(next.items.map((item) => [item.path, item.status]));
   return conversionActivity(next.items);

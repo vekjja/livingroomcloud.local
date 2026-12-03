@@ -1,105 +1,209 @@
 /**
- * @file DeviceSettingsInfoTab.js
- * @brief Comprehensive device information and configuration tab component
- *
- * This component displays and allows editing of all device settings using
- * modular, reusable card components.
+ * The settings screen: who this player is, then Network, Appearance,
+ * Security, and About tabs.
  */
 
 import React from "react";
-import { Box, Alert, Typography, Grid, Skeleton } from "@mui/material";
+import { Alert, Box, Button, Skeleton, Tab, Tabs, Typography } from "@mui/material";
+import { alpha } from "@mui/material/styles";
+import CloudCircleRoundedIcon from "@mui/icons-material/CloudCircleRounded";
+import RouterRoundedIcon from "@mui/icons-material/RouterRounded";
+import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
+import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
+import PaletteOutlinedIcon from "@mui/icons-material/PaletteOutlined";
+import RestartAltRoundedIcon from "@mui/icons-material/RestartAltRounded";
+import WifiRoundedIcon from "@mui/icons-material/WifiRounded";
 import NetworkInfoCard from "./NetworkInfoCard";
 import ChipInfoCard from "./ChipInfoCard";
 import AuthInfoCard from "./AuthInfoCard";
 import WifiCard from "./WifiCard";
 import CustomizationCard from "./CustomizationCard";
+import { MUTED, formatUptime } from "./settingsUi";
+import { useSessionState } from "../modules/moduleSession";
+import { bannerTitle } from "../../utils/format";
 
-/**
- * DeviceSettingsInfoTab Component
- *
- * @param {Object} props - Component props
- * @param {Object} props.deviceInfo - Device information from /api/info endpoint
- * @param {Object} props.config - Device configuration object
- * @param {Function} props.saveConfigToDevice - Function to save configuration changes
- * @param {boolean} props.infoLoading - Loading state for device info
- * @param {string} props.infoError - Error message if info fetch failed
- * @returns {JSX.Element} The rendered Info tab component
- */
+const TABS = [
+  { value: "network", label: "Network", icon: <WifiRoundedIcon /> },
+  { value: "appearance", label: "Appearance", icon: <PaletteOutlinedIcon /> },
+  { value: "security", label: "Security", icon: <LockOutlinedIcon /> },
+  { value: "about", label: "About", icon: <InfoOutlinedIcon /> },
+];
+
+function Identity({ deviceInfo, config, onRestart, onLogout }) {
+  const name = bannerTitle(config?.deviceName || "Living Room Cloud");
+  const uptime = formatUptime(deviceInfo?.uptime);
+  const address = deviceInfo?.mdns || deviceInfo?.ip || "";
+  const version = deviceInfo?.app_version ? `Version ${deviceInfo.app_version}` : "";
+  return (
+    <Box
+      sx={(theme) => ({
+        position: "relative",
+        overflow: "hidden",
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 2,
+        p: 2,
+        mb: 2,
+        borderRadius: 2.5,
+        textAlign: "left",
+        background: `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.16)} 0%, ${alpha(
+          theme.palette.primary.main,
+          0.03
+        )} 60%, rgba(255,255,255,0.02) 100%)`,
+        border: `1px solid ${alpha(theme.palette.primary.main, 0.2)}`,
+      })}
+    >
+      <Box
+        sx={(theme) => ({
+          width: 56,
+          height: 56,
+          borderRadius: 2,
+          flex: "0 0 auto",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          bgcolor: alpha(theme.palette.primary.main, 0.15),
+          color: "primary.main",
+          "& svg": { fontSize: 32 },
+        })}
+      >
+        <RouterRoundedIcon />
+      </Box>
+      <Box sx={{ minWidth: 0, flex: "1 1 200px" }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+          <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
+            <Typography sx={{ fontSize: "1.25rem", fontWeight: 700, lineHeight: 1.2 }}>{name}</Typography>
+            <CloudCircleRoundedIcon sx={{ fontSize: 24, color: "primary.main" }} />
+          </Box>
+          <Box
+            component="span"
+            sx={(theme) => ({
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.5,
+              px: 1,
+              height: 22,
+              borderRadius: 11,
+              fontSize: "0.6875rem",
+              fontWeight: 700,
+              color: "success.main",
+              bgcolor: alpha(theme.palette.success.main, 0.14),
+            })}
+          >
+            <Box component="span" sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: "currentColor" }} />
+            Online
+          </Box>
+        </Box>
+        <Typography sx={{ fontSize: "0.8125rem", color: MUTED, mt: 0.5 }}>
+          {[address, uptime ? `Up ${uptime}` : "", version].filter(Boolean).join(" · ")}
+        </Typography>
+      </Box>
+      <Box sx={{ display: "flex", gap: 1, flex: "0 0 auto" }}>
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<RestartAltRoundedIcon />}
+          onClick={onRestart}
+          sx={{ textTransform: "none", borderRadius: 5, borderColor: "rgba(255,255,255,0.25)", color: "text.primary" }}
+        >
+          Restart
+        </Button>
+        {config?.auth?.enabled && onLogout ? (
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<LogoutRoundedIcon />}
+            onClick={onLogout}
+            sx={{ textTransform: "none", borderRadius: 5, borderColor: "rgba(255,255,255,0.25)", color: "text.primary" }}
+          >
+            Sign out
+          </Button>
+        ) : null}
+      </Box>
+    </Box>
+  );
+}
+
 export default function DeviceSettingsInfoTab({
   deviceInfo,
   config,
   saveConfigToDevice,
   infoLoading,
   infoError,
+  onRestart,
+  onLogout,
 }) {
-  // ====== Render Loading State ======
+  const [tab, setTab] = useSessionState("deviceSettings", "tab", "network");
+
   if (infoLoading) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", p: 3 }}>
-        <Box sx={{ textAlign: "center" }}>
-          <Skeleton
-            variant="circular"
-            width={40}
-            height={40}
-            sx={{ mx: "auto", mb: 2 }}
-          />
-          <Skeleton variant="text" width={200} height={24} sx={{ mb: 1 }} />
-          <Skeleton variant="text" width={150} height={20} />
-        </Box>
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        <Skeleton variant="rounded" height={92} sx={{ borderRadius: 2.5 }} />
+        <Skeleton variant="rounded" height={44} />
+        <Skeleton variant="rounded" height={220} sx={{ borderRadius: 2 }} />
       </Box>
     );
   }
 
-  // ====== Render Error State ======
   if (infoError) {
     return (
-      <Alert severity="error" sx={{ marginBottom: 2 }}>
+      <Alert severity="error" sx={{ mb: 2 }}>
         {infoError}
       </Alert>
     );
   }
 
-  // ====== Render No Data State ======
-  if (!deviceInfo) {
+  if (!deviceInfo || !config) {
     return (
       <Box sx={{ display: "flex", justifyContent: "center", p: 3 }}>
-        <Typography color="text.secondary">
-          No device information available
-        </Typography>
+        <Typography sx={{ color: MUTED }}>{!deviceInfo ? "No device information available" : "Loading settings…"}</Typography>
       </Box>
     );
   }
 
-  // ====== Render Config Loading State ======
-  if (!config) {
-    return (
-      <Box
+  const current = TABS.some((entry) => entry.value === tab) ? tab : "network";
+
+  return (
+    <Box sx={{ pb: 2, width: "100%" }}>
+      <Identity deviceInfo={deviceInfo} config={config} onRestart={onRestart} onLogout={onLogout} />
+      <Tabs
+        value={current}
+        onChange={(_, value) => setTab(value)}
+        variant="scrollable"
+        scrollButtons={false}
         sx={{
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "center",
-          minHeight: "200px",
+          mb: 2.5,
+          minHeight: 40,
+          borderBottom: "1px solid rgba(255,255,255,0.08)",
+          "& .MuiTab-root": {
+            minHeight: 40,
+            textTransform: "none",
+            fontWeight: 600,
+            fontSize: "0.875rem",
+            color: MUTED,
+            px: 1.5,
+            minWidth: 0,
+          },
+          "& .MuiTab-root.Mui-selected": { color: "primary.main" },
+          "& .MuiTab-iconWrapper": { fontSize: 18 },
         }}
       >
-        <Typography variant="body1" color="text.secondary">
-          Loading configuration...
-        </Typography>
-      </Box>
-    );
-  }
+        {TABS.map((entry) => (
+          <Tab key={entry.value} value={entry.value} label={entry.label} icon={entry.icon} iconPosition="start" />
+        ))}
+      </Tabs>
 
-  // ====== Main Render ======
-  return (
-    <Grid container spacing={2} sx={{ pb: 4, width: "100%", m: 0 }}>
-      <WifiCard />
-
-      <CustomizationCard />
-
-      <AuthInfoCard config={config} onSave={saveConfigToDevice} />
-
-      <NetworkInfoCard deviceInfo={deviceInfo} config={config} />
-
-      <ChipInfoCard deviceInfo={deviceInfo} />
-    </Grid>
+      {current === "network" ? (
+        <>
+          <WifiCard />
+          <NetworkInfoCard deviceInfo={deviceInfo} config={config} />
+        </>
+      ) : null}
+      {current === "appearance" ? <CustomizationCard /> : null}
+      {current === "security" ? <AuthInfoCard config={config} onSave={saveConfigToDevice} /> : null}
+      {current === "about" ? <ChipInfoCard deviceInfo={deviceInfo} /> : null}
+    </Box>
   );
 }

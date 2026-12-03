@@ -14,8 +14,6 @@ import {
   DialogTitle,
   Typography,
 } from "@mui/material";
-import RestartIcon from "@mui/icons-material/RestartAlt";
-import LogoutIcon from "@mui/icons-material/Logout";
 import SettingsIcon from "@mui/icons-material/Settings";
 import CloseIcon from "@mui/icons-material/Close";
 import IButton from "../common/IButton";
@@ -136,21 +134,9 @@ export default function DeviceSettingsModal({
           />
         )}
         <Box sx={{ flex: 1 }} />
-        <IButton
-          Icon={RestartIcon}
-          onClick={() => setConfirmRestart(true)}
-          tooltip={"Restart Device"}
-        />
-        {config?.auth?.enabled && (
-          <IButton
-            Icon={LogoutIcon}
-            onClick={handleLogout}
-            tooltip={"Logout"}
-          />
-        )}
       </Box>
     );
-  }, [config, docked, handleLogout, handleCloseModal]);
+  }, [docked, handleCloseModal]);
 
   /**
    * Update JSON config when modal opens
@@ -179,7 +165,7 @@ export default function DeviceSettingsModal({
           }}
         >
           <SettingsIcon color="primary" />
-          <span>Living Room Cloud</span>
+          <span>Settings</span>
         </Box>
       }
       maxWidth={false}
@@ -198,7 +184,7 @@ export default function DeviceSettingsModal({
         overflowY: "auto", // Enable scrolling for the content area
         overflowX: "hidden", // Prevent horizontal scroll
       }}
-      actions={getActions()}
+      actions={docked ? null : getActions()}
     >
       <DeviceSettingsInfoTab
         deviceInfo={deviceInfo}
@@ -207,6 +193,8 @@ export default function DeviceSettingsModal({
         infoLoading={infoLoading}
         infoError={infoError}
         mode={config?.wifi?.mode || "client"}
+        onRestart={() => setConfirmRestart(true)}
+        onLogout={handleLogout}
       />
     </SettingsModal>
     <Dialog open={confirmRestart} onClose={() => setConfirmRestart(false)}>

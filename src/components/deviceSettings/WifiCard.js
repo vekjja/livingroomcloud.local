@@ -7,20 +7,28 @@ import {
   IconButton,
   InputAdornment,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
+import NetworkWifi1BarRoundedIcon from "@mui/icons-material/NetworkWifi1BarRounded";
+import NetworkWifi2BarRoundedIcon from "@mui/icons-material/NetworkWifi2BarRounded";
+import NetworkWifi3BarRoundedIcon from "@mui/icons-material/NetworkWifi3BarRounded";
+import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
+import SignalWifi4BarRoundedIcon from "@mui/icons-material/SignalWifi4BarRounded";
+import WifiFindRoundedIcon from "@mui/icons-material/WifiFindRounded";
+import WifiOffRoundedIcon from "@mui/icons-material/WifiOffRounded";
+import WifiRoundedIcon from "@mui/icons-material/WifiRounded";
+import WifiTetheringRoundedIcon from "@mui/icons-material/WifiTetheringRounded";
 import LockIcon from "@mui/icons-material/Lock";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
-import InfoCard from "../common/InfoCard";
-import { SECTIONS } from "../common/SectionTitle";
+import { MUTED, SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
 import { fetchWifi, joinWifi, scanWifi, startAccessPoint } from "../../utils/wifi";
 
 export default function WifiCard() {
   const [current, setCurrent] = useState(null);
   const [mode, setMode] = useState("down");
+  const [loaded, setLoaded] = useState(false);
   const [ap, setAp] = useState(null);
   const [networks, setNetworks] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -39,6 +47,7 @@ export default function WifiCard() {
   const pollRef = useRef(null);
 
   const applyStatus = (body) => {
+    setLoaded(true);
     setMode(body?.mode || (body?.connected ? "client" : "down"));
     setAp(body?.ap || null);
     setProfile(body?.profile || null);
@@ -53,6 +62,7 @@ export default function WifiCard() {
 
   useEffect(() => {
     refresh().catch((err) => {
+      setLoaded(true);
       setError(err?.message || "Could not read the Wi-Fi connection");
     });
     return () => {
@@ -242,78 +252,87 @@ export default function WifiCard() {
     />
   );
 
+  const signal = Number(current?.signal) || 0;
+  const SignalIcon =
+    !loaded
+      ? WifiRoundedIcon
+      : mode === "ap"
+      ? WifiTetheringRoundedIcon
+      : !current?.ssid
+      ? WifiOffRoundedIcon
+      : signal >= 75
+      ? SignalWifi4BarRoundedIcon
+      : signal >= 50
+      ? NetworkWifi3BarRoundedIcon
+      : signal >= 25
+      ? NetworkWifi2BarRoundedIcon
+      : NetworkWifi1BarRoundedIcon;
+  const statusDetail =
+    mode === "ap"
+      ? `${ap?.secured ? "Password required" : "Open network"}${apAddress ? ` · ${apAddress}` : ""}`
+      : current?.ssid
+      ? `Connected${signal ? ` · ${signal}% signal` : ""}`
+      : "Not connected";
+
+  const toggle = (value) => {
+    setIntent((now) => (now === value ? "" : value));
+    setError("");
+    setNotice("");
+  };
+
   return (
-    <InfoCard {...SECTIONS.wifi} gridSize={{ xs: 12 }}>
-      <Box>
-        <Typography variant="caption" color="text.secondary" sx={{ letterSpacing: 0.4, textTransform: "uppercase" }}>
-          {mode === "ap" ? "Sharing" : current?.ssid ? "Connected" : "Wi-Fi"}
-        </Typography>
-        <Typography variant="body1">{connectedName}</Typography>
-        {mode === "client" && current?.signal ? (
-          <Typography variant="caption" color="text.secondary">
-            Signal {current.signal}%
-          </Typography>
-        ) : null}
-        {mode === "ap" ? (
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-            {ap?.secured ? "Password required" : "Open network"}
-            {apAddress ? ` · ${apAddress}` : ""}
-          </Typography>
-        ) : null}
-      </Box>
-
-      <ToggleButtonGroup
-        exclusive
-        fullWidth
-        size="small"
-        value={intent}
-        onChange={(_, value) => {
-          if (!value) return;
-          setIntent(value);
-          setError("");
-          setNotice("");
-        }}
-        sx={{ "& .MuiToggleButton-root": { textTransform: "none", py: 1 } }}
+    <SettingsSection title="Wi-Fi">
+      <SettingsRow
+        icon={<SignalIcon />}
+        label={loaded ? connectedName : "Checking Wi-Fi…"}
+        detail={loaded ? (mode === "ap" ? `Sharing as an access point · ${statusDetail}` : statusDetail) : ""}
       >
-        <ToggleButton value="join">Join a network</ToggleButton>
-        <ToggleButton value="ap">Access point</ToggleButton>
-      </ToggleButtonGroup>
-
-      {error ? (
-        <Typography variant="body2" color="error.main">
-          {error}
-        </Typography>
-      ) : null}
-      {notice ? (
-        <Typography variant="body2" color="text.secondary">
-          {notice}
-        </Typography>
-      ) : null}
-
+        {loaded ? <StatusDot on={mode === "ap" || Boolean(current?.ssid)} /> : <CircularProgress size={14} />}
+      </SettingsRow>
+      <SettingsRow
+        icon={<WifiFindRoundedIcon />}
+        label="Join another network"
+        detail="Search nearby networks or enter one by name"
+        onClick={() => toggle("join")}
+        selected={intent === "join"}
+      >
+        <ChevronRightRoundedIcon sx={{ color: MUTED, transform: intent === "join" ? "rotate(90deg)" : "none", transition: "transform 160ms ease" }} />
+      </SettingsRow>
       <Collapse in={intent === "join"} unmountOnExit>
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, px: 2, py: 1.5, textAlign: "left" }}>
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 1 }}>
-            <Button size="small" onClick={chooseManual} disabled={joining || starting}>
+            <Button size="small" onClick={chooseManual} disabled={joining || starting} sx={{ textTransform: "none" }}>
               Enter a network name
             </Button>
-            <Button size="small" variant="outlined" onClick={search} disabled={searching || joining || starting}>
-              {searching ? "Searching" : "Search"}
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={searching ? <CircularProgress size={14} /> : <RefreshRoundedIcon />}
+              onClick={search}
+              disabled={searching || joining || starting}
+              sx={{ textTransform: "none", borderRadius: 5 }}
+            >
+              {searching ? "Searching" : networks.length ? "Search again" : "Search"}
             </Button>
           </Box>
           {mode === "ap" ? (
-            <Typography variant="caption" color="text.secondary">
+            <Typography variant="caption" sx={{ color: MUTED }}>
               Search may be unavailable while the access point is on. Enter the network name instead.
             </Typography>
           ) : null}
-          {searching ? (
-            <Box sx={{ display: "flex", justifyContent: "center", py: 1 }}>
-              <CircularProgress size={22} />
-            </Box>
-          ) : null}
           {networks.length > 0 ? (
-            <Box sx={{ maxHeight: 280, overflowY: "auto" }}>
+            <Box sx={{ maxHeight: 280, overflowY: "auto", borderRadius: 1.5, bgcolor: "rgba(0,0,0,0.2)" }}>
               {networks.map((network) => {
                 const selected = !manual && ssid === network.ssid;
+                const strength = Number(network.signal) || 0;
+                const Bars =
+                  strength >= 75
+                    ? SignalWifi4BarRoundedIcon
+                    : strength >= 50
+                    ? NetworkWifi3BarRoundedIcon
+                    : strength >= 25
+                    ? NetworkWifi2BarRoundedIcon
+                    : NetworkWifi1BarRoundedIcon;
                 return (
                   <Box
                     key={network.ssid}
@@ -321,25 +340,22 @@ export default function WifiCard() {
                     sx={{
                       display: "flex",
                       alignItems: "center",
-                      gap: 1,
-                      px: 1,
-                      py: 0.75,
-                      borderRadius: 1,
+                      gap: 1.25,
+                      px: 1.5,
+                      py: 1,
                       cursor: network.active ? "default" : "pointer",
                       bgcolor: selected ? "action.selected" : "transparent",
                       "&:hover": network.active ? undefined : { bgcolor: "action.hover" },
                     }}
                   >
+                    <Bars sx={{ fontSize: 20, color: network.active ? "primary.main" : MUTED }} />
                     <Box sx={{ flex: "1 1 auto", minWidth: 0 }}>
-                      <Typography noWrap>{network.ssid}</Typography>
-                      <Typography variant="caption" color="text.secondary">
+                      <Typography noWrap sx={{ fontSize: "0.9375rem" }}>{network.ssid}</Typography>
+                      <Typography sx={{ fontSize: "0.75rem", color: MUTED }}>
                         {network.active ? "Connected" : network.security || "Open"}
                       </Typography>
                     </Box>
-                    {network.security ? <LockIcon fontSize="small" color="action" /> : null}
-                    <Typography variant="caption" color="text.secondary" sx={{ minWidth: 36, textAlign: "right" }}>
-                      {network.signal}%
-                    </Typography>
+                    {network.security ? <LockIcon sx={{ fontSize: 16, color: MUTED }} /> : null}
                   </Box>
                 );
               })}
@@ -358,16 +374,10 @@ export default function WifiCard() {
                   autoFocus
                 />
               ) : (
-                <Typography variant="body2">{ssid}</Typography>
+                <Typography sx={{ fontWeight: 600 }}>{ssid}</Typography>
               )}
               {manual || needsPassword
-                ? passwordField(
-                    "Password",
-                    password,
-                    setPassword,
-                    showPassword,
-                    () => setShowPassword((current) => !current)
-                  )
+                ? passwordField("Password", password, setPassword, showPassword, () => setShowPassword((now) => !now))
                 : null}
               <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
                 <Button
@@ -375,6 +385,7 @@ export default function WifiCard() {
                   size="small"
                   onClick={join}
                   disabled={joining || starting || !ssid.trim() || (needsPassword && !password)}
+                  sx={{ textTransform: "none", borderRadius: 5, color: "#000", fontWeight: 700, px: 2.5, boxShadow: "none" }}
                 >
                   {joining ? "Joining" : "Join"}
                 </Button>
@@ -383,18 +394,22 @@ export default function WifiCard() {
           </Collapse>
         </Box>
       </Collapse>
-
+      <SettingsRow
+        icon={<WifiTetheringRoundedIcon />}
+        label={mode === "ap" ? "Access point settings" : "Share as an access point"}
+        detail={`Broadcast ${profile?.ssid || "Living Room Cloud"} so devices can connect directly`}
+        onClick={() => toggle("ap")}
+        selected={intent === "ap"}
+      >
+        <ChevronRightRoundedIcon sx={{ color: MUTED, transform: intent === "ap" ? "rotate(90deg)" : "none", transition: "transform 160ms ease" }} />
+      </SettingsRow>
       <Collapse in={intent === "ap"} unmountOnExit>
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-          <Typography variant="body2" color="text.secondary">
-            AP name is {profile?.ssid || "Living Room Cloud"}. Leave the password empty for an open network.
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, px: 2, py: 1.5, textAlign: "left" }}>
+          <Typography sx={{ fontSize: "0.8125rem", color: MUTED }}>
+            Leave the password empty for an open network.
           </Typography>
-          {passwordField(
-            "Access point password",
-            apPassword,
-            setApPassword,
-            showApPassword,
-            () => setShowApPassword((current) => !current)
+          {passwordField("Access point password", apPassword, setApPassword, showApPassword, () =>
+            setShowApPassword((now) => !now)
           )}
           {apPassword.length > 0 && (apPassword.length < 8 || apPassword.length > 63) ? (
             <Typography variant="caption" color="error.main">
@@ -407,12 +422,29 @@ export default function WifiCard() {
               size="small"
               onClick={share}
               disabled={starting || joining || (apPassword.length > 0 && (apPassword.length < 8 || apPassword.length > 63))}
+              sx={{ textTransform: "none", borderRadius: 5, color: "#000", fontWeight: 700, px: 2.5, boxShadow: "none" }}
             >
               {starting ? "Starting" : mode === "ap" ? "Update access point" : "Start access point"}
             </Button>
           </Box>
         </Box>
       </Collapse>
-    </InfoCard>
+      {error ? <SettingsNote tone="error">{error}</SettingsNote> : null}
+      {notice ? <SettingsNote>{notice}</SettingsNote> : null}
+    </SettingsSection>
+  );
+}
+
+function StatusDot({ on }) {
+  return (
+    <Box
+      sx={{
+        width: 10,
+        height: 10,
+        borderRadius: "50%",
+        bgcolor: on ? "success.main" : "rgba(255,255,255,0.3)",
+        boxShadow: on ? "0 0 0 4px rgba(23, 235, 157, 0.15)" : "none",
+      }}
+    />
   );
 }
