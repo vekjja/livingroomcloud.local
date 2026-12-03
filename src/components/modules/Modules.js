@@ -11,7 +11,6 @@ import DownloadOptionsModule from "./torrents/DownloadOptionsModule";
 import { ModuleLayoutContext } from "./moduleLayoutContext";
 import { rememberModuleLayout, withRememberedLayout } from "./moduleLayout";
 import { subscribeModuleToggle } from "./moduleFocus";
-import { subscribeDownload } from "./torrents/downloadRequest";
 import { requestLibrary, subscribePlayer } from "./movie/videoPlayRequest";
 import {
   MODULE_GUTTER,
@@ -596,27 +595,6 @@ export default function Modules({
     window.addEventListener("pointercancel", finish);
   };
 
-  const openDownloadOptions = (hit) => {
-    if (!hit?.url) return;
-    if (modules.some((item) => item.type === "downloadOptions" && item.url === hit.url)) return;
-    const maxKey = modules.reduce(
-      (max, item) => Math.max(max, typeof item.key === "number" ? item.key : -1),
-      -1
-    );
-    const next = [
-      ...modules,
-      withRememberedLayout({
-        type: "downloadOptions",
-        name: hit.name || "Download",
-        key: maxKey + 1,
-        url: hit.url,
-        torrentName: hit.name || "",
-      }),
-    ];
-    setModules(next);
-    saveConfig({ modules: next });
-  };
-
   useEffect(() => {
     const key = pendingFocusRef.current;
     if (key == null) return undefined;
@@ -716,7 +694,6 @@ export default function Modules({
     saveConfig({ modules: next });
   };
 
-  useEffect(() => subscribeDownload(openDownloadOptions), [modules]);
   useEffect(() => subscribePlayer(() => openVideoPlayer()), [modules]);
 
   const updateModule = (moduleKey, moduleState) => {
@@ -889,7 +866,6 @@ export default function Modules({
           deviceOnline={deviceOnline}
           onUpdate={updateModule}
           onDelete={deleteModule}
-          onOpenDownload={openDownloadOptions}
         />
       );
     } else if (module.type === "downloadOptions") {

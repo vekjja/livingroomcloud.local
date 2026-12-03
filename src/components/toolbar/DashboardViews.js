@@ -9,7 +9,6 @@ import AutorenewIcon from "@mui/icons-material/Autorenew";
 import SettingsModal from "../common/SettingsModal";
 import { SECTIONS } from "../common/SectionTitle";
 import TorrentModule from "../modules/torrents/TorrentModule";
-import { requestDownload } from "../modules/torrents/downloadRequest";
 import VideoLibraryModule from "../modules/movie/VideoLibraryModule";
 import { requestPlayer, subscribeLibrary } from "../modules/movie/videoPlayRequest";
 import { MusicPlayerSlot } from "../modules/music/MusicPlayerHost";
@@ -131,7 +130,7 @@ export function SearchButton({ config, deviceOnline, offlineTitle, saveConfig, s
             )
           }
         >
-          <TorrentModule panel deviceOnline={deviceOnline} onOpenDownload={requestDownload} />
+          <TorrentModule panel deviceOnline={deviceOnline} />
         </ViewModal>
       ) : null}
     </>

@@ -17,6 +17,8 @@ const TAGS = [
   [/^(bluray|blu-ray|bdrip|brrip|remux)$/i, "Blu-ray"],
   [/^hdtv$/i, "HDTV"],
   [/^(dvdrip|dvd)$/i, "DVD"],
+  [/^flac$/i, "FLAC"],
+  [/^mp3$/i, "MP3"],
 ];
 
 // Words that only describe the release. The title ends at the first one.
@@ -94,6 +96,14 @@ export function releaseName(raw) {
       continue;
     }
     if (NOISE.test(clean)) {
+      // "The Complete Soundtrack" is part of a name. The word only ends the
+      // title when what follows is more release detail, or nothing.
+      const next = (parts[i + 1] || "").replace(/[()]/g, "");
+      const plainNext = next && !tagFor(next) && !NOISE.test(next) && !/^s\d{1,2}(e\d{1,3})?$/i.test(next) && !/^(19|20)\d{2}$/.test(next);
+      if (stage === "title" && title.length && plainNext) {
+        title.push(word);
+        continue;
+      }
       stage = "done";
       continue;
     }

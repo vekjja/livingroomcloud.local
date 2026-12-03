@@ -28,25 +28,44 @@ import {
 } from "./DashboardViews";
 import { ToolbarViewContext } from "./toolbarView";
 
-// Storage keys for persisting button configuration
-const STORAGE_KEY = "settingsButtonOrder.v1";
+// Storage keys for persisting button configuration. A phone and a wide
+// window each keep their own order. The keys are new with the two starting
+// orders below, so every browser begins from them once.
+const STORAGE_KEY = "settingsButtonOrder.v2";
+const MOBILE_STORAGE_KEY = "settingsButtonOrder.mobile.v2";
 const ENABLED_KEY = "settingsButtonEnabled.v1";
 
 // Button IDs that cannot be removed from the bar
 const NON_REMOVABLE_IDS = new Set(["deviceSettings"]);
 
-// Default button order priority for initial setup
+// The order a new browser starts with. A wide window leads with what is
+// watched and listened to.
 const DEFAULT_ORDER_PRIORITY = [
-  "deviceSettings",
-  "search",
-  "library",
   "player",
+  "library",
   "music",
+  "files",
+  "search",
   "downloads",
   "conversions",
-  "system",
-  "files",
   "logs",
+  "system",
+  "deviceSettings",
+];
+
+// A phone shows six buttons to a row: the tools on the first row, the
+// players on the second.
+const MOBILE_ORDER_PRIORITY = [
+  "files",
+  "downloads",
+  "conversions",
+  "logs",
+  "system",
+  "deviceSettings",
+  "player",
+  "library",
+  "music",
+  "search",
 ];
 
 /**
@@ -54,10 +73,10 @@ const DEFAULT_ORDER_PRIORITY = [
  * @param {string[]} ids - Available button IDs
  * @returns {string[]} Ordered button IDs
  */
-function computeDefaultOrder(ids) {
+function computeDefaultOrder(ids, priority = DEFAULT_ORDER_PRIORITY) {
   const remaining = new Set(ids);
   const out = [];
-  for (const id of DEFAULT_ORDER_PRIORITY) {
+  for (const id of priority) {
     if (remaining.has(id)) {
       out.push(id);
       remaining.delete(id);
@@ -73,6 +92,28 @@ function computeDefaultOrder(ids) {
   return out;
 }
 
+function readSavedOrder(key) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The order a window starts with: the one the user arranged, else the default
+ * for its size.
+ * @param {boolean} mobile - A phone-width window
+ * @param {string[]} ids - Available button IDs
+ * @returns {string[]} Ordered button IDs
+ */
+function loadOrder(mobile, ids) {
+  const saved = readSavedOrder(mobile ? MOBILE_STORAGE_KEY : STORAGE_KEY);
+  return saved || computeDefaultOrder(ids, mobile ? MOBILE_ORDER_PRIORITY : DEFAULT_ORDER_PRIORITY);
+}
+
 /**
  * Ensure non-removable buttons are in preferred positions
  * @param {string[]} list - Current button list
@@ -82,7 +123,7 @@ function ensureNonRemovablesInPreferredPositions(list) {
   let next = Array.isArray(list) ? [...list] : [];
 
   if (!next.includes("deviceSettings")) {
-    next = ["deviceSettings", ...next];
+    next = [...next, "deviceSettings"];
   }
 
   return next;
@@ -368,15 +409,22 @@ export default function SettingsButtonBar({
    * Load button order from localStorage
    * Defaults to computed default order
    */
-  const [order, setOrder] = useState(() => {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      const parsed = raw ? JSON.parse(raw) : null;
-      return Array.isArray(parsed) ? parsed : computeDefaultOrder(visibleIds);
-    } catch {
-      return computeDefaultOrder(visibleIds);
-    }
-  });
+  const isMobile = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
+  const mode = isMobile ? "mobile" : "desktop";
+  const [orders, setOrders] = useState(() => ({
+    desktop: loadOrder(false, visibleIds),
+    mobile: loadOrder(true, visibleIds),
+  }));
+  const order = orders[mode];
+  const setOrder = useCallback(
+    (update) =>
+      setOrders((prev) => {
+        const next = typeof update === "function" ? update(prev[mode]) : update;
+        const same = next.length === prev[mode].length && next.every((id, index) => id === prev[mode][index]);
+        return same ? prev : { ...prev, [mode]: next };
+      }),
+    [mode]
+  );
 
   /**
    * Reconcile enabled buttons when available buttons change
@@ -431,18 +479,19 @@ export default function SettingsButtonBar({
       // Ensure required ids are present without forcing them to the front.
       return ensureNonRemovablesInPreferredPositions(next);
     });
-  }, [enabledIds, visibleIds]);
+  }, [enabledIds, visibleIds, setOrder]);
 
   /**
    * Persist button order to localStorage
    */
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(order));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(orders.desktop));
+      window.localStorage.setItem(MOBILE_STORAGE_KEY, JSON.stringify(orders.mobile));
     } catch {
       // ignore
     }
-  }, [order]);
+  }, [orders]);
 
   /**
    * Persist enabled button list to localStorage
@@ -475,7 +524,6 @@ export default function SettingsButtonBar({
   }, [availableButtons, order]);
 
   const barRef = useRef(null);
-  const isMobile = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
   const [activeView, setActiveView] = useState(null);
   const toggleView = useCallback((id) => {
     setActiveView((current) => (current === id ? null : id));
