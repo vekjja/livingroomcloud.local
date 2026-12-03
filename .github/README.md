@@ -1,98 +1,113 @@
-Living Room Cloud
-=================
+<div align="center">
 
-A personal media server for a Raspberry Pi. Plug it in, open
-`http://livingroomcloud.local` from a phone, laptop, or TV browser on the same
-network, and play the videos and music you have put on it.
+# Living Room Cloud
 
-Everything runs on the Pi: there is no account and no cloud service. The
-dashboard is a board of cards. Open the ones you use, drag and resize them, and
-the layout is remembered.
+**The cloud behind the couch.**
 
-What it does
-------------
+A personal media server for a Raspberry Pi. Your videos, your music, your files,
+on your own network.
 
-**Video library and player.** Copy or upload your own video files and they
-show up as a library with posters, grouped into films and into shows by season
-and episode. A file the browser cannot play directly is converted in the
-background with ffmpeg, using the Pi's hardware encoder when it has one.
-The player remembers where you stopped, switches between audio tracks, and
-shows subtitles.
+[![Build](https://github.com/vekjja/livingroom.cloud/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/vekjja/livingroom.cloud/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/vekjja/livingroom.cloud?sort=semver&label=release)](https://github.com/vekjja/livingroom.cloud/releases/latest)
+[![Go](https://img.shields.io/github/go-mod/go-version/vekjja/livingroom.cloud?filename=server%2Fgo.mod&logo=go&logoColor=white)](../server/go.mod)
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)](../package.json)
+[![Raspberry Pi](https://img.shields.io/badge/Raspberry%20Pi-5%20%C2%B7%204%20%C2%B7%20Zero%202%20W-C51A4A?logo=raspberrypi&logoColor=white)](#install-on-a-raspberry-pi)
 
-**Music player.** Plays the MP3, FLAC, M4A, AAC, OGG, and WAV files in your
-music folder, with shuffle and repeat. Music keeps playing while you use the
-rest of the dashboard.
+[Features](#features) ·
+[How it works](#how-it-works) ·
+[Run it locally](#run-it-locally) ·
+[Install on a Pi](#install-on-a-raspberry-pi) ·
+[Configuration](#configuration) ·
+[Releases](#releases-and-updates)
 
-**File browser.** Upload files from the device you are holding, make folders,
-rename, and delete. USB drives plugged into the Pi show up next to the built-in
-storage.
+</div>
 
-**Torrent downloader.** Search for a torrent, choose which of its files you
-want and where they go, and watch the queue: progress, speed, pause, resume,
-and priority. Downloads are handled by qBittorrent on the Pi. Use it for files you
-have the right to download, such as Linux images and freely licensed media.
+---
 
-**Wi-Fi setup.** Join a network from the dashboard, or turn the Pi into its own
-access point so devices can connect to it directly where there is no router.
+Plug in the Pi and open **`http://livingroomcloud.local`** from a phone, a
+laptop, or a TV browser. Everything runs on the device: no account, no
+subscription, and nothing leaves your network.
 
-**System cards.** Processor, memory, network, and storage use at a glance, a
-log viewer, and a queue of the video conversions in progress.
+The dashboard is a board of cards. Open the ones you use, drag and resize them,
+and the layout is remembered.
 
-**Updates from the dashboard.** The Pi finds new releases on its own and offers
-to install them. System packages can be updated from the same screen.
+## Features
 
-**Optional sign-in.** Turn on a username and password in Settings to keep the
-dashboard private on a shared network.
-
-How it is built
----------------
-
-| Part | What it is |
+| | |
 | --- | --- |
-| `server/` | The server, one Go binary. Serves the dashboard, the API, and the media streams. |
-| `src/` | The dashboard, a React app built with Material UI. |
-| `ansible/` | Provisioning for a fresh Raspberry Pi OS install: packages, Wi-Fi, PostgreSQL, qBittorrent, firewall, and the systemd units. |
-| `scripts/` | Build helpers, including the release bundle. |
+| 🎬 **Video library and player** | Copy or upload your own video files and they become a library with posters, grouped into films and into shows by season and episode. Files a browser cannot play are converted in the background. The player remembers where you stopped, switches audio tracks, and shows subtitles. |
+| 🎵 **Music player** | Plays the MP3, FLAC, M4A, AAC, OGG, and WAV files in your music folder, with shuffle and repeat. Music keeps playing while you use the rest of the dashboard. |
+| 📁 **File browser** | Upload from the device in your hand, make folders, rename, and delete. USB drives plugged into the Pi show up next to the built-in storage. |
+| 🧲 **Torrent downloader** | Search for a torrent, pick which of its files you want, and save them to your videos, your music, or any folder. The queue shows progress and speed, with pause, resume, and priority. Use it for files you have the right to download, such as Linux images and freely licensed media. |
+| 📶 **Wi-Fi setup** | Join a network from the dashboard, or turn the Pi into its own access point so devices connect to it directly where there is no router. |
+| 📊 **System cards** | Processor, memory, network, and storage at a glance, a live log viewer, and the queue of video conversions. |
+| ⬆️ **Updates from the dashboard** | The Pi finds new releases on its own and offers to install them. Operating system packages update from the same screen, with a progress bar. |
+| 🔒 **Optional sign-in** | Turn on a username and password in Settings to keep the dashboard private on a shared network. |
 
-On the Pi the server uses ffmpeg to convert video, PostgreSQL to hold the video
-catalog and resume positions, and qBittorrent for downloads. Posters and
-descriptions come from OMDb when an API key is set.
+## How it works
 
-It runs on a Raspberry Pi 5, a Pi 4, or a Pi Zero 2 W.
+One Go binary serves the dashboard, the API, and the media streams. It leans on
+three programs that provisioning installs next to it.
 
-Running it on your computer
----------------------------
+```mermaid
+flowchart LR
+    browser["Browser<br/>phone · laptop · TV"]
+    releases["GitHub Releases"]
 
-You need Go, Node.js, and pnpm. ffmpeg and PostgreSQL are optional: without
-them the server still runs, but videos are not converted and the library has no
-saved details.
+    subgraph pi["Raspberry Pi"]
+        server["livingroom<br/>Go server"]
+        dashboard["Dashboard<br/>React"]
+        files[("Music · Videos<br/>USB drives")]
+        ffmpeg["ffmpeg<br/>video conversion"]
+        postgres[("PostgreSQL<br/>library catalog")]
+        qbit["qBittorrent<br/>downloads"]
+    end
+
+    browser <-->|"HTTP · WebSocket"| server
+    server --- dashboard
+    server --- files
+    server --- ffmpeg
+    server --- postgres
+    server --- qbit
+    server -. "checks twice a day" .-> releases
+```
+
+| Path | What it holds |
+| --- | --- |
+| [`server/`](../server) | The server. Go, standard library HTTP, one binary. |
+| [`src/`](../src) | The dashboard. React 19 and Material UI. |
+| [`ansible/`](../ansible) | Provisioning for a fresh Raspberry Pi OS install: packages, Wi-Fi, PostgreSQL, qBittorrent, firewall, and the systemd units. |
+| [`scripts/`](../scripts) | Build helpers, including the release bundle. |
+| [`.github/workflows/`](workflows) | The build and release pipelines. |
+
+Video conversion uses the Pi's hardware encoder when the board has one and
+falls back to software when it does not. Posters and descriptions come from
+[OMDb](https://www.omdbapi.com/) when an API key is set.
+
+## Run it locally
+
+You need **Go**, **Node.js**, and **pnpm**. ffmpeg and PostgreSQL are optional:
+without them the server still runs, but videos are not converted and the
+library has no saved details.
 
 ```sh
 pnpm install
 pnpm dev
 ```
 
-This starts the dashboard on `http://localhost:3000` and the server on port
-8080. The server reads music from `~/Music` and videos from `~/Videos` or
-`~/Movies`. To change that, copy the settings you need into
-`server/livingroomcloud.config`:
+The dashboard opens on <http://localhost:3000> and talks to the server on port
+8080. Music is read from `~/Music` and videos from `~/Videos` or `~/Movies`.
 
-```json
-{
-  "listen": ":8080",
-  "music": "~/Music",
-  "videos": "~/Videos",
-  "data": "~/.livingroom",
-  "omdbKey": ""
-}
+```sh
+cd server && go test ./...    # server tests
+pnpm build                    # production dashboard into build/
 ```
 
-Run the server tests with `cd server && go test ./...`.
+## Install on a Raspberry Pi
 
-Setting up a Pi
----------------
+Works on a **Pi 5**, a **Pi 4**, or a **Pi Zero 2 W** running Raspberry Pi OS.
 
-Provisioning uses Ansible from your computer. Put the Pi's address in
+Provisioning runs from your computer with Ansible. Put the Pi's address in
 `ansible/.ansible/hosts` and the SSH details in `ansible/.ansible/ssh.config`,
 then:
 
@@ -101,23 +116,57 @@ pnpm provision    # install and configure everything the server needs
 pnpm deploy       # build this checkout and install it on the Pi
 ```
 
-After the first deploy the Pi updates itself from published releases, described
-below. `pnpm deploy` remains the way to put an unreleased build on a device.
+After the first deploy the Pi keeps itself up to date from published releases.
+`pnpm deploy` remains the way to put an unreleased build on a device.
 
-Releases and updates
---------------------
+## Configuration
 
-The git tag is the version. Nothing else is edited to make a release.
+The server reads `livingroomcloud.config` from the folder it starts in, then
+`~/.livingroomcloud.config`. Pass `-config <file>` or set `LIVINGROOM_CONFIG` to
+use another file. Every setting is optional.
+
+```json
+{
+  "listen": ":8080",
+  "music": "~/Music",
+  "videos": "~/Videos",
+  "omdbKey": ""
+}
+```
+
+<details>
+<summary><b>All settings</b></summary>
+
+<br/>
+
+| Setting | Default | What it is |
+| --- | --- | --- |
+| `listen` | `:80` on the Pi, `:8080` elsewhere | Address the server listens on. |
+| `music` | `~/Music` | Music library folder. |
+| `videos` | `~/Videos` | Video library folder. |
+| `data` | `~/.livingroom` | Settings, converted videos, and download state. |
+| `dashboard` | `~/Dashboard`, or `build/` in a checkout | Folder holding the built dashboard. |
+| `log` | `livingroom.log` in the data folder | Log file. |
+| `database` | the local `livingroomcloud` database | PostgreSQL connection string for the library catalog. |
+| `omdbKey` | none | OMDb API key for posters and descriptions. |
+| `qbitUrl`, `qbitUser`, `qbitPassword` | none | Where qBittorrent's WebUI is and how to sign in. |
+| `updateRepo` | `vekjja/livingroom.cloud` | GitHub repository releases come from, as `owner/name`. |
+| `updateToken` | none | GitHub token with read access. Needed only for a private repository. |
+
+</details>
+
+## Releases and updates
+
+**The git tag is the version.** Nothing else is edited to make a release.
 
 ```sh
 git tag v0.5.0
 git push origin v0.5.0
 ```
 
-Pushing the tag runs `.github/workflows/release.yml`. It tests the server,
-builds the dashboard and the server with that version stamped into both, and
-publishes a GitHub release with one bundle per architecture and a
-`SHA256SUMS` file:
+Pushing the tag runs [`release.yml`](workflows/release.yml). It tests the
+server, builds the dashboard and the server with that version stamped into
+both, and publishes a GitHub release:
 
 ```
 livingroom-0.5.0-linux-arm64.tar.gz    64-bit Raspberry Pi OS
@@ -125,33 +174,58 @@ livingroom-0.5.0-linux-arm.tar.gz      32-bit Raspberry Pi OS
 SHA256SUMS
 ```
 
-Each bundle holds the server as `livingroom` and the dashboard as
-`dashboard/`. `sh scripts/build-release.sh` builds the same files locally
-into `dist/`.
+Each bundle holds the server as `livingroom` and the dashboard as `dashboard/`.
+Run `sh scripts/build-release.sh` to build the same files locally into `dist/`.
 
-Version numbers follow semantic versioning: raise the patch number for a fix,
-the minor number for a feature, and the major number for a change that needs
-work on the device. A tag with a suffix, such as `v0.6.0-rc.1`, is published
-as a pre-release and is never offered to a device.
+Versions follow [semantic versioning](https://semver.org):
 
-A build that is not on a tag is named after the last tag and its distance
-from it, for example `0.5.0+3.gabc1234`. `pnpm deploy` installs such a build.
-It is not offered `0.5.0` as an update, and it is offered `0.5.1`. Before the
-first tag exists, a build is `0.0.0` plus the commit, and any release is newer.
+| Tag | Use it for |
+| --- | --- |
+| `v0.5.1` | A fix. |
+| `v0.6.0` | A new feature. |
+| `v1.0.0` | A change that needs work on the device. |
+| `v0.6.0-rc.1` | A pre-release. It is published, but never offered to a device. |
+
+A build that is not on a tag is named after the last tag and its distance from
+it, for example `0.5.0+3.gabc1234`. It is not offered `0.5.0` as an update, and
+it is offered `0.5.1`. Before the first tag exists, a build is `0.0.0` plus the
+commit, and any release is newer.
 
 ### How a device updates
 
-The server asks GitHub for the latest release a minute after it starts and
-every twelve hours after that. **Settings › About › Check for updates** asks
-now. When the release is newer than what is running, every open dashboard
-shows a popup that offers to install it.
+```mermaid
+sequenceDiagram
+    participant D as Dashboard
+    participant S as Server on the Pi
+    participant G as GitHub Releases
 
-Installing downloads the bundle for the device, checks it against
-`SHA256SUMS`, runs the new server once to confirm it starts and reports the
-right version, and then swaps the server and the dashboard into place. The
-server exits and systemd starts the new one. The versions that were replaced
-stay next to the new ones as `livingroom.previous` and `dashboard.previous`.
-To go back by hand:
+    S->>G: Is there a newer release?
+    G-->>S: v0.5.0
+    S-->>D: Show the update popup
+    D->>S: Update now
+    S->>G: Download the bundle and SHA256SUMS
+    S->>S: Verify checksum, test-run the new server, swap files
+    S-->>D: Restarting
+    Note over S: systemd starts the new version
+    D->>D: Reload into 0.5.0
+```
+
+- **Checks** happen a minute after the server starts and every twelve hours
+  after that. **Settings › About › Check for updates** asks right away.
+- **The popup** appears on every open dashboard when a newer release exists.
+  "Later" hides it for that version in that browser; the update stays available
+  in Settings.
+- **Nothing is replaced until it is proven.** The download must match its
+  checksum, and the new server must start and report the right version, before
+  the old files are moved aside.
+
+<details>
+<summary><b>Going back to the previous version</b></summary>
+
+<br/>
+
+The files an update replaced stay next to the new ones as `livingroom.previous`
+and `dashboard.previous`:
 
 ```sh
 cd ~/.livingroom
@@ -160,16 +234,14 @@ rm -rf dashboard && mv dashboard.previous dashboard
 sudo systemctl restart livingroom
 ```
 
-Two optional settings in `livingroomcloud.config` change where releases come
-from: `updateRepo` (`owner/name`, default `vekjja/livingroom.cloud`) and
-`updateToken`, a GitHub token with read access, needed only when the
-repository is private.
+</details>
 
 ### System packages
 
 **Settings › About › System packages › Update** runs `apt update` and
-`apt upgrade` on the device and shows the progress. The server has no root
-access, so provisioning installs a root-owned helper
-(`/usr/local/sbin/livingroom-system-update`), a systemd unit that runs it,
-and a PolicyKit rule that lets the server start that one unit. Run
+`apt upgrade` on the device and shows the progress.
+
+The server has no root access, so provisioning installs a root-owned helper
+(`/usr/local/sbin/livingroom-system-update`), a systemd unit that runs it, and a
+PolicyKit rule that lets the server start that one unit and nothing else. Run
 `pnpm provision` once on a device that was set up before this existed.
