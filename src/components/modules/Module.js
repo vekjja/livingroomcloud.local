@@ -1,4 +1,5 @@
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import IButton from "../common/IButton";
 import { Box, Card, CardContent, Typography } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
@@ -8,6 +9,7 @@ import PhotoSizeSelectSmallIcon from "@mui/icons-material/PhotoSizeSelectSmall";
 import { MODULE_GUTTER, MODULE_SIZES, chromeForModule, frameSxForModule, moduleScrollbarSx } from "./moduleConfig";
 import SectionTitle from "../common/SectionTitle";
 import { ModuleLayoutContext } from "./moduleLayoutContext";
+import { ModuleActionsSlot } from "./moduleActionsContext";
 
 const FOOTER_ICON_SX = {
   p: 0,
@@ -173,6 +175,9 @@ export default function Module({
   const [liveSize, setLiveSize] = useState(null);
   const [touched, setTouched] = useState(false);
   const [touchTick, setTouchTick] = useState(0);
+  // The element at the right end of the title row that holds the window
+  // buttons. A card with no title row keeps them in its top right corner.
+  const [actionsSlot, setActionsSlot] = useState(null);
   const wide = !!moduleConfig?.wide;
   const maximized = !!moduleConfig?.maximized;
   const frame = moduleConfig ? frameSxForModule(moduleConfig) : null;
@@ -477,6 +482,59 @@ export default function Module({
       }
     : null;
 
+  // Reconnect and settings first, then maximize, with close at the far right.
+  // They fade in when the card is hovered, focused, or touched.
+  const windowActions = (
+    <div className="module-actions" style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+      {onReconnect && (
+        <IButton
+          onClick={(e) => {
+            e.stopPropagation();
+            onReconnect();
+          }}
+          tooltip={reconnectTooltip}
+          Icon={reconnectIcon}
+          color={reconnectColor}
+          tooltipPlacement="bottom"
+          sx={{ ...FOOTER_ICON_SX, ...HIT_AREA }}
+        />
+      )}
+      {onSettings && (
+        <IButton
+          color="inherit"
+          onClick={onSettings}
+          tooltip={settingsTooltip}
+          tooltipPlacement="bottom"
+          Icon={SettingsIcon}
+          disabled={settingsDisabled}
+          sx={{ ...WINDOW_ICON_SX, ...HIT_AREA }}
+        />
+      )}
+      {onToggleWide && (
+        <IButton
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleWide();
+          }}
+          tooltip={maximized ? "Restore" : "Maximize"}
+          tooltipPlacement="bottom"
+          Icon={PhotoSizeSelectSmallIcon}
+          color="inherit"
+          sx={{ ...WINDOW_ICON_SX, ...HIT_AREA }}
+        />
+      )}
+      {onDelete && (
+        <IButton
+          color="inherit"
+          onClick={onDelete}
+          label={closeLabel}
+          Icon={CloseIcon}
+          sx={{ ...WINDOW_ICON_SX, ...HIT_AREA }}
+        />
+      )}
+    </div>
+  );
+
   return (
     <Card
       ref={cardRef}
@@ -598,86 +656,19 @@ export default function Module({
         }}
       >
         {icon ? (
-          <SectionTitle icon={icon} title={title} sx={{ mb: 1 }} />
+          <SectionTitle icon={icon} title={title} actionsSlot={setActionsSlot} sx={{ mb: 1 }} />
         ) : title ? (
           <Typography variant="body1" align="center" component="div">
             {title}
           </Typography>
         ) : null}
-        {children}
+        <ModuleActionsSlot.Provider value={icon ? null : setActionsSlot}>{children}</ModuleActionsSlot.Provider>
       </CardContent>
-      <div
-        className="module-actions"
-        style={{
-          position: "absolute",
-          left: 10,
-          right: 10,
-          top: 10,
-          height: 16,
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          zIndex: 8,
-          cursor: "pointer",
-        }}
-      >
-          {/* The gap leaves each 16px icon its own 24px click area. */}
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            {onDelete && (
-              <IButton
-                color="inherit"
-                onClick={onDelete}
-                label={closeLabel}
-                Icon={CloseIcon}
-                sx={{ ...WINDOW_ICON_SX, ...HIT_AREA }}
-              />
-            )}
-            {onToggleWide && (
-              <IButton
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onToggleWide();
-                }}
-                tooltip={maximized ? "Restore" : "Maximize"}
-                tooltipPlacement="bottom"
-                Icon={PhotoSizeSelectSmallIcon}
-                color="inherit"
-                sx={{ ...WINDOW_ICON_SX, ...HIT_AREA }}
-              />
-            )}
-            {onSettings && (
-              <IButton
-                color="inherit"
-                onClick={onSettings}
-                tooltip={settingsTooltip}
-                tooltipPlacement="bottom"
-                Icon={SettingsIcon}
-                disabled={settingsDisabled}
-                sx={{ ...WINDOW_ICON_SX, ...HIT_AREA }}
-              />
-            )}
-          </div>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-            }}
-          >
-            {onReconnect && (
-              <IButton
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onReconnect();
-                }}
-                tooltip={reconnectTooltip}
-                Icon={reconnectIcon}
-                color={reconnectColor}
-                tooltipPlacement="bottom"
-                sx={{ ...FOOTER_ICON_SX, ...HIT_AREA }}
-              />
-            )}
-          </div>
+      {actionsSlot ? createPortal(windowActions, actionsSlot) : (
+        <div style={{ position: "absolute", right: 10, top: 10, height: 16, display: "flex", alignItems: "center", zIndex: 8 }}>
+          {windowActions}
         </div>
+      )}
       {bottomContent ? (
         <div className="module-footer" style={{ width: "100%", zIndex: 1 }}>
           {bottomContent}

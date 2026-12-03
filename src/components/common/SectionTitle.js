@@ -45,6 +45,7 @@ export default function SectionTitle({
   iconSize,
   sx,
   children,
+  actionsSlot = null,
 }) {
   return (
     <Box
@@ -52,25 +53,27 @@ export default function SectionTitle({
       sx={{
         display: "flex",
         alignItems: "center",
-        gap: 1,
+        gap: 0.75,
         width: "100%",
         minWidth: 0,
         position: "relative",
         ...sx,
       }}
     >
-      {Icon ? <Icon color={iconColor} fontSize={iconSize} /> : null}
+      {Icon ? <Icon color={iconColor} fontSize={iconSize} sx={iconSize ? undefined : { fontSize: 18 }} /> : null}
       <Typography
         variant={variant}
         component="div"
         noWrap
-        sx={{ minWidth: 0 }}
+        sx={{ minWidth: 0, ...(variant === "h6" ? { fontSize: "0.9375rem", fontWeight: 600, lineHeight: 1.4 } : null) }}
       >
         {title}
       </Typography>
-      {children ? (
-        <Box sx={{ ml: "auto", display: "flex", alignItems: "center", minWidth: 0 }}>
+      {children || actionsSlot ? (
+        <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
           {children}
+          {/* A dashboard card draws its close and maximize buttons in here. */}
+          {actionsSlot ? <Box component="span" ref={actionsSlot} sx={{ display: "flex", flex: "0 0 auto" }} /> : null}
         </Box>
       ) : null}
     </Box>

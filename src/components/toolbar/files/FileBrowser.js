@@ -1,39 +1,91 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
-  Box,
-  Paper,
-  Typography,
-  Button,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  TextField,
   Alert,
-  CircularProgress,
-  LinearProgress,
-  Chip,
-  List,
-  ListItem,
-  ListItemIcon,
-  ListItemText,
-  ListItemSecondaryAction,
+  Box,
+  Button,
+  ButtonBase,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   IconButton,
+  InputBase,
+  LinearProgress,
+  ListItemIcon,
   Menu,
   MenuItem,
-  Breadcrumbs,
-  Link,
+  Skeleton,
+  TextField,
+  Tooltip,
+  Typography,
 } from "@mui/material";
+import { alpha, useTheme } from "@mui/material/styles";
 import { getFetchOptions, buildApiUrl, buildWebSocketUrl } from "../../../utils/api";
-import UploadIcon from "@mui/icons-material/Upload";
-import DownloadIcon from "@mui/icons-material/Download";
-import FolderIcon from "@mui/icons-material/Folder";
-import InsertDriveFileIcon from "@mui/icons-material/InsertDriveFile";
+import ArrowDownwardRoundedIcon from "@mui/icons-material/ArrowDownwardRounded";
+import ArrowUpwardRoundedIcon from "@mui/icons-material/ArrowUpwardRounded";
+import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import CodeRoundedIcon from "@mui/icons-material/CodeRounded";
+import CreateNewFolderOutlinedIcon from "@mui/icons-material/CreateNewFolderOutlined";
+import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
+import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
+import FolderOpenRoundedIcon from "@mui/icons-material/FolderOpenRounded";
+import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
+import FolderZipOutlinedIcon from "@mui/icons-material/FolderZipOutlined";
+import HomeRoundedIcon from "@mui/icons-material/HomeRounded";
+import ImageOutlinedIcon from "@mui/icons-material/ImageOutlined";
+import InsertDriveFileOutlinedIcon from "@mui/icons-material/InsertDriveFileOutlined";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
-import HomeIcon from "@mui/icons-material/Home";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import { useTheme } from "@mui/material";
+import MovieOutlinedIcon from "@mui/icons-material/MovieOutlined";
+import MusicNoteRoundedIcon from "@mui/icons-material/MusicNoteRounded";
+import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
+import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
+import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
+import SubtitlesOutlinedIcon from "@mui/icons-material/SubtitlesOutlined";
+import UploadRoundedIcon from "@mui/icons-material/UploadRounded";
 import { getDeleteIcon, getEditIcon } from "../../../utils/theme";
+import { moduleScrollbarSx } from "../../modules/moduleConfig";
+import { notify } from "../../../utils/notify";
+
+const MUTED = "rgba(255, 255, 255, 0.62)";
+
+// The icon and color a file gets from its extension.
+const FILE_KINDS = [
+  [/\.(mp4|mkv|mov|avi|webm|m4v|wmv|ts)$/i, MovieOutlinedIcon, "#b388ff", "Video"],
+  [/\.(mp3|flac|wav|ogg|m4a|aac)$/i, MusicNoteRoundedIcon, "#4dd0e1", "Audio"],
+  [/\.(jpe?g|png|gif|webp|svg|bmp|heic)$/i, ImageOutlinedIcon, "#81c784", "Image"],
+  [/\.(zip|tar|gz|tgz|rar|7z|bz2|xz)$/i, FolderZipOutlinedIcon, "#ffb74d", "Archive"],
+  [/\.(srt|vtt|ass|sub)$/i, SubtitlesOutlinedIcon, "#f48fb1", "Subtitles"],
+  [/\.(json|js|py|go|sh|ya?ml|html?|css|xml|conf|config|ini)$/i, CodeRoundedIcon, "#64b5f6", "Code"],
+  [/\.(txt|log|md|csv|nfo|pdf|docx?)$/i, DescriptionOutlinedIcon, "#b0bec5", "Document"],
+];
+
+function kindOf(file, disk, accent) {
+  if (file?.isDirectory) {
+    if (disk) return { Icon: file.home ? HomeRoundedIcon : StorageRoundedIcon, color: accent, label: "Disk" };
+    return { Icon: FolderRoundedIcon, color: accent, label: "Folder" };
+  }
+  const name = String(file?.name || "");
+  for (const [pattern, Icon, color, label] of FILE_KINDS) {
+    if (pattern.test(name)) return { Icon, color, label };
+  }
+  return { Icon: InsertDriveFileOutlinedIcon, color: "#9e9e9e", label: "File" };
+}
+
+// Today shows the time. Any other day shows the date.
+function formatModified(ms) {
+  const when = Number(ms) || 0;
+  if (!when) return "—";
+  const date = new Date(when);
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  }
+  const options = { month: "short", day: "numeric" };
+  if (date.getFullYear() !== now.getFullYear()) options.year = "numeric";
+  return date.toLocaleDateString(undefined, options);
+}
 
 // Helper function to format bytes
 const fileTransferError = (code) => {
@@ -104,7 +156,15 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
   const [files, setFiles] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [info, setInfo] = useState(null);
+  // What went well is a notification. What went wrong stays on screen.
+  const setInfo = (message) => {
+    if (message) notify(message, { severity: "success" });
+  };
+  const [filter, setFilter] = useState("");
+  const [sort, setSort] = useState({ key: "name", dir: 1 });
+  const [dragOver, setDragOver] = useState(false);
+  const [uploadLabel, setUploadLabel] = useState("");
+  const dragDepthRef = useRef(0);
   const [newFolderDialog, setNewFolderDialog] = useState({
     open: false,
     folderName: "",
@@ -478,7 +538,6 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
           const url = URL.createObjectURL(typed);
           tab.location.href = url;
           setTimeout(() => URL.revokeObjectURL(url), 60000);
-          setInfo(`Opening ${file.name}...`);
         })
         .catch((err) => {
           try {
@@ -689,7 +748,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
 
       setNewFolderDialog({ open: false, folderName: "" });
       fetchFiles(currentPath, fileSystem);
-      setInfo(`Folder "${newFolderDialog.folderName}" created successfully`);
+      setInfo(`Created folder ${newFolderDialog.folderName.trim()}`);
     } catch (err) {
       setError(`Failed to create folder: ${err.message}`);
     } finally {
@@ -762,7 +821,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
 
       setRenameDialog({ open: false, file: null, newName: "" });
       fetchFiles(currentPath, fileSystem);
-      setInfo("File renamed successfully");
+      setInfo(`Renamed to ${renameDialog.newName.trim()}`);
     } catch (err) {
       setError(`Failed to rename file: ${err.message}`);
     }
@@ -805,36 +864,43 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
     }
   };
 
-  const handleUpload = (event) => {
-    const file = event.target.files[0];
-    event.target.value = "";
-    if (!file) return;
-
-    if (storageInfo.total > 0 && file.size > storageInfo.free) {
+  // Files go up one at a time, in the order they were picked or dropped.
+  const uploadFiles = async (list) => {
+    const picked = Array.from(list || []).filter(Boolean);
+    if (!picked.length || currentPath === "/") return;
+    const total = picked.reduce((sum, file) => sum + (file.size || 0), 0);
+    if (storageInfo.total > 0 && total > storageInfo.free) {
       setError(
-        `File too large: ${formatBytes(file.size)}. Only ${formatBytes(
-          storageInfo.free
-        )} available.`
+        `Not enough space: ${formatBytes(total)} to upload, ${formatBytes(storageInfo.free)} free.`
       );
       return;
     }
-
-    setUploadProgress(0);
     setIsUploading(true);
     setError(null);
-    uploadViaMedia(file)
-      .then(() => {
-        setInfo("File uploaded successfully");
-        setTimeout(() => {
-          setIsUploading(false);
-          fetchFiles(currentPath, fileSystem);
-        }, 300);
-      })
-      .catch((err) => {
-        setError(`Upload failed: ${err.message}`);
-        setIsUploading(false);
+    let done = 0;
+    try {
+      for (const file of picked) {
         setUploadProgress(0);
-      });
+        setUploadLabel(picked.length > 1 ? `${file.name} (${done + 1} of ${picked.length})` : file.name);
+        // eslint-disable-next-line no-await-in-loop
+        await uploadViaMedia(file);
+        done += 1;
+      }
+      setInfo(done === 1 ? `Uploaded ${picked[0].name}` : `Uploaded ${done} files`);
+    } catch (err) {
+      setError(`Upload failed${done ? ` after ${done} of ${picked.length} files` : ""}: ${err.message}`);
+    } finally {
+      setIsUploading(false);
+      setUploadProgress(0);
+      setUploadLabel("");
+      fetchFiles(currentPath, fileSystem);
+    }
+  };
+
+  const handleUpload = (event) => {
+    const list = Array.from(event.target.files || []);
+    event.target.value = "";
+    uploadFiles(list);
   };
 
   // Navigate to parent directory
@@ -852,56 +918,6 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
     }
     const parentPath = currentPath.substring(0, currentPath.lastIndexOf("/")) || "/";
     fetchFiles(parentPath.length < volume.path.length ? volume.path : parentPath, fileSystem);
-  };
-
-  // Generate breadcrumbs
-  const generateBreadcrumbs = () => {
-    const breadcrumbs = [
-      <Link
-        key="root"
-        component="button"
-        onClick={() => fetchFiles("/", fileSystem)}
-        sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
-        underline="none"
-      >
-        <HomeIcon fontSize="small" />
-        Disks
-      </Link>,
-    ];
-    const volume = volumeFor(currentPath);
-    if (!volume) return breadcrumbs;
-    breadcrumbs.push(
-      <Link
-        key="volume"
-        component="button"
-        onClick={() => fetchFiles(volume.path, fileSystem)}
-        underline="none"
-      >
-        {volume.name || volume.path}
-      </Link>
-    );
-    const relative = currentPath.startsWith(volume.path)
-      ? currentPath.slice(volume.path.length)
-      : "";
-    let walked = volume.path;
-    relative
-      .split("/")
-      .filter(Boolean)
-      .forEach((part) => {
-        walked += (walked.endsWith("/") ? "" : "/") + part;
-        const pathToNavigate = walked;
-        breadcrumbs.push(
-          <Link
-            key={pathToNavigate}
-            component="button"
-            onClick={() => fetchFiles(pathToNavigate, fileSystem)}
-            underline="none"
-          >
-            {part}
-          </Link>
-        );
-      });
-    return breadcrumbs;
   };
 
   // Load the root listing when the browser opens. Later device-info
@@ -923,6 +939,137 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
   // Show offline message but don't block the component
   const showOfflineWarning = !deviceOnline && files.length === 0;
 
+  const fileKind = (file, disk) => kindOf(file, disk, theme.palette.primary.main);
+
+  const atRoot = currentPath === "/";
+  const busy = loading || isUploading || isDownloading;
+  const currentVolume = volumeFor(currentPath);
+  const folderName = atRoot
+    ? "Disks"
+    : currentVolume && currentPath === currentVolume.path
+    ? currentVolume.name || "this disk"
+    : currentPath.split("/").filter(Boolean).pop() || "this folder";
+
+  // The path as steps: Disks, the disk, then each folder under it.
+  const crumbs = [{ label: "Disks", path: "/" }];
+  if (currentVolume) {
+    crumbs.push({ label: currentVolume.name || currentVolume.path, path: currentVolume.path });
+    let walked = currentVolume.path;
+    (currentPath.startsWith(currentVolume.path) ? currentPath.slice(currentVolume.path.length) : "")
+      .split("/")
+      .filter(Boolean)
+      .forEach((part) => {
+        walked += (walked.endsWith("/") ? "" : "/") + part;
+        crumbs.push({ label: part, path: walked });
+      });
+  }
+
+  const query = filter.trim().toLowerCase();
+  const shown = useMemo(() => {
+    const list = query ? files.filter((file) => String(file.name || "").toLowerCase().includes(query)) : [...files];
+    const value = (file) =>
+      sort.key === "size" ? Number(file.size) || 0 : sort.key === "modified" ? Number(file.modified) || 0 : 0;
+    return list.sort((a, b) => {
+      if (Boolean(a.isDirectory) !== Boolean(b.isDirectory)) return a.isDirectory ? -1 : 1;
+      const byValue = sort.key === "name" ? 0 : value(a) - value(b);
+      const byName = String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base", numeric: true });
+      return (byValue || byName) * sort.dir || byName;
+    });
+  }, [files, query, sort]);
+  const folderCount = shown.filter((file) => file.isDirectory).length;
+  const fileCount = shown.length - folderCount;
+  const countLabel = [
+    folderCount ? `${folderCount} ${folderCount === 1 ? "folder" : "folders"}` : "",
+    fileCount ? `${fileCount} ${fileCount === 1 ? "file" : "files"}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const usedShare = storageInfo.total > 0 ? Math.min(100, (storageInfo.used / storageInfo.total) * 100) : 0;
+
+  const toggleSort = (key) =>
+    setSort((now) => (now.key === key ? { key, dir: -now.dir } : { key, dir: key === "name" ? 1 : -1 }));
+
+  const sortHeader = (key, label, className, align = "left") => {
+    const active = sort.key === key;
+    const Arrow = sort.dir > 0 ? ArrowUpwardRoundedIcon : ArrowDownwardRoundedIcon;
+    return (
+      <ButtonBase
+        className={className}
+        onClick={() => toggleSort(key)}
+        aria-label={`Sort by ${label.toLowerCase()}`}
+        sx={{
+          justifyContent: align === "right" ? "flex-end" : "flex-start",
+          gap: 0.25,
+          py: 0.5,
+          fontSize: "0.6875rem",
+          fontWeight: 700,
+          letterSpacing: 0.6,
+          textTransform: "uppercase",
+          color: active ? "primary.main" : MUTED,
+          borderRadius: 1,
+          "&:hover": { color: active ? "primary.main" : "text.primary" },
+        }}
+      >
+        {label}
+        {active ? <Arrow sx={{ fontSize: 14 }} /> : null}
+      </ButtonBase>
+    );
+  };
+
+  const hasFiles = (event) => Array.from(event.dataTransfer?.types || []).includes("Files");
+  const dropHandlers = {
+    onDragEnter: (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      dragDepthRef.current += 1;
+      setDragOver(true);
+    },
+    onDragOver: (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = atRoot || busy ? "none" : "copy";
+    },
+    onDragLeave: (event) => {
+      if (!hasFiles(event)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setDragOver(false);
+    },
+    onDrop: (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      dragDepthRef.current = 0;
+      setDragOver(false);
+      if (atRoot || busy) return;
+      // A dropped folder arrives as an entry that cannot be read as a file.
+      const items = Array.from(event.dataTransfer.items || []);
+      const dropped = Array.from(event.dataTransfer.files || []).filter((file, index) => {
+        const entry = items[index]?.webkitGetAsEntry?.();
+        return !entry || !entry.isDirectory;
+      });
+      uploadFiles(dropped);
+    },
+  };
+
+  const toolButtonSx = {
+    textTransform: "none",
+    fontWeight: 600,
+    borderRadius: 5,
+    height: 34,
+    px: 1.5,
+    whiteSpace: "nowrap",
+    minWidth: 0,
+    "@container files (max-width: 520px)": { px: 1, "& .tool-label": { display: "none" }, "& .MuiButton-startIcon": { m: 0 } },
+  };
+  const COLUMNS = "minmax(0, 1fr) 96px 132px 36px";
+  const rowGridSx = {
+    display: "grid",
+    gridTemplateColumns: COLUMNS,
+    alignItems: "center",
+    columnGap: 1.5,
+    "@container files (max-width: 640px)": { gridTemplateColumns: "minmax(0, 1fr) 84px 36px", "& .col-modified": { display: "none" } },
+    "@container files (max-width: 420px)": { gridTemplateColumns: "minmax(0, 1fr) 36px", "& .col-size": { display: "none" } },
+  };
+
   return (
     <Box
       sx={{
@@ -930,387 +1077,360 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
         flex: 1,
         display: "flex",
         flexDirection: "column",
+        gap: 1.25,
         width: "100%",
-        maxWidth: "100%",
         minWidth: 0,
-        mx: 0,
         minHeight: 0,
-        "& .MuiPaper-root": {
-          p: { xs: 1, sm: 1.5 },
-        },
+        textAlign: "left",
+        containerType: "inline-size",
+        containerName: "files",
       }}
     >
-      {/* Header - Fixed */}
-      <Paper sx={{ flexShrink: 0, mb: 1, p: { xs: 1.5, sm: 2 } }}>
+      {/* Path and actions */}
+      <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, flex: "0 0 auto" }}>
+        <Tooltip title="Up one folder">
+          <span>
+            <IconButton aria-label="Up one folder" size="small" onClick={handleParentDirectory} disabled={atRoot || busy}>
+              <ArrowUpwardRoundedIcon fontSize="small" />
+            </IconButton>
+          </span>
+        </Tooltip>
+        <Box
+          component="nav"
+          aria-label="Folder path"
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            flex: "1 1 200px",
+            minWidth: 0,
+            height: 34,
+            px: 0.75,
+            borderRadius: 5,
+            bgcolor: "rgba(255,255,255,0.05)",
+            overflowX: "auto",
+            scrollbarWidth: "none",
+            "&::-webkit-scrollbar": { display: "none" },
+          }}
+        >
+          {crumbs.map((crumb, index) => {
+            const last = index === crumbs.length - 1;
+            return (
+              <React.Fragment key={crumb.path}>
+                {index > 0 ? <ChevronRightRoundedIcon sx={{ fontSize: 16, color: "rgba(255,255,255,0.35)", flex: "0 0 auto" }} /> : null}
+                <ButtonBase
+                  onClick={() => fetchFiles(crumb.path, fileSystem)}
+                  disabled={last}
+                  aria-current={last ? "page" : undefined}
+                  sx={{
+                    flex: "0 0 auto",
+                    gap: 0.5,
+                    px: 0.75,
+                    py: 0.25,
+                    borderRadius: 1,
+                    fontSize: "0.8125rem",
+                    fontWeight: last ? 700 : 500,
+                    color: last ? "text.primary" : MUTED,
+                    whiteSpace: "nowrap",
+                    maxWidth: 220,
+                    "&:hover": { color: "primary.main", bgcolor: "rgba(255,255,255,0.06)" },
+                  }}
+                >
+                  {index === 0 ? <StorageRoundedIcon sx={{ fontSize: 16 }} /> : null}
+                  <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {crumb.label}
+                  </Box>
+                </ButtonBase>
+              </React.Fragment>
+            );
+          })}
+        </Box>
         <Box
           sx={{
-            mb: 1,
-            display: { xs: "grid", sm: "flex" },
-            gridTemplateColumns: { xs: "1fr 1fr 40px", sm: "none" },
-            alignItems: { xs: "stretch", sm: "center" },
-            justifyContent: { xs: "stretch", sm: "center" },
-            gap: { xs: 1, sm: 2 },
-            flexWrap: { sm: "wrap" },
+            display: "flex",
+            alignItems: "center",
+            gap: 0.75,
+            px: 1.25,
+            height: 34,
+            flex: "0 1 200px",
+            minWidth: 120,
+            borderRadius: 5,
+            bgcolor: "rgba(255,255,255,0.07)",
+            border: "1px solid transparent",
+            "&:focus-within": { borderColor: "primary.main" },
           }}
         >
-          <Button
-            variant="contained"
-            component="label"
-            startIcon={<UploadIcon />}
-            disabled={loading || isUploading || isDownloading || currentPath === "/"}
-            size="small"
-            sx={{
-              width: { xs: "100%", sm: "auto" },
-              minWidth: { xs: 0, sm: "80px" },
-              px: 1,
-              height: { xs: 40, sm: 32 },
-              fontSize: { xs: "0.875rem", sm: "0.8125rem" },
+          <SearchRoundedIcon sx={{ fontSize: 18, color: MUTED }} />
+          <InputBase
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setFilter("");
             }}
-          >
-            <Box sx={{ display: { xs: "none", sm: "inline" } }}>
-              {isUploading ? `Uploading... ${uploadProgress}%` : "Upload"}
-            </Box>
-            <Box sx={{ display: { xs: "inline", sm: "none" } }}>
-              {isUploading ? `${uploadProgress}%` : "Upload"}
-            </Box>
-            <input type="file" hidden onChange={handleUpload} />
-          </Button>
-
-          <Button
-            variant="outlined"
-            startIcon={<FolderIcon />}
-            onClick={() => setNewFolderDialog({ open: true, folderName: "" })}
-            disabled={loading || isUploading || isDownloading || currentPath === "/"}
-            size="small"
-            sx={{
-              width: { xs: "100%", sm: "auto" },
-              minWidth: { xs: 0, sm: "100px" },
-              px: 1,
-              height: { xs: 40, sm: 32 },
-              fontSize: { xs: "0.875rem", sm: "0.8125rem" },
-            }}
-          >
-            <Box sx={{ display: { xs: "none", sm: "inline" } }}>New Folder</Box>
-            <Box sx={{ display: { xs: "inline", sm: "none" } }}>Folder</Box>
-          </Button>
-
-          <IconButton
-            aria-label="Refresh"
-            onClick={() => fetchFiles(currentPath, fileSystem)}
-            disabled={loading || isUploading || isDownloading}
-            size="small"
-            sx={{ height: { xs: 40, sm: 32 }, width: { xs: 40, sm: 32 } }}
-          >
-            <RefreshIcon />
-          </IconButton>
+            placeholder="Filter"
+            inputProps={{ "aria-label": "Filter this folder" }}
+            sx={{ flex: "1 1 auto", minWidth: 0, fontSize: "0.8125rem" }}
+          />
+          {filter ? (
+            <IconButton size="small" aria-label="Clear filter" onClick={() => setFilter("")} sx={{ mr: -0.75 }}>
+              <CloseRoundedIcon sx={{ fontSize: 16 }} />
+            </IconButton>
+          ) : null}
         </Box>
-
-        {/* Upload Progress Bar */}
-        {isUploading && (
-          <Box sx={{ width: "100%", mt: 1 }}>
-            <LinearProgress
-              variant="determinate"
-              value={uploadProgress}
-              sx={{
-                height: 6,
-                borderRadius: 3,
-                backgroundColor: "rgba(0, 0, 0, 0.1)",
-                "& .MuiLinearProgress-bar": {
-                  borderRadius: 3,
-                },
-              }}
-            />
-            <Typography
-              variant="caption"
-              sx={{
-                display: "block",
-                textAlign: "center",
-                mt: 0.5,
-                color: "text.secondary",
-              }}
-            >
-              Uploading... {uploadProgress}%
-            </Typography>
-          </Box>
-        )}
-
-        {/* Download Progress */}
-        {isDownloading && (
-          <Box sx={{ width: "100%", mt: 1 }}>
-            <LinearProgress
-              variant={downloadIndeterminate ? "indeterminate" : "determinate"}
-              value={downloadIndeterminate ? undefined : downloadProgress}
-              sx={{
-                height: 6,
-                borderRadius: 3,
-                backgroundColor: "rgba(0, 0, 0, 0.1)",
-                "& .MuiLinearProgress-bar": {
-                  borderRadius: 3,
-                  backgroundColor: theme.palette.primary.main,
-                },
-              }}
-            />
-            <Typography
-              variant="caption"
-              sx={{
-                display: "block",
-                textAlign: "center",
-                mt: 0.5,
-                color: "text.secondary",
-              }}
-            >
-              {downloadIndeterminate
-                ? `Loading ${downloadingFileName}...`
-                : downloadProgress < 100
-                ? `Loading ${downloadingFileName}... ${downloadProgress}%`
-                : `Opening ${downloadingFileName}...`}
-            </Typography>
-          </Box>
-        )}
-
-        {/* Storage Information */}
-        {storageInfo.total > 0 && (
-          <Box
-            sx={{
-              mb: 2,
-              p: 1.5,
-              backgroundColor: "rgba(0, 0, 0, 0.02)",
-              borderRadius: 1,
-              border: "1px solid",
-              borderColor: "divider",
-            }}
-          >
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                mb: 1,
-              }}
-            >
-              <Typography
-                variant="caption"
-                sx={{
-                  fontWeight: 500,
-                  color: "text.primary",
-                  textTransform: "uppercase",
-                  letterSpacing: 0.5,
-                }}
-              >
-                {(volumeFor(currentPath)?.name || volumes.find((volume) => volume.home)?.name || "Disk") + " storage"}
-              </Typography>
-              <Typography
-                variant="caption"
-                sx={{
-                  color: "text.secondary",
-                  fontFamily: "monospace",
-                }}
-              >
-                {formatBytes(storageInfo.used)} /{" "}
-                {formatBytes(storageInfo.total)}
-              </Typography>
-            </Box>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              <LinearProgress
-                variant="determinate"
-                value={(storageInfo.used / storageInfo.total) * 100}
-                sx={{
-                  flex: 1,
-                  height: 4,
-                  borderRadius: 2,
-                  backgroundColor: "rgba(0, 0, 0, 0.08)",
-                  "& .MuiLinearProgress-bar": {
-                    borderRadius: 2,
-                    backgroundColor: theme.palette.primary.main,
-                  },
-                }}
-              />
-              <Typography
-                variant="caption"
-                sx={{
-                  color: "text.secondary",
-                  fontFamily: "monospace",
-                  minWidth: "60px",
-                  textAlign: "right",
-                }}
-              >
-                {formatBytes(storageInfo.free)}
-              </Typography>
-            </Box>
-          </Box>
-        )}
-
-        {/* Breadcrumbs */}
-        <Breadcrumbs
-          sx={{
-            mb: 1,
-            overflow: "hidden",
-            justifyContent: "center",
-            "& .MuiBreadcrumbs-ol": {
-              flexWrap: { xs: "wrap", sm: "nowrap" },
-              justifyContent: "center",
-              rowGap: 0.5,
-            },
-            "& .MuiBreadcrumbs-li": {
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              maxWidth: { xs: "42vw", sm: "150px" },
-            },
-            "& .MuiLink-root, & .MuiTypography-root": {
-              fontSize: { xs: "0.875rem", sm: "0.8125rem" },
-              lineHeight: 1.4,
-            },
-          }}
+        <Button
+          variant="outlined"
+          size="small"
+          startIcon={<CreateNewFolderOutlinedIcon />}
+          onClick={() => setNewFolderDialog({ open: true, folderName: "" })}
+          disabled={busy || atRoot}
+          aria-label="New folder"
+          sx={{ ...toolButtonSx, borderColor: "rgba(255,255,255,0.2)", color: "text.primary" }}
         >
-          {generateBreadcrumbs()}
-        </Breadcrumbs>
+          <span className="tool-label">New folder</span>
+        </Button>
+        <Button
+          variant="contained"
+          size="small"
+          component="label"
+          startIcon={<UploadRoundedIcon />}
+          disabled={busy || atRoot}
+          aria-label="Upload"
+          sx={{ ...toolButtonSx, color: "#000", boxShadow: "none" }}
+        >
+          <span className="tool-label">Upload</span>
+          <input type="file" hidden multiple onChange={handleUpload} />
+        </Button>
+        <Tooltip title="Refresh">
+          <span>
+            <IconButton aria-label="Refresh" size="small" onClick={() => fetchFiles(currentPath, fileSystem)} disabled={busy}>
+              <RefreshRoundedIcon fontSize="small" />
+            </IconButton>
+          </span>
+        </Tooltip>
+      </Box>
 
-        {/* Offline Warning */}
-        {showOfflineWarning && (
-          <Alert severity="warning" sx={{ mb: 2 }}>
-            Device appears offline. Some features may not work.
-          </Alert>
-        )}
+      {showOfflineWarning ? (
+        <Alert severity="warning" sx={{ flex: "0 0 auto", py: 0 }}>
+          The device looks offline. Some things may not work.
+        </Alert>
+      ) : null}
+      {error ? (
+        <Alert severity="error" sx={{ flex: "0 0 auto", py: 0 }} onClose={() => setError(null)}>
+          {error}
+        </Alert>
+      ) : null}
 
-        {/* Info Display */}
-        {info && (
-          <Alert
-            severity="info"
-            sx={{
-              mb: 2,
-              backgroundColor: theme.palette.primary.main + "15",
-              color: theme.palette.primary.main,
-              border: `1px solid ${theme.palette.primary.main}30`,
-              "& .MuiAlert-icon": {
-                color: theme.palette.primary.main,
-              },
-            }}
-            onClose={() => setInfo(null)}
-          >
-            {info}
-          </Alert>
-        )}
-
-        {/* Error Display */}
-        {error && (
-          <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>
-            {error}
-          </Alert>
-        )}
-      </Paper>
-
-      {/* File List - Scrollable */}
-      <Paper
+      {/* Files */}
+      <Box
+        {...dropHandlers}
         sx={{
-          flex: 1,
-          overflow: "hidden",
+          position: "relative",
+          flex: "1 1 auto",
+          minHeight: 0,
           display: "flex",
           flexDirection: "column",
-          minHeight: 0,
+          borderRadius: 2,
+          bgcolor: "rgba(255,255,255,0.03)",
+          border: "1px solid rgba(255,255,255,0.06)",
+          overflow: "hidden",
         }}
       >
-        {loading ? (
-          <Box
-            sx={{
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "center",
-              height: "100%",
-            }}
-          >
-            <CircularProgress />
+        {!atRoot ? (
+          <Box sx={{ ...rowGridSx, px: 1.5, pt: 0.75, pb: 0.25, borderBottom: "1px solid rgba(255,255,255,0.06)", flex: "0 0 auto" }}>
+            {sortHeader("name", "Name")}
+            {sortHeader("size", "Size", "col-size", "right")}
+            {sortHeader("modified", "Modified", "col-modified")}
+            <span />
           </Box>
-        ) : (
-          <List sx={{ flex: 1, overflow: "auto", p: 0 }}>
-            {/* Parent directory link */}
-            {currentPath !== "/" && (
-              <ListItem
-                onClick={handleParentDirectory}
-                sx={{
-                  backgroundColor: "action.hover",
-                  cursor: "pointer",
-                  "&:hover": { backgroundColor: "action.selected" },
-                }}
-              >
-                <ListItemIcon>
-                  <FolderIcon color="primary" />
-                </ListItemIcon>
-                <ListItemText primary=".." />
-              </ListItem>
-            )}
-
-            {/* Files and directories */}
-            {files.map((file, index) => (
-              <ListItem
-                key={index}
-                onClick={() => handleFileClick(file)}
-                onContextMenu={(e) => handleContextMenu(e, file)}
-                sx={{
-                  cursor: "pointer",
-                  py: { xs: 1.25, sm: 1 },
-                  minHeight: { xs: 56, sm: 48 },
-                  "&:hover": { backgroundColor: "action.hover" },
-                }}
-              >
-                <ListItemIcon>
-                  {file.isDirectory ? (
-                    <FolderIcon color="primary" />
-                  ) : (
-                    <InsertDriveFileIcon color="action" />
-                  )}
-                </ListItemIcon>
-                <ListItemText
-                  primary={file.name}
-                  secondary={
-                    file.isDirectory ? "Folder" : formatBytes(file.size)
-                  }
-                  sx={{
-                    minWidth: 0,
-                    pr: 5,
-                    "& .MuiListItemText-primary": {
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      fontSize: { xs: "0.9375rem", sm: "1rem" },
-                      lineHeight: 1.35,
-                      maxWidth: { xs: "100%", sm: "400px" },
-                    },
-                    "& .MuiListItemText-secondary": {
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      fontSize: "0.8125rem",
-                      lineHeight: 1.35,
-                    },
+        ) : null}
+        <Box sx={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overflowX: "hidden", p: 0.5, ...moduleScrollbarSx }}>
+          {loading ? (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5, p: 0.5 }}>
+              {[0, 1, 2, 3, 4, 5].map((key) => (
+                <Box key={key} sx={{ display: "flex", alignItems: "center", gap: 1.5, height: 44, px: 1 }}>
+                  <Skeleton variant="rounded" width={28} height={28} sx={{ flex: "0 0 auto" }} />
+                  <Skeleton sx={{ flex: "1 1 auto", maxWidth: `${70 - key * 7}%` }} />
+                </Box>
+              ))}
+            </Box>
+          ) : shown.length === 0 ? (
+            <Box sx={{ py: 6, px: 2, textAlign: "center", color: MUTED }}>
+              <FolderOpenRoundedIcon sx={{ fontSize: 44, opacity: 0.6, mb: 1 }} />
+              <Typography sx={{ fontWeight: 600, color: "text.primary" }}>
+                {query ? "Nothing matches" : atRoot ? "No disks found" : "This folder is empty"}
+              </Typography>
+              <Typography sx={{ fontSize: "0.875rem", mt: 0.5 }}>
+                {query ? `No names here contain “${filter.trim()}”.` : atRoot ? "" : "Drop files here or press Upload."}
+              </Typography>
+            </Box>
+          ) : (
+            shown.map((file) => {
+              const kind = fileKind(file, atRoot);
+              return (
+                <Box
+                  key={file.path || file.name}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${file.isDirectory ? "Open folder" : "Open"} ${file.name}`}
+                  onClick={() => handleFileClick(file)}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      handleFileClick(file);
+                    }
                   }}
-                />
-                <ListItemSecondaryAction>
-                  <IconButton
-                    edge="end"
-                    aria-label={`Actions for ${file.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleContextMenu(e, file);
-                    }}
-                  >
-                    <MoreVertIcon />
-                  </IconButton>
-                </ListItemSecondaryAction>
-              </ListItem>
-            ))}
+                  onContextMenu={(event) => handleContextMenu(event, file)}
+                  sx={{
+                    ...rowGridSx,
+                    minHeight: 44,
+                    px: 1,
+                    borderRadius: 1.5,
+                    cursor: "pointer",
+                    transition: "background-color 120ms ease",
+                    "&:hover": { bgcolor: "rgba(255,255,255,0.06)" },
+                    "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 },
+                  }}
+                >
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, minWidth: 0 }}>
+                    <Box
+                      sx={{
+                        width: 30,
+                        height: 30,
+                        flex: "0 0 auto",
+                        borderRadius: 1.25,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        color: kind.color,
+                        bgcolor: alpha(kind.color, 0.14),
+                      }}
+                    >
+                      <kind.Icon sx={{ fontSize: 18 }} />
+                    </Box>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography noWrap sx={{ fontSize: "0.875rem", fontWeight: file.isDirectory ? 600 : 500, lineHeight: 1.35 }}>
+                        {file.name}
+                      </Typography>
+                      <Typography
+                        noWrap
+                        className="row-sub"
+                        sx={{
+                          display: "none",
+                          fontSize: "0.75rem",
+                          color: MUTED,
+                          "@container files (max-width: 420px)": { display: "block" },
+                        }}
+                      >
+                        {file.isDirectory ? kind.label : formatBytes(file.size)}
+                      </Typography>
+                    </Box>
+                  </Box>
+                  {atRoot ? null : (
+                    <Typography className="col-size" noWrap sx={{ fontSize: "0.8125rem", color: MUTED, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+                      {file.isDirectory ? "—" : formatBytes(file.size)}
+                    </Typography>
+                  )}
+                  {atRoot ? null : (
+                    <Typography className="col-modified" noWrap sx={{ fontSize: "0.8125rem", color: MUTED, fontVariantNumeric: "tabular-nums" }}>
+                      {formatModified(file.modified)}
+                    </Typography>
+                  )}
+                  {atRoot ? (
+                    <>
+                      <span className="col-size" />
+                      <span className="col-modified" />
+                    </>
+                  ) : null}
+                  {atRoot ? (
+                    <ChevronRightRoundedIcon sx={{ fontSize: 20, color: MUTED, justifySelf: "end" }} />
+                  ) : (
+                    <IconButton
+                      size="small"
+                      aria-label={`Actions for ${file.name}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleContextMenu(event, file);
+                      }}
+                      sx={{ justifySelf: "end", color: MUTED }}
+                    >
+                      <MoreVertIcon fontSize="small" />
+                    </IconButton>
+                  )}
+                </Box>
+              );
+            })
+          )}
+        </Box>
+        {dragOver ? (
+          <Box
+            sx={(theme) => ({
+              position: "absolute",
+              inset: 6,
+              borderRadius: 2,
+              border: "2px dashed",
+              borderColor: atRoot || busy ? "rgba(255,255,255,0.3)" : "primary.main",
+              bgcolor: alpha(atRoot || busy ? "#000" : theme.palette.primary.main, atRoot || busy ? 0.6 : 0.12),
+              backdropFilter: "blur(2px)",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 1,
+              pointerEvents: "none",
+              color: atRoot || busy ? MUTED : "primary.main",
+            })}
+          >
+            <UploadRoundedIcon sx={{ fontSize: 40 }} />
+            <Typography sx={{ fontWeight: 700 }}>
+              {atRoot ? "Open a folder to upload into it" : busy ? "Wait for the current transfer to finish" : `Drop to upload to ${folderName}`}
+            </Typography>
+          </Box>
+        ) : null}
+      </Box>
 
-            {files.length === 0 && !loading && (
-              <ListItem>
-                <ListItemText
-                  primary="No files found"
-                  sx={{ textAlign: "center", color: "text.secondary" }}
-                />
-              </ListItem>
-            )}
-          </List>
-        )}
-      </Paper>
+      {/* Transfers and storage */}
+      {isUploading || isDownloading ? (
+        <Box sx={{ flex: "0 0 auto" }}>
+          <Box sx={{ display: "flex", justifyContent: "space-between", gap: 1, mb: 0.5, fontSize: "0.75rem", color: MUTED }}>
+            <Typography noWrap sx={{ fontSize: "inherit" }}>
+              {isUploading
+                ? `Uploading ${uploadLabel}`
+                : downloadIndeterminate || downloadProgress < 100
+                ? `Loading ${downloadingFileName}`
+                : `Opening ${downloadingFileName}`}
+            </Typography>
+            <Typography sx={{ fontSize: "inherit", fontVariantNumeric: "tabular-nums", flex: "0 0 auto" }}>
+              {isUploading ? `${uploadProgress}%` : downloadIndeterminate ? "" : `${downloadProgress}%`}
+            </Typography>
+          </Box>
+          <LinearProgress
+            variant={isDownloading && downloadIndeterminate ? "indeterminate" : "determinate"}
+            value={isUploading ? uploadProgress : downloadIndeterminate ? undefined : downloadProgress}
+            sx={{ height: 4, borderRadius: 2, bgcolor: "rgba(255,255,255,0.1)", "& .MuiLinearProgress-bar": { borderRadius: 2 } }}
+          />
+        </Box>
+      ) : null}
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flex: "0 0 auto", minHeight: 20, fontSize: "0.75rem", color: MUTED }}>
+        <Typography noWrap sx={{ fontSize: "inherit", flex: "1 1 auto", minWidth: 0 }}>
+          {loading ? "Loading…" : [countLabel || (atRoot ? "" : "Empty"), query ? "filtered" : ""].filter(Boolean).join(" · ")}
+        </Typography>
+        {storageInfo.total > 0 ? (
+          <>
+            <Box sx={{ width: 72, height: 4, borderRadius: 2, bgcolor: "rgba(255,255,255,0.1)", overflow: "hidden", flex: "0 0 auto" }}>
+              <Box
+                sx={{
+                  width: `${usedShare}%`,
+                  height: "100%",
+                  bgcolor: usedShare >= 90 ? "error.main" : usedShare >= 80 ? "#ffb020" : "primary.main",
+                }}
+              />
+            </Box>
+            <Typography noWrap sx={{ fontSize: "inherit", fontVariantNumeric: "tabular-nums", flex: "0 0 auto" }}>
+              {formatBytes(storageInfo.free)} free of {formatBytes(storageInfo.total)}
+            </Typography>
+          </>
+        ) : null}
+      </Box>
 
       {/* Context Menu */}
       <Menu
@@ -1322,96 +1442,109 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
             ? { top: contextMenu.mouseY, left: contextMenu.mouseX }
             : undefined
         }
+        slotProps={{ paper: { sx: { minWidth: 180, borderRadius: 2, "& .MuiMenuItem-root": { fontSize: "0.875rem" } } } }}
       >
-        <MenuItem onClick={handleRename}>
-          <EditIcon sx={{ mr: 1 }} />
-          Rename
+        <MenuItem
+          onClick={() => {
+            const file = contextMenu.file;
+            handleContextMenuClose();
+            if (file) handleFileClick(file);
+          }}
+        >
+          <ListItemIcon>
+            <OpenInNewRoundedIcon fontSize="small" />
+          </ListItemIcon>
+          Open
         </MenuItem>
-        <MenuItem onClick={handleDelete} sx={{ color: "error.main" }}>
-          <DeleteIcon sx={{ mr: 1 }} />
-          Delete
-        </MenuItem>
-        {contextMenu.file && !contextMenu.file.isDirectory && (
+        {contextMenu.file && !contextMenu.file.isDirectory ? (
           <MenuItem
             onClick={() => {
               downloadFileWithAuth(contextMenu.file);
               handleContextMenuClose();
             }}
           >
-            <DownloadIcon sx={{ mr: 1 }} />
+            <ListItemIcon>
+              <DownloadRoundedIcon fontSize="small" />
+            </ListItemIcon>
             Download
           </MenuItem>
-        )}
+        ) : null}
+        <MenuItem onClick={handleRename}>
+          <ListItemIcon>
+            <EditIcon fontSize="small" />
+          </ListItemIcon>
+          Rename
+        </MenuItem>
+        <MenuItem onClick={handleDelete} sx={{ color: "error.main" }}>
+          <ListItemIcon sx={{ color: "error.main" }}>
+            <DeleteIcon fontSize="small" />
+          </ListItemIcon>
+          Delete
+        </MenuItem>
       </Menu>
 
       {/* Rename Dialog */}
       <Dialog
         open={renameDialog.open}
-        onClose={() =>
-          setRenameDialog({ open: false, file: null, newName: "" })
-        }
+        onClose={() => setRenameDialog({ open: false, file: null, newName: "" })}
+        maxWidth="xs"
+        fullWidth
       >
-        <DialogTitle>Rename File</DialogTitle>
+        <DialogTitle>Rename</DialogTitle>
         <DialogContent>
           <TextField
             autoFocus
             margin="dense"
-            label="New Name"
+            label="Name"
             fullWidth
             variant="outlined"
             value={renameDialog.newName}
-            onChange={(e) =>
-              setRenameDialog({ ...renameDialog, newName: e.target.value })
-            }
-            onKeyPress={(e) => {
+            onChange={(e) => setRenameDialog({ ...renameDialog, newName: e.target.value })}
+            onKeyDown={(e) => {
               if (e.key === "Enter") handleRenameSubmit();
             }}
           />
         </DialogContent>
         <DialogActions>
+          <Button onClick={() => setRenameDialog({ open: false, file: null, newName: "" })}>Cancel</Button>
           <Button
-            onClick={() =>
-              setRenameDialog({ open: false, file: null, newName: "" })
-            }
+            onClick={handleRenameSubmit}
+            variant="contained"
+            disabled={!renameDialog.newName.trim() || renameDialog.newName.trim() === renameDialog.file?.name}
           >
-            Cancel
-          </Button>
-          <Button onClick={handleRenameSubmit} variant="contained">
             Rename
           </Button>
         </DialogActions>
       </Dialog>
 
       {/* Delete Dialog */}
-      <Dialog
-        open={deleteDialog.open}
-        onClose={() => setDeleteDialog({ open: false, files: [] })}
-      >
-        <DialogTitle>Delete Files</DialogTitle>
+      <Dialog open={deleteDialog.open} onClose={() => setDeleteDialog({ open: false, files: [] })} maxWidth="xs" fullWidth>
+        <DialogTitle>
+          {deleteDialog.files.length === 1
+            ? `Delete ${deleteDialog.files[0].isDirectory ? "folder" : "file"}?`
+            : `Delete ${deleteDialog.files.length} items?`}
+        </DialogTitle>
         <DialogContent>
-          <Typography>
-            Are you sure you want to delete {deleteDialog.files.length} file(s)?
+          <Typography sx={{ overflowWrap: "anywhere" }}>
+            {deleteDialog.files.length === 1 ? (
+              <>
+                <b>{deleteDialog.files[0].name}</b> will be deleted. This cannot be undone.
+              </>
+            ) : (
+              "These will be deleted. This cannot be undone."
+            )}
           </Typography>
-          <Box sx={{ mt: 1 }}>
-            {deleteDialog.files.map((file, index) => (
-              <Chip
-                key={index}
-                label={file.name}
-                size="small"
-                sx={{ mr: 1, mb: 1 }}
-              />
-            ))}
-          </Box>
+          {deleteDialog.files.length > 1 ? (
+            <Box component="ul" sx={{ mt: 1, mb: 0, pl: 2.5, fontSize: "0.875rem", color: MUTED }}>
+              {deleteDialog.files.map((file) => (
+                <li key={file.path || file.name}>{file.name}</li>
+              ))}
+            </Box>
+          ) : null}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDeleteDialog({ open: false, files: [] })}>
-            Cancel
-          </Button>
-          <Button
-            onClick={handleDeleteSubmit}
-            variant="contained"
-            color="error"
-          >
+          <Button onClick={() => setDeleteDialog({ open: false, files: [] })}>Cancel</Button>
+          <Button onClick={handleDeleteSubmit} variant="contained" color="error">
             Delete
           </Button>
         </DialogActions>
@@ -1421,43 +1554,27 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs }) => {
       <Dialog
         open={newFolderDialog.open}
         onClose={() => setNewFolderDialog({ open: false, folderName: "" })}
-        maxWidth="sm"
+        maxWidth="xs"
         fullWidth
       >
-        <DialogTitle>Create New Folder</DialogTitle>
+        <DialogTitle>New folder in {folderName}</DialogTitle>
         <DialogContent>
           <TextField
             autoFocus
             margin="dense"
-            label="Folder Name"
+            label="Folder name"
             fullWidth
             variant="outlined"
             value={newFolderDialog.folderName}
-            onChange={(e) =>
-              setNewFolderDialog({
-                ...newFolderDialog,
-                folderName: e.target.value,
-              })
-            }
-            placeholder="Enter folder name"
-            onKeyPress={(e) => {
-              if (e.key === "Enter") {
-                handleCreateFolder();
-              }
+            onChange={(e) => setNewFolderDialog({ ...newFolderDialog, folderName: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && newFolderDialog.folderName.trim()) handleCreateFolder();
             }}
           />
         </DialogContent>
         <DialogActions>
-          <Button
-            onClick={() => setNewFolderDialog({ open: false, folderName: "" })}
-          >
-            Cancel
-          </Button>
-          <Button
-            onClick={handleCreateFolder}
-            variant="contained"
-            disabled={loading || !newFolderDialog.folderName.trim()}
-          >
+          <Button onClick={() => setNewFolderDialog({ open: false, folderName: "" })}>Cancel</Button>
+          <Button onClick={handleCreateFolder} variant="contained" disabled={loading || !newFolderDialog.folderName.trim()}>
             Create
           </Button>
         </DialogActions>

@@ -7,7 +7,7 @@ export default function AddToDashboardButton({ onClick }) {
       Icon={DashboardOutlinedIcon}
       onClick={onClick}
       tooltip="Add to dashboard"
-      sx={{ color: "primary.main", "& .MuiSvgIcon-root": { fontSize: 20 } }}
+      sx={{ color: "primary.main", "& .MuiSvgIcon-root": { fontSize: 18 } }}
     />
   );
 }

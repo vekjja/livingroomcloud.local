@@ -6,7 +6,7 @@
  * icon, and collapsible content sections.
  */
 
-import React from "react";
+import React, { useContext } from "react";
 import {
   Box,
   Card,
@@ -18,6 +18,7 @@ import {
 } from "@mui/material";
 import EditIcon from "@mui/icons-material/Edit";
 import SectionTitle from "./SectionTitle";
+import { ModuleActionsSlot } from "../modules/moduleActionsContext";
 
 /** Card surface shared by settings sections and dashboard modules. */
 export const infoCardSurfaceSx = {
@@ -48,13 +49,13 @@ const scaleSx = {
     lineHeight: 1.4,
   },
   "&& .section-title .MuiTypography-root": {
-    fontSize: "clamp(1.05rem, calc(1.25rem * var(--module-scale, 1)), 1.4rem)",
+    fontSize: "clamp(0.9375rem, calc(0.9375rem * var(--module-scale, 1)), 1.125rem)",
   },
   "&& .section-title .MuiTypography-subtitle2": {
     fontSize: "clamp(0.875rem, calc(0.9rem * var(--module-scale, 1)), 1rem)",
   },
-  "&& .section-title .MuiSvgIcon-root": {
-    fontSize: "clamp(22px, calc(24px * var(--module-scale, 1)), 28px)",
+  "&& .section-title > .MuiSvgIcon-root": {
+    fontSize: "clamp(18px, calc(18px * var(--module-scale, 1)), 22px)",
   },
 };
 
@@ -93,6 +94,9 @@ export default function InfoCard({
   center = false,
   hideTitle = false,
 }) {
+  // Only the card that fills a dashboard module carries the window buttons.
+  const moduleSlot = useContext(ModuleActionsSlot);
+  const actionsSlot = embedded ? moduleSlot : null;
   const card = (
       <Card
         sx={{
@@ -119,9 +123,17 @@ export default function InfoCard({
                   minHeight: 0,
                   width: "100%",
                   boxSizing: "border-box",
+                  // A dashboard card keeps its title tight in the top left corner.
+                  ...(embedded
+                    ? {
+                        padding: "8px 12px 12px",
+                        "&:last-child": { paddingBottom: "12px" },
+                      }
+                    : null),
                   ...(scale || fit
                     ? {
-                        padding: "calc(12px * var(--module-scale, 1))",
+                        padding:
+                          "calc(8px * var(--module-scale, 1)) calc(12px * var(--module-scale, 1)) calc(12px * var(--module-scale, 1))",
                         "&:last-child": {
                           paddingBottom: "calc(12px * var(--module-scale, 1))",
                         },
@@ -153,12 +165,12 @@ export default function InfoCard({
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
-              mb: fluid ? 1.5 : 2,
+              mb: fluid ? 1 : 2,
               gap: 1,
               minWidth: 0,
             }}
           >
-            <SectionTitle icon={Icon} title={title} sx={{ width: "auto", flex: 1 }}>
+            <SectionTitle icon={Icon} title={title} actionsSlot={actionsSlot} sx={{ width: "auto", flex: 1 }}>
               {headerActions}
             </SectionTitle>
             {editable && !isEditing && (

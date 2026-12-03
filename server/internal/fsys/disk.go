@@ -115,6 +115,7 @@ func (r *Roots) listDiskPath(virtual string) ([]Entry, error) {
 		target := filepath.Join(full, name)
 		isDir := d.IsDir()
 		size := info.Size()
+		modified := info.ModTime()
 		if info.Mode()&os.ModeSymlink != 0 {
 			resolved, err := filepath.EvalSymlinks(target)
 			if err != nil || !r.onDisk(resolved) {
@@ -126,6 +127,7 @@ func (r *Roots) listDiskPath(virtual string) ([]Entry, error) {
 			}
 			isDir = st.IsDir()
 			size = st.Size()
+			modified = st.ModTime()
 		}
 		if isDir {
 			size = 0
@@ -135,6 +137,7 @@ func (r *Roots) listDiskPath(virtual string) ([]Entry, error) {
 			Path:        filepath.Join(full, name),
 			IsDirectory: isDir,
 			Size:        size,
+			Modified:    modified.UnixMilli(),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

@@ -119,32 +119,45 @@ export default function SettingsModal({
     >
       <DialogTitle
         sx={{
-          pb: isMobile ? 1.25 : 1.5,
-          pt: isMobile ? "max(12px, env(safe-area-inset-top))" : 2,
-          px: 2,
-          fontSize: "1.125rem",
+          pb: 1,
+          pt: isMobile ? "max(8px, env(safe-area-inset-top))" : 1,
+          px: 1.5,
+          fontSize: "0.9375rem",
           fontWeight: 600,
-          lineHeight: 1.3,
+          lineHeight: 1.4,
           overflowWrap: "anywhere",
           color: "text.primary",
           position: "relative",
         }}
       >
-        {/* Same corner as a dashboard card. A docked sheet closes from its toolbar button. */}
+        {/* Same corner as a dashboard card: close at the far right. A docked sheet closes from its toolbar button. */}
         {(closeButton && !sheet) || onAddToDashboard ? (
-          <Box sx={{ position: "absolute", top: 11, left: 12, display: "flex" }}>
+          <Box className="window-actions" sx={{ position: "absolute", top: 3, right: 8, display: "flex" }}>
+            {onAddToDashboard ? <AddToDashboardButton onClick={onAddToDashboard} /> : null}
             {closeButton && !sheet ? (
               <IButton
                 Icon={CloseIcon}
                 onClick={onClose}
                 label="Close"
-                sx={{ color: "primary.main", "& .MuiSvgIcon-root": { fontSize: 20 } }}
+                sx={{ color: "primary.main", "& .MuiSvgIcon-root": { fontSize: 18 } }}
               />
             ) : null}
-            {onAddToDashboard ? <AddToDashboardButton onClick={onAddToDashboard} /> : null}
           </Box>
         ) : null}
-        {title}
+        {/* The icon beside the title is smaller than the default 24px. */}
+        <Box
+          className="window-title"
+          sx={{
+            textAlign: "left",
+            // Room for the buttons in the top right corner.
+            pr: (closeButton && !sheet) || onAddToDashboard ? 8 : 0,
+            "& .MuiSvgIcon-root": { fontSize: 18 },
+            // Callers center their title row. A window title sits top left, like a card's.
+            "& > *": { justifyContent: "flex-start !important" },
+          }}
+        >
+          {title}
+        </Box>
       </DialogTitle>
       {tabs && (
         <Box

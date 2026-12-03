@@ -37,7 +37,9 @@ type Entry struct {
 	Path        string `json:"path"`
 	IsDirectory bool   `json:"isDirectory"`
 	Size        int64  `json:"size"`
-	Home        bool   `json:"home,omitempty"`
+	// Modified is when the file last changed, in Unix milliseconds.
+	Modified int64 `json:"modified,omitempty"`
+	Home     bool  `json:"home,omitempty"`
 }
 
 // CodeError carries a stable code the dashboard already knows how to show.
@@ -251,6 +253,7 @@ func (r *Roots) List(fsName, virtual string) ([]Entry, error) {
 			Path:        vp,
 			IsDirectory: d.IsDir(),
 			Size:        size,
+			Modified:    info.ModTime().UnixMilli(),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
