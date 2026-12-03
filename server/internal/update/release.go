@@ -12,7 +12,7 @@ import (
 )
 
 // DefaultRepo is where releases are published.
-const DefaultRepo = "seemywingz/livingroom.cloud"
+const DefaultRepo = "vekjja/livingroom.cloud"
 
 // SumsName is the release file listing a SHA-256 for every bundle.
 const SumsName = "SHA256SUMS"
