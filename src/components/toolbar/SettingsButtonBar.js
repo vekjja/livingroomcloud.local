@@ -22,6 +22,7 @@ import {
   DownloadsButton,
   LibraryButton,
   MusicButton,
+  PlayerButton,
   SearchButton,
   SystemButton,
 } from "./DashboardViews";
@@ -39,6 +40,7 @@ const DEFAULT_ORDER_PRIORITY = [
   "deviceSettings",
   "search",
   "library",
+  "player",
   "music",
   "downloads",
   "conversions",
@@ -164,6 +166,7 @@ export default function SettingsButtonBar({
   deviceInfoOverride = null,
   controlWs = null,
   musicPlayback = null,
+  videoPlayback = null,
 }) {
   // Track previous visible IDs to detect newly available buttons
   const prevVisibleIdsRef = useRef(new Set());
@@ -225,6 +228,18 @@ export default function SettingsButtonBar({
           />
         ),
       });
+
+    items.push({
+      id: "player",
+      render: () => (
+        <PlayerButton
+          config={config}
+          deviceOnline={deviceOnline}
+          offlineTitle={offlineTitle}
+          playback={videoPlayback}
+        />
+      ),
+    });
 
     items.push({
         id: "music",
@@ -327,6 +342,7 @@ export default function SettingsButtonBar({
     deviceInfoOverride,
     controlWs,
     musicPlayback,
+    videoPlayback,
   ]);
 
   const visibleIds = useMemo(

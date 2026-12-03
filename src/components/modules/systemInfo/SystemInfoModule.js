@@ -184,11 +184,14 @@ function shareOf(used, total) {
   return Math.max(0, Math.min(100, (used / total) * 100));
 }
 
+const GAUGE_ASPECT = 0.7;
+
 function FittedGauge({ value, limit = 240, bound = false }) {
   const theme = useTheme();
   const ref = useRef(null);
   const [width, setWidth] = useState(180);
   const [height, setHeight] = useState(90);
+  const [cap, setCap] = useState(null);
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return undefined;
@@ -197,12 +200,16 @@ function FittedGauge({ value, limit = 240, bound = false }) {
       const boxH = Math.round(node.clientHeight);
       let nextW = Math.max(72, Math.min(limit, boxW || limit));
       let nextH = Math.max(bound ? 40 : 56, Math.round(nextW * 0.5));
+      // A 220° arc is about 0.7 as tall as it is wide. Bound gauges use that
+      // shape and cap their box to it so label, arc and reading stay together.
+      const nextCap = Math.round(nextW * GAUGE_ASPECT);
       if (bound && boxH > 40) {
-        nextH = Math.max(40, Math.min(nextH, boxH));
-        nextW = Math.max(72, Math.min(nextW, nextH * 2));
+        nextH = Math.max(40, Math.min(nextCap, boxH));
+        nextW = Math.max(72, Math.min(nextW, Math.round(nextH / GAUGE_ASPECT)));
       }
       setWidth((prev) => (Math.abs(prev - nextW) < 2 ? prev : nextW));
       setHeight((prev) => (Math.abs(prev - nextH) < 2 ? prev : nextH));
+      setCap((prev) => (prev != null && Math.abs(prev - nextCap) < 2 ? prev : nextCap));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -211,7 +218,7 @@ function FittedGauge({ value, limit = 240, bound = false }) {
   }, [bound, limit]);
   const shown = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
   return (
-    <Box ref={ref} sx={{ width: "100%", height: bound ? "100%" : height, minHeight: 0, flex: bound ? "1 1 auto" : "0 0 auto", display: "flex", justifyContent: "center", alignItems: "center" }}>
+    <Box ref={ref} sx={{ width: "100%", height: bound ? "100%" : height, minHeight: 0, maxHeight: bound && cap ? cap : "none", flex: bound ? "1 1 auto" : "0 0 auto", display: "flex", justifyContent: "center", alignItems: "center" }}>
       <Gauge
         value={shown}
         valueMin={0}
@@ -273,6 +280,7 @@ function Meter({ label, icon, value, detail, limit, bound = false }) {
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
+        justifyContent: bound ? "center" : "flex-start",
       }}
     >
       <SectionLabel icon={icon}>{label}</SectionLabel>
@@ -302,7 +310,7 @@ function barHeight(value, peak, height) {
   return Math.max(2, Math.round((value / peak) * height));
 }
 
-function TrafficChart({ deviceInfo, bound = false }) {
+function TrafficChart({ deviceInfo, bound = false, capped = true }) {
   const theme = useTheme();
   const ref = useRef(null);
   const sampleId = useRef(0);
@@ -359,7 +367,7 @@ function TrafficChart({ deviceInfo, bound = false }) {
         width: "100%",
         minWidth: 0,
         flex: bound ? "1 1 auto" : "0 0 auto",
-        minHeight: bound ? 0 : "auto",
+        minHeight: bound && capped ? 0 : "auto",
         display: "flex",
         flexDirection: "column",
       }}
@@ -374,7 +382,7 @@ function TrafficChart({ deviceInfo, bound = false }) {
           width: "100%",
           flex: bound ? "1 1 auto" : "0 0 auto",
           height: bound ? "auto" : TRAFFIC_MAX_HEIGHT,
-          maxHeight: TRAFFIC_MAX_HEIGHT,
+          maxHeight: capped ? TRAFFIC_MAX_HEIGHT : "none",
           minHeight: bound ? 36 : 64,
           mt: 0.75,
           overflow: "hidden",
@@ -452,7 +460,9 @@ function DiskBar({ used, total }) {
   );
 }
 
-function SystemBody({ deviceInfo, config, fill = true, bound = false }) {
+// bound: the toolbar panel, capped so the dialog stays compact.
+// grow: a dashboard card with a set height; every section stretches to fill it.
+function SystemBody({ deviceInfo, config, fill = true, bound = false, grow = false }) {
   if (!deviceInfo) return <EmptyNote>Waiting for this computer</EmptyNote>;
   const cpu = Number(deviceInfo.cpu_percent) || 0;
   const total = Number(deviceInfo.total_heap) || 0;
@@ -461,19 +471,21 @@ function SystemBody({ deviceInfo, config, fill = true, bound = false }) {
   const name = bannerTitle(
     config?.deviceName || deviceInfo.hostname || "Living Room Cloud"
   );
+  const stretch = bound || grow;
+  const gaugeLimit = grow ? 340 : bound ? 200 : fill ? 240 : 168;
 
   return (
     <Box
       sx={{
         display: "flex",
         flexDirection: "column",
-        flex: bound ? "1 1 auto" : fill ? "1 1 auto" : "0 0 auto",
+        flex: stretch || fill ? "1 1 auto" : "0 0 auto",
         gap: bound ? 1 : 1.5,
         minWidth: 0,
         width: "100%",
-        height: fill || bound ? "100%" : "auto",
-        minHeight: bound ? 0 : fill ? "min-content" : 0,
-        overflow: bound ? "hidden" : "visible",
+        height: fill || stretch ? "100%" : "auto",
+        minHeight: stretch ? 0 : fill ? "min-content" : 0,
+        overflow: stretch ? "hidden" : "visible",
       }}
     >
       <Box
@@ -496,19 +508,20 @@ function SystemBody({ deviceInfo, config, fill = true, bound = false }) {
           display: "grid",
           gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr))",
           gap: 1,
-          flex: bound ? "1 1 auto" : "0 0 auto",
-          minHeight: bound ? 0 : "auto",
-          maxHeight: bound ? 150 : "none",
+          flex: grow ? "3 1 0" : bound ? "1 1 auto" : "0 0 auto",
+          minHeight: stretch ? 0 : "auto",
+          maxHeight: bound && !grow ? 150 : "none",
           minWidth: 0,
-          alignItems: "start",
+          gridAutoRows: stretch ? "minmax(0, 1fr)" : "auto",
+          alignItems: stretch ? "stretch" : "start",
         }}
       >
-        <Meter label="CPU" icon={SECTIONS.cpu.icon} value={cpu} detail={cpuDetail(cpu, deviceInfo.cpu_cores)} limit={bound ? 200 : fill ? 240 : 168} bound={bound} />
-        <Meter label="Memory" icon={SECTIONS.memory.icon} value={shareOf(used, total)} detail={memoryDetail(used, total)} limit={bound ? 200 : fill ? 240 : 168} bound={bound} />
+        <Meter label="CPU" icon={SECTIONS.cpu.icon} value={cpu} detail={cpuDetail(cpu, deviceInfo.cpu_cores)} limit={gaugeLimit} bound={stretch} />
+        <Meter label="Memory" icon={SECTIONS.memory.icon} value={shareOf(used, total)} detail={memoryDetail(used, total)} limit={gaugeLimit} bound={stretch} />
       </Box>
-      <Box sx={{ flex: bound ? "1 1 auto" : "0 0 auto", minHeight: bound ? 0 : "auto", maxHeight: bound ? 150 : "none", minWidth: 0, width: "100%", display: "flex", flexDirection: "column" }}>
+      <Box sx={{ flex: grow ? "2 1 0" : bound ? "1 1 auto" : "0 0 auto", minHeight: bound ? 0 : "auto", maxHeight: bound && !grow ? 150 : "none", minWidth: 0, width: "100%", display: "flex", flexDirection: "column" }}>
         <SectionLabel icon={SECTIONS.network.icon}>Network</SectionLabel>
-        <TrafficChart deviceInfo={deviceInfo} bound={bound} />
+        <TrafficChart deviceInfo={deviceInfo} bound={stretch} capped={!grow} />
       </Box>
       <Box sx={{ flex: "0 0 auto", minWidth: 0, width: "100%" }}>
         <SectionLabel icon={SECTIONS.storage.icon}>Storage</SectionLabel>
@@ -579,6 +592,8 @@ export default function SystemInfoModule({
   const section = SECTIONS[info];
   const title = section?.title || "System Info";
   const customSize = module?.size === "custom" && Number(module.width) > 0;
+  const customHeight = module?.size === "custom" && Number(module.height) > 0;
+  const grow = panel || customHeight || Boolean(module?.maximized);
 
   let body = <EmptyNote>Unknown system info</EmptyNote>;
   if (!deviceInfo && deviceOnline) {
@@ -592,7 +607,7 @@ export default function SystemInfoModule({
   } else if (info === "storage") {
     body = <StorageBody deviceInfo={deviceInfo} />;
   } else if (info === "system") {
-    body = <SystemBody deviceInfo={deviceInfo} config={config} fill={!panel} bound={panel} />;
+    body = <SystemBody deviceInfo={deviceInfo} config={config} fill={!panel} bound={panel} grow={grow} />;
   }
 
   const Frame = panel ? Box : Module;
@@ -652,7 +667,7 @@ export default function SystemInfoModule({
         embedded
         fluid
         scale={!panel}
-        fit={info === "system" && !panel}
+        fit={info === "system" && !panel && !grow}
         center={info !== "system"}
         hug={info !== "storage" && info !== "system"}
         minHeight="auto"

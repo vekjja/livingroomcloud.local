@@ -810,6 +810,7 @@ function App() {
             deviceInfoOverride={cloudDeviceInfo}
             controlWs={controlWsRef.current}
             musicPlayback={musicPlaybackState}
+            videoPlayback={videoPlaybackState}
           />
         </Suspense>
 

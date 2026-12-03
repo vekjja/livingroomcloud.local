@@ -26,7 +26,7 @@ import { libraryLabel } from "../../../utils/libraryFiles";
 import { episodeCode, fetchVideoTracks, fetchVideos, underRoot, videoStreamUrl, videoSubtitleUrl } from "../../../utils/videoLibrary";
 import { createVideoPlayback } from "./videoPlayback";
 import { subscribeVideoPlay, subscribeVideoPrime, takeVideoPlay } from "./videoPlayRequest";
-import { clearWatchPosition, peekResume, resumeAt, saveWatchPosition } from "../../../utils/watchProgress";
+import { clearWatchPosition, peekResume, resumeAt, resumeIsFresh, saveWatchPosition } from "../../../utils/watchProgress";
 
 const REFRESH_MS = 15000;
 
@@ -41,6 +41,17 @@ function movieLabel(file, root) {
     return file.episodeTitle ? `${title} · ${code} ${file.episodeTitle}` : `${title} · ${code}`;
   }
   return file?.year ? `${title} (${file.year})` : title;
+}
+
+// Next and Previous follow the shelf the way the library shows it: by title,
+// then season and episode. The file names do not sort that way.
+function byShelfOrder(root) {
+  const title = (file) => file?.title || stripExtension(libraryLabel(file, root));
+  return (a, b) =>
+    title(a).localeCompare(title(b)) ||
+    (Number(a.season) || 0) - (Number(b.season) || 0) ||
+    (Number(a.episode) || 0) - (Number(b.episode) || 0) ||
+    String(a.path).localeCompare(String(b.path));
 }
 
 function bufferRail(ranges, duration) {
@@ -111,6 +122,7 @@ export default function MoviePlayerModule({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [buffering, setBuffering] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [controlsOn, setControlsOn] = useState(false);
   const [duration, setDuration] = useState(0);
@@ -140,10 +152,23 @@ export default function MoviePlayerModule({
   const clickTimerRef = useRef(null);
   const watchPathRef = useRef("");
   const watchTimeRef = useRef(0);
+  const openedAtRef = useRef(-1);
   const restoredRef = useRef(false);
   const tracksRef = useRef({ audios: [], subs: [], audioIndex: 0, subIndex: -1 });
   const lastVideoRef = useRef(config?.lastVideo);
   lastVideoRef.current = config?.lastVideo;
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  // Pressing a library row starts that file in the element before the click
+  // makes it the video on screen. Until then the element does not hold the
+  // video the title and the clock describe, so nothing it reports is shown
+  // or saved.
+  const primedRef = useRef(false);
+  const primeTimerRef = useRef(0);
+  const dropPrime = () => {
+    primedRef.current = false;
+    clearTimeout(primeTimerRef.current);
+  };
 
   const rememberWatch = (finished) => {
     const path = watchPathRef.current;
@@ -152,6 +177,13 @@ export default function MoviePlayerModule({
       clearWatchPosition(path);
       watchPathRef.current = "";
       return;
+    }
+    // A video opens a few seconds before its saved position. Until it has
+    // played or been moved, saving would walk that position back each time
+    // the page is loaded.
+    if (openedAtRef.current >= 0) {
+      if (Math.abs(watchTimeRef.current - openedAtRef.current) < 1) return;
+      openedAtRef.current = -1;
     }
     saveWatchPosition(path, watchTimeRef.current, durationRef.current);
   };
@@ -199,6 +231,7 @@ export default function MoviePlayerModule({
     if (!video) return undefined;
     const player = createVideoPlayback(video, {
       onBuffer: (ranges) => {
+        if (primedRef.current) return;
         setBuffered((prev) => {
           if (prev.length === ranges.length && prev.every((item, i) => item.start === ranges[i].start && item.end === ranges[i].end)) {
             return prev;
@@ -207,7 +240,7 @@ export default function MoviePlayerModule({
         });
       },
       onTime: (time, total) => {
-        if (seekingRef.current) return;
+        if (seekingRef.current || primedRef.current) return;
         const second = Math.floor(time);
         watchTimeRef.current = time;
         if (second !== shownSecondRef.current) {
@@ -225,13 +258,18 @@ export default function MoviePlayerModule({
         setIsPlaying(false);
         setIsPaused(false);
       },
+      onStall: (stalled) => setBuffering(stalled && !primedRef.current),
       onReady: ({ duration: total, warning: note }) => {
+        if (primedRef.current) return;
         durationRef.current = total || 0;
         setDuration(total || 0);
         setWarning(note || "");
       },
       onError: (err) => {
         console.error("🎬 Video element error:", err?.message || err);
+        if (primedRef.current) return;
+        // Keep the place, so Play can pick the video up again from here.
+        rememberWatch(false);
         setError(err?.message || "Playback failed");
         setIsPlaying(false);
         setIsPaused(false);
@@ -241,20 +279,16 @@ export default function MoviePlayerModule({
     player.setVolume(volume);
     return () => {
       clearTimeout(tracksTimerRef.current);
+      dropPrime();
       player.dispose();
       playerRef.current = null;
     };
   }, []);
 
-  useEffect(() => {
-    if (!deviceOnline) {
-      seqRef.current += 1;
-      playerRef.current?.stop();
-      setIsPlaying(false);
-      setIsPaused(false);
-      setOpening(false);
-    }
-  }, [deviceOnline]);
+  // deviceOnline is the control socket. The video comes over its own HTTP
+  // requests, and the browser plays on from what it has downloaded and asks
+  // again when the network returns. A socket that drops for a few seconds
+  // must not end the movie, so nothing is stopped here.
 
   // Converted videos join the list as the server finishes them.
   useEffect(() => {
@@ -265,7 +299,9 @@ export default function MoviePlayerModule({
       try {
         const { items } = await fetchVideos();
         if (cancelled) return;
-        const ready = items.filter((item) => underRoot(item, root) && item.status === "ready");
+        const ready = items
+          .filter((item) => underRoot(item, root) && item.status === "ready")
+          .sort(byShelfOrder(root));
         const listed = ready.map((item) => item.path).join("\n");
         if (listed !== listedRef.current) {
           listedRef.current = listed;
@@ -322,6 +358,7 @@ export default function MoviePlayerModule({
   const openMovie = async (file, autoplay) => {
     const player = playerRef.current;
     if (!player || !file?.path) return;
+    dropPrime();
     if (autoplay) {
       rememberWatch(false);
       const snapshot = videoSnapshot(file);
@@ -341,22 +378,32 @@ export default function MoviePlayerModule({
     setDuration(0);
     durationRef.current = 0;
     shownSecondRef.current = -1;
+    // The position in hand opens the video at once. When it is not recent,
+    // the database has the last word: another device may have watched on.
     const hinted = peekResume(file.path, file);
+    const fresh = hinted != null && resumeIsFresh(file.path);
     let at = hinted == null ? 0 : hinted;
     try {
-      if (!autoplay && hinted == null) {
+      if (!autoplay && !fresh) {
         at = await resumeAt(file.path);
         if (seq !== seqRef.current) return;
       }
       if (autoplay) console.log("🎬 Playing:", file.path);
+      openedAtRef.current = at;
       placePlayhead(at);
       const pending = autoplay
         ? player.playFrom(videoStreamUrl(file.path, 0, file.size), at)
         : player.load(videoStreamUrl(file.path, 0, file.size), at);
-      if (autoplay && hinted == null) {
+      if (autoplay && !fresh) {
+        const started = at;
+        const seeks = seekGenRef.current;
         resumeAt(file.path).then((serverAt) => {
-          if (seq !== seqRef.current || !(serverAt > 0)) return;
-          placePlayhead(serverAt);
+          if (seq !== seqRef.current || seeks !== seekGenRef.current) return;
+          if (Math.abs(serverAt - started) < 2) return;
+          openedAtRef.current = serverAt;
+          watchTimeRef.current = serverAt;
+          setCurrentTime(serverAt);
+          shownSecondRef.current = Math.floor(serverAt);
           player.seek(serverAt).catch(() => {});
         });
       }
@@ -416,9 +463,24 @@ export default function MoviePlayerModule({
       if (last?.path) restoreMovieRef.current(last);
     }
     const prime = (file) => {
-      if (!file?.path) return;
+      const player = playerRef.current;
+      if (!player || !file?.path) return;
       const hinted = peekResume(file.path, file);
-      playerRef.current?.prime(videoStreamUrl(file.path, 0, file.size), hinted == null ? 0 : hinted);
+      if (!player.prime(videoStreamUrl(file.path, 0, file.size), hinted == null ? 0 : hinted)) return;
+      // The element now holds the pressed file. Save where the video on
+      // screen was paused, and stop following the element until the click.
+      rememberWatch(false);
+      watchPathRef.current = "";
+      primedRef.current = true;
+      clearTimeout(primeTimerRef.current);
+      // A press that never became a click: put the video on screen back.
+      primeTimerRef.current = setTimeout(() => {
+        if (!primedRef.current) return;
+        primedRef.current = false;
+        const shown = currentRef.current;
+        if (shown?.path) restoreMovieRef.current(shown);
+        else playerRef.current?.stop();
+      }, 1500);
     };
     const stopPrime = subscribeVideoPrime(prime);
     const stopPlay = subscribeVideoPlay(play);
@@ -432,7 +494,7 @@ export default function MoviePlayerModule({
     setAudioMenu(null);
     if (index === tracksRef.current.audioIndex) return;
     const player = playerRef.current;
-    if (!player || !current?.path) return;
+    if (!player || !current?.path || primedRef.current) return;
     const track = tracksRef.current.audios.find((item) => item.index === index);
     const playsNatively = track?.codec === "aac" || track?.codec === "mp3";
     if (playsNatively && player.selectAudio(index)) {
@@ -491,6 +553,10 @@ export default function MoviePlayerModule({
       rememberWatch(false);
       player.pause();
       setIsPaused(true);
+    } else if (watchPathRef.current !== current.path || error) {
+      // The video finished, failed, or the element was handed to a pressed
+      // row. Open it again so its position is followed and saved.
+      playMovie(current);
     } else {
       setIsPaused(false);
       player.play().then(() => setIsPlaying(true));
@@ -498,7 +564,8 @@ export default function MoviePlayerModule({
   };
 
   const handleStop = () => {
-    const path = watchPathRef.current;
+    const path = watchPathRef.current || (primedRef.current ? current?.path : "");
+    dropPrime();
     watchPathRef.current = "";
     watchTimeRef.current = 0;
     clearWatchPosition(path);
@@ -508,6 +575,7 @@ export default function MoviePlayerModule({
     setIsPlaying(false);
     setIsPaused(false);
     setOpening(false);
+    setBuffering(false);
     setError("");
     setCurrentTime(0);
     setBuffered([]);
@@ -534,7 +602,7 @@ export default function MoviePlayerModule({
 
   const handleSeek = (value) => {
     const player = playerRef.current;
-    if (!player || !current) {
+    if (!player || !current || primedRef.current) {
       seekingRef.current = false;
       return;
     }
@@ -546,6 +614,7 @@ export default function MoviePlayerModule({
       seekingRef.current = false;
       setCurrentTime(value);
       shownSecondRef.current = Math.floor(value);
+      openedAtRef.current = -1;
       rememberWatch(false);
     }).catch(() => {
       if (gen === seekGenRef.current) seekingRef.current = false;
@@ -820,7 +889,7 @@ export default function MoviePlayerModule({
         onResize={(size) => onUpdate?.(moduleKey, resizedModule(size))}
         onToggleWide={() => onUpdate?.(moduleKey, { maximized: !config?.maximized })}
         moduleConfig={config}
-        online={deviceOnline}
+        online={deviceOnline || isPlaying}
         playback={
           isPlaying ? (isPaused ? "paused" : "playing") : undefined
         }
@@ -860,7 +929,7 @@ export default function MoviePlayerModule({
             <video
               ref={videoRef}
               playsInline
-              preload="auto"
+              preload="metadata"
               style={{
                 position: "absolute",
                 inset: 0,
@@ -875,7 +944,7 @@ export default function MoviePlayerModule({
                 ...(front ? null : { filter: "saturate(1)" }),
               }}
             />
-            {(opening || error || (!current && !opening)) && (
+            {(opening || buffering || error || (!current && !opening)) && (
               <Box
                 sx={{
                   position: "absolute",
@@ -888,7 +957,7 @@ export default function MoviePlayerModule({
                   pointerEvents: "none",
                 }}
               >
-                {opening ? (
+                {opening || (buffering && !error) ? (
                   <CircularProgress size={28} />
                 ) : (
                   <Typography variant="body2" sx={{ color: error ? "error.main" : "grey.400" }}>

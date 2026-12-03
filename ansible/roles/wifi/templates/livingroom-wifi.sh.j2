@@ -7,6 +7,11 @@ ATTEMPTS={{ wifi.attempts }}
 WAIT={{ wifi.attempt_seconds }}
 # A smaller gap is just scan noise and would drop the link to chase it.
 MARGIN=8
+# Below this the link is weak enough to look for another access point.
+# NetworkManager's 50 is about -70 dBm. At or above it the radio is left
+# alone: a scan stalls traffic for a second or more, and a move drops the
+# link for several seconds, which a playing video cannot afford.
+WEAK=50
 
 log() {
   echo "livingroom-wifi: $*"
@@ -105,8 +110,9 @@ client_online() {
   return 1
 }
 
-# Keep each client radio awake and pinned to the strongest access point
-# for its network. The pin stays until a later check finds a stronger one.
+# Keep each client radio awake and pinned to the access point it is on.
+# The pin stays while the signal is good. Once it is weak, the radio scans
+# and moves to an access point that is clearly stronger.
 tune_client() {
   local dev
   while IFS= read -r dev; do
@@ -127,16 +133,17 @@ tune_device() {
   ssid=$(nmcli -g 802-11-wireless.ssid connection show "$con" 2>/dev/null || true)
   target=""
   if [ -n "$ssid" ] && command -v python3 >/dev/null 2>&1; then
-    target=$(python3 - "$dev" "$ssid" "$MARGIN" <<'PY'
+    target=$(python3 - "$dev" "$ssid" "$MARGIN" "$WEAK" <<'PY'
 import subprocess, sys
-iface, ssid, margin = sys.argv[1], sys.argv[2], int(sys.argv[3])
-try:
-    out = subprocess.check_output(
-        ["nmcli", "-t", "-f", "IN-USE,BSSID,SSID,CHAN,SIGNAL", "device", "wifi", "list", "ifname", iface, "--rescan", "yes"],
-        text=True,
-    )
-except (OSError, subprocess.CalledProcessError):
-    raise SystemExit
+iface, ssid, margin, weak = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+def listing(rescan):
+    try:
+        return subprocess.check_output(
+            ["nmcli", "-t", "-f", "IN-USE,BSSID,SSID,CHAN,SIGNAL", "device", "wifi", "list", "ifname", iface, "--rescan", rescan],
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        raise SystemExit
 def fields(line):
     parts, cur, esc = [], "", False
     for ch in line.rstrip("\n"):
@@ -152,24 +159,30 @@ def fields(line):
             cur += ch
     parts.append(cur)
     return parts
-current = None
-best = None
-for line in out.splitlines():
-    row = fields(line)
-    if len(row) < 5 or row[2] != ssid:
-        continue
-    try:
-        signal = int(row[4])
-    except ValueError:
-        continue
-    item = (signal, row[1])
-    if row[0] == "*":
-        current = item
-    if best is None or signal > best[0]:
-        best = item
+def survey(out):
+    current = None
+    best = None
+    for line in out.splitlines():
+        row = fields(line)
+        if len(row) < 5 or row[2] != ssid:
+            continue
+        try:
+            signal = int(row[4])
+        except ValueError:
+            continue
+        item = (signal, row[1])
+        if row[0] == "*":
+            current = item
+        if best is None or signal > best[0]:
+            best = item
+    return current, best
+# What NetworkManager already knows is enough to see a good signal.
+current, best = survey(listing("no"))
+if current is None or current[0] < weak:
+    current, best = survey(listing("yes"))
 if best is None:
     raise SystemExit
-if current is None or (best[1] != current[1] and best[0] >= current[0] + margin):
+if current is None or (current[0] < weak and best[1] != current[1] and best[0] >= current[0] + margin):
     print("move " + best[1])
 else:
     print("pin " + current[1])
@@ -182,7 +195,7 @@ PY
     bssid="${target#* }"
     case "$action" in
       move)
-        log "joining the strongest access point on ${dev}"
+        log "weak signal on ${dev}, moving to a stronger access point"
         nmcli connection modify "$con" 802-11-wireless.bssid "$bssid" || true
         nmcli -w "$WAIT" connection up "$con" ifname "$dev" || true
         moved=1
@@ -191,7 +204,7 @@ PY
         saved=$(nmcli -g 802-11-wireless.bssid connection show "$con" 2>/dev/null || true)
         if [ "${saved,,}" != "${bssid,,}" ]; then
           nmcli connection modify "$con" 802-11-wireless.bssid "$bssid" || true
-          log "staying on the strongest access point on ${dev}"
+          log "staying on this access point on ${dev}"
         fi
         ;;
     esac

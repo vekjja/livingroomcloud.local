@@ -26,7 +26,7 @@ func (s *Server) listVideos(w http.ResponseWriter, r *http.Request) {
 			items[i].Resume = &n
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	writePolledJSON(w, r, map[string]any{
 		"items":  items,
 		"ffmpeg": videos.HasFFmpeg(),
 	})
@@ -72,6 +72,10 @@ func (s *Server) streamVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("Cache-Control", "private, max-age=604800")
+	// The tag changes when the file does. A browser resuming a download it
+	// already holds part of sends it back, and gets the rest only if the
+	// file is still the same one.
+	w.Header().Set("ETag", `"`+strconv.FormatInt(st.Size(), 36)+"-"+strconv.FormatInt(st.ModTime().UnixNano(), 36)+`"`)
 	http.ServeContent(w, r, st.Name(), st.ModTime(), src)
 }
 
@@ -114,7 +118,13 @@ func (s *Server) videoPoster(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-cache")
+	// The library asks with the picture's modified time in the address. A new
+	// picture gets a new address, so this one never has to be asked for again.
+	if r.URL.Query().Get("v") != "" {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	http.ServeFile(w, r, full)
 }
 

@@ -245,8 +245,14 @@ func (l *Library) Items() []Item {
 		items[i].ShowPosterStamp = l.imageStamp(items[i].ShowPoster)
 		items[i].SeasonPosterStamp = l.imageStamp(items[i].SeasonPoster)
 	}
+	// The same library must list in the same order every time. The dashboard
+	// compares one answer with the next, and Next and Previous follow it.
 	sort.Slice(items, func(i, j int) bool {
-		return strings.ToLower(items[i].Path) < strings.ToLower(items[i].Path)
+		a, b := strings.ToLower(items[i].Path), strings.ToLower(items[j].Path)
+		if a != b {
+			return a < b
+		}
+		return items[i].Path < items[j].Path
 	})
 	return items
 }
@@ -2671,7 +2677,10 @@ func (l *Library) imageStamp(virtual string) int64 {
 	if err != nil {
 		return 0
 	}
-	return info.ModTime().Unix()
+	// The browser keeps a picture for as long as this number stays the same.
+	// Milliseconds, so a picture replaced right after it was saved still
+	// gets a new one.
+	return info.ModTime().UnixMilli()
 }
 
 func (l *Library) markPosterTried(key string) {

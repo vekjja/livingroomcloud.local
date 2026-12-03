@@ -1,6 +1,6 @@
 #!/bin/bash
 # NetworkManager runs this when a device comes up. If the client just
-# joined a weaker access point, move it to the strongest one.
+# joined an access point with a weak signal, move it to a stronger one.
 
 [ "$2" = "up" ] || exit 0
 [ -n "$1" ] || exit 0

@@ -271,6 +271,25 @@ func (r recordList) Relocate(_ context.Context, from, to string) error {
 	return nil
 }
 
+func TestItemsListInTheSameOrder(t *testing.T) {
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	want := []string{"/Videos/Alpha.mp4", "/Videos/bravo.mp4", "/Videos/Charlie/1.mp4", "/Videos/charlie/2.mp4", "/Videos/Delta.mp4"}
+	for _, path := range want {
+		lib.entries[path] = &entry{Item: Item{Path: path, Status: Ready}}
+	}
+	for round := 0; round < 20; round++ {
+		items := lib.Items()
+		if len(items) != len(want) {
+			t.Fatalf("items = %+v", items)
+		}
+		for i, item := range items {
+			if item.Path != want[i] {
+				t.Fatalf("round %d position %d = %s, want %s", round, i, item.Path, want[i])
+			}
+		}
+	}
+}
+
 func TestWatchPositionIsShared(t *testing.T) {
 	lib := New(t.TempDir(), "/Videos", t.TempDir())
 	lib.Catalog = recordList{watch: map[string]int{}}

@@ -2,7 +2,11 @@
 package httpapi
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -258,9 +263,15 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 			"path", r.URL.Path,
 			"status", rec.code,
 			"duration_ms", time.Since(start).Milliseconds(),
+			"bytes", rec.bytes,
 		}
 		if query := logQuery(r.URL); query != "" {
 			attrs = append(attrs, "query", query)
+		}
+		// Which part of a video was asked for, and how much of it was sent,
+		// is what shows a seek, a stall, or a player that gave up early.
+		if ranged := r.Header.Get("Range"); ranged != "" {
+			attrs = append(attrs, "range", ranged)
 		}
 		slog.Log(r.Context(), accessLevel(rec.code), "🌐 request", attrs...)
 	})
@@ -291,12 +302,19 @@ func logHTTP(r *http.Request) bool {
 
 type statusRecorder struct {
 	http.ResponseWriter
-	code int
+	code  int
+	bytes int64
 }
 
 func (s *statusRecorder) WriteHeader(code int) {
 	s.code = code
 	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	n, err := s.ResponseWriter.Write(b)
+	s.bytes += int64(n)
+	return n, err
 }
 
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
@@ -305,10 +323,15 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter 
 // response, and a plain wrapper would force movie bytes through a small
 // userspace copy on the way to the socket.
 func (s *statusRecorder) ReadFrom(r io.Reader) (int64, error) {
+	var n int64
+	var err error
 	if rf, ok := s.ResponseWriter.(io.ReaderFrom); ok {
-		return rf.ReadFrom(r)
+		n, err = rf.ReadFrom(r)
+	} else {
+		n, err = io.Copy(writerOnly{s.ResponseWriter}, r)
 	}
-	return io.Copy(writerOnly{s.ResponseWriter}, r)
+	s.bytes += n
+	return n, err
 }
 
 type writerOnly struct{ io.Writer }
@@ -386,9 +409,9 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 		if origin != "" && allowOrigin(origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range, If-None-Match")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, X-Media-Duration, X-Media-Codecs, X-Media-Start, X-Media-End")
+			w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, ETag, X-Media-Duration, X-Media-Codecs, X-Media-Start, X-Media-End")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -427,6 +450,52 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// writePolledJSON answers a list the dashboard asks for every few seconds.
+// The tag names the exact bytes. A client that already holds them gets a 304
+// with no body, and a changed list is compressed, so the polling does not
+// take the link away from a video that is playing.
+func writePolledJSON(w http.ResponseWriter, r *http.Request, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		slog.Error("💥 could not encode a response", "path", r.URL.Path, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+		return
+	}
+	sum := sha256.Sum256(body)
+	// Weak, because the same list is sent both compressed and plain.
+	tag := `W/"` + hex.EncodeToString(sum[:12]) + `"`
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("ETag", tag)
+	h.Add("Vary", "Accept-Encoding")
+	if tagMatches(r.Header.Get("If-None-Match"), tag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if len(body) >= 1024 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		var packed bytes.Buffer
+		zw := gzip.NewWriter(&packed)
+		if _, err := zw.Write(body); err == nil && zw.Close() == nil {
+			h.Set("Content-Encoding", "gzip")
+			body = packed.Bytes()
+		}
+	}
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	_, _ = w.Write(body)
+}
+
+func tagMatches(header, tag string) bool {
+	want := strings.TrimPrefix(tag, "W/")
+	for _, part := range strings.Split(header, ",") {
+		got := strings.TrimPrefix(strings.TrimSpace(part), "W/")
+		if got == want || got == "*" {
+			return true
+		}
+	}
+	return false
 }
 
 func openLog(path string) error {

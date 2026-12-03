@@ -3,12 +3,45 @@
 
 import { getApiUrl, getFetchOptions } from "./api";
 import { getAuthToken } from "./auth";
+import { noteLibraryPositions } from "./watchProgress";
 
-export async function fetchVideos() {
-  const res = await fetch(`${getApiUrl()}/api/videos`, getFetchOptions());
+// The library, the player, and the toolbar each ask for this list every few
+// seconds. Callers asking at the same moment share one request. The request
+// carries the tag of the list already in hand, and the server answers 304
+// with no body while nothing has changed, so the polling stays off the link
+// a video is playing over. Callers share the returned object and must not
+// change it.
+let listed = null;
+let listFlight = null;
+
+async function askForVideos() {
+  const url = `${getApiUrl()}/api/videos`;
+  const options = getFetchOptions();
+  const known = listed && listed.url === url && listed.tag ? listed : null;
+  if (known) options.headers["If-None-Match"] = known.tag;
+  const askedAt = performance.now();
+  const res = await fetch(url, options);
+  if (res.status === 304 && known) {
+    noteLibraryPositions(known.list.items, askedAt);
+    return known.list;
+  }
   if (!res.ok) throw new Error(`Could not list videos (${res.status})`);
   const body = await res.json();
-  return { items: Array.isArray(body?.items) ? body.items : [], ffmpeg: Boolean(body?.ffmpeg) };
+  const list = { items: Array.isArray(body?.items) ? body.items : [], ffmpeg: Boolean(body?.ffmpeg) };
+  listed = { url, tag: res.headers.get("ETag") || "", list };
+  noteLibraryPositions(list.items, askedAt);
+  return list;
+}
+
+export function fetchVideos() {
+  if (listFlight) return listFlight;
+  const flight = askForVideos();
+  const done = () => {
+    if (listFlight === flight) listFlight = null;
+  };
+  listFlight = flight;
+  flight.then(done, done);
+  return flight;
 }
 
 export async function renameVideo(path, title, year) {

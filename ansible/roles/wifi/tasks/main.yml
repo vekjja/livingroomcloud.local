@@ -146,7 +146,7 @@
       mode: "0755"
   register: wifi_steer
 
-- name: Keep the client on the strongest access point
+- name: Move the client off a weak access point
   become: true
   ansible.builtin.systemd:
     name: livingroom-wifi-steer.timer

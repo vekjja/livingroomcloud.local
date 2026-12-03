@@ -76,6 +76,20 @@ export function createVideoPlayback(video, hooks = {}) {
   const onError = () => {
     if (video.getAttribute("src")) hooks.onError?.(new Error(mediaError(video)));
   };
+  // The picture stopped because the download fell behind. A seek stops it
+  // for a moment too, so the report waits a little before it is sent.
+  let stallTimer = 0;
+  const setStalled = (on) => {
+    clearTimeout(stallTimer);
+    stallTimer = 0;
+    if (on) stallTimer = setTimeout(() => hooks.onStall?.(true), 250);
+    else hooks.onStall?.(false);
+  };
+  const onWaiting = () => {
+    if (wantPlay) setStalled(true);
+  };
+  const onSettled = () => setStalled(false);
+  const SETTLED = ["playing", "pause", "ended", "emptied", "error"];
 
   video.addEventListener("timeupdate", onTime);
   video.addEventListener("durationchange", onDuration);
@@ -84,16 +98,24 @@ export function createVideoPlayback(video, hooks = {}) {
   video.addEventListener("seeked", reportBuffer);
   video.addEventListener("ended", onEnded);
   video.addEventListener("error", onError);
+  video.addEventListener("waiting", onWaiting);
+  SETTLED.forEach((name) => video.addEventListener(name, onSettled));
 
-  const assign = (url, at) => {
+  // preload is "auto" for a video that is about to play, so the browser
+  // keeps downloading ahead of the picture. A video that is only put back
+  // on the screen uses "metadata": the index and the frame at the resume
+  // point, not the rest of the movie.
+  const assign = (url, at, preload) => {
     startAt = Math.max(0, Number(at) || 0);
     const next = withStart(url, startAt);
     if (!next) return false;
     // The same file keeps its download. A new start time is a seek. Changing
     // only the #t= fragment does not make the browser open the file again.
+    // A file that failed is opened again.
     const base = next.split("#")[0];
-    if (applied.split("#")[0] === base && video.getAttribute("src")) {
+    if (applied.split("#")[0] === base && video.getAttribute("src") && !video.error) {
       applied = next;
+      if (preload === "auto") video.preload = "auto";
       if (video.readyState < 1) {
         needStart = startAt > 0.5;
         return false;
@@ -104,7 +126,7 @@ export function createVideoPlayback(video, hooks = {}) {
     }
     needStart = startAt > 0.5;
     applied = next;
-    video.preload = "auto";
+    video.preload = preload;
     video.src = next;
     return true;
   };
@@ -124,26 +146,28 @@ export function createVideoPlayback(video, hooks = {}) {
   return {
     async load(url, at = 0) {
       wantPlay = false;
-      assign(url, at);
+      assign(url, at, "metadata");
       if (video.readyState < 1) await waitFor(video, "loadedmetadata", "error", "abort").promise;
       await land(startAt);
     },
     // prime starts the download when the row is pressed. playFrom then uses
     // that same request. A movie that is already playing is left alone until
-    // the click actually switches to it.
+    // the click actually switches to it. The answer is true when the element
+    // now holds this file instead of the one it had.
     prime(url, at = 0) {
-      if (!url || wantPlay) return;
+      if (!url || wantPlay) return false;
       const base = String(url).split("#")[0];
-      if (applied && applied.split("#")[0] === base) return;
-      assign(url, at);
+      if (applied && applied.split("#")[0] === base) return false;
+      return assign(url, at, "auto");
     },
     playFrom(url, at = 0) {
       wantPlay = true;
-      assign(url, at);
+      assign(url, at, "auto");
       return playEl();
     },
     play() {
       wantPlay = true;
+      video.preload = "auto";
       if (!video.paused && !video.ended) return Promise.resolve();
       return playEl();
     },
@@ -203,6 +227,9 @@ export function createVideoPlayback(video, hooks = {}) {
     },
     dispose() {
       this.stop();
+      clearTimeout(stallTimer);
+      video.removeEventListener("waiting", onWaiting);
+      SETTLED.forEach((name) => video.removeEventListener(name, onSettled));
       video.removeEventListener("timeupdate", onTime);
       video.removeEventListener("durationchange", onDuration);
       video.removeEventListener("progress", reportBuffer);

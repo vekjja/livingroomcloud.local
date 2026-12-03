@@ -3,6 +3,7 @@ import SearchIcon from "@mui/icons-material/Search";
 import VideoLibraryIcon from "@mui/icons-material/VideoLibrary";
 import QueryStatsIcon from "@mui/icons-material/QueryStats";
 import LibraryMusicIcon from "@mui/icons-material/LibraryMusic";
+import MovieIcon from "@mui/icons-material/Movie";
 import DownloadingIcon from "@mui/icons-material/Downloading";
 import AutorenewIcon from "@mui/icons-material/Autorenew";
 import SettingsModal from "../common/SettingsModal";
@@ -12,6 +13,7 @@ import { requestDownload } from "../modules/torrents/downloadRequest";
 import VideoLibraryModule from "../modules/movie/VideoLibraryModule";
 import { requestPlayer, subscribeLibrary } from "../modules/movie/videoPlayRequest";
 import { MusicPlayerSlot } from "../modules/music/MusicPlayerHost";
+import { requestModuleToggle } from "../modules/moduleFocus";
 import TorrentDownloadsModule from "../modules/torrents/TorrentDownloadsModule";
 import VideoConversionsModule from "../modules/conversions/VideoConversionsModule";
 import SystemInfoModule from "../modules/systemInfo/SystemInfoModule";
@@ -179,6 +181,24 @@ export function LibraryButton({ config, deviceOnline, offlineTitle, saveConfig, 
         </ViewModal>
       ) : null}
     </>
+  );
+}
+
+// The player only lives on the dashboard, the same place playing a video from
+// the library puts it. So this button has no window of its own: it puts the
+// card on the dashboard, then minimizes it and brings it back.
+export function PlayerButton({ config, deviceOnline, offlineTitle, playback = null }) {
+  const onDashboard = hasDashboardModule(config, "moviePlayer");
+  return (
+    <ToolbarButton
+      title={!deviceOnline ? offlineTitle : SECTIONS.movie.title}
+      disabled={!deviceOnline}
+      activity={deviceOnline ? mediaActivity(playback) : ""}
+      placed={showsDashboardModule(config, "moviePlayer")}
+      onClick={() => (onDashboard ? requestModuleToggle({ type: "moviePlayer" }) : requestPlayer())}
+    >
+      <MovieIcon />
+    </ToolbarButton>
   );
 }
 
