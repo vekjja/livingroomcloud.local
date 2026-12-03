@@ -247,6 +247,17 @@ func (r recordList) Position(_ context.Context, path string) (int, error) {
 	return r.watch[path], nil
 }
 
+func (r recordList) Positions(context.Context) (map[string]int, error) {
+	if r.watch == nil {
+		return map[string]int{}, nil
+	}
+	out := make(map[string]int, len(r.watch))
+	for path, seconds := range r.watch {
+		out[path] = seconds
+	}
+	return out, nil
+}
+
 func (r recordList) Relocate(_ context.Context, from, to string) error {
 	if r.watch == nil || from == to {
 		return nil

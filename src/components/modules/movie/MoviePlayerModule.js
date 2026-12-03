@@ -27,7 +27,7 @@ import { libraryLabel } from "../../../utils/libraryFiles";
 import { episodeCode, fetchVideoTracks, fetchVideos, underRoot, videoStreamUrl, videoSubtitleUrl } from "../../../utils/videoLibrary";
 import { createVideoPlayback } from "./videoPlayback";
 import { subscribeVideoPlay, takeVideoPlay } from "./videoPlayRequest";
-import { clearWatchPosition, resumeAt, saveWatchPosition } from "../../../utils/watchProgress";
+import { clearWatchPosition, peekResume, resumeAt, saveWatchPosition } from "../../../utils/watchProgress";
 
 const REFRESH_MS = 15000;
 
@@ -135,6 +135,8 @@ export default function MoviePlayerModule({
   const shownSecondRef = useRef(-1);
   const durationRef = useRef(0);
   const seekingRef = useRef(false);
+  const seekGenRef = useRef(0);
+  const tracksTimerRef = useRef(0);
   const listedRef = useRef(null);
   const hideControlsRef = useRef(null);
   const clickTimerRef = useRef(null);
@@ -229,8 +231,6 @@ export default function MoviePlayerModule({
         durationRef.current = total || 0;
         setDuration(total || 0);
         setWarning(note || "");
-        setCurrentTime(0);
-        shownSecondRef.current = 0;
       },
       onError: (err) => {
         console.error("🎬 Video element error:", err?.message || err);
@@ -242,6 +242,7 @@ export default function MoviePlayerModule({
     playerRef.current = player;
     player.setVolume(volume);
     return () => {
+      clearTimeout(tracksTimerRef.current);
       player.dispose();
       playerRef.current = null;
     };
@@ -310,58 +311,24 @@ export default function MoviePlayerModule({
     );
   };
 
-  const playMovie = async (file) => {
-    const player = playerRef.current;
-    if (!player || !file) return;
-    rememberWatch(false);
-    watchPathRef.current = file.path || "";
-    watchTimeRef.current = 0;
-    const snapshot = videoSnapshot(file);
-    if (snapshot) onUpdate?.(moduleKey, { lastVideo: snapshot });
-    const seq = ++seqRef.current;
-    setCurrent(file);
-    setError("");
-    setWarning("");
-    setOpening(true);
-    setIsPlaying(false);
-    setIsPaused(false);
-    setCurrentTime(0);
-    setBuffered([]);
-    setDuration(0);
-    durationRef.current = 0;
-    shownSecondRef.current = -1;
-    try {
-      console.log("🎬 Playing:", file.path);
-      await player.load(videoStreamUrl(file.path));
-      if (seq !== seqRef.current) return;
-      await readTracks(file.path);
-      if (seq !== seqRef.current) return;
-      const at = await resumeAt(file.path);
-      if (at > 0) {
-        await player.seek(at);
-        if (seq !== seqRef.current) return;
-        watchTimeRef.current = at;
-        setCurrentTime(at);
-        shownSecondRef.current = Math.floor(at);
-      }
-      await player.play();
-      if (seq !== seqRef.current) return;
-      setIsPaused(false);
-      setIsPlaying(true);
-    } catch (err) {
-      if (seq !== seqRef.current) return;
-      console.error("🎬 Playback failed:", err);
-      setError(err?.message || "Playback failed");
-      setIsPlaying(false);
-      setIsPaused(false);
-    } finally {
-      if (seq === seqRef.current) setOpening(false);
-    }
+  const placePlayhead = (at) => {
+    if (!(at > 0)) return;
+    watchTimeRef.current = at;
+    setCurrentTime(at);
+    shownSecondRef.current = Math.floor(at);
   };
 
-  const restoreMovie = async (file) => {
+  // openMovie starts the file before any track probe. Audio and subtitle
+  // menus fill in once the picture is already moving. autoplay calls play()
+  // in this turn so the browser begins the download on the click.
+  const openMovie = async (file, autoplay) => {
     const player = playerRef.current;
     if (!player || !file?.path) return;
+    if (autoplay) {
+      rememberWatch(false);
+      const snapshot = videoSnapshot(file);
+      if (snapshot) onUpdate?.(moduleKey, { lastVideo: snapshot });
+    }
     watchPathRef.current = file.path;
     watchTimeRef.current = 0;
     const seq = ++seqRef.current;
@@ -376,26 +343,45 @@ export default function MoviePlayerModule({
     setDuration(0);
     durationRef.current = 0;
     shownSecondRef.current = -1;
+    const hinted = peekResume(file.path, file);
+    let at = hinted == null ? 0 : hinted;
     try {
-      await player.load(videoStreamUrl(file.path));
-      if (seq !== seqRef.current) return;
-      await readTracks(file.path);
-      if (seq !== seqRef.current) return;
-      const at = await resumeAt(file.path);
-      if (at > 0) {
-        await player.seek(at);
+      if (!autoplay && hinted == null) {
+        at = await resumeAt(file.path);
         if (seq !== seqRef.current) return;
-        watchTimeRef.current = at;
-        setCurrentTime(at);
-        shownSecondRef.current = Math.floor(at);
       }
+      if (autoplay) console.log("🎬 Playing:", file.path);
+      placePlayhead(at);
+      const pending = autoplay
+        ? player.playFrom(videoStreamUrl(file.path), at)
+        : player.load(videoStreamUrl(file.path), at);
+      if (autoplay && hinted == null) {
+        resumeAt(file.path).then((serverAt) => {
+          if (seq !== seqRef.current || !(serverAt > 0)) return;
+          placePlayhead(serverAt);
+          player.seek(serverAt).catch(() => {});
+        });
+      }
+      await pending;
       if (seq !== seqRef.current) return;
-      player.pause();
-      setIsPlaying(true);
-      setIsPaused(true);
+      if (autoplay) {
+        setIsPaused(false);
+        setIsPlaying(true);
+      } else {
+        player.pause();
+        setIsPlaying(true);
+        setIsPaused(true);
+      }
+      // The track list is an ffprobe of the same disk the movie is reading.
+      // Wait until the opening buffer has a head start.
+      const tracksPath = file.path;
+      clearTimeout(tracksTimerRef.current);
+      tracksTimerRef.current = setTimeout(() => {
+        if (seqRef.current === seq && watchPathRef.current === tracksPath) readTracks(tracksPath);
+      }, 1500);
     } catch (err) {
       if (seq !== seqRef.current) return;
-      console.error("🎬 Could not restore the video:", err);
+      console.error(autoplay ? "🎬 Playback failed:" : "🎬 Could not restore the video:", err);
       setError(err?.message || "Playback failed");
       setIsPlaying(false);
       setIsPaused(false);
@@ -403,6 +389,9 @@ export default function MoviePlayerModule({
       if (seq === seqRef.current) setOpening(false);
     }
   };
+
+  const playMovie = (file) => openMovie(file, true);
+  const restoreMovie = (file) => openMovie(file, false);
 
   const playMovieRef = useRef(playMovie);
   playMovieRef.current = playMovie;
@@ -451,13 +440,12 @@ export default function MoviePlayerModule({
     setAudioIndex(index);
     tracksRef.current.audioIndex = index;
     try {
-      await player.load(videoStreamUrl(current.path, index));
+      await player.load(videoStreamUrl(current.path, index), time > 1 ? time : 0);
       if (seq !== seqRef.current) return;
       if (time > 1) {
-        await player.seek(time);
-        if (seq !== seqRef.current) return;
         watchTimeRef.current = time;
         setCurrentTime(time);
+        shownSecondRef.current = Math.floor(time);
       }
       showSubtitle(current.path, tracksRef.current.subIndex);
       if (playing) {
@@ -537,12 +525,21 @@ export default function MoviePlayerModule({
   };
 
   const handleSeek = (value) => {
-    seekingRef.current = false;
     const player = playerRef.current;
-    if (!player || !current) return;
+    if (!player || !current) {
+      seekingRef.current = false;
+      return;
+    }
+    seekingRef.current = true;
+    const gen = ++seekGenRef.current;
+    watchTimeRef.current = value;
     player.seek(value).then(() => {
+      if (gen !== seekGenRef.current) return;
+      seekingRef.current = false;
       setCurrentTime(value);
       shownSecondRef.current = Math.floor(value);
+    }).catch(() => {
+      if (gen === seekGenRef.current) seekingRef.current = false;
     });
   };
 

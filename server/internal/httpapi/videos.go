@@ -13,9 +13,21 @@ import (
 	"livingroom.cloud/server/internal/videos"
 )
 
-func (s *Server) listVideos(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) listVideos(w http.ResponseWriter, r *http.Request) {
+	items := s.Videos.Items()
+	// The resume point rides with the list so pressing a video can open
+	// straight to that time. A failed lookup leaves it off and the player
+	// asks for the one video it is opening.
+	if pos, err := s.Videos.WatchAll(r.Context()); err != nil {
+		slog.Warn("🎬 could not read resume positions", "err", err)
+	} else {
+		for i := range items {
+			n := pos[items[i].Path]
+			items[i].Resume = &n
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items":  s.Videos.Items(),
+		"items":  items,
 		"ffmpeg": videos.HasFFmpeg(),
 	})
 }
@@ -42,18 +54,23 @@ func (s *Server) streamVideo(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
+		f.Close()
 		slog.Warn("🎬 video stream failed", "path", virtual, "err", err)
 		http.NotFound(w, r)
 		return
 	}
+	// NewPlayReader closes f. When the index is already at the front this is
+	// the file itself, so the kernel can hand the bytes to the socket.
+	src := videos.NewPlayReader(f, st)
+	defer src.Close()
 	if r.Header.Get("Range") == "" || strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") {
 		slog.Info("🎬 video stream", "path", virtual, "file", st.Name(), "size", st.Size())
 	}
 	w.Header().Set("Content-Type", "video/mp4")
-	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
+	w.Header().Set("Cache-Control", "private, no-transform")
+	http.ServeContent(w, r, st.Name(), st.ModTime(), src)
 }
 
 func (s *Server) videoTracks(w http.ResponseWriter, r *http.Request) {

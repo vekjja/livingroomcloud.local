@@ -41,6 +41,8 @@ type Catalog interface {
 	Remember(context.Context, string, int) error
 	Forget(context.Context, string) error
 	Position(context.Context, string) (int, error)
+	// Positions is every resume point, so the library list can carry them.
+	Positions(context.Context) (map[string]int, error)
 	Relocate(context.Context, string, string) error
 }
 
@@ -158,6 +160,28 @@ func (p *Postgres) Forget(ctx context.Context, path string) error {
 		slog.Warn("🗄️ could not clear the watch position", "path", path, "err", err)
 	}
 	return err
+}
+
+// Positions is every saved resume time, keyed by virtual path.
+func (p *Postgres) Positions(ctx context.Context) (map[string]int, error) {
+	if err := p.connect(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := p.pool.Query(ctx, `SELECT path, seconds FROM watch`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var path string
+		var seconds int
+		if err := rows.Scan(&path, &seconds); err != nil {
+			return nil, err
+		}
+		out[path] = seconds
+	}
+	return out, rows.Err()
 }
 
 // Position is the stored resume time in seconds. A missing row is zero.
