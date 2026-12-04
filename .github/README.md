@@ -64,7 +64,7 @@ flowchart LR
         nm["NetworkManager<br/>Wi-Fi · access point"]
     end
 
-    browser <-->|"HTTP · WebSocket"| server
+    browser <-->|"HTTP"| server
     server --- dashboard
     server --- files
     server --- ffmpeg
@@ -89,6 +89,15 @@ falls back to software when it does not. Posters and descriptions come from
 NetworkManager joins the saved Wi-Fi networks. The server watches the link and
 shares an access point when none can be joined. See
 [Wi-Fi at startup](#wi-fi-at-startup).
+
+The dashboard talks to the server over plain HTTP and nothing else. Songs and
+films are ordinary files read with Range requests, so the browser does the
+buffering and the seeking, keeps a song playing when a phone locks, and
+resumes a download that was cut off. An upload is one request that the server
+writes straight to disk. A file is named by its real path on the Pi, such as
+`/home/livingroomcloud/Videos/Film.mp4`; `/Music` and `/Videos` also work as
+short names for the two libraries. Only the disks the file browser shows and
+the libraries can be reached, and names that start with a dot cannot.
 
 ## Run it locally
 
@@ -151,11 +160,19 @@ The server only manages Wi-Fi on a machine that has the `livingroom-ap`
 NetworkManager profile, which provisioning installs. Set
 `LIVINGROOM_WIFI=manual` in the server's environment to manage Wi-Fi yourself.
 
-A device set up before this was built into the server still has the old startup
-script, which has to go: it interrupts the join every ten seconds and ends up
-on the access point. A release installed from the dashboard cannot remove it,
-because the server has no root access. Run `pnpm deploy` or `pnpm provision`
-once on such a device.
+### Sign-in
+
+**Settings › Security** turns on a username and password. Every request then
+needs the token a sign-in returns, which lasts a day and stops working when the
+password changes.
+
+- The password stays on the Pi. The dashboard is only told whether one is set,
+  and saving other settings leaves it alone.
+- Five wrong passwords from one device lock that device out for 30 seconds.
+  Each further miss doubles the wait, up to 15 minutes.
+- The server speaks HTTP, not HTTPS. Sign-in keeps other people on your network
+  out of the dashboard. It does not hide the password from someone who can
+  read the network's traffic.
 
 ## Configuration
 
@@ -288,5 +305,4 @@ sudo systemctl restart livingroom
 
 The server has no root access, so provisioning installs a root-owned helper
 (`/usr/local/sbin/livingroom-system-update`), a systemd unit that runs it, and a
-PolicyKit rule that lets the server start that one unit and nothing else. Run
-`pnpm provision` once on a device that was set up before this existed.
+PolicyKit rule that lets the server start that one unit and nothing else.

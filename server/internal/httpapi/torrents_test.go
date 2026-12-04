@@ -4,14 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"livingroom.cloud/server/internal/fsys"
 )
 
-func TestDiskDownloadDir(t *testing.T) {
+func TestDownloadDir(t *testing.T) {
 	s, _ := testServer(t)
-	disk := t.TempDir()
-	outside := t.TempDir()
+	disk, outside := onDisk(t, s)
 	inside := filepath.Join(disk, "Downloads")
 	if err := os.Mkdir(inside, 0o755); err != nil {
 		t.Fatal(err)
@@ -20,9 +17,8 @@ func TestDiskDownloadDir(t *testing.T) {
 	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s.Files.SetVolumes([]fsys.Volume{{Name: "Home", Path: disk, Home: true}})
 
-	got, err := s.diskDownloadDir(inside)
+	got, err := s.downloadDir(inside)
 	if err != nil || got != inside {
 		t.Fatalf("folder on the disk: got %q, %v", got, err)
 	}
@@ -36,10 +32,30 @@ func TestDiskDownloadDir(t *testing.T) {
 		"a file":          file,
 		"missing":         filepath.Join(disk, "nope"),
 		"the list itself": "/",
-		"empty":           "",
+		"hidden":          filepath.Join(disk, ".cache"),
 	} {
-		if got, err := s.diskDownloadDir(path); err == nil {
+		if got, err := s.downloadDir(path); err == nil {
 			t.Errorf("%s: accepted %q as %q", name, path, got)
+		}
+	}
+
+	// A library is named by its short name or its real path, and a folder
+	// in it is made when it is missing. Empty means the video library.
+	videos := s.Files.Libraries[1].Path
+	for in, want := range map[string]string{
+		"":                             videos,
+		"/Videos":                      videos,
+		"/Videos/Shows":                filepath.Join(videos, "Shows"),
+		filepath.Join(videos, "Films"): filepath.Join(videos, "Films"),
+		"/music/New":                   filepath.Join(s.Files.Libraries[0].Path, "New"),
+	} {
+		got, err := s.downloadDir(in)
+		if err != nil || got != want {
+			t.Errorf("%q = %q %v, want %q", in, got, err, want)
+			continue
+		}
+		if st, err := os.Stat(got); err != nil || !st.IsDir() {
+			t.Errorf("%q was not made: %v", got, err)
 		}
 	}
 }

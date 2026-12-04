@@ -20,7 +20,7 @@ import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
 import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
-import { libraryLabel } from "../../../utils/libraryFiles";
+import { libraryLabel } from "../../../utils/files";
 import { episodeCode, fetchVideoTracks, fetchVideos, underRoot, videoStreamUrl, videoSubtitleUrl } from "../../../utils/videoLibrary";
 import { createVideoPlayback } from "./videoPlayback";
 import { bindMediaSession, describeMedia, setMediaPosition, setMediaState } from "./mediaSession";
@@ -374,10 +374,11 @@ export default function MoviePlayerModule({
     };
   }, []);
 
-  // deviceOnline is the control socket. The video comes over its own HTTP
-  // requests, and the browser plays on from what it has downloaded and asks
-  // again when the network returns. A socket that drops for a few seconds
-  // must not end the movie, so nothing is stopped here.
+  // deviceOnline is whether the server answered its last check. The video
+  // comes over its own HTTP requests, and the browser plays on from what it
+  // has downloaded and asks again when the network returns. A check that
+  // fails for a few seconds must not end the movie, so nothing is stopped
+  // here.
 
   // Converted videos join the list as the server finishes them.
   useEffect(() => {

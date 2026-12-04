@@ -7,10 +7,10 @@ import { useToolbarPanel } from "../toolbar/toolbarView";
 export default function DeviceSettingsButton({
   config,
   deviceOnline,
-  offlineTitle = "Device Offline",
+  offlineTitle = "Reconnecting…",
   saveConfigToDevice,
-  deviceInfoOverride = null,
-  onRefreshConfig, // Add callback to refresh config
+  deviceInfo = null,
+  onRefreshConfig,
   onSystemInfoWatch,
 }) {
   const panel = useToolbarPanel("deviceSettings");
@@ -55,7 +55,7 @@ export default function DeviceSettingsButton({
           onClose={panel.close}
           config={config}
           saveConfigToDevice={saveConfigToDevice}
-          deviceInfoOverride={deviceInfoOverride}
+          deviceInfo={deviceInfo}
         />
       )}
     </>

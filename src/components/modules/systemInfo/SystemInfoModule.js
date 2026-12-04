@@ -102,9 +102,9 @@ function CpuBody({ deviceInfo }) {
 }
 
 function MemoryBody({ deviceInfo }) {
-  const free = deviceInfo?.free_heap;
-  const total = deviceInfo?.total_heap;
-  const used = deviceInfo?.used_heap;
+  const free = deviceInfo?.memory_free;
+  const total = deviceInfo?.memory_total;
+  const used = deviceInfo?.memory_used;
   const ready = free !== undefined && total && used !== undefined;
   if (!ready) return <EmptyNote>No memory information available</EmptyNote>;
   return <Volume total={total} used={used} />;
@@ -435,8 +435,8 @@ function SystemBody({ deviceInfo, config, bound = false, grow = false }) {
   if (!deviceInfo) return <EmptyNote>Waiting for this computer</EmptyNote>;
   const cpu = Number(deviceInfo.cpu_percent) || 0;
   const cores = Number(deviceInfo.cpu_cores) || 0;
-  const total = Number(deviceInfo.total_heap) || 0;
-  const used = Number(deviceInfo.used_heap) || 0;
+  const total = Number(deviceInfo.memory_total) || 0;
+  const used = Number(deviceInfo.memory_used) || 0;
   const disks = Array.isArray(deviceInfo.disks) ? deviceInfo.disks : [];
   const name = bannerTitle(config?.deviceName || deviceInfo.hostname || "Living Room Cloud");
   const uptime = uptimeLabel(deviceInfo.uptime);

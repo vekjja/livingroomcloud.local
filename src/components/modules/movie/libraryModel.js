@@ -1,7 +1,7 @@
 // Pure helpers that turn the flat video list into what the library shows:
 // shows with seasons, movies, and what to continue watching.
 
-import { libraryLabel } from "../../../utils/libraryFiles";
+import { libraryLabel } from "../../../utils/files";
 import { episodeCode, shownRating, videoPosterUrl } from "../../../utils/videoLibrary";
 
 export function stripExtension(name) {

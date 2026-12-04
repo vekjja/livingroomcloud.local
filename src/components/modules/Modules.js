@@ -304,7 +304,6 @@ export default function Modules({
   saveConfigToDevice,
   deviceOnline = true,
   deviceInfo = null,
-  controlWs,
   onVideoPlaybackChange,
 }) {
   const [modules, setModules] = useState([]);

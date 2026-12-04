@@ -180,8 +180,7 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
     setSaving(true);
     setError("");
     try {
-      if (place === OTHER) await beginTorrent(staged.hash, other.path, selected, "disk");
-      else await beginTorrent(staged.hash, place, selected);
+      await beginTorrent(staged.hash, place === OTHER ? other.path : place, selected);
       kept.current = true;
       hashRef.current = "";
       console.log("🧲 download started:", name || url);

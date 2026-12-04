@@ -1,4 +1,4 @@
-// Package httpapi is the dashboard's HTTP and WebSocket API.
+// Package httpapi is the dashboard's HTTP API.
 package httpapi
 
 import (
@@ -47,9 +47,11 @@ func init() {
 
 // Server is the local Living Room Cloud process.
 type Server struct {
-	Config    *config.Store
-	Auth      *auth.Service
-	Files     *fsys.Roots
+	Config *config.Store
+	Auth   *auth.Service
+	Files  *fsys.Roots
+	// Data is the server's own folder: settings, converted videos, the log.
+	Data      string
 	Host      *system.Host
 	Videos    *videos.Library
 	Torrents  *torrents.Client
@@ -58,6 +60,8 @@ type Server struct {
 	Dashboard string
 	// Reboot restarts the machine. Tests replace it.
 	Reboot func(ctx context.Context) error
+	// Disks finds the disks the file browser may open. Tests replace it.
+	Disks func() []system.Disk
 
 	stop        context.CancelFunc
 	stopped     chan struct{}
@@ -71,7 +75,10 @@ func New(layout Layout) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	roots := &fsys.Roots{LFS: dataAbs, Libraries: absLibraries(layout.libraries())}
+	if err := os.MkdirAll(dataAbs, 0o755); err != nil {
+		return nil, err
+	}
+	roots := &fsys.Roots{Libraries: absLibraries(layout.libraries())}
 	if err := roots.Prepare(); err != nil {
 		return nil, err
 	}
@@ -103,18 +110,21 @@ func New(layout Layout) (*Server, error) {
 	s := &Server{
 		Config:    store,
 		Files:     roots,
+		Data:      dataAbs,
 		Host:      &system.Host{},
 		Videos:    newVideoLibrary(videoRoot, layout.videoVirtual(), dataAbs, layout),
 		Torrents:  torrents.New(layout.QbitURL, layout.QbitUser, layout.QbitPassword),
 		LogFile:   logFile,
 		Dashboard: dash,
 		Reboot:    rebootHost,
+		Disks:     func() []system.Disk { return system.Discover(system.Home()) },
 		stop:      stop,
 		stopped:   make(chan struct{}),
 		restart:   make(chan struct{}),
 	}
 	s.Updates = newUpdates(layout, dataAbs, dash, s.requestRestart)
 	s.Auth = auth.New(store.Auth)
+	s.refreshDisks()
 	if s.Torrents != nil && s.Videos != nil {
 		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
 	}
@@ -206,6 +216,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("POST /api/auth/login", s.login)
+	mux.HandleFunc("GET /api/ping", s.authed(s.ping))
+	mux.HandleFunc("GET /api/config", s.authed(s.getConfig))
+	mux.HandleFunc("PUT /api/config", s.authed(s.setConfig))
 	mux.HandleFunc("GET /api/info", s.authed(s.info))
 	mux.HandleFunc("GET /api/logs", s.authed(s.logs))
 	mux.HandleFunc("GET /api/wifi", s.authed(s.wifiStatus))
@@ -217,7 +230,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/files/mkdir", s.authed(s.mkdir))
 	mux.HandleFunc("POST /api/files/rename", s.authed(s.rename))
 	mux.HandleFunc("POST /api/files/delete", s.authed(s.delete))
+	mux.HandleFunc("PUT /api/files/upload", s.authed(s.upload))
 	mux.HandleFunc("GET /api/stream", s.authed(s.stream))
+	mux.HandleFunc("GET /api/audio/info", s.authed(s.audioInfo))
 	mux.HandleFunc("GET /api/videos", s.authed(s.listVideos))
 	mux.HandleFunc("GET /api/videos/stream", s.authed(s.streamVideo))
 	mux.HandleFunc("GET /api/videos/tracks", s.authed(s.videoTracks))
@@ -250,10 +265,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/update/install", s.authed(s.updateInstall))
 	mux.HandleFunc("POST /api/update/system", s.authed(s.updateSystem))
 	mux.HandleFunc("POST /api/restart", s.authed(s.restartDevice))
-	mux.HandleFunc("GET /sd/", s.authed(s.serveDisk("sd", "/sd")))
-	mux.HandleFunc("GET /lfs/", s.authed(s.serveDisk("lfs", "/lfs")))
-	mux.HandleFunc("GET /ws/control", s.control)
-	mux.HandleFunc("GET /ws/media", s.media)
 	if s.Dashboard != "" {
 		mux.Handle("GET /", s.dashboard())
 	}
@@ -312,7 +323,7 @@ func logHTTP(r *http.Request) bool {
 	if p == "/api/logs" {
 		return false
 	}
-	return strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/sd/") || strings.HasPrefix(p, "/lfs/")
+	return strings.HasPrefix(p, "/api/")
 }
 
 type statusRecorder struct {
@@ -351,8 +362,41 @@ func (s *statusRecorder) ReadFrom(r io.Reader) (int64, error) {
 
 type writerOnly struct{ io.Writer }
 
+// health is open to everyone. It tells the dashboard that the server is
+// there and whether it has to sign in.
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "name": "Living Room Cloud"})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "name": "Living Room Cloud", "auth": s.Auth.Enabled()})
+}
+
+// ping is what the dashboard asks every few seconds to see that the server
+// is still there and still accepts its token.
+func (s *Server) ping(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.Config.Public())
+}
+
+// setConfig merges the keys it is given into the settings and answers with
+// the settings as they now are.
+func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
+	var patch map[string]any
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&patch); err != nil || patch == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "The settings could not be read"})
+		return
+	}
+	if err := s.Config.Merge(patch); err != nil {
+		if errors.Is(err, config.ErrPasswordRequired) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Set a password before turning sign-in on"})
+			return
+		}
+		slog.Error("⚙️ save config failed", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "The settings could not be saved"})
+		return
+	}
+	slog.Info("⚙️ config saved", "keys", len(patch))
+	writeJSON(w, http.StatusOK, s.Config.Public())
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -364,13 +408,30 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid credentials"})
 		return
 	}
-	token, ok := s.Auth.Login(body.Username, body.Password)
-	if !ok {
-		slog.Warn("🔑 login failed", "user", body.Username, "client", clientIP(r))
+	token, err := s.Auth.Login(clientIP(r), body.Username, body.Password)
+	var locked *auth.LockedError
+	switch {
+	case errors.As(err, &locked):
+		// Too many wrong passwords from this address. It is not checked
+		// again until the wait is over.
+		seconds := int(locked.Wait.Round(time.Second) / time.Second)
+		if seconds < 1 {
+			seconds = 1
+		}
+		slog.Warn("🔑 login locked", "user", body.Username, "client", clientIP(r), "wait_seconds", seconds)
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many attempts", "retryAfter": seconds})
+		return
+	case err != nil:
+		if body.Password != "" {
+			slog.Warn("🔑 login failed", "user", body.Username, "client", clientIP(r))
+		}
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
-	slog.Info("🔑 login", "user", body.Username, "client", clientIP(r))
+	if token != "" {
+		slog.Info("🔑 login", "user", body.Username, "client", clientIP(r))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"token": token})
 }
 
@@ -379,7 +440,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) snapshot() system.Snapshot {
-	return s.Host.Collect(s.Files.LFS, s.Files.Paths())
+	return s.Host.Collect()
 }
 
 func (s *Server) allowed(r *http.Request) bool {
@@ -420,7 +481,7 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range, If-None-Match")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
 			w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, ETag, X-Media-Duration, X-Media-Codecs, X-Media-Start, X-Media-End")
 		}
 		if r.Method == http.MethodOptions {

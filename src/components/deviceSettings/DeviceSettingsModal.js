@@ -4,7 +4,7 @@
  * Organized into tabs for better UX and maintainability
  */
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useCallback } from "react";
 import {
   Box,
   Button,
@@ -29,23 +29,10 @@ export default function DeviceSettingsModal({
   saveConfigToDevice,
   open = false,
   onClose,
-  deviceInfoOverride = null,
+  deviceInfo = null,
   docked = false,
 }) {
-  // Device info state
-  const [deviceInfo, setDeviceInfo] = useState(null);
-  const [infoLoading, setInfoLoading] = useState(false);
-  const [infoError, setInfoError] = useState("");
   const [confirmRestart, setConfirmRestart] = useState(false);
-
-  /**
-   * Initialize state from config when it changes
-   */
-  useEffect(() => {
-    if (config) {
-      // Config loaded
-    }
-  }, [config]);
 
   /**
    * Handle modal close
@@ -53,41 +40,6 @@ export default function DeviceSettingsModal({
   const handleCloseModal = useCallback(() => {
     if (onClose) onClose();
   }, [onClose]);
-
-  /**
-   * Device info is sourced from the control WebSocket (cmd=get_info) and passed
-   * in via deviceInfoOverride.
-   */
-  const fetchDeviceInfo = async () => {
-    setInfoLoading(true);
-    try {
-      if (deviceInfoOverride) {
-        setDeviceInfo(deviceInfoOverride);
-        setInfoError("");
-      } else {
-        setDeviceInfo(null);
-        setInfoError("Control WebSocket not connected");
-      }
-    } finally {
-      setInfoLoading(false);
-    }
-  };
-
-  // Wrap saves so the info tab updates immediately after config changes.
-  const saveConfigToDeviceAndRefresh = useCallback(
-    async (newConfig) => {
-      try {
-        const p = saveConfigToDevice?.(newConfig);
-        // If saveConfigToDevice returns a promise, wait for it.
-        if (p && typeof p.then === "function") {
-          await p;
-        }
-      } finally {
-        await fetchDeviceInfo();
-      }
-    },
-    [saveConfigToDevice, deviceInfoOverride]
-  );
 
   /**
    * Restart device
@@ -180,16 +132,6 @@ export default function DeviceSettingsModal({
     );
   }, [docked, handleCloseModal]);
 
-  /**
-   * Update JSON config when modal opens
-   */
-  useEffect(() => {
-    if (!open || !deviceInfoOverride) return;
-    setDeviceInfo(deviceInfoOverride);
-    setInfoError("");
-    setInfoLoading(false);
-  }, [open, deviceInfoOverride]);
-
   return (
     <>
     <SettingsModal
@@ -231,9 +173,9 @@ export default function DeviceSettingsModal({
       <DeviceSettingsInfoTab
         deviceInfo={deviceInfo}
         config={config}
-        saveConfigToDevice={saveConfigToDeviceAndRefresh}
-        infoLoading={infoLoading}
-        infoError={infoError}
+        saveConfigToDevice={saveConfigToDevice}
+        infoLoading={!deviceInfo}
+        infoError=""
         mode={config?.wifi?.mode || "client"}
         onRestart={() => setConfirmRestart(true)}
         onLogout={handleLogout}

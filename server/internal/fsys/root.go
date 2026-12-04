@@ -1,6 +1,16 @@
-// Package fsys is the sandboxed view of system data and the media library.
-// The dashboard still calls these "lfs" and "sd", which is how the original
-// device named its internal flash and its card.
+// Package fsys is the part of this machine's storage the dashboard may
+// read and change.
+//
+// A path is a real path on the machine, such as
+// /home/livingroomcloud/Videos/Film.mp4. It is allowed when it lies inside
+// one of the disks the file browser may open or inside a media library.
+// "/Music" and "/Videos" are accepted as short names for the two libraries,
+// so a setting can name a library without knowing where its folder is.
+// Whatever comes back is always the real path.
+//
+// Names that start with "." are not listed and cannot be opened. That keeps
+// the server's own settings, which hold the sign-in password, and files such
+// as SSH keys out of reach of the dashboard.
 package fsys
 
 import (
@@ -14,17 +24,23 @@ import (
 	"sync"
 )
 
-// Library is one media folder the dashboard can browse, such as Music or Videos.
+// Library is one media folder, such as Music or Videos.
 type Library struct {
 	Name    string
 	Path    string
 	Aliases []string
 }
 
-// Roots are the system data directory, the media libraries, and the disks
-// the file browser is allowed to open.
+// Volume is one disk the file browser can open.
+// Path is the directory browsing starts at, not necessarily the mount point.
+type Volume struct {
+	Name string
+	Path string
+	Home bool
+}
+
+// Roots are the media libraries and the disks the dashboard may open.
 type Roots struct {
-	LFS       string
 	Libraries []Library
 
 	volMu   sync.Mutex
@@ -42,7 +58,7 @@ type Entry struct {
 	Home     bool  `json:"home,omitempty"`
 }
 
-// CodeError carries a stable code the dashboard already knows how to show.
+// CodeError carries a stable code the dashboard knows how to show.
 type CodeError struct {
 	Code string
 }
@@ -63,7 +79,7 @@ func Code(err error) string {
 	return "file_open_failed"
 }
 
-// Paths returns the host directories of the media libraries.
+// Paths returns the folders of the media libraries.
 func (r *Roots) Paths() []string {
 	out := make([]string, 0, len(r.Libraries))
 	for _, lib := range r.Libraries {
@@ -74,13 +90,8 @@ func (r *Roots) Paths() []string {
 	return out
 }
 
-// Prepare creates the data directory and any missing library folders.
+// Prepare creates any missing library folder.
 func (r *Roots) Prepare() error {
-	if r.LFS != "" {
-		if err := os.MkdirAll(r.LFS, 0o755); err != nil {
-			return err
-		}
-	}
 	for _, lib := range r.Libraries {
 		if lib.Path == "" {
 			continue
@@ -92,86 +103,95 @@ func (r *Roots) Prepare() error {
 	return nil
 }
 
-// Base returns the host directory for a dashboard filesystem name.
-func (r *Roots) Base(fsName string) (string, error) {
-	switch fsName {
-	case "lfs", "system", "":
-		if r.LFS == "" {
-			return "", code("lfs_not_mounted")
-		}
-		return r.LFS, nil
-	case "sd", "media":
-		if len(r.Paths()) == 0 {
-			return "", code("sd_not_mounted")
-		}
-		return r.Paths()[0], nil
-	default:
-		return "", code("invalid_path")
-	}
+// SetVolumes replaces the disks the file browser may open.
+func (r *Roots) SetVolumes(volumes []Volume) {
+	copied := make([]Volume, len(volumes))
+	copy(copied, volumes)
+	r.volMu.Lock()
+	r.volumes = copied
+	r.volMu.Unlock()
 }
 
-// Resolve maps a virtual path onto a host path inside the chosen root.
-func (r *Roots) Resolve(fsName, virtual string) (string, error) {
-	virtual, err := cleanVirtual(virtual)
+// Volumes is the disks the file browser may open.
+func (r *Roots) Volumes() []Volume {
+	r.volMu.Lock()
+	defer r.volMu.Unlock()
+	out := make([]Volume, len(r.volumes))
+	copy(out, r.volumes)
+	return out
+}
+
+// Resolve turns a path from the dashboard into a real path it may use.
+func (r *Roots) Resolve(p string) (string, error) {
+	p, err := clean(p)
 	if err != nil {
 		return "", err
 	}
-	switch fsName {
-	case "disk":
-		return r.resolveDisk(virtual)
-	case "lfs", "system", "":
-		if r.LFS == "" {
-			return "", code("lfs_not_mounted")
-		}
-		return resolveInside(r.LFS, virtual)
-	case "sd", "media":
-		lib, rest, ok := r.locate(virtual)
-		if !ok {
+	if p == "/" {
+		return "", code("invalid_path")
+	}
+	full := filepath.FromSlash(p)
+	root, ok := r.rootOf(full)
+	if !ok {
+		// Not a real path here, so it may be a library's short name.
+		lib, rest, named := r.locate(p)
+		if !named || lib.Path == "" {
 			return "", code("invalid_path")
 		}
-		if lib.Path == "" {
-			return "", code("sd_not_mounted")
-		}
-		return resolveInside(lib.Path, rest)
-	default:
+		root = filepath.Clean(lib.Path)
+		full = filepath.Join(root, filepath.FromSlash(rest))
+	}
+	if hidden(root, full) {
 		return "", code("invalid_path")
 	}
+	return full, nil
 }
 
-func resolveInside(root, virtual string) (string, error) {
-	rootAbs, err := filepath.Abs(root)
+// rootOf is the disk or library that holds full.
+func (r *Roots) rootOf(full string) (string, bool) {
+	for _, vol := range r.Volumes() {
+		if vol.Path != "" && contains(vol.Path, full) {
+			return filepath.Clean(vol.Path), true
+		}
+	}
+	for _, lib := range r.Libraries {
+		if lib.Path != "" && contains(lib.Path, full) {
+			return filepath.Clean(lib.Path), true
+		}
+	}
+	return "", false
+}
+
+func (r *Roots) allowed(full string) bool {
+	_, ok := r.rootOf(full)
+	return ok
+}
+
+// hidden reports a name that starts with "." anywhere below root.
+func hidden(root, full string) bool {
+	rel, err := filepath.Rel(root, full)
 	if err != nil {
-		return "", code("invalid_path")
+		return true
 	}
-	full := filepath.Join(rootAbs, filepath.FromSlash(strings.TrimPrefix(virtual, "/")))
-	fullAbs, err := filepath.Abs(full)
-	if err != nil {
-		return "", code("invalid_path")
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if strings.HasPrefix(part, ".") && part != "." {
+			return true
+		}
 	}
-	rel, err := filepath.Rel(rootAbs, fullAbs)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", code("invalid_path")
-	}
-	return fullAbs, nil
+	return false
 }
 
 // locate finds the library named by the first path segment.
-// /music and /movies are accepted as aliases of the configured folders.
-func (r *Roots) locate(virtual string) (Library, string, bool) {
-	virtual, err := cleanVirtual(virtual)
-	if err != nil || virtual == "/" {
+func (r *Roots) locate(p string) (Library, string, bool) {
+	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
 		return Library{}, "", false
 	}
-	parts := strings.Split(strings.TrimPrefix(virtual, "/"), "/")
 	for _, lib := range r.Libraries {
 		if !lib.matches(parts[0]) {
 			continue
 		}
-		rest := "/"
-		if len(parts) > 1 {
-			rest = "/" + strings.Join(parts[1:], "/")
-		}
-		return lib, rest, true
+		return lib, strings.Join(parts[1:], "/"), true
 	}
 	return Library{}, "", false
 }
@@ -188,27 +208,34 @@ func (lib Library) matches(name string) bool {
 	return false
 }
 
-func (r *Roots) libraryRoot(fsName, virtual string) bool {
-	if fsName != "sd" && fsName != "media" {
-		return false
+// protected is a disk or a library folder itself. Those are not renamed
+// or deleted from the dashboard.
+func (r *Roots) protected(full string) bool {
+	full = filepath.Clean(full)
+	for _, vol := range r.Volumes() {
+		if vol.Path != "" && filepath.Clean(vol.Path) == full {
+			return true
+		}
 	}
-	_, rest, ok := r.locate(virtual)
-	return ok && rest == "/"
+	for _, lib := range r.Libraries {
+		if lib.Path != "" && filepath.Clean(lib.Path) == full {
+			return true
+		}
+	}
+	return false
 }
 
-// List returns the directory at virtual, or an empty list when it does not exist yet.
-func (r *Roots) List(fsName, virtual string) ([]Entry, error) {
-	virtual, err := cleanVirtual(virtual)
+// List returns the folder at p. "/" lists the disks.
+// A folder that does not exist yet is an empty list.
+func (r *Roots) List(p string) ([]Entry, error) {
+	p, err := clean(p)
 	if err != nil {
 		return nil, err
 	}
-	if fsName == "disk" {
-		return r.listDiskPath(virtual)
+	if p == "/" {
+		return r.listDisks(), nil
 	}
-	if (fsName == "sd" || fsName == "media") && virtual == "/" {
-		return r.listLibraries(), nil
-	}
-	full, err := r.Resolve(fsName, virtual)
+	full, err := r.Resolve(p)
 	if err != nil {
 		return nil, err
 	}
@@ -226,34 +253,44 @@ func (r *Roots) List(fsName, virtual string) ([]Entry, error) {
 	if err != nil {
 		return nil, code("file_open_failed")
 	}
-	base := virtual
-	if lib, rest, ok := r.locate(virtual); ok {
-		if rest == "/" {
-			base = "/" + lib.Name
-		} else {
-			base = path.Join("/"+lib.Name, strings.TrimPrefix(rest, "/"))
-		}
-	}
 	out := make([]Entry, 0, len(dirents))
 	for _, d := range dirents {
-		if strings.HasPrefix(d.Name(), ".") {
+		name := d.Name()
+		if strings.HasPrefix(name, ".") {
 			continue
 		}
 		info, err := d.Info()
 		if err != nil {
 			continue
 		}
-		vp := path.Join(base, d.Name())
+		target := filepath.Join(full, name)
+		isDir := d.IsDir()
 		size := info.Size()
-		if d.IsDir() {
+		modified := info.ModTime()
+		if info.Mode()&os.ModeSymlink != 0 {
+			// A link is shown as what it points to, and only when that is
+			// somewhere the dashboard may go.
+			resolved, err := filepath.EvalSymlinks(target)
+			if err != nil || !r.allowed(resolved) {
+				continue
+			}
+			st, err := os.Stat(resolved)
+			if err != nil {
+				continue
+			}
+			isDir = st.IsDir()
+			size = st.Size()
+			modified = st.ModTime()
+		}
+		if isDir {
 			size = 0
 		}
 		out = append(out, Entry{
-			Name:        d.Name(),
-			Path:        vp,
-			IsDirectory: d.IsDir(),
+			Name:        name,
+			Path:        target,
+			IsDirectory: isDir,
 			Size:        size,
-			Modified:    info.ModTime().UnixMilli(),
+			Modified:    modified.UnixMilli(),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -265,14 +302,27 @@ func (r *Roots) List(fsName, virtual string) ([]Entry, error) {
 	return out, nil
 }
 
-// ListRecursive returns matching files under virtual, including subfolders.
-// Names that start with "." are skipped. An empty extension list returns every file.
-func (r *Roots) ListRecursive(fsName, virtual string, exts []string) ([]Entry, error) {
-	virtual, err := cleanVirtual(virtual)
-	if err != nil {
-		return nil, err
+func (r *Roots) listDisks() []Entry {
+	vols := r.Volumes()
+	out := make([]Entry, 0, len(vols))
+	for _, vol := range vols {
+		if vol.Path == "" {
+			continue
+		}
+		out = append(out, Entry{
+			Name:        vol.Name,
+			Path:        vol.Path,
+			IsDirectory: true,
+			Home:        vol.Home,
+		})
 	}
-	full, err := r.Resolve(fsName, virtual)
+	return out
+}
+
+// ListRecursive returns the files under p, including those in subfolders.
+// Names that start with "." are skipped. An empty extension list returns every file.
+func (r *Roots) ListRecursive(p string, exts []string) ([]Entry, error) {
+	full, err := r.Resolve(p)
 	if err != nil {
 		return nil, err
 	}
@@ -282,14 +332,6 @@ func (r *Roots) ListRecursive(fsName, virtual string, exts []string) ([]Entry, e
 	}
 	if err != nil || !st.IsDir() {
 		return nil, code("invalid_path")
-	}
-	base := virtual
-	if lib, rest, ok := r.locate(virtual); ok {
-		if rest == "/" {
-			base = "/" + lib.Name
-		} else {
-			base = path.Join("/"+lib.Name, strings.TrimPrefix(rest, "/"))
-		}
 	}
 	want := make([]string, 0, len(exts))
 	for _, ext := range exts {
@@ -302,7 +344,7 @@ func (r *Roots) ListRecursive(fsName, virtual string, exts []string) ([]Entry, e
 		}
 		want = append(want, ext)
 	}
-	var out []Entry
+	out := []Entry{}
 	err = filepath.WalkDir(full, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || p == full {
 			return nil
@@ -320,18 +362,15 @@ func (r *Roots) ListRecursive(fsName, virtual string, exts []string) ([]Entry, e
 		if len(want) > 0 && !hasExt(name, want) {
 			return nil
 		}
-		rel, err := filepath.Rel(full, p)
-		if err != nil {
-			return nil
-		}
 		info, err := d.Info()
 		if err != nil {
 			return nil
 		}
 		out = append(out, Entry{
-			Name: name,
-			Path: path.Join(base, filepath.ToSlash(rel)),
-			Size: info.Size(),
+			Name:     name,
+			Path:     p,
+			Size:     info.Size(),
+			Modified: info.ModTime().UnixMilli(),
 		})
 		return nil
 	})
@@ -354,87 +393,49 @@ func hasExt(name string, exts []string) bool {
 	return false
 }
 
-func (r *Roots) listLibraries() []Entry {
-	out := make([]Entry, 0, len(r.Libraries))
-	for _, lib := range r.Libraries {
-		if lib.Name == "" {
-			continue
-		}
-		out = append(out, Entry{
-			Name:        lib.Name,
-			Path:        "/" + lib.Name,
-			IsDirectory: true,
-		})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
-	})
-	return out
-}
-
-// Mkdir creates one directory under dir.
-func (r *Roots) Mkdir(fsName, dir, name string) error {
+// Mkdir creates one folder inside dir.
+func (r *Roots) Mkdir(dir, name string) error {
 	if !validName(name) {
 		return code("invalid_name")
 	}
-	parent, err := cleanVirtual(dir)
+	parent, err := r.Resolve(dir)
 	if err != nil {
 		return err
 	}
-	full, err := r.Resolve(fsName, path.Join(parent, name))
-	if err != nil {
-		return err
-	}
-	if err := os.Mkdir(full, 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(parent, name), 0o755); err != nil {
 		return code("write_failed")
 	}
 	return nil
 }
 
-// Rename changes the final path segment of oldVirtual.
-func (r *Roots) Rename(fsName, oldVirtual, newName string) error {
+// Rename changes the name of the file or folder at p. It stays in its folder.
+func (r *Roots) Rename(p, newName string) error {
 	if !validName(newName) {
 		return code("invalid_name")
 	}
-	oldVirtual, err := cleanVirtual(oldVirtual)
+	full, err := r.Resolve(p)
 	if err != nil {
 		return err
 	}
-	if oldVirtual == "/" || r.libraryRoot(fsName, oldVirtual) || (fsName == "disk" && r.diskRoot(oldVirtual)) {
+	if r.protected(full) {
 		return code("protected")
 	}
-	oldFull, err := r.Resolve(fsName, oldVirtual)
-	if err != nil {
-		return err
-	}
-	next := path.Join(path.Dir(oldVirtual), newName)
-	newFull, err := r.Resolve(fsName, next)
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(oldFull, newFull); err != nil {
+	if err := os.Rename(full, filepath.Join(filepath.Dir(full), newName)); err != nil {
 		return code("write_failed")
 	}
 	return nil
 }
 
-// Delete removes a file or a directory inside the root.
-func (r *Roots) Delete(fsName, virtual string) error {
-	virtual, err := cleanVirtual(virtual)
+// Delete removes the file or folder at p.
+func (r *Roots) Delete(p string) error {
+	full, err := r.Resolve(p)
 	if err != nil {
 		return err
 	}
-	if virtual == "/" || r.libraryRoot(fsName, virtual) || (fsName == "disk" && r.diskRoot(virtual)) {
+	if r.protected(full) {
 		return code("protected")
 	}
-	full, err := r.Resolve(fsName, virtual)
-	if err != nil {
-		return err
-	}
-	st, err := os.Stat(full)
-	if errors.Is(err, os.ErrNotExist) {
-		return code("file_open_failed")
-	}
+	st, err := os.Lstat(full)
 	if err != nil {
 		return code("file_open_failed")
 	}
@@ -449,43 +450,8 @@ func (r *Roots) Delete(fsName, virtual string) error {
 	return nil
 }
 
-// Open opens a file for reading.
-func (r *Roots) Open(fsName, virtual string) (*os.File, os.FileInfo, error) {
-	full, err := r.Resolve(fsName, virtual)
-	if err != nil {
-		return nil, nil, err
-	}
-	st, err := os.Stat(full)
-	if errors.Is(err, os.ErrNotExist) || err != nil {
-		return nil, nil, code("file_open_failed")
-	}
-	if st.IsDir() {
-		return nil, nil, code("is_directory")
-	}
-	f, err := os.Open(full)
-	if err != nil {
-		return nil, nil, code("file_open_failed")
-	}
-	return f, st, nil
-}
-
-// Create truncates or creates a file at virtual.
-func (r *Roots) Create(fsName, virtual string) (*os.File, error) {
-	full, err := r.Resolve(fsName, virtual)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return nil, code("write_failed")
-	}
-	f, err := os.OpenFile(full, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-	if err != nil {
-		return nil, code("write_failed")
-	}
-	return f, nil
-}
-
-func cleanVirtual(p string) (string, error) {
+// clean normalizes a path from the dashboard. It always starts with "/".
+func clean(p string) (string, error) {
 	if strings.Contains(p, "\x00") {
 		return "", code("invalid_path")
 	}
@@ -495,16 +461,29 @@ func cleanVirtual(p string) (string, error) {
 	if !strings.HasPrefix(p, "/") {
 		p = "/" + p
 	}
-	p = path.Clean(p)
-	if !strings.HasPrefix(p, "/") || p == "/.." || strings.HasPrefix(p, "/../") {
-		return "", code("invalid_path")
-	}
-	return p, nil
+	return path.Clean(p), nil
 }
 
+// validName is a name a person may give a file: not hidden, and one path segment.
 func validName(name string) bool {
-	if name == "" || name == "." || name == ".." {
+	if name == "" || strings.HasPrefix(name, ".") {
 		return false
 	}
 	return !strings.ContainsAny(name, "/\\\x00")
+}
+
+// ValidName reports whether name may be used for a new file or folder.
+func ValidName(name string) bool { return validName(name) }
+
+func contains(root, target string) bool {
+	root = filepath.Clean(root)
+	target = filepath.Clean(target)
+	if root == target {
+		return true
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

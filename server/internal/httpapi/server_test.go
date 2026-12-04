@@ -1,28 +1,32 @@
 package httpapi
 
 import (
-	"context"
 	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-
 	"livingroom.cloud/server/internal/fsys"
+	"livingroom.cloud/server/internal/system"
 )
 
 func testServer(t *testing.T) (*Server, string) {
 	t.Helper()
-	dir := t.TempDir()
+	return testServerIn(t, t.TempDir(), "data")
+}
+
+// testServerIn starts a server whose own folder is dir/data.
+func testServerIn(t *testing.T, dir, data string) (*Server, string) {
+	t.Helper()
 	s, err := New(Layout{
-		Data: filepath.Join(dir, "data"),
+		Data: filepath.Join(dir, data),
 		Music: fsys.Library{
 			Name:    "Music",
 			Path:    filepath.Join(dir, "media", "Music"),
@@ -43,136 +47,341 @@ func testServer(t *testing.T) (*Server, string) {
 	return s, ts.URL
 }
 
-func TestLoginInfoAndFiles(t *testing.T) {
-	s, base := testServer(t)
-	res, err := http.Post(base+"/api/auth/login", "application/json", strings.NewReader(`{"username":"","password":""}`))
+// onDisk gives the server one disk, as the home folder is on the Pi, and
+// returns it with a folder that is on no disk.
+func onDisk(t *testing.T, s *Server) (disk, outside string) {
+	t.Helper()
+	disk, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside, err = filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Disks = func() []system.Disk {
+		return []system.Disk{{Name: "Home", Path: disk, Home: true}}
+	}
+	s.refreshDisks()
+	return disk, outside
+}
+
+func getJSON(t *testing.T, url string, dest any) *http.Response {
+	t.Helper()
+	res, err := http.Get(url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("login status %d", res.StatusCode)
+	if dest != nil {
+		if err := json.NewDecoder(res.Body).Decode(dest); err != nil {
+			t.Fatalf("%s: %v", url, err)
+		}
 	}
-	var login map[string]any
-	if err := json.NewDecoder(res.Body).Decode(&login); err != nil {
-		t.Fatal(err)
-	}
-	if login["token"] != "" {
-		t.Fatalf("token = %#v", login["token"])
-	}
+	return res
+}
 
-	info, err := http.Get(base + "/api/info")
+func send(t *testing.T, method, url, token, body string) (*http.Response, map[string]any) {
+	t.Helper()
+	req, err := http.NewRequest(method, url, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer info.Body.Close()
-	var snap map[string]any
-	if err := json.NewDecoder(info.Body).Decode(&snap); err != nil {
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if snap["fw_version"] != "dev" || snap["app_version"] != "dev" || snap["sd_total"] == nil {
+	defer res.Body.Close()
+	var reply map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&reply)
+	return res, reply
+}
+
+type listing struct {
+	Path  string `json:"path"`
+	Files []struct {
+		Name        string `json:"name"`
+		Path        string `json:"path"`
+		Size        int64  `json:"size"`
+		IsDirectory bool   `json:"isDirectory"`
+		Home        bool   `json:"home"`
+	} `json:"files"`
+}
+
+func TestInfoAndFiles(t *testing.T) {
+	s, base := testServer(t)
+	disk, _ := onDisk(t, s)
+	music := s.Files.Libraries[0].Path
+
+	var health map[string]any
+	getJSON(t, base+"/api/health", &health)
+	if health["ok"] != true || health["auth"] != false {
+		t.Fatalf("health = %#v", health)
+	}
+	var snap map[string]any
+	getJSON(t, base+"/api/info", &snap)
+	if snap["version"] != "dev" || snap["runtime"] == "" || snap["memory_total"] == nil || snap["disks"] == nil {
 		t.Fatalf("info = %#v", snap)
 	}
 
 	wav := toneWAV()
-	if err := os.WriteFile(filepath.Join(s.Files.Libraries[0].Path, "tone.wav"), wav, 0o644); err != nil {
+	if err := os.MkdirAll(filepath.Join(music, "Album"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	list, err := http.Get(base + "/api/files?fs=sd&path=/Music")
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(music, "Album", "tone.wav"), wav, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	defer list.Body.Close()
-	var listing struct {
-		Files []struct {
-			Name string `json:"name"`
-			Path string `json:"path"`
-			Size int64  `json:"size"`
-		} `json:"files"`
-	}
-	if err := json.NewDecoder(list.Body).Decode(&listing); err != nil {
+	if err := os.WriteFile(filepath.Join(music, "cover.jpg"), []byte("jpg"), 0o644); err != nil {
 		t.Fatal(err)
-	}
-	if len(listing.Files) != 1 || listing.Files[0].Name != "tone.wav" {
-		t.Fatalf("files = %#v", listing.Files)
 	}
 
-	req, _ := http.NewRequest(http.MethodGet, base+"/sd/Music/tone.wav", nil)
-	req.Header.Set("Range", "bytes=0-15")
+	// The list of disks.
+	var disks listing
+	getJSON(t, base+"/api/files?path=/", &disks)
+	if disks.Path != "/" || len(disks.Files) != 1 || disks.Files[0].Path != disk || !disks.Files[0].Home {
+		t.Fatalf("disks = %#v", disks)
+	}
+	// A library by its short name. What comes back is where it really is.
+	var folder listing
+	getJSON(t, base+"/api/files?path=/Music", &folder)
+	if folder.Path != music || len(folder.Files) != 2 || folder.Files[0].Path != filepath.Join(music, "Album") || !folder.Files[0].IsDirectory {
+		t.Fatalf("folder = %#v", folder)
+	}
+	// Every song below it, as the music player asks.
+	var songs listing
+	getJSON(t, base+"/api/files?path=/Music&recursive=1&ext=.mp3,.wav", &songs)
+	song := filepath.Join(music, "Album", "tone.wav")
+	if songs.Path != music || len(songs.Files) != 1 || songs.Files[0].Path != song || songs.Files[0].Size != int64(len(wav)) {
+		t.Fatalf("songs = %#v", songs)
+	}
+	if res := getJSON(t, base+"/api/files?path=/etc", nil); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("listed /etc: %d", res.StatusCode)
+	}
+
+	// A player seeks with Range requests.
+	stream := base + "/api/stream?path=" + url.QueryEscape(song)
+	req, _ := http.NewRequest(http.MethodGet, stream, nil)
+	req.Header.Set("Range", "bytes=44-51")
 	ranged, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ranged.Body.Close()
-	if ranged.StatusCode != http.StatusPartialContent {
-		t.Fatalf("range status %d", ranged.StatusCode)
-	}
 	body, _ := io.ReadAll(ranged.Body)
-	if len(body) != 16 {
-		t.Fatalf("range len %d", len(body))
+	ranged.Body.Close()
+	if ranged.StatusCode != http.StatusPartialContent || len(body) != 8 || ranged.Header.Get("Content-Type") != "audio/x-wav" && ranged.Header.Get("Content-Type") != "audio/wav" && ranged.Header.Get("Content-Type") != "audio/vnd.wave" {
+		t.Fatalf("range status %d len %d type %q", ranged.StatusCode, len(body), ranged.Header.Get("Content-Type"))
+	}
+	if ranged.Header.Get("Content-Disposition") != "" {
+		t.Fatalf("a played file was sent as a download")
+	}
+	saved := getJSON(t, stream+"&download=1", nil)
+	if got := saved.Header.Get("Content-Disposition"); !strings.HasPrefix(got, "attachment") || !strings.Contains(got, "tone.wav") {
+		t.Fatalf("download header = %q", got)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(base, "http")+"/ws/control", nil)
+	var info map[string]any
+	getJSON(t, base+"/api/audio/info?path="+url.QueryEscape("/music/Album/tone.wav"), &info)
+	if info["durationMs"] != float64(100) || info["sampleRate"] != float64(8000) || info["size"] != float64(len(wav)) {
+		t.Fatalf("audio info = %#v", info)
+	}
+
+	var space map[string]any
+	getJSON(t, base+"/api/storage", &space)
+	if total, _ := space["total"].(float64); total <= 0 {
+		t.Fatalf("storage = %#v", space)
+	}
+}
+
+func TestFileChangesOverHTTP(t *testing.T) {
+	s, base := testServer(t)
+	disk, outside := onDisk(t, s)
+	quote := func(v string) string { b, _ := json.Marshal(v); return string(b) }
+
+	res, _ := send(t, http.MethodPost, base+"/api/files/mkdir", "", `{"path":`+quote(disk)+`,"name":"Photos"}`)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("mkdir %d", res.StatusCode)
+	}
+	photos := filepath.Join(disk, "Photos")
+	res, _ = send(t, http.MethodPost, base+"/api/files/rename", "", `{"path":`+quote(photos)+`,"name":"Pictures"}`)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("rename %d", res.StatusCode)
+	}
+	pictures := filepath.Join(disk, "Pictures")
+	if st, err := os.Stat(pictures); err != nil || !st.IsDir() {
+		t.Fatalf("renamed folder: %v", err)
+	}
+	// The disk itself, and anything off it, stays.
+	for _, path := range []string{disk, outside, "/"} {
+		res, reply := send(t, http.MethodPost, base+"/api/files/delete", "", `{"path":`+quote(path)+`}`)
+		if res.StatusCode != http.StatusBadRequest {
+			t.Errorf("deleted %s: %d %#v", path, res.StatusCode, reply)
+		}
+	}
+	res, _ = send(t, http.MethodPost, base+"/api/files/delete", "", `{"path":`+quote(pictures)+`}`)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("delete %d", res.StatusCode)
+	}
+	if _, err := os.Stat(pictures); !os.IsNotExist(err) {
+		t.Fatalf("folder is still there: %v", err)
+	}
+}
+
+func put(t *testing.T, target string, body io.Reader, length int64) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPut, target, body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
-	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"cmd":"list_files","fs":"sd","path":"/music"}`)); err != nil {
-		t.Fatal(err)
+	req.ContentLength = length
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
 	}
-	var reply struct {
-		Cmd   string `json:"cmd"`
-		OK    bool   `json:"ok"`
-		Files []struct {
-			Name string `json:"name"`
-		} `json:"files"`
+	res.Body.Close()
+	return res
+}
+
+func TestUpload(t *testing.T) {
+	s, base := testServer(t)
+	disk, outside := onDisk(t, s)
+	target := func(dir, name string) string {
+		return base + "/api/files/upload?path=" + url.QueryEscape(dir) + "&name=" + url.QueryEscape(name)
 	}
-	if err := readJSON(ctx, conn, &reply); err != nil {
-		t.Fatal(err)
+	film := strings.Repeat("0123456789abcdef", 100_000) // 1.6 MB, more than one buffer
+
+	res := put(t, target(disk, "Film (2024).mp4"), strings.NewReader(film), int64(len(film)))
+	if res == nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("upload: %v", res)
 	}
-	if reply.Cmd != "list_files" || !reply.OK || len(reply.Files) != 1 {
-		t.Fatalf("list reply %#v", reply)
+	got, err := os.ReadFile(filepath.Join(disk, "Film (2024).mp4"))
+	if err != nil || string(got) != film {
+		t.Fatalf("stored %d bytes, %v", len(got), err)
+	}
+	if st, _ := os.Stat(filepath.Join(disk, "Film (2024).mp4")); st.Mode().Perm() != 0o644 {
+		t.Fatalf("mode = %v", st.Mode())
 	}
 
-	mediaConn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(base, "http")+"/ws/media", nil)
+	// A transfer that breaks off leaves the earlier file whole and nothing else.
+	half := io.MultiReader(strings.NewReader("short"), failingReader{})
+	put(t, target(disk, "Film (2024).mp4"), half, 1000)
+	got, _ = os.ReadFile(filepath.Join(disk, "Film (2024).mp4"))
+	if string(got) != film {
+		t.Fatalf("a broken upload replaced the file with %d bytes", len(got))
+	}
+	// The server clears up after the request has ended, so give it a moment.
+	var names []string
+	for wait := 0; wait < 100; wait++ {
+		left, _ := os.ReadDir(disk)
+		names = names[:0]
+		for _, entry := range left {
+			names = append(names, entry.Name())
+		}
+		if len(names) == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(names) != 1 {
+		t.Fatalf("left behind: %v", names)
+	}
+
+	for name, bad := range map[string]string{
+		"off the disks":  target(outside, "a.txt"),
+		"hidden name":    target(disk, ".bashrc"),
+		"path in a name": target(disk, "a/b.txt"),
+		"no name":        target(disk, ""),
+		"missing folder": target(filepath.Join(disk, "nope"), "a.txt"),
+		"hidden folder":  target(filepath.Join(disk, ".ssh"), "authorized_keys"),
+	} {
+		res := put(t, bad, strings.NewReader("x"), 1)
+		if res == nil || res.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %v", name, res)
+		}
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+// The settings file holds the sign-in password. Neither the settings
+// request nor the file routes may hand it out.
+func TestThePasswordStaysOnTheServer(t *testing.T) {
+	// The server's folder sits on the home disk, as ~/.livingroom does on the Pi.
+	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer mediaConn.Close(websocket.StatusNormalClosure, "")
-	start := `{"cmd":"media_start","fs":"sd","path":"/music/tone.wav","mime":"audio/wav","chunkSize":64}`
-	if err := mediaConn.Write(ctx, websocket.MessageText, []byte(start)); err != nil {
-		t.Fatal(err)
+	s, base := testServerIn(t, home, ".livingroom")
+	s.Disks = func() []system.Disk { return []system.Disk{{Name: "Home", Path: home, Home: true}} }
+	s.refreshDisks()
+	hidden := filepath.Join(s.Data, "config.json")
+
+	res, saved := send(t, http.MethodPut, base+"/api/config", "", `{"deviceName":"Den","auth":{"enabled":true,"username":"kev","password":"hunter2"}}`)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("save %d %#v", res.StatusCode, saved)
 	}
-	var started struct {
-		Type       string `json:"type"`
-		OK         bool   `json:"ok"`
-		Size       int64  `json:"size"`
-		DurationMs int64  `json:"durationMs"`
+	login, reply := send(t, http.MethodPost, base+"/api/auth/login", "", `{"username":"kev","password":"hunter2"}`)
+	token, _ := reply["token"].(string)
+	if login.StatusCode != http.StatusOK || token == "" {
+		t.Fatalf("login %d %#v", login.StatusCode, reply)
 	}
-	if err := readJSON(ctx, mediaConn, &started); err != nil {
-		t.Fatal(err)
+
+	for _, target := range []string{
+		base + "/api/config",
+		base + "/api/stream?path=" + url.QueryEscape(hidden),
+		base + "/api/stream?download=1&path=" + url.QueryEscape(hidden),
+		base + "/api/files?path=" + url.QueryEscape(filepath.Dir(hidden)),
+		base + "/api/files?recursive=1&path=" + url.QueryEscape(home),
+		base + "/api/audio/info?path=" + url.QueryEscape(hidden),
+	} {
+		req, _ := http.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if strings.Contains(string(body), "hunter2") || strings.Contains(string(body), "config.json") {
+			t.Errorf("%s gave it away: %s", target, body)
+		}
 	}
-	if started.Type != "media_start" || !started.OK || started.Size != int64(len(wav)) || started.DurationMs != 100 {
-		t.Fatalf("start %#v", started)
+
+	// The dashboard saves what it was given, which has no password. The
+	// one that is stored must survive that.
+	_, cfg := send(t, http.MethodGet, base+"/api/config", token, "")
+	auth, _ := cfg["auth"].(map[string]any)
+	if cfg["deviceName"] != "Den" || auth["passwordSet"] != true || auth["username"] != "kev" {
+		t.Fatalf("config = %#v", cfg)
 	}
-	if err := mediaConn.Write(ctx, websocket.MessageText, []byte(`{"cmd":"media_read","offset":44,"maxBytes":8}`)); err != nil {
-		t.Fatal(err)
+	back, _ := json.Marshal(cfg)
+	if res, _ := send(t, http.MethodPut, base+"/api/config", token, string(back)); res.StatusCode != http.StatusOK {
+		t.Fatalf("save again %d", res.StatusCode)
 	}
-	var chunk struct {
-		Type string `json:"type"`
-		Len  int    `json:"len"`
+	if _, _, password := s.Config.Auth(); password != "hunter2" {
+		t.Fatalf("password = %q", password)
 	}
-	if err := readJSON(ctx, mediaConn, &chunk); err != nil {
-		t.Fatal(err)
+	if res, _ := send(t, http.MethodGet, base+"/api/ping", token, ""); res.StatusCode != http.StatusOK {
+		t.Fatalf("the token stopped working: %d", res.StatusCode)
 	}
-	if chunk.Type != "media_chunk" || chunk.Len != 8 {
-		t.Fatalf("chunk %#v", chunk)
+}
+
+func TestSignInCannotBeTurnedOnWithoutAPassword(t *testing.T) {
+	s, base := testServer(t)
+	res, reply := send(t, http.MethodPut, base+"/api/config", "", `{"auth":{"enabled":true,"username":"kev"}}`)
+	if res.StatusCode != http.StatusBadRequest || reply["error"] == nil {
+		t.Fatalf("status %d %#v", res.StatusCode, reply)
 	}
-	kind, payload, err := mediaConn.Read(ctx)
-	if err != nil || kind != websocket.MessageBinary || len(payload) != 8 {
-		t.Fatalf("binary kind %v len %d err %v", kind, len(payload), err)
+	if s.Auth.Enabled() {
+		t.Fatal("sign-in was turned on")
+	}
+	if res, _ := send(t, http.MethodPut, base+"/api/config", "", `not json`); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad body: %d", res.StatusCode)
 	}
 }
 
@@ -183,46 +392,82 @@ func TestAuthRejectsMissingToken(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := http.Get(base + "/api/info")
-	if err != nil {
-		t.Fatal(err)
+	var health map[string]any
+	getJSON(t, base+"/api/health", &health)
+	if health["auth"] != true {
+		t.Fatalf("health = %#v", health)
 	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("status %d", res.StatusCode)
+	for _, route := range []string{"/api/info", "/api/config", "/api/ping", "/api/files?path=/", "/api/stream?path=/Music/a.mp3", "/api/logs"} {
+		if res := getJSON(t, base+route, nil); res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s without a token: %d", route, res.StatusCode)
+		}
 	}
-	login, err := http.Post(base+"/api/auth/login", "application/json", strings.NewReader(`{"username":"admin","password":"secret"}`))
-	if err != nil {
-		t.Fatal(err)
+	if res, _ := send(t, http.MethodPut, base+"/api/config", "", `{"auth":{"enabled":false}}`); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("settings were changed without a token: %d", res.StatusCode)
 	}
-	defer login.Body.Close()
-	var body struct {
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(login.Body).Decode(&body); err != nil || body.Token == "" {
-		t.Fatalf("login %#v %v", body, err)
-	}
-	req, _ := http.NewRequest(http.MethodGet, base+"/api/info", nil)
-	req.Header.Set("Authorization", "Bearer "+body.Token)
-	ok, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ok.Body.Close()
-	if ok.StatusCode != http.StatusOK {
-		t.Fatalf("authed status %d", ok.StatusCode)
+	if res := put(t, base+"/api/files/upload?path=/Music&name=a.mp3", strings.NewReader("x"), 1); res == nil || res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("uploaded without a token: %v", res)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(base, "http")+"/ws/control", nil)
-	if err != nil {
+	login, body := send(t, http.MethodPost, base+"/api/auth/login", "", `{"username":"admin","password":"secret"}`)
+	token, _ := body["token"].(string)
+	if login.StatusCode != http.StatusOK || token == "" {
+		t.Fatalf("login %d %#v", login.StatusCode, body)
+	}
+	if res, _ := send(t, http.MethodGet, base+"/api/info", token, ""); res.StatusCode != http.StatusOK {
+		t.Fatalf("authed status %d", res.StatusCode)
+	}
+	// A player cannot set a header, so the token may ride in the address.
+	if res := getJSON(t, base+"/api/ping?token="+token, nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("token in the address: %d", res.StatusCode)
+	}
+}
+
+func TestWrongPasswordsAreSlowedDown(t *testing.T) {
+	s, base := testServer(t)
+	if err := s.Config.Merge(map[string]any{
+		"auth": map[string]any{"enabled": true, "username": "admin", "password": "secret"},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
-	_, _, err = conn.Read(ctx)
-	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-		t.Fatalf("close = %v", err)
+	// What the dashboard used to send to find out whether sign-in is on
+	// must not count against anyone.
+	for i := 0; i < 20; i++ {
+		if res, _ := send(t, http.MethodPost, base+"/api/auth/login", "", `{"username":"","password":""}`); res.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("probe %d: %d", i, res.StatusCode)
+		}
+	}
+	var last *http.Response
+	var reply map[string]any
+	for i := 0; i < 5; i++ {
+		last, reply = send(t, http.MethodPost, base+"/api/auth/login", "", `{"username":"admin","password":"guess"}`)
+	}
+	if last.StatusCode != http.StatusTooManyRequests || last.Header.Get("Retry-After") == "" || reply["retryAfter"] == nil {
+		t.Fatalf("fifth wrong password: %d %#v", last.StatusCode, reply)
+	}
+	// The right one does not get through during the wait.
+	if res, _ := send(t, http.MethodPost, base+"/api/auth/login", "", `{"username":"admin","password":"secret"}`); res.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("signed in during the wait: %d", res.StatusCode)
+	}
+}
+
+// The dashboard used to talk over two WebSockets. They are gone.
+func TestThereAreNoSocketsOrDeviceEraRoutes(t *testing.T) {
+	_, base := testServer(t)
+	for _, route := range []string{"/ws/control", "/ws/media", "/sd/Music/a.mp3", "/lfs/config.json"} {
+		req, _ := http.NewRequest(http.MethodGet, base+route, nil)
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Sec-WebSocket-Version", "13")
+		req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode == http.StatusSwitchingProtocols || res.StatusCode == http.StatusOK && res.Header.Get("Content-Type") != "text/html; charset=utf-8" {
+			t.Errorf("%s answered %d %s", route, res.StatusCode, res.Header.Get("Content-Type"))
+		}
 	}
 }
 
@@ -251,14 +496,6 @@ func TestDashboardIsServed(t *testing.T) {
 	if health.StatusCode != http.StatusOK || !strings.Contains(health.Header.Get("Content-Type"), "application/json") {
 		t.Fatalf("health %d %s", health.StatusCode, health.Header.Get("Content-Type"))
 	}
-}
-
-func readJSON(ctx context.Context, conn *websocket.Conn, dest any) error {
-	_, data, err := conn.Read(ctx)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, dest)
 }
 
 func TestVideoShelfRenamesMovies(t *testing.T) {

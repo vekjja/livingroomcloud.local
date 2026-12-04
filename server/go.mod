@@ -3,7 +3,6 @@ module livingroom.cloud/server
 go 1.25.0
 
 require (
-	github.com/coder/websocket v1.8.13
 	github.com/jackc/pgx/v5 v5.7.4
 	golang.org/x/sys v0.47.0
 )

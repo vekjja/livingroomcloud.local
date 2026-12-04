@@ -20,7 +20,15 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
-import { getFetchOptions, buildApiUrl, buildWebSocketUrl } from "../../../utils/api";
+import {
+  deleteFile,
+  fetchStorage,
+  fileUrl,
+  listFiles,
+  makeFolder,
+  renameFile,
+  uploadFile,
+} from "../../../utils/files";
 import ArrowDownwardRoundedIcon from "@mui/icons-material/ArrowDownwardRounded";
 import ArrowUpwardRoundedIcon from "@mui/icons-material/ArrowUpwardRounded";
 import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
@@ -87,55 +95,6 @@ function formatModified(ms) {
   return date.toLocaleDateString(undefined, options);
 }
 
-// Helper function to format bytes
-const fileTransferError = (code) => {
-  switch (code) {
-    case "protected":
-      return "That file is protected";
-    case "sd_not_mounted":
-      return "Media library is not available";
-    case "lfs_not_mounted":
-      return "System storage is not available";
-    case "file_open_failed":
-      return "Could not open the file";
-    case "write_failed":
-      return "Write failed";
-    case "invalid_name":
-      return "Invalid file name";
-    case "invalid_path":
-      return "Invalid path";
-    case "is_directory":
-      return "That path is a directory";
-    case "no_active_upload":
-      return "Upload was interrupted";
-    case "no_active_download":
-      return "Download was interrupted";
-    case "unknown_cmd":
-      return "The server does not support that command";
-    default:
-      return code || "Transfer failed";
-  }
-};
-
-const mimeForFile = (name) => {
-  const lower = (name || "").toLowerCase();
-  if (lower.endsWith(".txt") || lower.endsWith(".log") || lower.endsWith(".csv")) {
-    return "text/plain";
-  }
-  if (lower.endsWith(".json")) return "application/json";
-  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
-  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-  if (lower.endsWith(".png")) return "image/png";
-  if (lower.endsWith(".gif")) return "image/gif";
-  if (lower.endsWith(".webp")) return "image/webp";
-  if (lower.endsWith(".svg")) return "image/svg+xml";
-  if (lower.endsWith(".pdf")) return "application/pdf";
-  if (lower.endsWith(".mp3")) return "audio/mpeg";
-  if (lower.endsWith(".wav")) return "audio/wav";
-  if (lower.endsWith(".mp4")) return "video/mp4";
-  return "application/octet-stream";
-};
-
 const formatBytes = (bytes) => {
   if (bytes === 0) return "0 B";
   const k = 1024;
@@ -149,14 +108,11 @@ const formatBytes = (bytes) => {
  * open, files are shown but do nothing, and a button hands back the folder
  * that is open. startPath is the folder the chooser opens at.
  */
-const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, onCancelPick, startPath = "" }) => {
+const FileBrowserComponent = ({ config, deviceOnline, onPickFolder, onCancelPick, startPath = "" }) => {
   const theme = useTheme();
   const picking = typeof onPickFolder === "function";
   const DeleteIcon = getDeleteIcon(theme);
   const EditIcon = getEditIcon(theme);
-
-  // Check if we should use WebSocket (when controlWs is available and open)
-  const useWebSocket = controlWs && controlWs.readyState === WebSocket.OPEN;
 
   // State management
   const [files, setFiles] = useState([]);
@@ -176,14 +132,9 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
     folderName: "",
   });
   const [currentPath, setCurrentPath] = useState("/");
-  const [fileSystem, setFileSystem] = useState("disk");
   const [volumes, setVolumes] = useState([]);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState(0);
-  const [isDownloading, setIsDownloading] = useState(false);
-  const [downloadingFileName, setDownloadingFileName] = useState("");
-  const [downloadIndeterminate, setDownloadIndeterminate] = useState(false);
   const [storageInfo, setStorageInfo] = useState({
     total: 0,
     used: 0,
@@ -202,507 +153,79 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
     file: null,
   });
 
-  // Refs for cleanup and request management
-  const abortControllerRef = useRef(null);
-  const mediaXferRef = useRef(null);
+  // The upload in progress, so leaving the browser can stop it.
+  const uploadRef = useRef(null);
   const listSeqRef = useRef(0);
   const openedRef = useRef(false);
 
-  // Helper to send WebSocket command and wait for response
-  const sendWsCommand = useCallback(
-    (cmd) => {
-      if (!controlWs || controlWs.readyState !== WebSocket.OPEN) {
-        return Promise.reject(new Error("WebSocket not connected"));
-      }
-
-      if (typeof controlWs.sendCommand !== "function") {
-        return Promise.reject(
-          new Error("WebSocket sendCommand method not available")
-        );
-      }
-
-      return controlWs.sendCommand(cmd, 10000);
-    },
-    [controlWs]
-  );
-
-  // Helper function to reset download state
-  const resetDownloadState = useCallback(() => {
-    setIsDownloading(false);
-    setDownloadProgress(0);
-    setDownloadingFileName("");
-    setDownloadIndeterminate(false);
-    mediaXferRef.current = null;
-  }, []);
-
-  // Cleanup function for aborting requests
   useEffect(() => {
     return () => {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
-      if (mediaXferRef.current) {
-        mediaXferRef.current.close();
-        mediaXferRef.current = null;
-      }
+      uploadRef.current?.cancel();
+      uploadRef.current = null;
     };
   }, []);
 
-  // Generic fetch with retry logic
-  const fetchWithRetry = useCallback(
-    async (url, options = {}, retries = 2, timeout = 10000) => {
-      for (let i = 0; i <= retries; i++) {
-        try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), timeout);
+  // The browser loads a file straight from the server: a new tab shows it,
+  // and a download goes to disk as it arrives. Nothing is held in memory,
+  // so a film is no different from a text file.
+  const openFile = useCallback((file) => {
+    const link = document.createElement("a");
+    link.href = fileUrl(file.path);
+    link.target = "_blank";
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }, []);
 
-          const response = await fetch(
-            url,
-            getFetchOptions({ ...options, signal: controller.signal })
-          );
-
-          clearTimeout(timeoutId);
-
-          if (!response.ok) {
-            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-          }
-
-          return response;
-        } catch (err) {
-          if (i === retries) throw err;
-          if (err.name === "AbortError") {
-            throw new Error("Request timed out");
-          }
-          // Wait before retry (exponential backoff)
-          await new Promise((resolve) => setTimeout(resolve, 500 * (i + 1)));
-        }
-      }
-    },
-    []
-  );
-
-  const openMediaSocket = useCallback(() => {
-    const mdnsHostname = config?.hostname || config?.deviceName || null;
-    const url = buildWebSocketUrl("/ws/media", mdnsHostname);
-    return new Promise((resolve, reject) => {
-      const ws = new WebSocket(url);
-      ws.binaryType = "arraybuffer";
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        try {
-          ws.close();
-        } catch {
-          // ignore
-        }
-        reject(new Error("Cannot connect to device"));
-      }, 8000);
-      ws.onopen = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(ws);
-      };
-      ws.onerror = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        reject(new Error("Cannot connect to device"));
-      };
-    });
-  }, [config]);
-
-  const pullFile = useCallback(
-    (file, onProgress) => {
-      return openMediaSocket().then(
-        (ws) =>
-          new Promise((resolve, reject) => {
-            if (mediaXferRef.current && mediaXferRef.current !== ws) {
-              try {
-                mediaXferRef.current.close();
-              } catch {
-                // ignore
-              }
-            }
-            mediaXferRef.current = ws;
-            const parts = [];
-            let received = 0;
-            let total = file?.size || 0;
-            let eof = false;
-            let settled = false;
-            let idle;
-            const finish = (err, blob) => {
-              if (settled) return;
-              settled = true;
-              clearTimeout(idle);
-              if (mediaXferRef.current === ws) mediaXferRef.current = null;
-              try {
-                ws.close();
-              } catch {
-                // ignore
-              }
-              if (err) reject(err);
-              else resolve(blob);
-            };
-            const bump = () => {
-              clearTimeout(idle);
-              idle = setTimeout(
-                () => finish(new Error("Request timed out")),
-                30000
-              );
-            };
-            bump();
-            ws.onerror = () => finish(new Error("Network error"));
-            ws.onclose = () => finish(new Error("Connection closed"));
-            ws.onmessage = (ev) => {
-              bump();
-              if (ev.data instanceof ArrayBuffer) {
-                parts.push(ev.data);
-                received += ev.data.byteLength;
-                if (total > 0 && onProgress) {
-                  onProgress(
-                    Math.min(100, Math.round((received / total) * 100))
-                  );
-                }
-                if (eof) {
-                  finish(
-                    null,
-                    new Blob(parts, { type: "application/octet-stream" })
-                  );
-                } else if (ws.readyState === WebSocket.OPEN) {
-                  ws.send(JSON.stringify({ cmd: "file_down_next" }));
-                }
-                return;
-              }
-              if (typeof ev.data !== "string") return;
-              let msg;
-              try {
-                msg = JSON.parse(ev.data);
-              } catch {
-                return;
-              }
-              if (msg.ok === false) {
-                finish(new Error(fileTransferError(msg.error)));
-                return;
-              }
-              if (msg.type === "file_down_start") {
-                total = msg.size || total || 0;
-                if (ws.readyState === WebSocket.OPEN) {
-                  ws.send(JSON.stringify({ cmd: "file_down_next" }));
-                }
-                return;
-              }
-              if (msg.type === "file_chunk" && (msg.len || 0) === 0) {
-                finish(
-                  null,
-                  new Blob(parts, { type: "application/octet-stream" })
-                );
-              } else if (msg.type === "file_chunk") {
-                eof = !!msg.eof;
-              }
-            };
-            ws.send(
-              JSON.stringify({
-                cmd: "file_down_start",
-                fs: fileSystem,
-                path: file.path,
-              })
-            );
-          })
-      );
-    },
-    [openMediaSocket, fileSystem]
-  );
-
-  const uploadViaMedia = useCallback(
-    (file) => {
-      return openMediaSocket().then(
-        (ws) =>
-          new Promise((resolve, reject) => {
-            if (mediaXferRef.current && mediaXferRef.current !== ws) {
-              try {
-                mediaXferRef.current.close();
-              } catch {
-                // ignore
-              }
-            }
-            mediaXferRef.current = ws;
-            let settled = false;
-            let idle;
-            const finish = (err) => {
-              if (settled) return;
-              settled = true;
-              clearTimeout(idle);
-              if (mediaXferRef.current === ws) mediaXferRef.current = null;
-              try {
-                ws.close();
-              } catch {
-                // ignore
-              }
-              if (err) reject(err);
-              else resolve();
-            };
-            const bump = () => {
-              clearTimeout(idle);
-              idle = setTimeout(
-                () => finish(new Error("Request timed out")),
-                30000
-              );
-            };
-            const sendSlice = (offset, chunkSize) => {
-              const size = chunkSize || 8192;
-              const end = Math.min(offset + size, file.size);
-              if (end <= offset) return;
-              file
-                .slice(offset, end)
-                .arrayBuffer()
-                .then((buf) => {
-                  if (settled || ws.readyState !== WebSocket.OPEN) return;
-                  ws.send(buf);
-                })
-                .catch((err) => finish(err));
-            };
-            bump();
-            ws.onerror = () => finish(new Error("Network error"));
-            ws.onclose = () => finish(new Error("Connection closed"));
-            ws.onmessage = (ev) => {
-              bump();
-              if (typeof ev.data !== "string") return;
-              let msg;
-              try {
-                msg = JSON.parse(ev.data);
-              } catch {
-                return;
-              }
-              if (msg.ok === false) {
-                finish(new Error(fileTransferError(msg.error)));
-                return;
-              }
-              if (msg.type === "file_up_start") {
-                if (file.size > 0) sendSlice(0, msg.chunkSize || 8192);
-                return;
-              }
-              if (msg.type === "file_up_ack") {
-                const offset = msg.offset || 0;
-                if (file.size > 0) {
-                  setUploadProgress(
-                    Math.min(100, Math.round((offset / file.size) * 100))
-                  );
-                }
-                sendSlice(offset, msg.chunkSize || 8192);
-                return;
-              }
-              if (msg.type === "file_up_done") {
-                setUploadProgress(100);
-                finish(null);
-              }
-            };
-            ws.send(
-              JSON.stringify({
-                cmd: "file_up_start",
-                fs: fileSystem,
-                path: currentPath,
-                name: file.name,
-                size: file.size,
-              })
-            );
-          })
-      );
-    },
-    [openMediaSocket, fileSystem, currentPath]
-  );
-
-  // Open a file by pulling it over the media socket, then showing the blob.
-  // The blank tab is opened in this click so the browser still treats it as
-  // a user gesture after the transfer finishes.
-  const openFileWithAuth = useCallback(
-    (file) => {
-      const tab = window.open("about:blank", "_blank");
-      if (!tab) {
-        setError(
-          "Popup blocked. Please allow popups for this site, or try downloading the file instead."
-        );
-        return;
-      }
-      try {
-        tab.document.title = file?.name || "File";
-      } catch {
-        // ignore
-      }
-      setIsDownloading(true);
-      setDownloadProgress(0);
-      setDownloadingFileName(file.name);
-      setDownloadIndeterminate(false);
-      setError(null);
-      pullFile(file, (pct) => {
-        setDownloadProgress(pct);
-        setDownloadIndeterminate(false);
-      })
-        .then((blob) => {
-          const typed = new Blob([blob], { type: mimeForFile(file?.name) });
-          const url = URL.createObjectURL(typed);
-          tab.location.href = url;
-          setTimeout(() => URL.revokeObjectURL(url), 60000);
-        })
-        .catch((err) => {
-          try {
-            tab.close();
-          } catch {
-            // ignore
-          }
-          setError(`Failed to open file: ${err.message}`);
-        })
-        .finally(() => {
-          resetDownloadState();
-        });
-    },
-    [pullFile, resetDownloadState]
-  );
-
-  const downloadFileWithAuth = useCallback(
-    async (file) => {
-      setIsDownloading(true);
-      setDownloadProgress(0);
-      setDownloadingFileName(file.name);
-      setDownloadIndeterminate(false);
-      setError(null);
-      try {
-        const blob = await pullFile(file, (pct) => {
-          setDownloadProgress(pct);
-          setDownloadIndeterminate(false);
-        });
-        const downloadBlob = new Blob([blob], {
-          type: "application/octet-stream",
-        });
-        const blobUrl = URL.createObjectURL(downloadBlob);
-        const a = document.createElement("a");
-        a.href = blobUrl;
-        a.download = file?.name || "download";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-        setInfo(`Downloaded ${file.name}`);
-      } catch (err) {
-        setError(`Failed to download file: ${err.message}`);
-        throw err;
-      } finally {
-        resetDownloadState();
-      }
-    },
-    [pullFile, resetDownloadState]
-  );
+  const downloadFile = useCallback((file) => {
+    const link = document.createElement("a");
+    link.href = fileUrl(file.path, { download: true });
+    link.download = file?.name || "download";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }, []);
 
   // Fetch storage information
-  const fetchStorageInfo = useCallback(
-    async (fs = fileSystem, path = currentPath) => {
-      setStorageInfo((prev) => ({ ...prev, loading: true }));
+  const fetchStorageInfo = useCallback(async (path) => {
+    setStorageInfo((prev) => ({ ...prev, loading: true }));
+    try {
+      setStorageInfo({ ...(await fetchStorage(path)), loading: false });
+    } catch (err) {
+      console.error(`💾 Failed to fetch storage info: ${err.message}`);
+      setStorageInfo((prev) => ({ ...prev, loading: false }));
+    }
+  }, []);
 
-      try {
-        if (useWebSocket) {
-          // Use WebSocket
-          const response = await sendWsCommand({
-            cmd: "get_storage",
-            fs: fs,
-            path,
-          });
-          setStorageInfo({
-            total: response.total || 0,
-            used: response.used || 0,
-            free: response.free || 0,
-            loading: false,
-          });
-        } else {
-          // Use HTTP
-          const mdnsHostname = config?.hostname || config?.deviceName;
-          const storageUrl = buildApiUrl(
-            `/api/storage?fs=${encodeURIComponent(fs)}&path=${encodeURIComponent(path)}`,
-            mdnsHostname
-          );
-          const response = await fetchWithRetry(storageUrl);
-          const data = await response.json();
-          setStorageInfo({
-            total: data.total || 0,
-            used: data.used || 0,
-            free: data.free || 0,
-            loading: false,
-          });
-        }
-      } catch (err) {
-        console.error(`💾 Failed to fetch storage info: ${err.message}`);
-        setStorageInfo((prev) => ({ ...prev, loading: false }));
-      }
-    },
-    [fileSystem, currentPath, fetchWithRetry, useWebSocket, sendWsCommand, config]
-  );
-
-  // Fetch files with retry and better error handling
+  // Open a folder. "/" is the list of disks.
   const fetchFiles = useCallback(
-    async (path = currentPath, fs = fileSystem) => {
+    async (path) => {
       const seq = (listSeqRef.current += 1);
       setLoading(true);
       setError(null);
-
       try {
-        if (useWebSocket) {
-          // Use WebSocket
-          const response = await sendWsCommand({
-            cmd: "list_files",
-            fs: fs,
-            path: path,
-          });
-          if (seq !== listSeqRef.current) return;
-          const listed = response.files || [];
-          if (path === "/") setVolumes(listed.filter((file) => file.isDirectory));
-          setFiles(listed);
-          setCurrentPath(path);
-          setFileSystem(fs);
-          fetchStorageInfo(fs, path);
-          return listed;
-        } else {
-          // Use HTTP
-          const mdnsHostname = config?.hostname || config?.deviceName;
-          const filesUrl = buildApiUrl(
-            `/api/files?fs=${fs}&path=${encodeURIComponent(path)}`,
-            mdnsHostname
-          );
-          const response = await fetchWithRetry(filesUrl);
-
-          const data = await response.json();
-          if (seq !== listSeqRef.current) return;
-          const listed = data.files || [];
-          if (path === "/") setVolumes(listed.filter((file) => file.isDirectory));
-          setFiles(listed);
-          setCurrentPath(path);
-          setFileSystem(fs);
-          fetchStorageInfo(fs, path);
-          return listed;
-        }
+        const { files: listed } = await listFiles(path);
+        if (seq !== listSeqRef.current) return undefined;
+        if (path === "/") setVolumes(listed.filter((file) => file.isDirectory));
+        setFiles(listed);
+        setCurrentPath(path);
+        fetchStorageInfo(path);
+        return listed;
       } catch (err) {
-        if (seq !== listSeqRef.current) return;
-        let errorMsg = "Failed to load files";
-        if (
-          err.message === "Request timed out" ||
-          err.message.includes("timed out")
-        ) {
-          errorMsg = "Device is busy. Please wait a moment and try again.";
-        } else if (
-          err.message.includes("NetworkError") ||
-          err.message.includes("fetch") ||
-          err.message.includes("WebSocket")
-        ) {
-          errorMsg = "Cannot connect to device. Check your connection.";
-        } else {
-          errorMsg = `Failed to load files: ${err.message}`;
-        }
-        setError(errorMsg);
+        if (seq !== listSeqRef.current) return undefined;
+        setError(
+          err.status === 0
+            ? "Cannot reach the server. Check your connection."
+            : `Failed to load files: ${err.message}`
+        );
         console.error("📁 Error fetching files:", err);
+        return undefined;
       } finally {
         if (seq === listSeqRef.current) setLoading(false);
       }
     },
-    [fetchStorageInfo, fetchWithRetry, useWebSocket, sendWsCommand, config]
+    [fetchStorageInfo]
   );
 
   // Handle file click
@@ -713,9 +236,9 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
         (currentPath.endsWith("/")
           ? currentPath + file.name
           : currentPath + "/" + file.name);
-      fetchFiles(newPath, fileSystem);
+      fetchFiles(newPath);
     } else if (!picking) {
-      openFileWithAuth(file);
+      openFile(file);
     }
   };
 
@@ -730,30 +253,10 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
     setError(null);
 
     try {
-      if (useWebSocket) {
-        // Use WebSocket
-        await sendWsCommand({
-          cmd: "mkdir",
-          fs: fileSystem,
-          path: currentPath,
-          name: newFolderDialog.folderName.trim(),
-        });
-      } else {
-        // Use HTTP
-        const mdnsHostname = config?.hostname || config?.deviceName;
-        const mkdirUrl = buildApiUrl("/api/files/mkdir", mdnsHostname);
-        await fetchWithRetry(mkdirUrl, {
-          method: "POST",
-          body: JSON.stringify({
-            fs: fileSystem,
-            path: currentPath,
-            name: newFolderDialog.folderName.trim(),
-          }),
-        });
-      }
+      await makeFolder(currentPath, newFolderDialog.folderName.trim());
 
       setNewFolderDialog({ open: false, folderName: "" });
-      fetchFiles(currentPath, fileSystem);
+      fetchFiles(currentPath);
       setInfo(`Created folder ${newFolderDialog.folderName.trim()}`);
     } catch (err) {
       setError(`Failed to create folder: ${err.message}`);
@@ -804,30 +307,10 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
     if (!renameDialog.file || !renameDialog.newName.trim()) return;
 
     try {
-      if (useWebSocket) {
-        // Use WebSocket
-        await sendWsCommand({
-          cmd: "rename_file",
-          fs: fileSystem,
-          oldPath: renameDialog.file.path,
-          newName: renameDialog.newName.trim(),
-        });
-      } else {
-        // Use HTTP
-        const mdnsHostname = config?.hostname || config?.deviceName;
-        const renameUrl = buildApiUrl(
-          `/api/files/rename?fs=${encodeURIComponent(
-            fileSystem
-          )}&oldPath=${encodeURIComponent(
-            renameDialog.file.path
-          )}&newName=${encodeURIComponent(renameDialog.newName.trim())}`,
-          mdnsHostname
-        );
-        await fetchWithRetry(renameUrl, { method: "POST" });
-      }
+      await renameFile(renameDialog.file.path, renameDialog.newName.trim());
 
       setRenameDialog({ open: false, file: null, newName: "" });
-      fetchFiles(currentPath, fileSystem);
+      fetchFiles(currentPath);
       setInfo(`Renamed to ${renameDialog.newName.trim()}`);
     } catch (err) {
       setError(`Failed to rename file: ${err.message}`);
@@ -838,28 +321,12 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
   const handleDeleteSubmit = async () => {
     try {
       for (const file of deleteDialog.files) {
-        if (useWebSocket) {
-          // Use WebSocket
-          await sendWsCommand({
-            cmd: "delete_file",
-            fs: fileSystem,
-            path: file.path,
-          });
-        } else {
-          // Use HTTP
-          const mdnsHostname = config?.hostname || config?.deviceName;
-          const deleteUrl = buildApiUrl(
-            `/api/files/delete?fs=${encodeURIComponent(
-              fileSystem
-            )}&path=${encodeURIComponent(file.path)}`,
-            mdnsHostname
-          );
-          await fetchWithRetry(deleteUrl, { method: "POST" });
-        }
+        // eslint-disable-next-line no-await-in-loop
+        await deleteFile(file.path);
       }
 
       setDeleteDialog({ open: false, files: [] });
-      fetchFiles(currentPath, fileSystem);
+      fetchFiles(currentPath);
       setInfo(
         `${deleteDialog.files.length} ${
           deleteDialog.files.length === 1 ? "file" : "files"
@@ -889,18 +356,21 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
       for (const file of picked) {
         setUploadProgress(0);
         setUploadLabel(picked.length > 1 ? `${file.name} (${done + 1} of ${picked.length})` : file.name);
+        const transfer = uploadFile(currentPath, file, setUploadProgress);
+        uploadRef.current = transfer;
         // eslint-disable-next-line no-await-in-loop
-        await uploadViaMedia(file);
+        await transfer.done;
         done += 1;
       }
       setInfo(done === 1 ? `Uploaded ${picked[0].name}` : `Uploaded ${done} files`);
     } catch (err) {
       setError(`Upload failed${done ? ` after ${done} of ${picked.length} files` : ""}: ${err.message}`);
     } finally {
+      uploadRef.current = null;
       setIsUploading(false);
       setUploadProgress(0);
       setUploadLabel("");
-      fetchFiles(currentPath, fileSystem);
+      fetchFiles(currentPath);
     }
   };
 
@@ -920,11 +390,11 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
     if (currentPath === "/") return;
     const volume = volumeFor(currentPath);
     if (!volume || currentPath === volume.path) {
-      fetchFiles("/", fileSystem);
+      fetchFiles("/");
       return;
     }
     const parentPath = currentPath.substring(0, currentPath.lastIndexOf("/")) || "/";
-    fetchFiles(parentPath.length < volume.path.length ? volume.path : parentPath, fileSystem);
+    fetchFiles(parentPath.length < volume.path.length ? volume.path : parentPath);
   };
 
   // Load the root listing when the browser opens. Later device-info
@@ -937,11 +407,11 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
     if (!config) return;
     if (openedRef.current) return;
     openedRef.current = true;
-    fetchFiles("/", "disk").then(async (listed) => {
+    fetchFiles("/").then(async (listed) => {
       const home = (listed || []).find((file) => file.home && file.path);
       // A folder chosen last time may be gone. Home is the fallback.
-      if (startPath && (await fetchFiles(startPath, "disk"))) return;
-      if (home) fetchFiles(home.path, "disk");
+      if (startPath && (await fetchFiles(startPath))) return;
+      if (home) fetchFiles(home.path);
     });
   }, [deviceOnline, config, fetchFiles, startPath]);
 
@@ -951,7 +421,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
   const fileKind = (file, disk) => kindOf(file, disk, theme.palette.primary.main);
 
   const atRoot = currentPath === "/";
-  const busy = loading || isUploading || isDownloading;
+  const busy = loading || isUploading;
   const currentVolume = volumeFor(currentPath);
   const folderName = atRoot
     ? "Disks"
@@ -1127,7 +597,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
               <React.Fragment key={crumb.path}>
                 {index > 0 ? <ChevronRightRoundedIcon sx={{ fontSize: 16, color: "rgba(255,255,255,0.35)", flex: "0 0 auto" }} /> : null}
                 <ButtonBase
-                  onClick={() => fetchFiles(crumb.path, fileSystem)}
+                  onClick={() => fetchFiles(crumb.path)}
                   disabled={last}
                   aria-current={last ? "page" : undefined}
                   sx={{
@@ -1213,7 +683,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
         {picking ? null : (
           <Tooltip title="Refresh">
             <span>
-              <IconButton aria-label="Refresh" size="small" onClick={() => fetchFiles(currentPath, fileSystem)} disabled={busy}>
+              <IconButton aria-label="Refresh" size="small" onClick={() => fetchFiles(currentPath)} disabled={busy}>
                 <RefreshRoundedIcon fontSize="small" />
               </IconButton>
             </span>
@@ -1413,23 +883,17 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
       </Box>
 
       {/* Transfers and storage */}
-      {isUploading || isDownloading ? (
+      {isUploading ? (
         <Box sx={{ flex: "0 0 auto" }}>
           <Box sx={{ display: "flex", justifyContent: "space-between", gap: 1, mb: 0.5, fontSize: "0.75rem", color: MUTED }}>
-            <Typography noWrap sx={{ fontSize: "inherit" }}>
-              {isUploading
-                ? `Uploading ${uploadLabel}`
-                : downloadIndeterminate || downloadProgress < 100
-                ? `Loading ${downloadingFileName}`
-                : `Opening ${downloadingFileName}`}
-            </Typography>
+            <Typography noWrap sx={{ fontSize: "inherit" }}>{`Uploading ${uploadLabel}`}</Typography>
             <Typography sx={{ fontSize: "inherit", fontVariantNumeric: "tabular-nums", flex: "0 0 auto" }}>
-              {isUploading ? `${uploadProgress}%` : downloadIndeterminate ? "" : `${downloadProgress}%`}
+              {`${uploadProgress}%`}
             </Typography>
           </Box>
           <LinearProgress
-            variant={isDownloading && downloadIndeterminate ? "indeterminate" : "determinate"}
-            value={isUploading ? uploadProgress : downloadIndeterminate ? undefined : downloadProgress}
+            variant="determinate"
+            value={uploadProgress}
             sx={{ height: 4, borderRadius: 2, bgcolor: "rgba(255,255,255,0.1)", "& .MuiLinearProgress-bar": { borderRadius: 2 } }}
           />
         </Box>
@@ -1508,7 +972,7 @@ const FileBrowserComponent = ({ config, deviceOnline, controlWs, onPickFolder, o
         {contextMenu.file && !contextMenu.file.isDirectory ? (
           <MenuItem
             onClick={() => {
-              downloadFileWithAuth(contextMenu.file);
+              downloadFile(contextMenu.file);
               handleContextMenuClose();
             }}
           >

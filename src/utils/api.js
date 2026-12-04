@@ -1,8 +1,8 @@
-import { getAuthHeader, getAuthToken } from "./auth";
+import { clearAuthToken, getAuthHeader, getAuthToken } from "./auth";
 
 const normalizeProtocol = (protocol) => {
   if (!protocol) return "";
-  // Accept "http", "http:", "https", "https:" (same for ws/wss)
+  // Accept "http", "http:", "https", "https:"
   return protocol.endsWith(":") ? protocol : `${protocol}:`;
 };
 
@@ -27,8 +27,8 @@ const hostOrNull = (name) => {
 };
 
 // The dashboard dev server also listens on 3000. Opening it by this
-// computer's LAN address is not the device, so API and sockets stay pointed
-// at the device host.
+// computer's LAN address is not the device, so the API stays pointed at the
+// device host.
 const apiPort = () =>
   process.env.REACT_APP_API_PORT ||
   (process.env.NODE_ENV === "development" ? "8080" : "80");
@@ -97,82 +97,8 @@ export const getApiUrl = () => {
 };
 
 /**
- * Get the WebSocket base URL
- * Converts HTTP protocol to WebSocket protocol
- * @param {string} mdnsHostname - Optional mDNS hostname
- * @returns {string} The WebSocket base URL
- */
-export const getWebSocketUrl = (mdnsHostname = null) => {
-  const hasForcedApiHost = Boolean(process.env.REACT_APP_API_HOST);
-  let protocol = normalizeProtocol(
-    process.env.REACT_APP_WS_PROTOCOL ||
-      // If we're explicitly pointing at a device host, default to WS (not WSS)
-      // even when the dashboard is served over HTTPS.
-      (hasForcedApiHost
-        ? "ws:"
-        : window.location.protocol === "https:"
-        ? "wss:"
-        : "ws:")
-  );
-  // Browsers block ws:// from https:// pages. If we're on https, force wss://
-  // to avoid Mixed Content / SecurityError spam.
-  if (window.location.protocol === "https:" && protocol === "ws:") {
-    protocol = "wss:";
-  }
-
-  // When the UI is served from the device, always use same-origin.
-  // This keeps control/camera sockets working even if the device hostname changes.
-  if (isDeviceHostedOrigin()) {
-    return `${protocol}//${window.location.host}`;
-  }
-
-  // The built dashboard on localhost is this server. Players still pass the
-  // device hostname, and the production port defaults to 80, so a media
-  // socket would leave the port the page is actually on. The dev server on
-  // :3000 is left alone so it can keep talking to the API.
-  if (!isDevServerOrigin() && !hasForcedApiHost) {
-    const pageHost = (window.location.hostname || "").toLowerCase();
-    if (
-      pageHost === "localhost" ||
-      pageHost === "127.0.0.1" ||
-      pageHost === "::1"
-    ) {
-      return `${protocol}//${window.location.host}`;
-    }
-  }
-
-  // If an API host is explicitly forced, prefer it over any passed hostname.
-  // This keeps WS behavior consistent with HTTP requests when the dashboard is
-  // served from a different origin (e.g. livingroom.cloud).
-  const forcedHost = process.env.REACT_APP_API_HOST;
-
-  // Same rationale as getApiUrl(): on HTTPS pages, do not attempt ws:// to a
-  // forced host (it will be blocked). Prefer same-origin wss:// instead.
-  const canUseForcedHost =
-    Boolean(forcedHost) &&
-    !(
-      window.location.protocol === "https:" &&
-      normalizeProtocol(process.env.REACT_APP_WS_PROTOCOL || "ws:") === "ws:"
-    );
-
-  // Use the hostname as given. Callers may already pass a full name.
-  // Otherwise use environment variables, falling back to the current page host.
-  const hostname =
-    (canUseForcedHost ? forcedHost : null) || hostOrNull(mdnsHostname) || null;
-
-  // If we're not forcing a host, use window.location.host so port matches the
-  // current origin (important for https :443).
-  if (!hostname) {
-    return `${protocol}//${window.location.host}`;
-  }
-
-  const port = apiPort();
-  return `${protocol}//${hostname}:${port}`;
-};
-
-/**
  * Build a full API URL
- * @param {string} path - The API endpoint path (e.g., "/config", "/camera/snapshot")
+ * @param {string} path - The API endpoint path (e.g., "/api/info")
  * @param {string} mdnsHostname - Optional mDNS hostname to use instead of default hostname
  * @returns {string} The full API URL
  */
@@ -199,34 +125,6 @@ export const buildApiUrl = (path, mdnsHostname = null) => {
 };
 
 /**
- * Build a full WebSocket URL
- * @param {string} path - The WebSocket endpoint path (e.g., "/ws/media", "/ws/control")
- * @param {string} mdnsHostname - Optional mDNS hostname
- * @returns {string} The full WebSocket URL
- */
-export const buildWebSocketUrl = (path, mdnsHostname = null) => {
-  const wsUrl = getWebSocketUrl(mdnsHostname);
-  let url = `${wsUrl}${path}`;
-
-  // WebSocket API doesn't allow setting custom headers.
-  // The WebSocket API cannot set headers, so the token travels in the query string.
-  const token = getAuthToken();
-
-  // Only add token parameter if we have a valid token
-  if (
-    token &&
-    token !== "null" &&
-    token !== "undefined" &&
-    token.trim() !== ""
-  ) {
-    const sep = url.includes("?") ? "&" : "?";
-    url = `${url}${sep}token=${encodeURIComponent(token)}`;
-  }
-
-  return url;
-};
-
-/**
  * Get default fetch options with authentication headers
  * @param {Object} options - Additional fetch options to merge
  * @returns {Object} Fetch options with auth headers
@@ -249,3 +147,66 @@ export const getFetchOptions = (options = {}) => {
     headers,
   };
 };
+
+// The server answers 401 when it wants a sign-in: the token is missing, a
+// day old, or the password has changed. The app listens for this to show
+// the sign-in window again.
+export const UNAUTHORIZED_EVENT = "livingroom:unauthorized";
+
+function reportUnauthorized() {
+  clearAuthToken();
+  try {
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Call the API and read the JSON it answers with.
+ * Throws an Error that carries the server's message and the HTTP status.
+ * @param {string} path - The endpoint, such as "/api/info"
+ * @param {Object} options - fetch options, plus timeoutMs (default 10000)
+ */
+export async function apiJson(path, options = {}) {
+  const { timeoutMs = 10000, signal, ...rest } = options;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort();
+  if (signal) signal.addEventListener("abort", onAbort, { once: true });
+  let res;
+  try {
+    res = await fetch(
+      `${getApiUrl()}${path}`,
+      getFetchOptions({ ...rest, signal: controller.signal })
+    );
+  } catch (err) {
+    const failure = new Error(
+      err?.name === "AbortError" && !signal?.aborted ? "Request timed out" : "Cannot reach the server"
+    );
+    failure.status = 0;
+    throw failure;
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", onAbort);
+  }
+  if (res.status === 401) reportUnauthorized();
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const failure = new Error(body?.error || `HTTP ${res.status}`);
+    failure.status = res.status;
+    failure.body = body;
+    throw failure;
+  }
+  return body;
+}
+
+/**
+ * Add the sign-in token to an address the browser loads by itself. A player,
+ * a link, or a new tab cannot send a header, so the token rides in the query.
+ */
+export function withToken(url) {
+  const token = getAuthToken();
+  if (!token || token === "null" || token === "undefined") return url;
+  return `${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+}
