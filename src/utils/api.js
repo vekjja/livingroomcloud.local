@@ -153,6 +153,22 @@ export const getFetchOptions = (options = {}) => {
 // the sign-in window again.
 export const UNAUTHORIZED_EVENT = "livingroom:unauthorized";
 
+// When the dashboard is opened through livingroom.cloud, the relay in
+// between can also answer 401: its own session ran out. That is not this
+// device asking for its password, so the page goes back to the site, which
+// signs the person in again and returns them here.
+let returningToSite = false;
+
+function returnToSite(address) {
+  if (returningToSite) return;
+  returningToSite = true;
+  try {
+    window.location.assign(address);
+  } catch {
+    // ignore
+  }
+}
+
 function reportUnauthorized() {
   clearAuthToken();
   try {
@@ -190,7 +206,11 @@ export async function apiJson(path, options = {}) {
     clearTimeout(timer);
     if (signal) signal.removeEventListener("abort", onAbort);
   }
-  if (res.status === 401) reportUnauthorized();
+  if (res.status === 401) {
+    const relayLogin = res.headers.get("X-Relay-Login");
+    if (relayLogin) returnToSite(relayLogin);
+    else reportUnauthorized();
+  }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const failure = new Error(body?.error || `HTTP ${res.status}`);

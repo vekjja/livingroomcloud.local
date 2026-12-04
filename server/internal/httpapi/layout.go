@@ -27,8 +27,10 @@ type Layout struct {
 	UpdateToken string
 	// UpdateAPI replaces the GitHub API address. Empty is api.github.com.
 	UpdateAPI string
-	Music     fsys.Library
-	Videos    fsys.Library
+	// Relay is the relay used for remote access. Empty is the public one.
+	Relay  string
+	Music  fsys.Library
+	Videos fsys.Library
 }
 
 // DefaultLayout follows the host home directory.
@@ -44,6 +46,7 @@ func DefaultLayout() Layout {
 		Dashboard:  dashboardDir(home),
 		UpdateRepo: envOr("LIVINGROOM_UPDATE_REPO", update.DefaultRepo),
 		UpdateAPI:  os.Getenv("LIVINGROOM_UPDATE_API"),
+		Relay:      os.Getenv("LIVINGROOM_RELAY"),
 		Music: fsys.Library{
 			Name:    "Music",
 			Path:    musicPath,
@@ -90,6 +93,9 @@ func ApplyHost(layout Layout, host config.Host) Layout {
 	}
 	if host.UpdateToken != "" {
 		layout.UpdateToken = host.UpdateToken
+	}
+	if host.RelayURL != "" {
+		layout.Relay = host.RelayURL
 	}
 	return layout
 }

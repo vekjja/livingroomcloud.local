@@ -13,6 +13,8 @@ import (
 	"os"
 	"strconv"
 	"sync"
+
+	"livingroom.cloud/server/internal/remote"
 )
 
 // logRotateBytes is the size at which the log file is copied aside and cleared.
@@ -147,6 +149,11 @@ func queryLimit(r *http.Request, key string, fallback, ceiling int64) int64 {
 }
 
 func clientIP(r *http.Request) string {
+	// A request that came through the relay has the relay as its peer. The
+	// browser's own address is what a sign-in lockout has to count.
+	if ip := remote.ClientIP(r); ip != "" {
+		return ip
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr

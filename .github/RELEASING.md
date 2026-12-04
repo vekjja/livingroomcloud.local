@@ -8,6 +8,7 @@ offers it as an update within twelve hours.
 - [Cut a release](#cut-a-release)
 - [Write the release notes](#write-the-release-notes)
 - [Choose the version](#choose-the-version)
+- [Releases that involve livingroom.cloud](#releases-that-involve-livingroomcloud)
 - [Pre-releases](#pre-releases)
 - [Hotfixes](#hotfixes)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -134,6 +135,26 @@ A build that is not a release is named after the last release and its distance
 from it. Three commits after `v0.2.0`, [`scripts/version.sh`](../scripts/version.sh)
 prints `0.2.0+3.gabc1234`. A device running that build is not offered `0.2.0`,
 and is offered `0.2.1`.
+
+## Releases that involve livingroom.cloud
+
+Remote access makes a device talk to the relay at livingroom.cloud, which is
+released from [its own repository](https://github.com/vekjja/livingroom.cloud)
+with its own version numbers. The two are not kept in step. What matters is
+the protocol between them, which has a version of its own.
+
+- **Most releases have nothing to do with it.** A change to the library, the
+  player, or Wi-Fi needs nothing from livingroom.cloud.
+- **Only add to what the device says to the relay.** A new header or a new
+  field is fine: the relay ignores what it does not know. Do not rename or
+  remove anything a released relay reads.
+- **When both sides change, livingroom.cloud is released first.** The relay is
+  made to accept the old way and the new, deployed, and only then is the
+  device that uses the new way released. A device is updated when its owner
+  gets round to it, so the relay always has older devices to serve.
+- **Say so in the notes below the `---` line** when a release needs a
+  particular livingroom.cloud release, and add a row to the table in
+  [docs/versions.md](https://github.com/vekjja/livingroom.cloud/blob/main/docs/versions.md).
 
 ## Pre-releases
 
