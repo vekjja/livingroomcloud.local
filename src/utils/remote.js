@@ -1,0 +1,34 @@
+import { apiJson } from "./api";
+
+// Remote access: reaching this dashboard from outside the home network,
+// through livingroom.cloud.
+
+export const fetchRemote = (options) => apiJson("/api/remote", options);
+
+export const setRemoteEnabled = (enabled) =>
+  apiJson("/api/remote", { method: "POST", body: JSON.stringify({ enabled }) });
+
+// Asks for a code to type in at livingroom.cloud. It links the device to
+// the account of whoever enters it.
+export const requestPairing = () => apiJson("/api/remote/pairing", { method: "POST", timeoutMs: 20000 });
+
+export const unlinkRemote = () => apiJson("/api/remote/unlink", { method: "POST", timeoutMs: 20000 });
+
+// What the switch row says under its label.
+export function remoteSummary(status) {
+  if (!status) return "Checking…";
+  if (!status.enabled) return "Off · only devices on your network can open this dashboard";
+  switch (status.state) {
+    case "online":
+      return status.linked ? "On · connected" : "On · connected, not linked to an account yet";
+    case "connecting":
+      return "On · connecting…";
+    default:
+      return `On · not connected. ${status.error || "Trying again"}`;
+  }
+}
+
+// The address without the "https://", as people say it.
+export function plainAddress(url) {
+  return String(url || "").replace(/^https?:\/\//, "");
+}

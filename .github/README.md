@@ -17,6 +17,7 @@ on your own network.
 [How it works](#how-it-works) ·
 [Run it locally](#run-it-locally) ·
 [Install on a Pi](#install-on-a-raspberry-pi) ·
+[Remote access](#remote-access) ·
 [Configuration](#configuration) ·
 [Releases](#releases-and-updates)
 
@@ -31,6 +32,12 @@ subscription, and nothing leaves your network.
 The dashboard is a board of cards. Open the ones you use, drag and resize them,
 and the layout is remembered.
 
+| You want to | Start here |
+| --- | --- |
+| **Use one that is already set up** | Open `http://livingroomcloud.local` on its network. To reach it from elsewhere, see [Remote access](#remote-access). |
+| **Set one up on a Raspberry Pi** | [Install on a Raspberry Pi](#install-on-a-raspberry-pi), then [Wi-Fi at startup](#wi-fi-at-startup). |
+| **Work on the code** | [Run it locally](#run-it-locally), [Working on it](#working-on-it) for remote access, and [RELEASING.md](RELEASING.md) for how a change reaches devices. |
+
 ## Features
 
 | | |
@@ -42,6 +49,7 @@ and the layout is remembered.
 | 📶 **Wi-Fi setup** | Join a network from the dashboard, or turn the Pi into its own access point so devices connect to it directly where there is no router. When no saved network can be joined, the Pi shares that access point by itself so you can reach it and choose one. A network it has joined before is rejoined in one tap, without typing the password again. |
 | 📊 **System cards** | Processor, memory, network, and storage at a glance, a live log viewer, and the queue of video conversions. |
 | ⬆️ **Updates from the dashboard** | The Pi finds new releases on its own and offers to install them. Operating system packages update from the same screen, with a progress bar. |
+| 🌍 **Remote access** | Turn it on in Settings, link the device to your account at [livingroom.cloud](https://livingroom.cloud) with a code, and the same dashboard opens from anywhere. Nothing to set up on your router. Off until you turn it on. |
 | 🔒 **Optional sign-in** | Turn on a username and password in Settings to keep the dashboard private on a shared network. |
 
 ## How it works
@@ -53,6 +61,7 @@ four programs that provisioning installs next to it.
 flowchart LR
     browser["Browser<br/>phone · laptop · TV"]
     releases["GitHub Releases"]
+    relay["livingroom.cloud<br/>relay"]
 
     subgraph pi["Raspberry Pi"]
         server["livingroom<br/>Go server"]
@@ -72,6 +81,7 @@ flowchart LR
     server --- qbit
     server --- nm
     server -. "checks twice a day" .-> releases
+    server -. "remote access, when on" .-> relay
 ```
 
 | Path | What it holds |
@@ -174,6 +184,73 @@ password changes.
   out of the dashboard. It does not hide the password from someone who can
   read the network's traffic.
 
+## Remote access
+
+Open the dashboard from anywhere by signing in at
+[livingroom.cloud](https://livingroom.cloud). It is off until you turn it on.
+
+### Set it up
+
+**At home, on the dashboard:**
+
+1. Open **Settings**, then **Network**, and find **Remote access**.
+2. Turn on **Reach this device from outside your network**. The Pi connects
+   out to `cloud.livingroom.cloud` and stays connected. Nothing is opened on
+   your router.
+3. Choose **Get a code**. The Pi shows a code like `ABCD-EFGH` and a QR code.
+   It is good for ten minutes and works once.
+
+**In any browser, on any network:**
+
+4. Go to <https://livingroom.cloud> and sign in with Google, or scan the QR
+   code with a phone.
+5. Enter the code under **Add a device**.
+6. Choose **Open**. It is the same dashboard, served by the Pi.
+
+After that, signing in at livingroom.cloud and choosing **Open** is all it
+takes.
+
+### What to know
+
+- **Only the linked account gets in.** Until a code is entered the Pi is
+  connected but nobody can reach it.
+- **It can only be changed from home.** The switch, the code, and **Unlink**
+  are refused when the dashboard is opened from outside, so somebody who gets
+  in remotely cannot lock you out or move the device to their account.
+- **Sign-in still applies.** With a username and password set under Security,
+  the dashboard asks for them remotely too.
+- **Films use your upload speed.** Everything watched remotely leaves your home
+  connection first.
+- **An update may be asked for.** If the dashboard says the device needs an
+  update before it can be reached from outside, install it under Settings,
+  About, at home. Updates do not come through the relay.
+
+The Pi keeps a key in `remote.json` in its data folder. That key is the
+device: delete the file and it becomes a new one that has to be linked again.
+
+### Working on it
+
+The website and the relay live in
+[vekjja/livingroom.cloud](https://github.com/vekjja/livingroom.cloud). The
+device's side is [`server/internal/remote`](../server/internal/remote): the
+key, the connection to the relay, and the code and unlink requests. Its tests
+run against a stand-in relay, so they need no network:
+
+```sh
+cd server && go test ./internal/remote/
+```
+
+To try the whole flow on one machine, run a relay and the site from a
+livingroom.cloud checkout, and point this server at that relay:
+
+```sh
+LIVINGROOM_RELAY=http://relay.localhost:8090 pnpm dev
+```
+
+The other two commands, and the design, are in that repository's
+[README](https://github.com/vekjja/livingroom.cloud#all-three-on-one-machine)
+and [docs/remote-access.md](https://github.com/vekjja/livingroom.cloud/blob/main/docs/remote-access.md).
+
 ## Configuration
 
 The server reads `livingroomcloud.config` from the folder it starts in, then
@@ -207,6 +284,7 @@ use another file. Every setting is optional.
 | `qbitUrl`, `qbitUser`, `qbitPassword` | none | Where qBittorrent's WebUI is and how to sign in. |
 | `updateRepo` | `vekjja/livingroomcloud.local` | GitHub repository releases come from, as `owner/name`. |
 | `updateToken` | none | GitHub token with read access. Needed only for a private repository. |
+| `relayUrl` | `https://cloud.livingroom.cloud` | The relay used for remote access. `LIVINGROOM_RELAY` in the environment sets it too. |
 
 </details>
 
@@ -252,6 +330,24 @@ release, and nobody creates the tag by hand.
 [**RELEASING.md**](RELEASING.md) has the whole process: the branches, writing
 the release notes, choosing a version, pre-releases, hotfixes, and what to do
 when a release goes wrong.
+
+### Versions and livingroom.cloud
+
+The server and the dashboard are one version: they ship in one bundle, and the
+dashboard opened remotely is served by the device itself.
+
+The website and relay at livingroom.cloud have **their own version numbers**,
+and the two are not kept in step. What a device and the relay say to each other
+is a protocol with a version of its own, `1` today.
+
+| Device | livingroom.cloud | Protocol |
+| --- | --- | --- |
+| 0.3.0 and later | 0.5.0 and later | 1 |
+
+The relay keeps serving older devices, because a device is only updated when
+its owner taps Update. If a device ever becomes too old, the relay says so and
+the dashboard asks for an update. The rules are in
+[docs/versions.md](https://github.com/vekjja/livingroom.cloud/blob/main/docs/versions.md).
 
 ### How a device updates
 

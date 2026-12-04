@@ -26,6 +26,7 @@ import (
 	"livingroom.cloud/server/internal/auth"
 	"livingroom.cloud/server/internal/config"
 	"livingroom.cloud/server/internal/fsys"
+	"livingroom.cloud/server/internal/remote"
 	"livingroom.cloud/server/internal/system"
 	"livingroom.cloud/server/internal/torrents"
 	"livingroom.cloud/server/internal/update"
@@ -51,11 +52,14 @@ type Server struct {
 	Auth   *auth.Service
 	Files  *fsys.Roots
 	// Data is the server's own folder: settings, converted videos, the log.
-	Data      string
-	Host      *system.Host
-	Videos    *videos.Library
-	Torrents  *torrents.Client
-	Updates   *update.Manager
+	Data     string
+	Host     *system.Host
+	Videos   *videos.Library
+	Torrents *torrents.Client
+	Updates  *update.Manager
+	// Remote keeps the connection that makes the dashboard reachable from
+	// outside the network, when the owner has turned that on.
+	Remote    *remote.Client
 	LogFile   string
 	Dashboard string
 	// Reboot restarts the machine. Tests replace it.
@@ -124,6 +128,16 @@ func New(layout Layout) (*Server, error) {
 	}
 	s.Updates = newUpdates(layout, dataAbs, dash, s.requestRestart)
 	s.Auth = auth.New(store.Auth)
+	s.Remote, err = remote.New(remote.Options{
+		File:    filepath.Join(dataAbs, "remote.json"),
+		Relay:   layout.Relay,
+		Name:    s.deviceName,
+		Version: system.Version,
+	})
+	if err != nil {
+		stop()
+		return nil, err
+	}
 	s.refreshDisks()
 	if s.Torrents != nil && s.Videos != nil {
 		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
@@ -132,6 +146,7 @@ func New(layout Layout) (*Server, error) {
 		defer close(s.stopped)
 		go s.maintainTorrents(ctx)
 		go s.Updates.Run(ctx)
+		go s.Remote.Run(ctx, s.Handler())
 		s.Videos.Run(ctx)
 	}()
 	slog.Info("🏠 living room cloud ready", "data", dataAbs, "dashboard", dash, "libraries", roots.Paths(), "ffmpeg", videos.HasFFmpeg())
@@ -265,6 +280,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/update/install", s.authed(s.updateInstall))
 	mux.HandleFunc("POST /api/update/system", s.authed(s.updateSystem))
 	mux.HandleFunc("POST /api/restart", s.authed(s.restartDevice))
+	mux.HandleFunc("GET /api/remote", s.authed(s.remoteStatus))
+	mux.HandleFunc("POST /api/remote", s.authed(s.localOnly(s.setRemote)))
+	mux.HandleFunc("POST /api/remote/pairing", s.authed(s.localOnly(s.remotePairing)))
+	mux.HandleFunc("POST /api/remote/unlink", s.authed(s.localOnly(s.remoteUnlink)))
 	if s.Dashboard != "" {
 		mux.Handle("GET /", s.dashboard())
 	}

@@ -33,6 +33,9 @@ type Host struct {
 	// UpdateToken is only needed when that repository is private.
 	UpdateRepo  string `json:"updateRepo"`
 	UpdateToken string `json:"updateToken"`
+	// RelayURL is the relay that makes the dashboard reachable from outside
+	// the network, once remote access is turned on in Settings.
+	RelayURL string `json:"relayUrl"`
 }
 
 // Resolve finds the config file.
@@ -98,6 +101,7 @@ func Read(path string) (Host, error) {
 	host.QbitUser = strings.TrimSpace(host.QbitUser)
 	host.UpdateRepo = strings.TrimSpace(host.UpdateRepo)
 	host.UpdateToken = strings.TrimSpace(host.UpdateToken)
+	host.RelayURL = strings.TrimSpace(host.RelayURL)
 	return host, nil
 }
 

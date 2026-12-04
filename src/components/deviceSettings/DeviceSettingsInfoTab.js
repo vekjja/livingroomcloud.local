@@ -18,6 +18,7 @@ import NetworkInfoCard from "./NetworkInfoCard";
 import ChipInfoCard from "./ChipInfoCard";
 import AuthInfoCard from "./AuthInfoCard";
 import WifiCard from "./WifiCard";
+import RemoteAccessCard from "./RemoteAccessCard";
 import CustomizationCard from "./CustomizationCard";
 import UpdatePanel from "../update/UpdatePanel";
 import { MUTED, formatUptime } from "./settingsUi";
@@ -199,6 +200,7 @@ export default function DeviceSettingsInfoTab({
       {current === "network" ? (
         <>
           <WifiCard />
+          <RemoteAccessCard />
           <NetworkInfoCard deviceInfo={deviceInfo} config={config} />
         </>
       ) : null}
