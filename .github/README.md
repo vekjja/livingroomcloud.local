@@ -7,9 +7,9 @@
 A personal media server for a Raspberry Pi. Your videos, your music, your files,
 on your own network.
 
-[![Build](https://github.com/vekjja/livingroom.cloud/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/vekjja/livingroom.cloud/actions/workflows/build.yml)
-[![Release](https://img.shields.io/github/v/release/vekjja/livingroom.cloud?sort=semver&label=release)](https://github.com/vekjja/livingroom.cloud/releases/latest)
-[![Go](https://img.shields.io/github/go-mod/go-version/vekjja/livingroom.cloud?filename=server%2Fgo.mod&logo=go&logoColor=white)](../server/go.mod)
+[![Build](https://github.com/vekjja/livingroomcloud.local/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/vekjja/livingroomcloud.local/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/vekjja/livingroomcloud.local?sort=semver&label=release)](https://github.com/vekjja/livingroomcloud.local/releases/latest)
+[![Go](https://img.shields.io/github/go-mod/go-version/vekjja/livingroomcloud.local?filename=server%2Fgo.mod&logo=go&logoColor=white)](../server/go.mod)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)](../package.json)
 [![Raspberry Pi](https://img.shields.io/badge/Raspberry%20Pi-5%20%C2%B7%204%20%C2%B7%20Zero%202%20W-C51A4A?logo=raspberrypi&logoColor=white)](#install-on-a-raspberry-pi)
 
@@ -205,7 +205,7 @@ use another file. Every setting is optional.
 | `database` | the local `livingroomcloud` database | PostgreSQL connection string for the library catalog. |
 | `omdbKey` | none | OMDb API key for posters and descriptions. |
 | `qbitUrl`, `qbitUser`, `qbitPassword` | none | Where qBittorrent's WebUI is and how to sign in. |
-| `updateRepo` | `vekjja/livingroom.cloud` | GitHub repository releases come from, as `owner/name`. |
+| `updateRepo` | `vekjja/livingroomcloud.local` | GitHub repository releases come from, as `owner/name`. |
 | `updateToken` | none | GitHub token with read access. Needed only for a private repository. |
 
 </details>
