@@ -42,6 +42,7 @@ and the layout is remembered.
 | 📶 **Wi-Fi setup** | Join a network from the dashboard, or turn the Pi into its own access point so devices connect to it directly where there is no router. When no saved network can be joined, the Pi shares that access point by itself so you can reach it and choose one. A network it has joined before is rejoined in one tap, without typing the password again. |
 | 📊 **System cards** | Processor, memory, network, and storage at a glance, a live log viewer, and the queue of video conversions. |
 | ⬆️ **Updates from the dashboard** | The Pi finds new releases on its own and offers to install them. Operating system packages update from the same screen, with a progress bar. |
+| 🌍 **Remote access** | Turn it on in Settings, link the device to your account at [livingroom.cloud](https://livingroom.cloud) with a code, and the same dashboard opens from anywhere. Nothing to set up on your router. Off until you turn it on. |
 | 🔒 **Optional sign-in** | Turn on a username and password in Settings to keep the dashboard private on a shared network. |
 
 ## How it works
@@ -53,6 +54,7 @@ four programs that provisioning installs next to it.
 flowchart LR
     browser["Browser<br/>phone · laptop · TV"]
     releases["GitHub Releases"]
+    relay["livingroom.cloud<br/>relay"]
 
     subgraph pi["Raspberry Pi"]
         server["livingroom<br/>Go server"]
@@ -72,6 +74,7 @@ flowchart LR
     server --- qbit
     server --- nm
     server -. "checks twice a day" .-> releases
+    server -. "remote access, when on" .-> relay
 ```
 
 | Path | What it holds |
@@ -174,6 +177,33 @@ password changes.
   out of the dashboard. It does not hide the password from someone who can
   read the network's traffic.
 
+### Remote access
+
+**Settings › Network › Remote access** makes the dashboard reachable from
+outside your network.
+
+1. Turn on **Reach this device from outside your network**. The Pi connects
+   out to `cloud.livingroom.cloud` and stays connected. Nothing is opened on
+   your router.
+2. Choose **Get a code**. Sign in at <https://livingroom.cloud> and enter the
+   code, or scan the QR code with a phone. The code is good for ten minutes
+   and works once.
+3. Open the device from your list at livingroom.cloud. It is the same
+   dashboard, served by the Pi.
+
+- **Only the linked account gets in.** Until a code is entered the Pi is
+  connected but nobody can reach it.
+- **It can only be changed from home.** The switch, the code, and **Unlink**
+  are refused when the dashboard is opened from outside, so somebody who gets
+  in remotely cannot lock you out or move the device to their account.
+- **Sign-in still applies.** With a username and password set under Security,
+  the dashboard asks for them remotely too.
+- **Films use your upload speed.** Everything watched remotely leaves your home
+  connection first.
+
+The Pi keeps a key in `remote.json` in its data folder. That key is the
+device: delete the file and it becomes a new one that has to be linked again.
+
 ## Configuration
 
 The server reads `livingroomcloud.config` from the folder it starts in, then
@@ -207,6 +237,7 @@ use another file. Every setting is optional.
 | `qbitUrl`, `qbitUser`, `qbitPassword` | none | Where qBittorrent's WebUI is and how to sign in. |
 | `updateRepo` | `vekjja/livingroomcloud.local` | GitHub repository releases come from, as `owner/name`. |
 | `updateToken` | none | GitHub token with read access. Needed only for a private repository. |
+| `relayUrl` | `https://cloud.livingroom.cloud` | The relay used for remote access. |
 
 </details>
 
