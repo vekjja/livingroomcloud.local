@@ -22,7 +22,6 @@ export const SECTIONS = {
   wifi: { title: "Wi-Fi", icon: WifiIcon },
   storage: { title: "Storage", icon: StorageIcon },
   system: { title: "System", icon: QueryStatsIcon },
-  littlefs: { title: "System", icon: StorageIcon },
   sd: { title: "Media", icon: SdCardIcon },
   music: { title: "Music", icon: LibraryMusicIcon },
   movie: { title: "Video Player", icon: MovieIcon },

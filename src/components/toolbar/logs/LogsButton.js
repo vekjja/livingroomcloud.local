@@ -7,13 +7,9 @@ import { useToolbarPanel } from "../toolbarView";
 export default function LogsButton({
   config,
   deviceOnline,
-  offlineTitle = "Control socket disconnected",
+  offlineTitle = "Reconnecting…",
   saveConfig,
   saveConfigToDevice,
-  controlConnected = false,
-  logsText = "",
-  logsError = "",
-  onRequestLogs = null,
 }) {
   const panel = useToolbarPanel("logs");
 
@@ -43,10 +39,6 @@ export default function LogsButton({
           config={config}
           saveConfig={saveConfig}
           saveConfigToDevice={saveConfigToDevice}
-          controlConnected={controlConnected}
-          logsText={logsText}
-          logsError={logsError}
-          onRequestLogs={onRequestLogs}
         />
       )}
     </>

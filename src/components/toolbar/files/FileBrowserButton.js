@@ -8,8 +8,7 @@ export default function FileBrowserButton({
   config,
   deviceInfo,
   deviceOnline,
-  offlineTitle = "Control socket disconnected",
-  controlWs,
+  offlineTitle = "Reconnecting…",
   onFileBrowser,
 }) {
   const panel = useToolbarPanel("files");
@@ -68,7 +67,6 @@ export default function FileBrowserButton({
             config={config}
             deviceInfo={deviceInfo}
             deviceOnline={deviceOnline}
-            controlWs={controlWs}
           />
         </SettingsModal>
       )}

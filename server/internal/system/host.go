@@ -30,31 +30,28 @@ func DiskUsage(path string) (total, used, free uint64) {
 // anything else is a development build.
 var Version = "dev"
 
-// Snapshot is the device-info object the dashboard already renders.
+// Snapshot is what the dashboard shows about this machine.
 type Snapshot struct {
-	Hostname   string  `json:"hostname"`
-	MDNS       string  `json:"mdns"`
-	IP         string  `json:"ip"`
-	MAC        string  `json:"mac"`
-	Chip       string  `json:"chip"`
-	AppVersion string  `json:"app_version"`
-	FWVersion  string  `json:"fw_version"`
-	SDKVersion string  `json:"sdk_version"`
-	FreeHeap   uint64  `json:"free_heap"`
-	TotalHeap  uint64  `json:"total_heap"`
-	UsedHeap   uint64  `json:"used_heap"`
-	LFSTotal   uint64  `json:"lfs_total"`
-	LFSUsed    uint64  `json:"lfs_used"`
-	SDTotal    uint64  `json:"sd_total"`
-	SDUsed     uint64  `json:"sd_used"`
-	Disks      []Disk  `json:"disks"`
-	RSSI       *int    `json:"rssi"`
-	Uptime     int64   `json:"uptime"`
-	CPUPercent float64 `json:"cpu_percent"`
-	CPUCores   int     `json:"cpu_cores"`
-	Load1      float64 `json:"load1"`
-	Load5      float64 `json:"load5"`
-	Load15     float64 `json:"load15"`
+	Hostname string `json:"hostname"`
+	MDNS     string `json:"mdns"`
+	IP       string `json:"ip"`
+	MAC      string `json:"mac"`
+	// Model is the board, such as "Raspberry Pi 5 Model B Rev 1.0".
+	Model string `json:"model"`
+	// Version is the server's release. Runtime is the Go it was built with.
+	Version     string  `json:"version"`
+	Runtime     string  `json:"runtime"`
+	MemoryFree  uint64  `json:"memory_free"`
+	MemoryTotal uint64  `json:"memory_total"`
+	MemoryUsed  uint64  `json:"memory_used"`
+	Disks       []Disk  `json:"disks"`
+	RSSI        *int    `json:"rssi"`
+	Uptime      int64   `json:"uptime"`
+	CPUPercent  float64 `json:"cpu_percent"`
+	CPUCores    int     `json:"cpu_cores"`
+	Load1       float64 `json:"load1"`
+	Load5       float64 `json:"load5"`
+	Load15      float64 `json:"load15"`
 	// NetDown and NetUp are bytes per second on the active interface.
 	NetDown float64 `json:"net_down"`
 	NetUp   float64 `json:"net_up"`
@@ -66,7 +63,8 @@ type cpuSample struct {
 	at    time.Time
 }
 
-// Host caches a short-lived snapshot so the control socket can poll it.
+// Host caches a short-lived snapshot, so several dashboards asking at once
+// cost one reading.
 type Host struct {
 	mu       sync.Mutex
 	snapAt   time.Time
@@ -81,9 +79,7 @@ type Host struct {
 }
 
 // Collect returns memory, disk, and network details.
-// mediaPaths are the library folders. System disk usage is the volume that
-// holds dataRoot, which is the OS disk when that directory lives on it.
-func (h *Host) Collect(dataRoot string, mediaPaths []string) Snapshot {
+func (h *Host) Collect() Snapshot {
 	h.mu.Lock()
 	if time.Since(h.snapAt) < 750*time.Millisecond && h.snap.Hostname != "" {
 		snap := h.snap
@@ -97,8 +93,6 @@ func (h *Host) Collect(dataRoot string, mediaPaths []string) Snapshot {
 	total, used, free := memory()
 	cpuPercent, cpuCores, load1, load5, load15 := h.cpuUsage()
 	netDown, netUp := h.netRates(iface)
-	lfsTotal, lfsUsed, _ := DiskUsage(systemDisk(dataRoot))
-	sdTotal, sdUsed, _ := MediaUsage(mediaPaths)
 
 	h.mu.Lock()
 	h.iface = iface
@@ -117,31 +111,26 @@ func (h *Host) Collect(dataRoot string, mediaPaths []string) Snapshot {
 	h.mu.Unlock()
 
 	snap := Snapshot{
-		Hostname:   host,
-		MDNS:       mdnsName(host),
-		IP:         ip,
-		MAC:        mac,
-		Chip:       model(),
-		AppVersion: Version,
-		FWVersion:  Version,
-		SDKVersion: runtime.Version(),
-		FreeHeap:   free,
-		TotalHeap:  total,
-		UsedHeap:   used,
-		LFSTotal:   lfsTotal,
-		LFSUsed:    lfsUsed,
-		SDTotal:    sdTotal,
-		SDUsed:     sdUsed,
-		Disks:      Discover(Home()),
-		RSSI:       rssi,
-		Uptime:     uptimeSeconds(),
-		CPUPercent: cpuPercent,
-		CPUCores:   cpuCores,
-		Load1:      load1,
-		Load5:      load5,
-		Load15:     load15,
-		NetDown:    netDown,
-		NetUp:      netUp,
+		Hostname:    host,
+		MDNS:        mdnsName(host),
+		IP:          ip,
+		MAC:         mac,
+		Model:       model(),
+		Version:     Version,
+		Runtime:     runtime.Version(),
+		MemoryFree:  free,
+		MemoryTotal: total,
+		MemoryUsed:  used,
+		Disks:       Discover(Home()),
+		RSSI:        rssi,
+		Uptime:      uptimeSeconds(),
+		CPUPercent:  cpuPercent,
+		CPUCores:    cpuCores,
+		Load1:       load1,
+		Load5:       load5,
+		Load15:      load15,
+		NetDown:     netDown,
+		NetUp:       netUp,
 	}
 	h.mu.Lock()
 	h.snap = snap

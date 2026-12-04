@@ -17,14 +17,6 @@ import (
 
 func osHostname() (string, error) { return os.Hostname() }
 
-func sameDevice(a, b string) bool {
-	var sa, sb unix.Stat_t
-	if unix.Stat(a, &sa) != nil || unix.Stat(b, &sb) != nil {
-		return true
-	}
-	return sa.Dev == sb.Dev
-}
-
 func readCPU() (idle, total uint64, cores int, load1, load5, load15 float64) {
 	return 0, 0, 0, 0, 0, 0
 }

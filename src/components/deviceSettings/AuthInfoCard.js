@@ -9,11 +9,13 @@ import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import { SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
 
+// The server never sends the password, only whether one is set. The
+// password field starts empty, and leaving it empty keeps the one in use.
 function fromConfig(config) {
   return {
     enabled: Boolean(config?.auth?.enabled),
     username: config?.auth?.username || "",
-    password: config?.auth?.password || "",
+    password: "",
   };
 }
 
@@ -27,22 +29,19 @@ export default function AuthInfoCard({ config, onSave }) {
   }, [config]);
 
   const saved = fromConfig(config);
+  const hasPassword = Boolean(config?.auth?.passwordSet);
   const dirty =
     draft.enabled !== saved.enabled ||
-    (draft.enabled && (draft.username !== saved.username || draft.password !== saved.password));
-  const incomplete = draft.enabled && (!draft.username.trim() || !draft.password);
+    (draft.enabled && (draft.username !== saved.username || draft.password !== ""));
+  // Turning sign-in on needs a password: a new one, or the one already set.
+  const incomplete = draft.enabled && (!draft.username.trim() || (!draft.password && !hasPassword));
 
   const save = async () => {
     setSaving(true);
     try {
-      await onSave({
-        auth: {
-          ...config.auth,
-          enabled: draft.enabled,
-          username: draft.username.trim(),
-          password: draft.password,
-        },
-      });
+      const auth = { enabled: draft.enabled, username: draft.username.trim() };
+      if (draft.password) auth.password = draft.password;
+      await onSave({ auth });
     } finally {
       setSaving(false);
     }
@@ -77,7 +76,8 @@ export default function AuthInfoCard({ config, onSave }) {
           <TextField
             fullWidth
             size="small"
-            label="Password"
+            label={hasPassword ? "New password" : "Password"}
+            helperText={hasPassword ? "Leave empty to keep the current password." : ""}
             type={showPassword ? "text" : "password"}
             value={draft.password}
             onChange={(event) => setDraft((now) => ({ ...now, password: event.target.value }))}

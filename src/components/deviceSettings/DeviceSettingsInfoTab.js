@@ -35,7 +35,7 @@ function Identity({ deviceInfo, config, onRestart, onLogout }) {
   const name = bannerTitle(config?.deviceName || "Living Room Cloud");
   const uptime = formatUptime(deviceInfo?.uptime);
   const address = deviceInfo?.mdns || deviceInfo?.ip || "";
-  const version = deviceInfo?.app_version ? `Version ${deviceInfo.app_version}` : "";
+  const version = deviceInfo?.version ? `Version ${deviceInfo.version}` : "";
   return (
     <Box
       sx={(theme) => ({

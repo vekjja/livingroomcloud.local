@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -25,7 +26,7 @@ func (s *Server) listTorrents(w http.ResponseWriter, r *http.Request) {
 	dir, err := s.downloadDir(r.URL.Query().Get("dir"))
 	if err != nil {
 		slog.Warn("🧲 torrent folder rejected", "dir", r.URL.Query().Get("dir"), "err", err)
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "choose a folder in the library"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	items, err := s.Torrents.Downloads(r.Context(), dir)
@@ -111,29 +112,17 @@ func (s *Server) beginTorrent(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Hash  string `json:"hash"`
 		Dir   string `json:"dir"`
-		FS    string `json:"fs"`
 		Files []int  `json:"files"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing torrent"})
 		return
 	}
-	var dir string
-	var err error
-	if body.FS == "disk" {
-		dir, err = s.diskDownloadDir(body.Dir)
-		if err != nil {
-			slog.Warn("🧲 torrent folder rejected", "dir", body.Dir, "err", err)
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-	} else {
-		dir, err = s.downloadDir(body.Dir)
-		if err != nil {
-			slog.Warn("🧲 torrent folder rejected", "dir", body.Dir, "err", err)
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "choose a folder in the library"})
-			return
-		}
+	dir, err := s.downloadDir(body.Dir)
+	if err != nil {
+		slog.Warn("🧲 torrent folder rejected", "dir", body.Dir, "err", err)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
 	}
 	if err := s.Torrents.Begin(r.Context(), body.Hash, dir, body.Files); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
@@ -241,38 +230,31 @@ func (s *Server) prioritizeTorrent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// downloadDir turns a library path such as /Videos into a folder qBittorrent
-// can write. The video scanner watches that tree, so a finished download is
-// converted and cataloged with the files already there.
-func (s *Server) downloadDir(virtual string) (string, error) {
-	virtual = strings.TrimSpace(virtual)
-	if virtual == "" && s.Videos != nil {
-		virtual = s.Videos.Virtual
+// downloadDir checks the folder a download is saved to and returns its
+// real path. Empty means the video library.
+//
+// A folder in a library is created when it is missing. The video scanner
+// watches that tree, so a finished download is converted and cataloged
+// with the files already there. Any other folder was picked in the file
+// browser: it has to exist on one of the disks and be writable, and what
+// is saved there is neither converted nor cataloged.
+func (s *Server) downloadDir(dir string) (string, error) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" && s.Videos != nil {
+		dir = s.Videos.Virtual
 	}
-	if virtual == "" {
-		return "", errors.New("missing folder")
+	if dir == "" {
+		return "", errors.New("choose a folder")
 	}
-	if !strings.HasPrefix(virtual, "/") {
-		virtual = "/" + virtual
-	}
-	full, err := s.Files.Resolve("sd", virtual)
-	if err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(full, 0o755); err != nil {
-		return "", err
-	}
-	return full, nil
-}
-
-// diskDownloadDir checks a folder picked in the file browser: it must be an
-// existing folder on one of the disks the browser may open, and one that can
-// be written. Downloads there stay out of the libraries, so they are neither
-// converted nor cataloged.
-func (s *Server) diskDownloadDir(path string) (string, error) {
-	full, err := s.Files.Resolve("disk", strings.TrimSpace(path))
+	full, err := s.resolve(dir)
 	if err != nil {
 		return "", errors.New("choose a folder on one of the disks")
+	}
+	if s.inLibrary(full) {
+		if err := os.MkdirAll(full, 0o755); err != nil {
+			return "", errors.New("that folder cannot be written to")
+		}
+		return full, nil
 	}
 	info, err := os.Stat(full)
 	if err != nil || !info.IsDir() {
@@ -285,4 +267,14 @@ func (s *Server) diskDownloadDir(path string) (string, error) {
 	probe.Close()
 	os.Remove(probe.Name())
 	return full, nil
+}
+
+func (s *Server) inLibrary(full string) bool {
+	for _, lib := range s.Files.Paths() {
+		rel, err := filepath.Rel(lib, full)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }

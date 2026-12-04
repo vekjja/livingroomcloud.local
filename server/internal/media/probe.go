@@ -1,3 +1,5 @@
+// Package media reads what the music player shows about a song before it
+// plays: how long it is and how it was encoded.
 package media
 
 import (
@@ -5,12 +7,48 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+// Info describes one audio file. A field is zero when it is not known.
+type Info struct {
+	Size       int64 `json:"size"`
+	DurationMs int64 `json:"durationMs"`
+	Bitrate    int64 `json:"bitrate"`
+	SampleRate int64 `json:"sampleRate"`
+}
+
+// Probe reads the header of the audio file at path. MP3 and WAV are read
+// directly. Other formats are handed to ffprobe when it is installed. The
+// answer is remembered until the file changes.
+func Probe(path string) (Info, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return Info{}, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return Info{}, err
+	}
+	if st.IsDir() {
+		return Info{}, os.ErrInvalid
+	}
+	head := make([]byte, 64*1024)
+	n, _ := f.ReadAt(head, 0)
+	track := probePath(path, head[:n], st.Size(), st.ModTime().UnixNano())
+	return Info{
+		Size:       st.Size(),
+		DurationMs: track.DurationMs,
+		Bitrate:    track.Bitrate,
+		SampleRate: track.SampleRate,
+	}, nil
+}
 
 type trackInfo struct {
 	DurationMs int64

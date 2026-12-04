@@ -21,9 +21,9 @@ import { bytesToHumanReadable } from "../../utils/format";
  * @returns {JSX.Element} The rendered memory info card
  */
 export default function MemoryInfoCard({ deviceInfo, loading = false }) {
-  const { free_heap, total_heap, used_heap } = deviceInfo || {};
-  const hasMemoryInfo = free_heap !== undefined && total_heap && used_heap;
-  const usagePercent = hasMemoryInfo ? (used_heap / total_heap) * 100 : 0;
+  const { memory_free, memory_total, memory_used } = deviceInfo || {};
+  const hasMemoryInfo = memory_free !== undefined && memory_total && memory_used;
+  const usagePercent = hasMemoryInfo ? (memory_used / memory_total) * 100 : 0;
 
   // Determine progress bar color based on usage
   const getProgressColor = () => {
@@ -50,19 +50,19 @@ export default function MemoryInfoCard({ deviceInfo, loading = false }) {
             <Grid item xs={12} sm={4}>
               <InfoRow
                 label="Used:"
-                value={bytesToHumanReadable(used_heap)}
+                value={bytesToHumanReadable(memory_used)}
               />
             </Grid>
             <Grid item xs={12} sm={4}>
               <InfoRow
                 label="Free:"
-                value={bytesToHumanReadable(free_heap)}
+                value={bytesToHumanReadable(memory_free)}
               />
             </Grid>
             <Grid item xs={12} sm={4}>
               <InfoRow
                 label="Total:"
-                value={bytesToHumanReadable(total_heap)}
+                value={bytesToHumanReadable(memory_total)}
               />
             </Grid>
           </Grid>

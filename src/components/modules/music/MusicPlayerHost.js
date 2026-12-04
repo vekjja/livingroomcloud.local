@@ -9,13 +9,12 @@ const MusicServicesContext = createContext(null);
 export function MusicPlayerProvider({
   children,
   deviceOnline,
-  controlWs,
   globalConfig,
   onMusicPlaybackChange,
 }) {
   return (
     <MusicServicesContext.Provider
-      value={{ deviceOnline, controlWs, globalConfig, onMusicPlaybackChange }}
+      value={{ deviceOnline, globalConfig, onMusicPlaybackChange }}
     >
       {children}
     </MusicServicesContext.Provider>
@@ -34,7 +33,6 @@ export function MusicPlayerSlot({ panel = false, config, onUpdate, onDelete }) {
         onUpdate={onUpdate}
         onDelete={onDelete}
         deviceOnline={services.deviceOnline}
-        controlWs={services.controlWs}
         onMusicPlaybackChange={services.onMusicPlaybackChange}
       />
     </Suspense>

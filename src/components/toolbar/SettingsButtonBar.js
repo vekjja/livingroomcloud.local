@@ -195,17 +195,12 @@ function SortableBarItem({ id, children }) {
 export default function SettingsButtonBar({
   config,
   deviceOnline,
-  controlStatus = "disconnected",
+  serverStatus = "connecting",
   saveConfig,
   saveConfigToDevice,
   onRefreshConfig,
   onSystemInfoWatch,
-  logsText = "",
-  logsError = "",
-  onRequestLogs = null,
-  controlConnected = false,
-  deviceInfoOverride = null,
-  controlWs = null,
+  deviceInfo = null,
   musicPlayback = null,
   videoPlayback = null,
 }) {
@@ -215,15 +210,15 @@ export default function SettingsButtonBar({
    * Build list of available buttons based on device capabilities
    * Some buttons (camera) only appear if the device has that module.
    *
-   * When the control socket is down (deviceOnline=false), buttons that talk
-   * to the device are disabled until it reconnects.
+   * While the server is not answering (deviceOnline=false), buttons that
+   * need it are disabled until it is back.
    */
   const offlineTitle =
-    controlStatus === "connecting"
+    serverStatus === "connecting"
       ? "Connecting…"
-      : controlStatus === "reconnecting"
-      ? "Reconnecting…"
-      : "Control socket disconnected";
+      : serverStatus === "offline"
+      ? "This device is offline"
+      : "Reconnecting…";
 
   const availableButtons = useMemo(() => {
     const items = [];
@@ -239,7 +234,7 @@ export default function SettingsButtonBar({
           saveConfigToDevice={saveConfigToDevice}
           onRefreshConfig={onRefreshConfig}
           onSystemInfoWatch={onSystemInfoWatch}
-          deviceInfoOverride={deviceInfoOverride}
+          deviceInfo={deviceInfo}
         />
       ),
     });
@@ -331,7 +326,7 @@ export default function SettingsButtonBar({
             offlineTitle={offlineTitle}
             saveConfig={saveConfig}
             saveConfigToDevice={saveConfigToDevice}
-            deviceInfo={deviceInfoOverride}
+            deviceInfo={deviceInfo}
             onSystemInfoWatch={onSystemInfoWatch}
           />
         ),
@@ -346,10 +341,6 @@ export default function SettingsButtonBar({
           offlineTitle={offlineTitle}
           saveConfig={saveConfig}
           saveConfigToDevice={saveConfigToDevice}
-          controlConnected={controlConnected}
-          logsText={logsText}
-          logsError={logsError}
-          onRequestLogs={onRequestLogs}
         />
       ),
     });
@@ -359,10 +350,9 @@ export default function SettingsButtonBar({
       render: () => (
         <FileBrowserButton
           config={config}
-          deviceInfo={deviceInfoOverride}
+          deviceInfo={deviceInfo}
           deviceOnline={deviceOnline}
           offlineTitle={offlineTitle}
-          controlWs={controlWs}
         />
       ),
     });
@@ -375,13 +365,8 @@ export default function SettingsButtonBar({
     saveConfigToDevice,
     onRefreshConfig,
     onSystemInfoWatch,
-    logsText,
-    logsError,
-    onRequestLogs,
-    controlConnected,
     offlineTitle,
-    deviceInfoOverride,
-    controlWs,
+    deviceInfo,
     musicPlayback,
     videoPlayback,
   ]);

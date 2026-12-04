@@ -24,10 +24,17 @@ const Login = ({ onLoginSuccess }) => {
         body: JSON.stringify({ username, password }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
+      if (response.status === 429) {
+        // Too many wrong passwords from this device. The server will not
+        // check another one until the wait is over.
+        const seconds = Number(data.retryAfter) || Number(response.headers.get("Retry-After")) || 30;
+        const wait = seconds >= 90 ? `${Math.ceil(seconds / 60)} minutes` : `${seconds} seconds`;
+        throw new Error(`Too many attempts. Try again in ${wait}.`);
+      }
       if (!response.ok) {
-        throw new Error(data.error || "Login failed");
+        throw new Error(response.status === 401 ? "Wrong username or password." : data.error || "Login failed");
       }
 
       // If auth is disabled, token will be empty string

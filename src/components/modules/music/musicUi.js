@@ -1,6 +1,6 @@
 import React from "react";
 import { Box } from "@mui/material";
-import { libraryLabel } from "../../../utils/libraryFiles";
+import { libraryLabel } from "../../../utils/files";
 
 // Drawing helpers for the music player: a readable title and artist from a
 // file name, a colored tile to stand in for cover art, and the moving bars
