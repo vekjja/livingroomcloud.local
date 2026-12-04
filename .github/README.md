@@ -151,12 +151,6 @@ The server only manages Wi-Fi on a machine that has the `livingroom-ap`
 NetworkManager profile, which provisioning installs. Set
 `LIVINGROOM_WIFI=manual` in the server's environment to manage Wi-Fi yourself.
 
-A device set up before this was built into the server still has the old startup
-script, which has to go: it interrupts the join every ten seconds and ends up
-on the access point. A release installed from the dashboard cannot remove it,
-because the server has no root access. Run `pnpm deploy` or `pnpm provision`
-once on such a device.
-
 ## Configuration
 
 The server reads `livingroomcloud.config` from the folder it starts in, then
@@ -288,5 +282,4 @@ sudo systemctl restart livingroom
 
 The server has no root access, so provisioning installs a root-owned helper
 (`/usr/local/sbin/livingroom-system-update`), a systemd unit that runs it, and a
-PolicyKit rule that lets the server start that one unit and nothing else. Run
-`pnpm provision` once on a device that was set up before this existed.
+PolicyKit rule that lets the server start that one unit and nothing else.
