@@ -45,6 +45,10 @@ const (
 // ErrOff is returned when something needs the relay and remote access is off.
 var ErrOff = errors.New("remote access is off")
 
+// ErrUpdateRequired is returned when the relay no longer serves this
+// device's release. Updating the device, from its own network, fixes it.
+var ErrUpdateRequired = errors.New("this device needs an update before it can be reached from outside")
+
 // ErrLinked is returned when a code is asked for by a device that already
 // belongs to an account.
 var ErrLinked = errors.New("this device is already linked to an account")
@@ -307,6 +311,9 @@ func (c *Client) proof(ctx context.Context) (http.Header, error) {
 	header.Set("X-Device-Key", b64.EncodeToString(key.Public().(ed25519.PublicKey)))
 	header.Set("X-Device-Challenge", body.Challenge)
 	header.Set("X-Device-Signature", b64.EncodeToString(ed25519.Sign(key, []byte(proofPrefix+body.Challenge))))
+	// The relay may stop serving releases that are too old to understand.
+	// It can only say so when it knows which one is calling.
+	header.Set("X-Device-Version", c.version)
 	return header, nil
 }
 
@@ -328,6 +335,9 @@ func (c *Client) call(ctx context.Context, method, path string, out any) error {
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusConflict {
 		return ErrLinked
+	}
+	if res.StatusCode == http.StatusUpgradeRequired {
+		return ErrUpdateRequired
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		var failure struct {
@@ -415,13 +425,15 @@ func (c *Client) serve(parent context.Context, handler http.Handler) error {
 		return err
 	}
 	header.Set("X-Device-Name", c.name())
-	header.Set("X-Device-Version", c.version)
-	ws, _, err := websocket.Dial(dialCtx, c.tunnelURL(), &websocket.DialOptions{
+	ws, res, err := websocket.Dial(dialCtx, c.tunnelURL(), &websocket.DialOptions{
 		HTTPHeader:   header,
 		Subprotocols: []string{tunnelProtocol},
 	})
 	dialDone()
 	if err != nil {
+		if res != nil && res.StatusCode == http.StatusUpgradeRequired {
+			return ErrUpdateRequired
+		}
 		return err
 	}
 	if ws.Subprotocol() != tunnelProtocol {
@@ -492,6 +504,9 @@ func muxConfig() *yamux.Config {
 
 // problemFor puts a connection failure in words for the dashboard.
 func problemFor(err error) string {
+	if errors.Is(err, ErrUpdateRequired) {
+		return "This device needs an update before it can be reached from outside. Install it under Settings, About"
+	}
 	if err == nil || errors.Is(err, context.Canceled) {
 		return "The connection to the relay was closed"
 	}

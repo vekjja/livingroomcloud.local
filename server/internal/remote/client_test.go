@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +33,8 @@ type fakeRelay struct {
 	name      string
 	linked    bool
 	tunnels   int
+	// minVersion, when set, is the oldest device release this relay serves.
+	minVersion string
 }
 
 func newFakeRelay(t *testing.T) *fakeRelay {
@@ -110,6 +113,14 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 
 // prove checks the device's signature the way the relay does.
 func (f *fakeRelay) prove(w http.ResponseWriter, r *http.Request) (string, bool) {
+	f.mu.Lock()
+	floor := f.minVersion
+	f.mu.Unlock()
+	if floor != "" && r.Header.Get("X-Device-Version") < floor {
+		w.WriteHeader(http.StatusUpgradeRequired)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "update", "minDeviceVersion": floor})
+		return "", false
+	}
 	key, _ := b64.DecodeString(r.Header.Get("X-Device-Key"))
 	signature, _ := b64.DecodeString(r.Header.Get("X-Device-Signature"))
 	challenge := r.Header.Get("X-Device-Challenge")
@@ -365,4 +376,30 @@ func TestRejectsABadRelayAddress(t *testing.T) {
 			t.Errorf("New accepted the relay address %q", address)
 		}
 	}
+}
+
+func TestSaysWhenTheRelayWantsANewerDevice(t *testing.T) {
+	relay := newFakeRelay(t)
+	relay.minVersion = "2.0.0"
+	c := newClient(t, relay, filepath.Join(t.TempDir(), "remote.json")) // version 1.2.3
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := c.SetEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	go c.Run(ctx, dashboard())
+
+	waitFor(t, "the device to report that it needs an update", func() bool {
+		status := c.Status(ctx)
+		return status.State == StateOffline && strings.Contains(status.Error, "needs an update")
+	})
+	if _, err := c.Pair(ctx); err != ErrUpdateRequired {
+		t.Fatalf("Pair against a relay that wants a newer device: %v, want ErrUpdateRequired", err)
+	}
+
+	// Once the relay serves this release again, the device connects by itself.
+	relay.mu.Lock()
+	relay.minVersion = ""
+	relay.mu.Unlock()
+	waitFor(t, "the device to come online", func() bool { return c.Status(ctx).State == StateOnline })
 }

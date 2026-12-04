@@ -17,6 +17,7 @@ on your own network.
 [How it works](#how-it-works) ·
 [Run it locally](#run-it-locally) ·
 [Install on a Pi](#install-on-a-raspberry-pi) ·
+[Remote access](#remote-access) ·
 [Configuration](#configuration) ·
 [Releases](#releases-and-updates)
 
@@ -30,6 +31,12 @@ subscription, and nothing leaves your network.
 
 The dashboard is a board of cards. Open the ones you use, drag and resize them,
 and the layout is remembered.
+
+| You want to | Start here |
+| --- | --- |
+| **Use one that is already set up** | Open `http://livingroomcloud.local` on its network. To reach it from elsewhere, see [Remote access](#remote-access). |
+| **Set one up on a Raspberry Pi** | [Install on a Raspberry Pi](#install-on-a-raspberry-pi), then [Wi-Fi at startup](#wi-fi-at-startup). |
+| **Work on the code** | [Run it locally](#run-it-locally), [Working on it](#working-on-it) for remote access, and [RELEASING.md](RELEASING.md) for how a change reaches devices. |
 
 ## Features
 
@@ -177,19 +184,33 @@ password changes.
   out of the dashboard. It does not hide the password from someone who can
   read the network's traffic.
 
-### Remote access
+## Remote access
 
-**Settings › Network › Remote access** makes the dashboard reachable from
-outside your network.
+Open the dashboard from anywhere by signing in at
+[livingroom.cloud](https://livingroom.cloud). It is off until you turn it on.
 
-1. Turn on **Reach this device from outside your network**. The Pi connects
+### Set it up
+
+**At home, on the dashboard:**
+
+1. Open **Settings**, then **Network**, and find **Remote access**.
+2. Turn on **Reach this device from outside your network**. The Pi connects
    out to `cloud.livingroom.cloud` and stays connected. Nothing is opened on
    your router.
-2. Choose **Get a code**. Sign in at <https://livingroom.cloud> and enter the
-   code, or scan the QR code with a phone. The code is good for ten minutes
-   and works once.
-3. Open the device from your list at livingroom.cloud. It is the same
-   dashboard, served by the Pi.
+3. Choose **Get a code**. The Pi shows a code like `ABCD-EFGH` and a QR code.
+   It is good for ten minutes and works once.
+
+**In any browser, on any network:**
+
+4. Go to <https://livingroom.cloud> and sign in with Google, or scan the QR
+   code with a phone.
+5. Enter the code under **Add a device**.
+6. Choose **Open**. It is the same dashboard, served by the Pi.
+
+After that, signing in at livingroom.cloud and choosing **Open** is all it
+takes.
+
+### What to know
 
 - **Only the linked account gets in.** Until a code is entered the Pi is
   connected but nobody can reach it.
@@ -200,9 +221,35 @@ outside your network.
   the dashboard asks for them remotely too.
 - **Films use your upload speed.** Everything watched remotely leaves your home
   connection first.
+- **An update may be asked for.** If the dashboard says the device needs an
+  update before it can be reached from outside, install it under Settings,
+  About, at home. Updates do not come through the relay.
 
 The Pi keeps a key in `remote.json` in its data folder. That key is the
 device: delete the file and it becomes a new one that has to be linked again.
+
+### Working on it
+
+The website and the relay live in
+[vekjja/livingroom.cloud](https://github.com/vekjja/livingroom.cloud). The
+device's side is [`server/internal/remote`](../server/internal/remote): the
+key, the connection to the relay, and the code and unlink requests. Its tests
+run against a stand-in relay, so they need no network:
+
+```sh
+cd server && go test ./internal/remote/
+```
+
+To try the whole flow on one machine, run a relay and the site from a
+livingroom.cloud checkout, and point this server at that relay:
+
+```sh
+LIVINGROOM_RELAY=http://relay.localhost:8090 pnpm dev
+```
+
+The other two commands, and the design, are in that repository's
+[README](https://github.com/vekjja/livingroom.cloud#all-three-on-one-machine)
+and [docs/remote-access.md](https://github.com/vekjja/livingroom.cloud/blob/main/docs/remote-access.md).
 
 ## Configuration
 
@@ -237,7 +284,7 @@ use another file. Every setting is optional.
 | `qbitUrl`, `qbitUser`, `qbitPassword` | none | Where qBittorrent's WebUI is and how to sign in. |
 | `updateRepo` | `vekjja/livingroomcloud.local` | GitHub repository releases come from, as `owner/name`. |
 | `updateToken` | none | GitHub token with read access. Needed only for a private repository. |
-| `relayUrl` | `https://cloud.livingroom.cloud` | The relay used for remote access. |
+| `relayUrl` | `https://cloud.livingroom.cloud` | The relay used for remote access. `LIVINGROOM_RELAY` in the environment sets it too. |
 
 </details>
 
@@ -283,6 +330,24 @@ release, and nobody creates the tag by hand.
 [**RELEASING.md**](RELEASING.md) has the whole process: the branches, writing
 the release notes, choosing a version, pre-releases, hotfixes, and what to do
 when a release goes wrong.
+
+### Versions and livingroom.cloud
+
+The server and the dashboard are one version: they ship in one bundle, and the
+dashboard opened remotely is served by the device itself.
+
+The website and relay at livingroom.cloud have **their own version numbers**,
+and the two are not kept in step. What a device and the relay say to each other
+is a protocol with a version of its own, `1` today.
+
+| Device | livingroom.cloud | Protocol |
+| --- | --- | --- |
+| 0.3.0 and later | 0.5.0 and later | 1 |
+
+The relay keeps serving older devices, because a device is only updated when
+its owner taps Update. If a device ever becomes too old, the relay says so and
+the dashboard asks for an update. The rules are in
+[docs/versions.md](https://github.com/vekjja/livingroom.cloud/blob/main/docs/versions.md).
 
 ### How a device updates
 

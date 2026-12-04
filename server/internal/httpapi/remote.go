@@ -82,6 +82,8 @@ func (s *Server) remoteFailure(w http.ResponseWriter, message string, err error)
 	switch {
 	case errors.Is(err, remote.ErrOff):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "Turn remote access on first"})
+	case errors.Is(err, remote.ErrUpdateRequired):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "This device needs an update before it can be reached from outside. Install it under Settings, About"})
 	case errors.Is(err, remote.ErrLinked):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "This device is already linked to an account"})
 	default:
