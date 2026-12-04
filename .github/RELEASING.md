@@ -217,7 +217,7 @@ Each bundle also has a signed record on GitHub that says which workflow run
 and which commit built it. To check a downloaded bundle against that record:
 
 ```sh
-gh attestation verify livingroom-0.2.0-linux-arm64.tar.gz --repo vekjja/livingroom.cloud
+gh attestation verify livingroom-0.2.0-linux-arm64.tar.gz --repo vekjja/livingroomcloud.local
 ```
 
 To build the same files locally into `dist/`:
