@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -332,5 +333,56 @@ func TestCheckWithoutReleases(t *testing.T) {
 	st, err := m.Check(context.Background())
 	if err != nil || st.Available || st.CheckError != "" || st.CheckedAt == nil {
 		t.Errorf("status = %+v, err = %v", st, err)
+	}
+}
+
+func TestANudgeLooksSoonForANewerRelease(t *testing.T) {
+	var asked atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+	m := &Manager{
+		Current: "0.4.0",
+		Source:  &Source{Repo: "me/app", API: ts.URL, OS: "linux", Arch: "arm64"},
+		Dir:     t.TempDir(),
+		Spread:  time.Millisecond,
+	}
+	// An older or the same release is not worth a look.
+	if m.Nudge("v0.3.9") || m.Nudge("v0.4.0") {
+		t.Fatal("a release that is not newer planned a look")
+	}
+	if !m.Nudge("v0.5.0") {
+		t.Fatal("a newer release did not plan a look")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for asked.Load() == 0 || m.Status().CheckedAt == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the device did not look")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Once the look is done, the next announcement plans another.
+	deadline = time.Now().Add(5 * time.Second)
+	for !m.Nudge("v0.5.1") {
+		if time.Now().After(deadline) {
+			t.Fatal("a later announcement was ignored")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// With no repository there is nothing to look at.
+	if (&Manager{Current: "0.4.0"}).Nudge("v9.0.0") {
+		t.Fatal("a manager with no source planned a look")
+	}
+}
+
+func TestNudgesWhileOneWaitsAddNothing(t *testing.T) {
+	m := &Manager{Current: "0.4.0", Source: &Source{Repo: "me/app", API: "http://127.0.0.1:1"}, Dir: t.TempDir(), Spread: time.Hour}
+	if !m.Nudge("v0.5.0") {
+		t.Fatal("the first announcement did not plan a look")
+	}
+	if m.Nudge("v0.5.0") || m.Nudge("v0.6.0") {
+		t.Fatal("a second announcement planned a second look")
 	}
 }

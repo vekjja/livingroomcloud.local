@@ -172,7 +172,7 @@ export default function UpdatePanel({ installButton = true }) {
         <ProgressRow
           label={INSTALL_STEPS[status.phase] || "Updating"}
           value={status.phase === "downloading" ? status.progress : undefined}
-          detail={status.phase === "restarting" ? "This page reloads when the new version is running." : ""}
+          detail={status.phase === "restarting" ? "This page will reload as soon as the new version is up." : ""}
         />
       ) : null}
       {status?.available && !installing && status.latest?.notes ? <ReleaseNotes notes={status.latest.notes} /> : null}
@@ -202,7 +202,7 @@ export default function UpdatePanel({ installButton = true }) {
       ) : null}
       {system?.phase === "failed" && system.error ? <SettingsNote tone="error">{system.error}</SettingsNote> : null}
       {system?.rebootRequired ? (
-        <SettingsNote>Restart the device to finish installing the system updates.</SettingsNote>
+        <SettingsNote>Restart the device to finish up the system updates.</SettingsNote>
       ) : null}
     </SettingsSection>
   );

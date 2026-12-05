@@ -25,7 +25,7 @@ import Module from "../Module";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
 import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
-import { fetchVideos, pauseVideo, prioritizeVideo, resumeVideo, retryVideo } from "../../../utils/videoLibrary";
+import { fetchVideos, friendlyChanges, pauseVideo, prioritizeVideo, resumeVideo, retryVideo } from "../../../utils/videoLibrary";
 import { conversionActivity } from "../../toolbar/activity";
 import { bytesToHumanReadable } from "../../../utils/format";
 
@@ -76,7 +76,7 @@ function conversionState(item) {
   if (item.status === "paused") return { tone: "paused", label: "Paused", icon: <PauseRoundedIcon /> };
   if (item.status === "failed") return { tone: "failed", label: "Failed", icon: <ErrorOutlineRoundedIcon /> };
   if (item.status === "copying") return { tone: "waiting", label: "Waiting for download", icon: <DownloadingRoundedIcon /> };
-  return { tone: "waiting", label: "Queued", icon: <ScheduleRoundedIcon /> };
+  return { tone: "waiting", label: "In line", icon: <ScheduleRoundedIcon /> };
 }
 
 function ConversionRow({ item, place, last, onRetry, onPause, onResume, onPriority }) {
@@ -85,7 +85,7 @@ function ConversionRow({ item, place, last, onRetry, onPause, onResume, onPriori
   const working = item.status === "converting" || item.status === "paused";
   const inLine = place != null;
   const percent = Math.round((item.progress || 0) * 100);
-  const changes = Array.isArray(item.changes) ? item.changes : [];
+  const changes = friendlyChanges(item.changes);
   const menu = inLine ? (
     <QueueMenu
       label={`${name.title} actions`}
@@ -123,7 +123,7 @@ function ConversionRow({ item, place, last, onRetry, onPause, onResume, onPriori
       status={<StatusPill tone={state.tone} label={state.label} />}
       progress={working ? item.progress || 0 : null}
       stats={stats}
-      note={item.status === "failed" ? item.error || "Conversion failed" : ""}
+      note={item.status === "failed" ? item.error || "This one wouldn't convert" : ""}
       action={
         item.status === "failed" ? (
           <QueueAction label="Retry" icon={<ReplayRoundedIcon fontSize="small" />} onClick={onRetry} />
@@ -332,14 +332,14 @@ export default function VideoConversionsModule({
               ) : null}
               {!ffmpeg ? (
                 <Typography variant="body2" color="warning.main" sx={{ textAlign: "left" }}>
-                  ffmpeg is not installed on the server, so these videos cannot be converted.
+                  ffmpeg isn't installed on the device yet, so these videos are stuck as they are.
                 </Typography>
               ) : null}
               {pending.length === 0 ? (
                 <QueueEmpty
                   icon={<TaskAltRoundedIcon />}
                   title="All caught up"
-                  detail="New videos are converted here so every device can play them."
+                  detail="Videos that need a touch-up for browsers show up here while they convert."
                 />
               ) : null}
               {queue}

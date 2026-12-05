@@ -1,8 +1,9 @@
 # Releasing Living Room Cloud
 
 **A release is a pull request.** Its title is the version and its description
-is the release notes. Merging it publishes the release, and every installed Pi
-offers it as an update within twelve hours.
+is the release notes. Merging it publishes the release. A Pi with remote access
+on hears about it from livingroom.cloud and offers it within a few minutes;
+every other Pi offers it within twelve hours.
 
 - [Branches](#branches)
 - [Cut a release](#cut-a-release)
@@ -78,7 +79,12 @@ Merging runs [`release.yml`](workflows/release.yml), which does the rest:
 - tags the merge commit `v0.2.0` and publishes the GitHub release with the
   bundles and the notes,
 - brings `dev` up to date with `main`, so builds of `dev` are named after the
-  new release.
+  new release,
+- tells livingroom.cloud, which passes the news to every device connected to
+  its relay. The workflow proves who it is with a GitHub Actions OIDC token
+  for the audience `livingroom.cloud`, so no secret is stored for this. If the
+  site cannot be reached, the step only warns: devices still find the release
+  on their next check.
 
 Afterwards, update your checkout:
 

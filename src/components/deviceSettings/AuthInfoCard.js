@@ -84,12 +84,12 @@ export default function AuthInfoCard({ config, onSave }) {
 
   const summary = saved.enabled
     ? hasViewer
-      ? "On · an admin password, and a viewer password for watching"
-      : "On · an admin password"
-    : "Off · anyone on your network can open it";
+      ? "On · admins and viewers each have their own"
+      : "On · one password for admins"
+    : "Off · anyone on your Wi-Fi can walk right in";
 
   return (
-    <SettingsSection title="Password" description="Ask for a password before anyone can use this dashboard.">
+    <SettingsSection title="Password" description="Ask for a password at the door before anyone gets in.">
       <SettingsRow
         icon={<LockRoundedIcon />}
         label="Require password"
@@ -107,7 +107,7 @@ export default function AuthInfoCard({ config, onSave }) {
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, px: 2, py: 1.75 }}>
           <PasswordField
             label={hasAdmin ? "New admin password" : "Admin password"}
-            helperText={hasAdmin ? "Leave empty to keep it. Lets a person do everything." : "Lets a person do everything."}
+            helperText={hasAdmin ? "Leave it empty to keep the one you have. Admins can do everything." : "Admins can do everything."}
             value={draft.password}
             onChange={(password) => change({ password })}
             shown={shown}
@@ -117,8 +117,8 @@ export default function AuthInfoCard({ config, onSave }) {
             label={hasViewer && !draft.removeViewer ? "New viewer password" : "Viewer password (optional)"}
             helperText={
               same
-                ? "The two passwords have to be different."
-                : "Lets a person watch and listen, without changing settings, files, or the library."
+                ? "Pick two different passwords, so we know who's who."
+                : "Viewers can watch and listen, but can't change settings, files, or the library."
             }
             value={draft.viewerPassword}
             onChange={(viewerPassword) => change({ viewerPassword, removeViewer: false })}
@@ -142,7 +142,7 @@ export default function AuthInfoCard({ config, onSave }) {
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 1, px: 2, py: 1.25 }}>
           {draft.enabled && !saved.enabled ? (
             <Box sx={{ flex: "1 1 auto" }}>
-              <SettingsNote>You will type the password next time you open the dashboard.</SettingsNote>
+              <SettingsNote>Next time you open the dashboard, it'll ask for the password.</SettingsNote>
             </Box>
           ) : null}
           <Button size="small" onClick={() => setDraft(saved)} disabled={saving} sx={{ textTransform: "none" }}>
