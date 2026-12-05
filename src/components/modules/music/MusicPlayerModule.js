@@ -18,12 +18,14 @@ import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
 import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
+import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import VolumeDownRoundedIcon from "@mui/icons-material/VolumeDownRounded";
 import VolumeOffRoundedIcon from "@mui/icons-material/VolumeOffRounded";
 import VolumeUpRoundedIcon from "@mui/icons-material/VolumeUpRounded";
 import { fetchAudioInfo, fileUrl, libraryLabel, listLibraryFiles } from "../../../utils/files";
 import { useSessionState } from "../moduleSession";
 import { notify } from "../../../utils/notify";
+import { tvPlay, useTvStatus } from "../../../utils/tv";
 import { Scrubber } from "../movie/PlayerControls";
 import { ArtTile, Equalizer, formatFileSize, formatTime, parseTrack, trackHue } from "./musicUi";
 
@@ -110,6 +112,9 @@ export default function MusicPlayerModule({
   const [shuffle, setShuffle] = useSessionState("music", "shuffle", false);
   const [repeat, setRepeat] = useSessionState("music", "repeat", "all");
   const lastVolumeRef = useRef(0.7);
+  // The screen plugged into the device, when it has one.
+  const tv = useTvStatus();
+  const [sendingToTv, setSendingToTv] = useState(false);
 
   const shared = musicRefs();
   const audioRef = shared.audio;
@@ -440,6 +445,26 @@ export default function MusicPlayerModule({
     setSeekPreviewTime(null);
   };
 
+  // Play the list on the screen plugged into the device, from the song and
+  // the place it is at here, and pause it here. The TV goes on through the
+  // list by itself, and the remote under the dashboard controls it.
+  const handlePlayOnTv = async () => {
+    if (!musicFiles.length || sendingToTv) return;
+    const audio = audioRef.current;
+    const index = currentTrack ? Math.max(0, currentTrackIndex) : 0;
+    const position = currentTrack && audio?.getAttribute("src") ? audio.currentTime || 0 : 0;
+    const paths = musicFiles.map((file) => file.path || `${musicRoot}/${file.name}`);
+    if (audio && !audio.paused) audio.pause();
+    setSendingToTv(true);
+    try {
+      await tvPlay({ kind: "music", paths, index, position, shuffle: Boolean(shuffle), repeat });
+    } catch (error) {
+      notify(error?.message || "Could not play on the TV", { severity: "error", title: "TV" });
+    } finally {
+      setSendingToTv(false);
+    }
+  };
+
   // Handle cast to external device (Chromecast, etc.)
   const handleCast = async () => {
     if (!audioRef.current || !currentTrack) {
@@ -571,6 +596,7 @@ export default function MusicPlayerModule({
   const root = musicRoot;
   const playing = isPlaying && !isPaused;
   const hasTracks = musicFiles.length > 0;
+  const musicOnTv = Boolean(tv?.available && tv.kind === "music");
   const nowInfo = currentTrack ? parseTrack(currentTrack, root) : null;
   const shownTime = isSeekingRef.current && seekPreviewTime !== null ? seekPreviewTime : currentTime;
   const quiet = volume === 0;
@@ -790,6 +816,12 @@ export default function MusicPlayerModule({
         />
         <Box sx={{ flex: "1 1 auto" }} />
         {smallButton("Stop", handleStop, <StopRoundedIcon />, { disabled: !isPlaying })}
+        {tv?.available
+          ? smallButton(musicOnTv ? "Playing on the TV" : "Play on the TV", handlePlayOnTv, <TvRoundedIcon />, {
+              active: musicOnTv,
+              disabled: !hasTracks || sendingToTv,
+            })
+          : null}
         {smallButton(isCasting ? "Casting" : "Cast to a device", handleCast, <CastRoundedIcon />, {
           active: isCasting,
           tone: "success.main",

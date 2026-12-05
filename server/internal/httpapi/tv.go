@@ -1,0 +1,196 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"image/jpeg"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"livingroom.cloud/server/internal/tv"
+)
+
+// newTV prepares the remote control for the screen plugged into the device.
+// It only finds a TV on a device that was provisioned with one.
+func (s *Server) newTV(layout Layout) *tv.Player {
+	player := &tv.Player{
+		Socket:   layout.TVSocket,
+		State:    filepath.Join(s.Data, "tv", "playing.json"),
+		Resolve:  s.tvFile,
+		Progress: s.tvProgress,
+	}
+	splash, err := tv.WriteSplash(filepath.Join(s.Data, "tv"))
+	if err != nil {
+		slog.Warn("📺 could not prepare the TV logo", "err", err)
+	}
+	player.Splash = splash
+	player.Wallpaper = filepath.Join(s.Data, "tv", "wallpaper.jpg")
+	return player
+}
+
+// The wallpaper is a picture the owner chose for the TV to show in place of
+// the logo. The dashboard sends it as a JPEG it has already made small
+// enough for a TV, so a picture over these limits is not one of its own.
+const (
+	maxWallpaperBytes = 8 << 20
+	maxWallpaperSide  = 4096
+)
+
+// tvWallpaper serves what the TV shows while nothing plays, for the preview
+// in Settings: the wallpaper, or the logo.
+func (s *Server) tvWallpaper(w http.ResponseWriter, r *http.Request) {
+	file := s.TV.Splash
+	if s.TV.Status(r.Context()).Wallpaper != 0 {
+		file = s.TV.Wallpaper
+	}
+	if file == "" {
+		http.NotFound(w, r)
+		return
+	}
+	// The address carries the time the picture was chosen, so a new picture
+	// has a new address.
+	if r.URL.Query().Get("v") != "" {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	http.ServeFile(w, r, file)
+}
+
+func (s *Server) setTVWallpaper(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWallpaperBytes))
+	if err != nil {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "That picture is too large"})
+		return
+	}
+	config, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width > maxWallpaperSide || config.Height > maxWallpaperSide {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "The TV cannot show that picture"})
+		return
+	}
+	// Written beside it and moved into place, so mpv never opens half a file.
+	target := s.TV.Wallpaper
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err == nil {
+		err = os.WriteFile(target+".new", data, 0o644)
+		if err == nil {
+			err = os.Rename(target+".new", target)
+		}
+	}
+	if err != nil {
+		slog.Warn("📺 could not save the TV wallpaper", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "The picture could not be saved"})
+		return
+	}
+	slog.Info("📺 TV wallpaper changed", "width", config.Width, "height", config.Height, "bytes", len(data))
+	s.TV.ShowPicture(r.Context())
+	writeJSON(w, http.StatusOK, s.TV.Status(r.Context()))
+}
+
+func (s *Server) resetTVWallpaper(w http.ResponseWriter, r *http.Request) {
+	if err := os.Remove(s.TV.Wallpaper); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("📺 could not remove the TV wallpaper", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "The picture could not be removed"})
+		return
+	}
+	slog.Info("📺 TV wallpaper removed")
+	s.TV.ShowPicture(r.Context())
+	writeJSON(w, http.StatusOK, s.TV.Status(r.Context()))
+}
+
+// tvFile is the file on disk for a path the dashboard asked the TV to play.
+// A video goes out as the library holds it, the same file a browser gets.
+func (s *Server) tvFile(kind, path string) (string, error) {
+	path = strings.TrimSpace(path)
+	full := ""
+	if kind == tv.KindVideo && s.Videos != nil {
+		full, _ = s.Videos.Source(path)
+	}
+	if full == "" {
+		var err error
+		if full, err = s.resolve(path); err != nil {
+			return "", err
+		}
+	}
+	if !tv.Plays(kind, full) {
+		return "", errors.New("not a file the TV plays")
+	}
+	if info, err := os.Stat(full); err == nil && info.IsDir() {
+		return "", errors.New("not a file")
+	}
+	return full, nil
+}
+
+// tvProgress keeps the resume point of a video that plays on the TV, by the
+// same rule the browser's player follows: the last seconds count as the end.
+func (s *Server) tvProgress(path string, seconds, duration float64, finished bool) {
+	if s.Videos == nil || path == "" {
+		return
+	}
+	if !finished && duration > 0 && seconds >= duration-10 {
+		finished = true
+	}
+	at := int(seconds)
+	if finished {
+		at = 0
+	} else if at < 1 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.Videos.RememberWatch(ctx, path, at); err != nil {
+		slog.Debug("📺 could not save the TV's watch position", "path", path, "err", err)
+	}
+}
+
+func (s *Server) tvStatus(w http.ResponseWriter, r *http.Request) {
+	writePolledJSON(w, r, s.TV.Status(r.Context()))
+}
+
+func (s *Server) tvPlay(w http.ResponseWriter, r *http.Request) {
+	var req tv.PlayRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "The TV did not understand that"})
+		return
+	}
+	if err := s.TV.Play(r.Context(), req); err != nil {
+		s.tvRefused(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.TV.Status(r.Context()))
+}
+
+func (s *Server) tvControl(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string          `json:"action"`
+		Value  json.RawMessage `json:"value"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "The TV did not understand that"})
+		return
+	}
+	if err := s.TV.Control(r.Context(), req.Action, req.Value); err != nil {
+		s.tvRefused(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.TV.Status(r.Context()))
+}
+
+func (s *Server) tvRefused(w http.ResponseWriter, err error) {
+	status := http.StatusConflict
+	if errors.Is(err, tv.ErrUnavailable) {
+		status = http.StatusServiceUnavailable
+	}
+	message := "The TV could not do that"
+	var problem tv.Problem
+	if errors.As(err, &problem) {
+		message = string(problem)
+	}
+	writeJSON(w, status, map[string]string{"error": message})
+}

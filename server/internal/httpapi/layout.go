@@ -8,6 +8,7 @@ import (
 	"livingroom.cloud/server/internal/config"
 	"livingroom.cloud/server/internal/fsys"
 	"livingroom.cloud/server/internal/system"
+	"livingroom.cloud/server/internal/tv"
 	"livingroom.cloud/server/internal/update"
 )
 
@@ -28,9 +29,12 @@ type Layout struct {
 	// UpdateAPI replaces the GitHub API address. Empty is api.github.com.
 	UpdateAPI string
 	// Relay is the relay used for remote access. Empty is the public one.
-	Relay  string
-	Music  fsys.Library
-	Videos fsys.Library
+	Relay string
+	// TVSocket is the control socket of the mpv that owns the screen. A
+	// device with no such player has no TV.
+	TVSocket string
+	Music    fsys.Library
+	Videos   fsys.Library
 }
 
 // DefaultLayout follows the host home directory.
@@ -47,6 +51,7 @@ func DefaultLayout() Layout {
 		UpdateRepo: envOr("LIVINGROOM_UPDATE_REPO", update.DefaultRepo),
 		UpdateAPI:  os.Getenv("LIVINGROOM_UPDATE_API"),
 		Relay:      os.Getenv("LIVINGROOM_RELAY"),
+		TVSocket:   envOr("LIVINGROOM_TV_SOCKET", tv.DefaultSocket),
 		Music: fsys.Library{
 			Name:    "Music",
 			Path:    musicPath,
@@ -96,6 +101,9 @@ func ApplyHost(layout Layout, host config.Host) Layout {
 	}
 	if host.RelayURL != "" {
 		layout.Relay = host.RelayURL
+	}
+	if host.TVSocket != "" {
+		layout.TVSocket = host.TVSocket
 	}
 	return layout
 }
