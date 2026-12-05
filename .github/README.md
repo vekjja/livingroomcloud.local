@@ -466,6 +466,11 @@ sequenceDiagram
 
 - **Checks** happen a minute after the server starts and every twelve hours
   after that. **Settings › About › Check for updates** asks right away.
+- **Release news** comes through livingroom.cloud when remote access is on.
+  The release workflow tells the site, the relay tells each connected device,
+  and each device checks GitHub within the next two minutes, at a random
+  moment so they do not all ask at once. The message is only a nudge: the
+  release is still read from GitHub and verified as on any other check.
 - **The popup** appears on every open dashboard when a newer release exists.
   "Later" hides it for that version in that browser; the update stays available
   in Settings.

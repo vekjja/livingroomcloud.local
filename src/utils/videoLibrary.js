@@ -132,6 +132,38 @@ export function rememberKeepOriginal(keep) {
 // it arrived, so a browser can play it. With `keep` the original stays
 // beside the MP4. It answers with the path the video will have when that is
 // done.
+// The server names each thing a conversion does in a log's terms, such as
+// "MKV to MP4" or "AC-3 audio to AAC". These say the same in everyday words.
+const DOLBY_SOUND = new Set(["AC-3", "E-AC-3", "TrueHD"]);
+const CHANGE_WORDS = [
+  [/^HEVC named for Safari$/, () => "a Safari-friendly relabel"],
+  [/^(.+) video to H\.264$/, (from) => `the picture redone in H.264 (from ${from})`],
+  [/^(.+) audio to AAC$/, (from) => `${DOLBY_SOUND.has(from) ? `Dolby sound (${from})` : `${from} sound`} remixed to AAC`],
+  [/^English audio$/, () => "the English sound moved up front"],
+  [/^(.+) to MP4$/, (from) => `${from} repacked as MP4`],
+  [/^text subtitles to mov_text$/, () => "subtitles brought along"],
+  [/^drops (\d+) picture-based subtitle track\(s\)$/, (n) => `${n} picture subtitle${n === "1" ? "" : "s"} left behind (browsers can't show them)`],
+  [/^Audio to (.+)$/, (track) => `sound switched to ${track}`],
+];
+
+/** friendlyChanges says what each of a conversion's changes does, plainly. */
+export function friendlyChanges(changes) {
+  return (Array.isArray(changes) ? changes : []).map((change) => {
+    for (const [pattern, say] of CHANGE_WORDS) {
+      const match = pattern.exec(change);
+      if (match) return say(...match.slice(1));
+    }
+    return change;
+  });
+}
+
+/** changesSentence lists a conversion's changes as one phrase: "a, b and c". */
+export function changesSentence(changes) {
+  const words = friendlyChanges(changes);
+  if (words.length < 2) return words[0] || "";
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+}
+
 export async function convertVideo(path, keep = false) {
   const query = new URLSearchParams({ path });
   if (keep) query.set("keep", "1");

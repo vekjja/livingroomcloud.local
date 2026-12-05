@@ -818,7 +818,7 @@ export default function MusicPlayerModule({
         {smallButton("Stop", handleStop, <StopRoundedIcon />, { disabled: !isPlaying })}
         {tv?.available || tv?.installed
           ? smallButton(
-              !tv.available ? "No TV is connected" : musicOnTv ? "Playing on the TV" : "Play on the TV",
+              !tv.available ? "No TV plugged in" : musicOnTv ? "Playing on the TV" : "Play on the TV",
               handlePlayOnTv,
               <TvRoundedIcon />,
               { active: musicOnTv, disabled: !tv.available || !hasTracks || sendingToTv }

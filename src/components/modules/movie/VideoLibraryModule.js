@@ -36,6 +36,7 @@ import SearchIcon from "@mui/icons-material/Search";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import {
+  changesSentence,
   convertVideo,
   deleteVideo,
   deleteVideoGroup,
@@ -1469,11 +1470,12 @@ export default function VideoLibraryModule({
           {!editing?.scope && editing?.convert ? (
             <Box sx={{ mt: 2, display: "flex", flexDirection: "column", gap: 0.5, alignItems: "flex-start" }}>
               <Typography variant="caption" color="text.secondary">
-                For browsers
+                Watching in a browser
               </Typography>
               <Typography variant="body2">
-                This video is as it arrived. A TV plays it, and a browser needs it converted
-                {editing.changes?.length ? `: ${editing.changes.join(", ")}.` : "."}
+                {editing.changes?.length
+                  ? `Your TV can play this one as is. Browsers need a quick touch-up first: ${changesSentence(editing.changes)}.`
+                  : "Your TV can play this one as is. Browsers need it converted first."}
               </Typography>
               <FormControlLabel
                 control={
@@ -1484,7 +1486,7 @@ export default function VideoLibraryModule({
                     disabled={Boolean(editBusy)}
                   />
                 }
-                label={<Typography variant="body2">Keep the original for the TV</Typography>}
+                label={<Typography variant="body2">Keep the original too, for the TV</Typography>}
               />
               <Button variant="outlined" color="primary" onClick={convertEdited} disabled={Boolean(editBusy)} sx={{ textTransform: "none" }}>
                 {editBusy === "convert" ? "Asking" : "Convert for browsers"}
@@ -1493,7 +1495,7 @@ export default function VideoLibraryModule({
           ) : null}
           {!editing?.scope && editing?.original ? (
             <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-              In the library twice: a browser plays the MP4, and a TV the original beside it.
+              Two copies, one video: browsers get the MP4 and the TV gets the original.
             </Typography>
           ) : null}
           {!editing?.scope && !editing?.convert && audioTracks.length > 1 ? (
