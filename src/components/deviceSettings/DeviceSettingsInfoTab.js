@@ -25,6 +25,7 @@ import UpdatePanel from "../update/UpdatePanel";
 import { MUTED, formatUptime } from "./settingsUi";
 import { useSessionState } from "../modules/moduleSession";
 import { bannerTitle } from "../../utils/format";
+import { useIsAdmin } from "../../utils/access";
 
 const TABS = [
   { value: "network", label: "Network", icon: <WifiRoundedIcon /> },
@@ -104,15 +105,17 @@ function Identity({ deviceInfo, config, onRestart, onShutdown, onLogout }) {
         </Typography>
       </Box>
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, flex: "0 1 auto" }}>
-        <Button
-          size="small"
-          variant="outlined"
-          startIcon={<RestartAltRoundedIcon />}
-          onClick={onRestart}
-          sx={{ textTransform: "none", borderRadius: 5, borderColor: "rgba(255,255,255,0.25)", color: "text.primary" }}
-        >
-          Restart
-        </Button>
+        {onRestart ? (
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<RestartAltRoundedIcon />}
+            onClick={onRestart}
+            sx={{ textTransform: "none", borderRadius: 5, borderColor: "rgba(255,255,255,0.25)", color: "text.primary" }}
+          >
+            Restart
+          </Button>
+        ) : null}
         {onShutdown ? (
           <Button
             size="small"
@@ -151,6 +154,10 @@ export default function DeviceSettingsInfoTab({
   onLogout,
 }) {
   const [tab, setTab] = useSessionState("deviceSettings", "tab", "network");
+  // A viewer may watch and listen. Of the settings, only the colors, which
+  // are kept in this browser, are theirs to change.
+  const isAdmin = useIsAdmin();
+  const tabs = isAdmin ? TABS : TABS.filter((entry) => entry.value === "appearance");
 
   if (infoLoading) {
     return (
@@ -178,11 +185,17 @@ export default function DeviceSettingsInfoTab({
     );
   }
 
-  const current = TABS.some((entry) => entry.value === tab) ? tab : "network";
+  const current = tabs.some((entry) => entry.value === tab) ? tab : tabs[0].value;
 
   return (
     <Box sx={{ pb: 2, width: "100%" }}>
-      <Identity deviceInfo={deviceInfo} config={config} onRestart={onRestart} onShutdown={onShutdown} onLogout={onLogout} />
+      <Identity
+        deviceInfo={deviceInfo}
+        config={config}
+        onRestart={isAdmin ? onRestart : undefined}
+        onShutdown={isAdmin ? onShutdown : undefined}
+        onLogout={onLogout}
+      />
       <Tabs
         value={current}
         onChange={(_, value) => setTab(value)}
@@ -205,7 +218,7 @@ export default function DeviceSettingsInfoTab({
           "& .MuiTab-iconWrapper": { fontSize: 18 },
         }}
       >
-        {TABS.map((entry) => (
+        {tabs.map((entry) => (
           <Tab key={entry.value} value={entry.value} label={entry.label} icon={entry.icon} iconPosition="start" />
         ))}
       </Tabs>

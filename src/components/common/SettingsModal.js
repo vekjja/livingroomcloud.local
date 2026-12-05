@@ -63,6 +63,11 @@ export default function SettingsModal({
                 maxHeight: "81vh",
               }),
           ...paperSx,
+          // On a wider screen the header and the toolbar stay above an
+          // open dialog, so it fits in the space below them.
+          ...(isMobile
+            ? null
+            : { maxHeight: "calc(100dvh - var(--app-chrome-bottom, 116px) - 24px)", minHeight: "unset" }),
           ...(sheet
             ? {
                 position: "fixed",
@@ -112,8 +117,17 @@ export default function SettingsModal({
             }
           : {
               // On a phone the window starts at the top, so the room left
-              // for the TV's remote is at the bottom.
-              ...(isMobile ? { "& .MuiDialog-container": { alignItems: "flex-start" } } : null),
+              // for the TV's remote is at the bottom. On a wider screen it
+              // is centered in the space under the toolbar.
+              ...(isMobile
+                ? { "& .MuiDialog-container": { alignItems: "flex-start" } }
+                : {
+                    "& .MuiDialog-container": {
+                      boxSizing: "border-box",
+                      pt: "calc(var(--app-chrome-bottom, 116px) + 12px)",
+                      pb: "12px",
+                    },
+                  }),
               "& .MuiDialog-paper": {
                 margin: isMobile ? 0 : "auto",
               },

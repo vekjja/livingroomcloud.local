@@ -12,14 +12,24 @@ import (
 )
 
 // Couch is the people this device's owner lets open it from outside,
-// besides themselves: the email addresses of their Google accounts, and how
-// many the couch seats. The site keeps the list. The device only asks for
-// it and changes it, through the relay, with the same proof of its key it
-// shows for everything else.
+// besides themselves: the email addresses of their Google accounts, what
+// each may do, and how many the couch seats. The site keeps the list. The
+// device only asks for it and changes it, through the relay, with the same
+// proof of its key it shows for everything else.
 type Couch struct {
 	Guests []string `json:"guests"`
-	Max    int      `json:"max"`
+	// Roles is "admin" or "viewer" for each address. A site from before
+	// there were roles sends none, and then each guest had the owner's
+	// reach.
+	Roles map[string]string `json:"roles"`
+	Max   int               `json:"max"`
 }
+
+// The roles a guest can have.
+const (
+	GuestAdmin  = "admin"
+	GuestViewer = "viewer"
+)
 
 // Refused is a "no" to a change of the couch, in words for the owner: an
 // address that is not one, a couch that is full, a device nobody owns yet.
@@ -32,22 +42,26 @@ var ErrNoCouch = errors.New("the relay does not offer sharing yet")
 
 // GetCouch lists who is on the couch.
 func (c *Client) GetCouch(ctx context.Context) (Couch, error) {
-	return c.couch(ctx, http.MethodGet, "")
+	return c.couch(ctx, http.MethodGet, "", "")
 }
 
-// Seat lets the person with this address open the device. It answers with
-// the couch as it is afterwards.
-func (c *Client) Seat(ctx context.Context, email string) (Couch, error) {
-	return c.couch(ctx, http.MethodPost, email)
+// Seat lets the person with this address open the device, as an admin or
+// a viewer. Seating somebody who is already on the couch changes their
+// role. It answers with the couch as it is afterwards.
+func (c *Client) Seat(ctx context.Context, email, role string) (Couch, error) {
+	if role != GuestAdmin && role != GuestViewer {
+		return Couch{Guests: []string{}, Roles: map[string]string{}}, &Refused{Message: "A guest is an admin or a viewer"}
+	}
+	return c.couch(ctx, http.MethodPost, email, role)
 }
 
 // Unseat takes them off it again.
 func (c *Client) Unseat(ctx context.Context, email string) (Couch, error) {
-	return c.couch(ctx, http.MethodDelete, email)
+	return c.couch(ctx, http.MethodDelete, email, "")
 }
 
-func (c *Client) couch(ctx context.Context, method, email string) (Couch, error) {
-	couch := Couch{Guests: []string{}}
+func (c *Client) couch(ctx context.Context, method, email, role string) (Couch, error) {
+	couch := Couch{Guests: []string{}, Roles: map[string]string{}}
 	if !c.enabled() {
 		return couch, ErrOff
 	}
@@ -59,9 +73,16 @@ func (c *Client) couch(ctx context.Context, method, email string) (Couch, error)
 	if err != nil {
 		return couch, err
 	}
-	target := c.relay.String() + "/v1/device/guests"
+	query := url.Values{}
 	if email != "" {
-		target += "?email=" + url.QueryEscape(email)
+		query.Set("email", email)
+	}
+	if role != "" {
+		query.Set("role", role)
+	}
+	target := c.relay.String() + "/v1/device/guests"
+	if len(query) > 0 {
+		target += "?" + query.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, nil)
 	if err != nil {
@@ -79,6 +100,9 @@ func (c *Client) couch(ctx context.Context, method, email string) (Couch, error)
 		err = json.NewDecoder(body).Decode(&couch)
 		if couch.Guests == nil {
 			couch.Guests = []string{}
+		}
+		if couch.Roles == nil {
+			couch.Roles = map[string]string{}
 		}
 		return couch, err
 	case res.StatusCode == http.StatusUpgradeRequired:

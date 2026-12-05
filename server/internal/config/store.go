@@ -31,9 +31,13 @@ func Open(path, musicDir, movieDir string) (*Store, error) {
 	return s, nil
 }
 
-// ErrPasswordRequired is returned when sign-in would be turned on with no
-// password to check against.
-var ErrPasswordRequired = errors.New("set a password before turning sign-in on")
+// ErrPasswordRequired is returned when a password would be required with no
+// admin password to check against.
+var ErrPasswordRequired = errors.New("set an admin password before requiring a password")
+
+// ErrSamePassword is returned when the viewer password would be the admin
+// password. A person typing it could not be told apart.
+var ErrSamePassword = errors.New("the viewer password has to differ from the admin password")
 
 // Get returns a copy of the stored configuration, password included.
 // It is for the server. The dashboard gets Public.
@@ -43,8 +47,10 @@ func (s *Store) Get() map[string]any {
 	return clone(s.data)
 }
 
-// Public is the configuration the dashboard sees. The sign-in password
-// never leaves the server: auth.passwordSet says whether there is one.
+// Public is the configuration the dashboard sees. The passwords never leave
+// the server: auth.passwordSet and auth.viewerPasswordSet say whether there
+// is one. auth.password is the admin password, under the name it had when
+// it was the only one.
 func (s *Store) Public() map[string]any {
 	cfg := s.Get()
 	auth, _ := cfg["auth"].(map[string]any)
@@ -53,8 +59,14 @@ func (s *Store) Public() map[string]any {
 		cfg["auth"] = auth
 	}
 	password, _ := auth["password"].(string)
+	viewer, _ := auth["viewerPassword"].(string)
 	delete(auth, "password")
+	delete(auth, "viewerPassword")
+	// Devices set up before there were two passwords had a username too.
+	// Only the password is asked for now.
+	delete(auth, "username")
 	auth["passwordSet"] = password != ""
+	auth["viewerPasswordSet"] = viewer != ""
 	return cfg
 }
 
@@ -107,11 +119,16 @@ func mergeAuth(stored, patch any) (map[string]any, error) {
 	}
 	for k, v := range change {
 		switch k {
-		case "passwordSet":
-			// Reported by Public, never stored.
-		case "password":
+		case "passwordSet", "viewerPasswordSet", "username":
+			// Reported by Public, or no longer asked for. Never stored.
+		case "password", "viewerPassword":
+			// An empty one keeps the one that is stored.
 			if password, _ := v.(string); password != "" {
 				out[k] = password
+			}
+		case "removeViewerPassword":
+			if remove, _ := v.(bool); remove {
+				delete(out, "viewerPassword")
 			}
 		default:
 			out[k] = v
@@ -119,23 +136,28 @@ func mergeAuth(stored, patch any) (map[string]any, error) {
 	}
 	enabled, _ := out["enabled"].(bool)
 	password, _ := out["password"].(string)
+	viewer, _ := out["viewerPassword"].(string)
 	if enabled && password == "" {
 		return nil, ErrPasswordRequired
+	}
+	if viewer != "" && viewer == password {
+		return nil, ErrSamePassword
 	}
 	return out, nil
 }
 
-// Auth reports whether sign-in is required and the expected credentials.
-func (s *Store) Auth() (enabled bool, username, password string) {
+// Auth reports whether a password is required, and the admin and viewer
+// passwords. An empty viewer password means there is none.
+func (s *Store) Auth() (required bool, admin, viewer string) {
 	cfg := s.Get()
 	auth, _ := cfg["auth"].(map[string]any)
 	if auth == nil {
 		return false, "", ""
 	}
-	enabled, _ = auth["enabled"].(bool)
-	username, _ = auth["username"].(string)
-	password, _ = auth["password"].(string)
-	return enabled, username, password
+	required, _ = auth["enabled"].(bool)
+	admin, _ = auth["password"].(string)
+	viewer, _ = auth["viewerPassword"].(string)
+	return required, admin, viewer
 }
 
 func (s *Store) load() error {

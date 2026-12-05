@@ -27,6 +27,11 @@ import {
   SystemButton,
 } from "./DashboardViews";
 import { ToolbarViewContext } from "./toolbarView";
+import { useIsAdmin } from "../../utils/access";
+
+// Buttons for what only an admin may use: finding and downloading
+// torrents, the conversion queue, and the log. A viewer does not see them.
+const ADMIN_BUTTONS = new Set(["search", "downloads", "conversions", "logs"]);
 
 // Storage keys for persisting button configuration. A phone and a wide
 // window each keep their own order. The keys are new with the two starting
@@ -503,10 +508,13 @@ export default function SettingsButtonBar({
   /**
    * Get buttons in current order
    */
+  const isAdmin = useIsAdmin();
   const orderedButtons = useMemo(() => {
     const map = new Map(availableButtons.map((b) => [b.id, b]));
-    return order.map((id) => map.get(id)).filter(Boolean);
-  }, [availableButtons, order]);
+    return order
+      .map((id) => map.get(id))
+      .filter((button) => button && (isAdmin || !ADMIN_BUTTONS.has(button.id)));
+  }, [availableButtons, order, isAdmin]);
 
   const barRef = useRef(null);
   const [activeView, setActiveView] = useState(null);
@@ -528,9 +536,6 @@ export default function SettingsButtonBar({
     [activeView, isMobile, toggleView, openView, closeView]
   );
 
-  useEffect(() => {
-    if (!isMobile) setActiveView(null);
-  }, [isMobile]);
 
   useEffect(() => {
     const el = barRef.current;
@@ -564,7 +569,9 @@ export default function SettingsButtonBar({
         position: "sticky",
         top: "var(--app-header-height, 52px)",
         flexShrink: 0,
-        zIndex: 1000,
+        // On a wider screen the toolbar stays above an open view, so another
+        // button can be pressed without closing it first. Dialogs are 1300.
+        zIndex: { xs: 1000, sm: 1305 },
         backgroundColor: "background.paper",
         borderRadius: 0,
         p: 1,

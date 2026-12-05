@@ -55,6 +55,7 @@ import { primeVideoPlay, requestVideoPlay } from "./videoPlayRequest";
 import { notify } from "../../../utils/notify";
 import { useTvStatus, useVideoOutput } from "../../../utils/tv";
 import { clearWatchPosition } from "../../../utils/watchProgress";
+import { useIsAdmin } from "../../../utils/access";
 import { useSessionState } from "../moduleSession";
 import {
   continueWatching,
@@ -351,7 +352,7 @@ function PosterCard({ item, onOpen, onPrime, onMenu }) {
           </Typography>
         </Box>
       </ButtonBase>
-      <OverlayMenuButton label={`${item.title} actions`} onClick={(event) => onMenu(event, item)} />
+      {onMenu ? <OverlayMenuButton label={`${item.title} actions`} onClick={(event) => onMenu(event, item)} /> : null}
     </Box>
   );
 }
@@ -518,14 +519,16 @@ function EpisodeRow({ file, label, compact, onPlay, onPrime, onEdit }) {
           ) : null}
         </Box>
       </ButtonBase>
-      <IconButton
-        aria-label={`${name} actions`}
-        size="small"
-        onClick={() => onEdit(file)}
-        sx={{ position: "absolute", top: 8, right: 4 }}
-      >
-        <MoreVertIcon fontSize="small" />
-      </IconButton>
+      {onEdit ? (
+        <IconButton
+          aria-label={`${name} actions`}
+          size="small"
+          onClick={() => onEdit(file)}
+          sx={{ position: "absolute", top: 8, right: 4 }}
+        >
+          <MoreVertIcon fontSize="small" />
+        </IconButton>
+      ) : null}
     </Box>
   );
 }
@@ -662,15 +665,17 @@ function ShowDetail({ show, season, onSeason, compact, onBack, onPlay, onPrime, 
                   {show.current ? `Resume ${shortCode(up)}` : `Play ${shortCode(up)}`}
                 </Button>
               ) : null}
-              <Tooltip title="Show actions">
-                <IconButton
-                  aria-label={`${show.title} actions`}
-                  onClick={(event) => onGroupMenu(event, { scope: "show", title: show.title, year: show.year })}
-                  sx={{ border: "1px solid rgba(255,255,255,0.2)" }}
-                >
-                  <MoreVertIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
+              {onGroupMenu ? (
+                <Tooltip title="Show actions">
+                  <IconButton
+                    aria-label={`${show.title} actions`}
+                    onClick={(event) => onGroupMenu(event, { scope: "show", title: show.title, year: show.year })}
+                    sx={{ border: "1px solid rgba(255,255,255,0.2)" }}
+                  >
+                    <MoreVertIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              ) : null}
             </Box>
           </Box>
         </Box>
@@ -705,7 +710,7 @@ function ShowDetail({ show, season, onSeason, compact, onBack, onPlay, onPrime, 
             );
           })}
         </Box>
-        {chosen ? (
+        {chosen && onGroupMenu ? (
           <Tooltip title={`Season ${chosen.season} actions`}>
             <IconButton
               size="small"
@@ -836,6 +841,8 @@ export default function VideoLibraryModule({
   const [editBusy, setEditBusy] = useState("");
   const [editError, setEditError] = useState("");
   const [keepOriginal, setKeepOriginal] = useState(keepsOriginal);
+  // A viewer watches. Renaming, deleting and converting are an admin's.
+  const isAdmin = useIsAdmin();
   // Whether a video picked here goes to the TV, which plays every kind.
   const tv = useTvStatus();
   const output = useVideoOutput();
@@ -1226,8 +1233,8 @@ export default function VideoLibraryModule({
         onBack={() => setOpenShow("")}
         onPlay={openVideo}
         onPrime={primeVideoPlay}
-        onEdit={openEditor}
-        onGroupMenu={openGroupMenu}
+        onEdit={isAdmin ? openEditor : undefined}
+        onGroupMenu={isAdmin ? openGroupMenu : undefined}
       />
     );
   } else {
@@ -1269,7 +1276,13 @@ export default function VideoLibraryModule({
             </Typography>
             <Box sx={{ display: "grid", gridTemplateColumns: gridColumns, columnGap: 2, rowGap: 2.5 }}>
               {shelf.items.map((item) => (
-                <PosterCard key={item.key} item={item} onOpen={openItem} onPrime={primeVideoPlay} onMenu={openCardMenu} />
+                <PosterCard
+                  key={item.key}
+                  item={item}
+                  onOpen={openItem}
+                  onPrime={primeVideoPlay}
+                  onMenu={isAdmin ? openCardMenu : undefined}
+                />
               ))}
             </Box>
           </>
@@ -1286,7 +1299,7 @@ export default function VideoLibraryModule({
                   compact={compact}
                   onPlay={openVideo}
                   onPrime={primeVideoPlay}
-                  onEdit={openEditor}
+                  onEdit={isAdmin ? openEditor : undefined}
                 />
               ))}
             </Box>

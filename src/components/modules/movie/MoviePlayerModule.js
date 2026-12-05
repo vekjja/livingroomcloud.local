@@ -43,6 +43,8 @@ import { clearWatchPosition, markWatched, peekResume, resumeAt, resumeIsFresh, s
 import { notify } from "../../../utils/notify";
 import { setVideoOutput, tvControl, tvPlay, tvPress, useTvHost, useTvStatus, useVideoOutput } from "../../../utils/tv";
 import TvStage from "../../tv/TvStage";
+import { attachDecodedSound, directFailed, planDirect } from "./directPlay";
+import { useIsAdmin } from "../../../utils/access";
 
 const REFRESH_MS = 15000;
 // While a video is being converted for this card, its progress is read
@@ -185,6 +187,10 @@ export default function MoviePlayerModule({
   const [buffered, setBuffered] = useState([]);
   const [volume, setVolume] = useState(0.7);
   const [muted, setMuted] = useState(false);
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
   const [audios, setAudios] = useState([]);
@@ -209,6 +215,8 @@ export default function MoviePlayerModule({
   const [convertJob, setConvertJob] = useState(null);
   // Whether the conversion keeps the original beside the MP4, for the TV.
   const [keepOriginal, setKeepOriginal] = useState(keepsOriginal);
+  // Converting changes the library, so it is an admin's to ask for.
+  const isAdmin = useIsAdmin();
   // How far the conversion is: { status, progress }.
   const [convertView, setConvertView] = useState(null);
   const convertJobRef = useRef(null);
@@ -274,6 +282,21 @@ export default function MoviePlayerModule({
   // video the title and the clock describe, so nothing it reports is shown
   // or saved.
   const primedRef = useRef(false);
+  // A video that has not been converted, played as it is: { path, plan }.
+  // planning is the video whose tracks are being looked at for that, and
+  // openCount tells a later choice from the one that started the look.
+  const directRef = useRef(null);
+  const planningRef = useRef("");
+  const openCountRef = useRef(0);
+  // Sound decoded here for a video played as it is, when the browser cannot
+  // play the sound itself. soundSeq drops one that arrives too late.
+  const soundRef = useRef(null);
+  const soundSeqRef = useRef(0);
+  const dropSound = () => {
+    soundSeqRef.current += 1;
+    soundRef.current?.dispose();
+    soundRef.current = null;
+  };
   const primeTimerRef = useRef(0);
   const dropPrime = () => {
     primedRef.current = false;
@@ -443,6 +466,13 @@ export default function MoviePlayerModule({
       onError: (err) => {
         console.error("🎬 Video element error:", err?.message || err);
         if (primedRef.current) return;
+        // A video played as it is that the browser turned down after all:
+        // it is offered for converting instead.
+        const shown = currentRef.current;
+        if (shown?.path && directRef.current?.path === shown.path) {
+          failDirectRef.current(shown, true);
+          return;
+        }
         // Keep the place, so Play can pick the video up again from here.
         const failed = watchPathRef.current || currentRef.current?.path;
         rememberWatch(false);
@@ -457,6 +487,7 @@ export default function MoviePlayerModule({
     return () => {
       clearTimeout(tracksTimerRef.current);
       dropPrime();
+      dropSound();
       player.dispose();
       playerRef.current = null;
     };
@@ -507,7 +538,9 @@ export default function MoviePlayerModule({
     try {
       const tracks = await fetchVideoTracks(path);
       if (watchPathRef.current !== path) return;
-      setAudios(tracks.audios);
+      // A video played as it is has the sound it came with. Another
+      // language needs the converted file.
+      setAudios(directRef.current?.path === path ? [] : tracks.audios);
       setSubs(tracks.subs);
       tracksRef.current = { audios: tracks.audios, subs: tracks.subs, audioIndex: 0, subIndex: -1 };
     } catch (err) {
@@ -537,11 +570,22 @@ export default function MoviePlayerModule({
   const openMovie = async (file, autoplay) => {
     const player = playerRef.current;
     if (!player || !file?.path) return;
+    const opening = ++openCountRef.current;
+    let direct = null;
     if (file.convert) {
-      // The card asks before anything is converted.
-      holdForConvert(file, autoplay);
-      return;
+      // Not converted. This browser may play it as it is; if not, the card
+      // asks before anything is converted.
+      planningRef.current = file.path;
+      direct = await planDirect(file);
+      if (planningRef.current === file.path) planningRef.current = "";
+      if (opening !== openCountRef.current) return;
+      if (!direct) {
+        holdForConvert(file, autoplay);
+        return;
+      }
     }
+    dropSound();
+    directRef.current = direct ? { path: file.path, plan: direct } : null;
     if (convertJobRef.current) {
       setConvertJob(null);
       setConvertView(null);
@@ -581,9 +625,9 @@ export default function MoviePlayerModule({
       if (autoplay) console.log("🎬 Playing:", file.path);
       openedAtRef.current = at;
       placePlayhead(at);
-      const pending = autoplay
-        ? player.playFrom(videoStreamUrl(file.path, 0, file.size), at)
-        : player.load(videoStreamUrl(file.path, 0, file.size), at);
+      const url = direct ? direct.url : videoStreamUrl(file.path, 0, file.size);
+      const pending = autoplay ? player.playFrom(url, at) : player.load(url, at);
+      if (direct?.sound === "decoded") attachSound(file.path, direct.url);
       if (!autoplay) {
         // A phone loads nothing until play is tapped, so waiting here for
         // the first frame would hold a spinner, and block Play, for good.
@@ -607,6 +651,12 @@ export default function MoviePlayerModule({
       }
       await pending;
       if (seq !== seqRef.current) return;
+      // Opened, but with no picture: the browser plays the file and not its
+      // video. That is no way to watch it.
+      if (direct && videoRef.current && videoRef.current.readyState >= 1 && !videoRef.current.videoWidth) {
+        failDirect(file, autoplay);
+        return;
+      }
       if (autoplay) {
         setIsPaused(false);
         setIsPlaying(true);
@@ -640,6 +690,11 @@ export default function MoviePlayerModule({
         setIsPaused(true);
         return;
       }
+      if (direct) {
+        console.warn("🎬 This browser cannot play the video as it is:", err?.message || err);
+        failDirect(file, autoplay);
+        return;
+      }
       console.error(autoplay ? "🎬 Playback failed:" : "🎬 Could not restore the video:", err);
       setError(err?.message || "Playback failed");
       setIsPlaying(false);
@@ -652,6 +707,39 @@ export default function MoviePlayerModule({
 
   const playMovie = (file) => openMovie(file, true);
   const restoreMovie = (file) => openMovie(file, false);
+
+  // attachSound decodes the sound of a video played as it is, when the
+  // browser cannot play that sound itself. A browser that cannot decode it
+  // either is offered the video for converting.
+  const attachSound = (path, url) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const token = soundSeqRef.current;
+    attachDecodedSound(video, url, { volume: volumeRef.current, muted: mutedRef.current })
+      .then((sound) => {
+        if (token !== soundSeqRef.current || directRef.current?.path !== path) {
+          sound.dispose();
+          return;
+        }
+        soundRef.current = sound;
+      })
+      .catch((err) => {
+        if (token !== soundSeqRef.current) return;
+        console.warn("🎬 This browser cannot play the video's sound:", err?.message || err);
+        const shown = currentRef.current;
+        if (shown?.path === path) failDirect(shown, true);
+      });
+  };
+
+  // failDirect gives up on playing a video as it is in this browser, and
+  // offers it for converting.
+  const failDirect = (file, picked) => {
+    directFailed(file.path);
+    directRef.current = null;
+    holdForConvert(file, picked);
+  };
+  const failDirectRef = useRef(failDirect);
+  failDirectRef.current = failDirect;
 
   // askConvert has the device convert the video the card holds. It is
   // called when "Convert" is pressed, and never by itself.
@@ -694,7 +782,9 @@ export default function MoviePlayerModule({
       // The video on the card turns out to be one a browser cannot play:
       // the page was opened with it, before the list was read.
       const item = shown && !remoteRef.current ? ready.find((entry) => entry.path === shown.path) : null;
-      if (item?.convert) holdForConvertRef.current(item, false);
+      // One that is playing as it is, or being looked at for that, is not.
+      const direct = directRef.current?.path === item?.path || planningRef.current === item?.path;
+      if (item?.convert && !direct) holdForConvertRef.current(item, false);
       return;
     }
     const done = job.to ? items.find((item) => item.path === job.to && item.status === "ready" && !item.convert) : null;
@@ -770,6 +860,8 @@ export default function MoviePlayerModule({
   // The TV took a video, from this card or from another device. Whatever
   // was playing here stops, and the element lets go of its file.
   const releaseToTv = () => {
+    dropSound();
+    directRef.current = null;
     if (watchPathRef.current && !primedRef.current && playerRef.current?.isPlaying()) rememberWatch(false);
     dropPrime();
     watchPathRef.current = "";
@@ -985,6 +1077,8 @@ export default function MoviePlayerModule({
   };
 
   const handleStop = () => {
+    dropSound();
+    directRef.current = null;
     const path = watchPathRef.current || (primedRef.current ? current?.path : "");
     dropPrime();
     watchPathRef.current = "";
@@ -1053,20 +1147,24 @@ export default function MoviePlayerModule({
     setFlash({ id: flashSeqRef.current, back: delta < 0 });
   };
 
+  // Sound decoded here follows the same volume and mute as the element.
   const applyVolume = (value) => {
     const next = Math.max(0, Math.min(1, Number(value) || 0));
     setVolume(next);
     playerRef.current?.setVolume(next);
+    soundRef.current?.setVolume(next);
     if (next > 0 && muted) {
       setMuted(false);
-      playerRef.current?.setMuted(false);
+      if (soundRef.current) soundRef.current.setMuted(false);
+      else playerRef.current?.setMuted(false);
     }
   };
 
   const toggleMute = () => {
     const next = !muted;
     setMuted(next);
-    playerRef.current?.setMuted(next);
+    if (soundRef.current) soundRef.current.setMuted(next);
+    else playerRef.current?.setMuted(next);
   };
 
   // sendToTv plays this video on the screen plugged into the device, from
@@ -1429,6 +1527,14 @@ export default function MoviePlayerModule({
     if (!convertJob) return null;
     const changes = (listedFile?.changes || current?.changes || []).join(" · ");
     if (convertJob.error) return { busy: false, percent: 0, title: "This video could not be converted", hint: convertJob.error };
+    if (!convertJob.asked && !isAdmin) {
+      return {
+        busy: false,
+        percent: 0,
+        title: "This video has to be converted to play in a browser",
+        hint: "It plays on a TV as it is. An admin can convert it for browsers.",
+      };
+    }
     if (!convertJob.asked) {
       return {
         busy: false,
@@ -1701,7 +1807,7 @@ export default function MoviePlayerModule({
                 <Typography className="player-hint" sx={{ color: "rgba(255,255,255,0.7)", fontSize: "0.8125rem", maxWidth: 460 }}>
                   {converting.hint}
                 </Typography>
-                {!convertJob.asked ? (
+                {!convertJob.asked && isAdmin ? (
                   <FormControlLabel
                     className="player-hint"
                     sx={{ m: 0, color: "rgba(255,255,255,0.85)" }}
@@ -1717,7 +1823,7 @@ export default function MoviePlayerModule({
                   />
                 ) : null}
                 <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1, mt: 0.5 }}>
-                  {!convertJob.asked ? (
+                  {!convertJob.asked && isAdmin ? (
                     <Button
                       size="small"
                       variant="contained"

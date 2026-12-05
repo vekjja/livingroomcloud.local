@@ -55,6 +55,7 @@ import UploadRoundedIcon from "@mui/icons-material/UploadRounded";
 import { getDeleteIcon, getEditIcon } from "../../../utils/theme";
 import { moduleScrollbarSx } from "../../modules/moduleConfig";
 import { notify } from "../../../utils/notify";
+import { useIsAdmin } from "../../../utils/access";
 
 const MUTED = "rgba(255, 255, 255, 0.62)";
 
@@ -111,6 +112,8 @@ const formatBytes = (bytes) => {
 const FileBrowserComponent = ({ config, deviceOnline, onPickFolder, onCancelPick, startPath = "" }) => {
   const theme = useTheme();
   const picking = typeof onPickFolder === "function";
+  // A viewer may open and download files, and change nothing.
+  const canChange = useIsAdmin();
   const DeleteIcon = getDeleteIcon(theme);
   const EditIcon = getEditIcon(theme);
 
@@ -655,18 +658,20 @@ const FileBrowserComponent = ({ config, deviceOnline, onPickFolder, onCancelPick
             </IconButton>
           ) : null}
         </Box>
-        <Button
-          variant="outlined"
-          size="small"
-          startIcon={<CreateNewFolderOutlinedIcon />}
-          onClick={() => setNewFolderDialog({ open: true, folderName: "" })}
-          disabled={busy || atRoot}
-          aria-label="New folder"
-          sx={{ ...toolButtonSx, borderColor: "rgba(255,255,255,0.2)", color: "text.primary" }}
-        >
-          <span className="tool-label">New folder</span>
-        </Button>
-        {picking ? null : (
+        {canChange ? (
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<CreateNewFolderOutlinedIcon />}
+            onClick={() => setNewFolderDialog({ open: true, folderName: "" })}
+            disabled={busy || atRoot}
+            aria-label="New folder"
+            sx={{ ...toolButtonSx, borderColor: "rgba(255,255,255,0.2)", color: "text.primary" }}
+          >
+            <span className="tool-label">New folder</span>
+          </Button>
+        ) : null}
+        {picking || !canChange ? null : (
           <Button
             variant="contained"
             size="small"
@@ -704,7 +709,7 @@ const FileBrowserComponent = ({ config, deviceOnline, onPickFolder, onCancelPick
 
       {/* Files */}
       <Box
-        {...(picking ? null : dropHandlers)}
+        {...(picking || !canChange ? null : dropHandlers)}
         sx={{
           position: "relative",
           flex: "1 1 auto",
@@ -982,18 +987,22 @@ const FileBrowserComponent = ({ config, deviceOnline, onPickFolder, onCancelPick
             Download
           </MenuItem>
         ) : null}
-        <MenuItem onClick={handleRename}>
-          <ListItemIcon>
-            <EditIcon fontSize="small" />
-          </ListItemIcon>
-          Rename
-        </MenuItem>
-        <MenuItem onClick={handleDelete} sx={{ color: "error.main" }}>
-          <ListItemIcon sx={{ color: "error.main" }}>
-            <DeleteIcon fontSize="small" />
-          </ListItemIcon>
-          Delete
-        </MenuItem>
+        {canChange ? (
+          <MenuItem onClick={handleRename}>
+            <ListItemIcon>
+              <EditIcon fontSize="small" />
+            </ListItemIcon>
+            Rename
+          </MenuItem>
+        ) : null}
+        {canChange ? (
+          <MenuItem onClick={handleDelete} sx={{ color: "error.main" }}>
+            <ListItemIcon sx={{ color: "error.main" }}>
+              <DeleteIcon fontSize="small" />
+            </ListItemIcon>
+            Delete
+          </MenuItem>
+        ) : null}
       </Menu>
 
       {/* Rename Dialog */}

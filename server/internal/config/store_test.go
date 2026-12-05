@@ -33,12 +33,14 @@ func TestPublicNeverHoldsThePassword(t *testing.T) {
 	if _, ok := auth["password"]; ok {
 		t.Fatalf("the password was handed out: %#v", auth)
 	}
-	if auth["passwordSet"] != true || auth["enabled"] != true || auth["username"] != "kev" {
+	// The username of a device set up before there were two passwords is
+	// no longer asked for, and not shown.
+	if auth["passwordSet"] != true || auth["viewerPasswordSet"] != false || auth["enabled"] != true || auth["username"] != nil {
 		t.Fatalf("auth = %#v", auth)
 	}
 	// The server itself still has it, and it is on disk for the next start.
-	if enabled, user, password := s.Auth(); !enabled || user != "kev" || password != "correct horse" {
-		t.Fatalf("stored = %v %q %q", enabled, user, password)
+	if enabled, admin, viewer := s.Auth(); !enabled || admin != "correct horse" || viewer != "" {
+		t.Fatalf("stored = %v %q %q", enabled, admin, viewer)
 	}
 	saved, err := os.ReadFile(path)
 	if err != nil || !strings.Contains(string(saved), "correct horse") || strings.Contains(string(saved), "passwordSet") {
@@ -62,8 +64,8 @@ func TestSavingWithoutAPasswordKeepsIt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if enabled, user, password := s.Auth(); !enabled || user != "kevin" || password != "correct horse" {
-		t.Fatalf("stored = %v %q %q", enabled, user, password)
+	if enabled, admin, _ := s.Auth(); !enabled || admin != "correct horse" {
+		t.Fatalf("stored = %v %q", enabled, admin)
 	}
 	if s.Public()["deviceName"] != "Den" {
 		t.Fatalf("config = %#v", s.Public())
@@ -72,8 +74,8 @@ func TestSavingWithoutAPasswordKeepsIt(t *testing.T) {
 	if err := s.Merge(map[string]any{"auth": map[string]any{"password": "battery staple"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, password := s.Auth(); password != "battery staple" {
-		t.Fatalf("password = %q", password)
+	if _, admin, _ := s.Auth(); admin != "battery staple" {
+		t.Fatalf("password = %q", admin)
 	}
 }
 
@@ -117,5 +119,40 @@ func TestBrowserOnlyKeysAreNotStored(t *testing.T) {
 	}
 	if _, ok := cfg["apiURL"]; ok || cfg["deviceName"] != "Den" {
 		t.Fatalf("config = %#v", cfg)
+	}
+}
+
+func TestTheViewerPassword(t *testing.T) {
+	s, _ := openStore(t)
+	if err := s.Merge(map[string]any{"auth": map[string]any{"enabled": true, "password": "correct horse", "viewerPassword": "popcorn"}}); err != nil {
+		t.Fatal(err)
+	}
+	auth := authOf(s.Public())
+	if _, ok := auth["viewerPassword"]; ok || auth["viewerPasswordSet"] != true {
+		t.Fatalf("the viewer password was handed out, or not reported: %#v", auth)
+	}
+	if _, admin, viewer := s.Auth(); admin != "correct horse" || viewer != "popcorn" {
+		t.Fatalf("stored = %q %q", admin, viewer)
+	}
+	// What the dashboard sends back keeps both.
+	if err := s.Merge(map[string]any{"auth": authOf(s.Public())}); err != nil {
+		t.Fatal(err)
+	}
+	if _, admin, viewer := s.Auth(); admin != "correct horse" || viewer != "popcorn" {
+		t.Fatalf("after saving what the dashboard holds = %q %q", admin, viewer)
+	}
+	// The two cannot be the same.
+	err := s.Merge(map[string]any{"auth": map[string]any{"viewerPassword": "correct horse"}})
+	if !errors.Is(err, ErrSamePassword) {
+		t.Fatalf("a viewer password like the admin password: %v", err)
+	}
+	if err := s.Merge(map[string]any{"auth": map[string]any{"removeViewerPassword": true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, viewer := s.Auth(); viewer != "" || authOf(s.Public())["viewerPasswordSet"] != false {
+		t.Fatalf("the viewer password was not removed: %q", viewer)
+	}
+	if _, ok := authOf(s.Get())["removeViewerPassword"]; ok {
+		t.Fatal("the instruction to remove it was stored")
 	}
 }

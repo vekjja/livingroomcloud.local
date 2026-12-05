@@ -51,7 +51,7 @@ and the layout is remembered.
 | 📊 **System cards** | Processor, memory, network, and storage at a glance, a live log viewer, and the queue of video conversions. |
 | ⬆️ **Updates from the dashboard** | The Pi finds new releases on its own and offers to install them. Operating system packages update from the same screen, with a progress bar. |
 | 🌍 **Remote access** | Turn it on in Settings, link the device to your account at [livingroom.cloud](https://livingroom.cloud) with a code, and the same dashboard opens from anywhere. Nothing to set up on your router. Off until you turn it on. |
-| 🔒 **Optional sign-in** | Turn on a username and password in Settings to keep the dashboard private on a shared network. |
+| 🔒 **Optional password** | Require a password in Settings to keep the dashboard private on a shared network: an admin password for everything, and a viewer password for watching and listening. |
 
 ## How it works
 
@@ -107,7 +107,9 @@ asks when you play such a video in a browser, and a video's settings in the
 library have **Convert for browsers**. The converted MP4 takes the original's
 place, or, with **Keep the original for the TV**, sits beside it. A video
 that is there in both forms is one video in the library: a browser plays the
-MP4 and the TV plays the original.
+MP4 and the TV plays the original. Chrome and Edge play many unconverted
+videos as they are, without asking: those with an H.264, HEVC, VP9 or AV1
+picture. Dolby sound the browser cannot play is decoded in the page.
 Conversion uses the Pi's hardware encoder when the board has one and falls
 back to software when it does not. `LIVINGROOM_CONVERT=always` in the server's
 environment converts every such file as it arrives instead.
@@ -194,17 +196,25 @@ The server only manages Wi-Fi on a machine that has the `livingroom-ap`
 NetworkManager profile, which provisioning installs. Set
 `LIVINGROOM_WIFI=manual` in the server's environment to manage Wi-Fi yourself.
 
-### Sign-in
+### Password
 
-**Settings › Security** turns on a username and password. Every request then
-needs the token a sign-in returns, which lasts a day and stops working when the
-password changes.
+**Settings › Security › Require password** asks for a password before anyone
+can use the dashboard. There are two:
 
-- The password stays on the Pi. The dashboard is only told whether one is set,
-  and saving other settings leaves it alone.
+- The **admin password** lets a person do everything.
+- The **viewer password**, which is optional, lets a person watch and listen.
+  Settings, files, the library, downloads, conversions, updates, and
+  switching the Pi off are hidden from them, and the Pi turns those requests
+  away.
+
+Every request then needs the token a sign-in returns, which lasts a day and
+stops working when its password changes.
+
+- The passwords stay on the Pi. The dashboard is only told whether each is
+  set, and saving other settings leaves them alone.
 - Five wrong passwords from one device lock that device out for 30 seconds.
   Each further miss doubles the wait, up to 15 minutes.
-- The server speaks HTTP, not HTTPS. Sign-in keeps other people on your network
+- The server speaks HTTP, not HTTPS. A password keeps other people on your network
   out of the dashboard. It does not hide the password from someone who can
   read the network's traffic.
 
@@ -291,14 +301,19 @@ takes.
   it is linked, **On the couch** under Remote access lets you add other
   people by the address of their Google account. They sign in at
   livingroom.cloud with that account and find your device under **Shared
-  with you**. They see the same dashboard you see from outside and can do
-  the same there, so add people you trust. **Remove** ends their access at
-  once.
+  with you**. Each one is a **Viewer**, who can watch and listen, or an
+  **Admin**, who can do what you can from outside; switch it beside their
+  address. **Remove** ends their access at once.
 - **It can only be changed from home.** The switch, the code, **Unlink**, and
   the couch are refused when the dashboard is opened from outside, so somebody who gets
   in remotely cannot lock you out or move the device to their account.
-- **Sign-in still applies.** With a username and password set under Security,
-  the dashboard asks for them remotely too.
+- **The password still applies.** With one required under Security, the
+  dashboard asks for it remotely too, and a guest gets the lesser of what
+  the password and the couch allow.
+- **Videos that are not converted play there too,** in Chrome and Edge, when
+  their picture is H.264, HEVC, VP9 or AV1. Dolby sound that the browser
+  cannot play is decoded in the page. Anything else is offered for
+  converting.
 - **Films use your upload speed.** Everything watched remotely leaves your home
   connection first.
 - **An update may be asked for.** If the dashboard says the device needs an

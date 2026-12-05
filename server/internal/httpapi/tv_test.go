@@ -160,3 +160,15 @@ func TestTheTVWallpaper(t *testing.T) {
 		t.Fatal("the logo did not come back")
 	}
 }
+
+func TestVideoTypes(t *testing.T) {
+	cases := map[string]string{
+		"/v/Film.mkv": "video/x-matroska", "/v/Film.MKV": "video/x-matroska", "/v/Film.webm": "video/webm",
+		"/v/Film.mp4": "video/mp4", "/v/Film.m4v": "video/mp4", "/v/Film.mov": "video/quicktime",
+	}
+	for file, want := range cases {
+		if got := videoType(file); got != want {
+			t.Errorf("videoType(%q) = %q, want %q", file, got, want)
+		}
+	}
+}
