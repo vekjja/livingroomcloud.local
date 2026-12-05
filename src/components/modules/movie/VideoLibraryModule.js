@@ -26,6 +26,7 @@ import {
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import CloseIcon from "@mui/icons-material/Close";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
@@ -53,6 +54,7 @@ import {
 import { primeVideoPlay, requestVideoPlay } from "./videoPlayRequest";
 import { notify } from "../../../utils/notify";
 import { useTvStatus, useVideoOutput } from "../../../utils/tv";
+import { clearWatchPosition } from "../../../utils/watchProgress";
 import { useSessionState } from "../moduleSession";
 import {
   continueWatching,
@@ -305,6 +307,7 @@ function PosterCard({ item, onOpen, onPrime, onMenu }) {
         >
           {show ? null : <PlayBadge />}
           {show ? null : <WatchBar file={item.file} />}
+          {show ? null : <WatchedMark file={item.file} />}
           {show && item.current ? (
             <Box
               sx={{
@@ -353,55 +356,103 @@ function PosterCard({ item, onOpen, onPrime, onMenu }) {
   );
 }
 
-function ContinueCard({ entry, root, width, onPlay, onPrime }) {
+// WatchedMark is a tick on the picture of a video that was watched to its
+// end. One that was started again shows how far it is instead.
+function WatchedMark({ file }) {
+  if (!file?.watched || watchedShare(file) > 0) return null;
+  return (
+    <Tooltip title="Watched">
+      <Box
+        aria-label="Watched"
+        sx={{
+          position: "absolute",
+          top: 6,
+          left: 6,
+          width: 22,
+          height: 22,
+          borderRadius: "50%",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          bgcolor: "rgba(0, 0, 0, 0.72)",
+          color: "primary.main",
+        }}
+      >
+        <CheckRoundedIcon sx={{ fontSize: 16 }} />
+      </Box>
+    </Tooltip>
+  );
+}
+
+function ContinueCard({ entry, root, width, onPlay, onPrime, onRemove }) {
   const { file, show } = entry;
   const art = stillArt(file);
   const title = show ? show.title : libraryTitle(file, root);
   const subtitle = show ? metaLine([shortCode(file), file.episodeTitle]) : remainingLabel(file);
   return (
-    <ButtonBase
-      focusRipple
-      aria-label={`Continue ${title}`}
-      onPointerDown={(event) => {
-        if (event.pointerType === "mouse" && event.button === 0) onPrime?.(file);
-      }}
-      onClick={() => onPlay(file)}
-      sx={{
-        flex: "0 0 auto",
-        width,
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "stretch",
-        textAlign: "left",
-        borderRadius: 1.5,
-        scrollSnapAlign: "start",
-        ...cardHoverSx,
-      }}
-    >
-      <Art
-        path={art.path}
-        stamp={art.stamp}
-        sx={{ width: "100%", aspectRatio: "16 / 9", borderRadius: 1.5, boxShadow: "0 6px 18px rgba(0, 0, 0, 0.45)" }}
+    <Box sx={{ position: "relative", flex: "0 0 auto", width, scrollSnapAlign: "start" }}>
+      <ButtonBase
+        focusRipple
+        aria-label={`Continue ${title}`}
+        onPointerDown={(event) => {
+          if (event.pointerType === "mouse" && event.button === 0) onPrime?.(file);
+        }}
+        onClick={() => onPlay(file)}
+        sx={{
+          width: "100%",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "stretch",
+          textAlign: "left",
+          borderRadius: 1.5,
+          ...cardHoverSx,
+        }}
       >
-        <Box
+        <Art
+          path={art.path}
+          stamp={art.stamp}
+          sx={{ width: "100%", aspectRatio: "16 / 9", borderRadius: 1.5, boxShadow: "0 6px 18px rgba(0, 0, 0, 0.45)" }}
+        >
+          <Box
+            sx={{
+              position: "absolute",
+              inset: 0,
+              background: "linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0) 60%)",
+            }}
+          />
+          <PlayBadge size={40} />
+          <Box sx={{ position: "absolute", left: 10, right: 10, bottom: 10, minWidth: 0 }}>
+            <Typography noWrap sx={{ fontSize: "0.875rem", fontWeight: 700, color: "#fff" }}>
+              {title}
+            </Typography>
+            <Typography noWrap sx={{ fontSize: "0.75rem", color: "rgba(255,255,255,0.75)" }}>
+              {subtitle}
+            </Typography>
+          </Box>
+          <WatchBar file={file} />
+        </Art>
+      </ButtonBase>
+      {/* Beside the card and not in it: a button cannot hold a button. */}
+      <Tooltip title="Remove from Continue watching">
+        <IconButton
+          size="small"
+          aria-label={`Remove ${title} from Continue watching`}
+          onClick={() => onRemove?.(entry)}
           sx={{
             position: "absolute",
-            inset: 0,
-            background: "linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0) 60%)",
+            top: 6,
+            right: 6,
+            width: 26,
+            height: 26,
+            color: "#fff",
+            bgcolor: "rgba(0, 0, 0, 0.6)",
+            "&:hover": { bgcolor: "rgba(0, 0, 0, 0.85)" },
           }}
-        />
-        <PlayBadge size={40} />
-        <Box sx={{ position: "absolute", left: 10, right: 10, bottom: 10, minWidth: 0 }}>
-          <Typography noWrap sx={{ fontSize: "0.875rem", fontWeight: 700, color: "#fff" }}>
-            {title}
-          </Typography>
-          <Typography noWrap sx={{ fontSize: "0.75rem", color: "rgba(255,255,255,0.75)" }}>
-            {subtitle}
-          </Typography>
-        </Box>
-        <WatchBar file={file} />
-      </Art>
-    </ButtonBase>
+        >
+          <CloseIcon sx={{ fontSize: 16 }} />
+        </IconButton>
+      </Tooltip>
+    </Box>
   );
 }
 
@@ -440,6 +491,7 @@ function EpisodeRow({ file, label, compact, onPlay, onPrime, onEdit }) {
         >
           <PlayBadge size={34} />
           <WatchBar file={file} />
+          <WatchedMark file={file} />
         </Art>
         <Box sx={{ minWidth: 0, flex: "1 1 auto", pt: 0.25 }}>
           <Typography sx={{ fontSize: "0.9375rem", fontWeight: 600, lineHeight: 1.3 }}>
@@ -857,7 +909,7 @@ export default function VideoLibraryModule({
         const ready = mine.filter((item) => item.status === "ready");
         const listed = ready
           .map((item) =>
-            [item.path, item.poster, item.posterStamp, item.showPoster, item.showPosterStamp, item.seasonPoster, item.seasonPosterStamp, item.year, item.season, item.episode, item.episodeTo, item.rating, item.imdbId, item.episodeTitle, item.title, item.plot, item.genre, item.runtime, item.duration, item.resume, item.watchedAt, item.convert, item.original].join("\t")
+            [item.path, item.poster, item.posterStamp, item.showPoster, item.showPosterStamp, item.seasonPoster, item.seasonPosterStamp, item.year, item.season, item.episode, item.episodeTo, item.rating, item.imdbId, item.episodeTitle, item.title, item.plot, item.genre, item.runtime, item.duration, item.resume, item.watchedAt, item.convert, item.original, item.watched].join("\t")
           )
           .join("\n");
         if (listed !== listedRef.current) {
@@ -883,6 +935,18 @@ export default function VideoLibraryModule({
   const openVideo = (file) => {
     onPlay?.(file, root);
     requestVideoPlay(file);
+  };
+
+  // removeFromContinue takes a card out of "Continue watching": the place
+  // the film was left at is forgotten, or, for a show, the place in every
+  // episode that was started. Nothing is recorded as watched by this.
+  const removeFromContinue = async (entry) => {
+    const files = entry.show ? entry.show.episodes.filter((file) => Number(file.resume) > 0) : [entry.file];
+    const paths = new Set(files.map((file) => file.path));
+    if (!paths.size) return;
+    await Promise.all([...paths].map((path) => clearWatchPosition(path)));
+    // The card goes now. The next list from the device says the same.
+    setMovies((current) => current.map((file) => (paths.has(file.path) ? { ...file, resume: 0, watchedAt: 0 } : file)));
   };
 
   // playSomething picks a video by chance. A title is drawn first and then,
@@ -1192,6 +1256,7 @@ export default function VideoLibraryModule({
                   width={continueWidth}
                   onPlay={openVideo}
                   onPrime={primeVideoPlay}
+                  onRemove={removeFromContinue}
                 />
               ))}
             </Box>

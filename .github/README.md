@@ -42,7 +42,7 @@ and the layout is remembered.
 
 | | |
 | --- | --- |
-| 🎬 **Video library and player** | Copy or upload your own video files and they become a library with posters, grouped into films and into shows by season and episode. A file a browser cannot play is converted when you ask for it, and plays on a TV as it is. A shuffle button plays something at random. The player remembers where you stopped, switches audio tracks, and shows subtitles. |
+| 🎬 **Video library and player** | Copy or upload your own video files and they become a library with posters, grouped into films and into shows by season and episode. A file a browser cannot play is converted when you ask for it, and plays on a TV as it is. A shuffle button plays something at random, and a film watched past 96% is marked as watched and leaves "Continue watching", where any card can also be removed by hand. The player remembers where you stopped, switches audio tracks, and shows subtitles. |
 | 🎵 **Music player** | Plays the MP3, FLAC, M4A, AAC, OGG, and WAV files in your music folder, with shuffle and repeat. Music keeps playing while you use the rest of the dashboard. |
 | 📺 **Play on the TV** | Plug the Pi into a TV with an HDMI cable and send a film, an episode, or your music to it. The TV shows only the picture, and the dashboard on your phone is the remote: pause, seek, volume, audio tracks, and subtitles. |
 | 📁 **File browser** | Upload from the device in your hand, make folders, rename, and delete. USB drives plugged into the Pi show up next to the built-in storage. |

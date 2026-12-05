@@ -30,6 +30,15 @@ func (s *Server) listVideos(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if seen, err := s.Videos.WatchedAll(r.Context()); err != nil {
+		slog.Warn("🎬 could not read which videos were watched", "err", err)
+	} else {
+		for i := range items {
+			if _, ok := seen[items[i].Path]; ok {
+				items[i].Watched = true
+			}
+		}
+	}
 	writePolledJSON(w, r, map[string]any{
 		"items":  items,
 		"ffmpeg": videos.HasFFmpeg(),
@@ -233,6 +242,17 @@ func (s *Server) videoProgress(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"seconds": seconds})
+		return
+	}
+	// watched=1: the player got to the end of it. That is recorded, and the
+	// place in the video is forgotten.
+	if r.URL.Query().Get("watched") == "1" {
+		if err := s.Videos.MarkWatched(r.Context(), path); err != nil {
+			slog.Warn("🎬 could not record the video as watched", "path", path, "err", err)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not save the watch position"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
 	seconds, _ := strconv.Atoi(r.URL.Query().Get("seconds"))

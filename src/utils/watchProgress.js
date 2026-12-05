@@ -86,13 +86,17 @@ function readAll() {
 // one took its place.
 const lanes = new Map();
 
-function postWatch(path, seconds) {
+// `watched` says the video was played to its end. The server records that
+// and forgets the position, which is not the same message as a position of
+// zero, so the two are told apart in what counts as already sent.
+function postWatch(path, seconds, watched = false) {
   let lane = lanes.get(path);
   if (!lane) {
     lane = { sent: undefined, next: null, running: false };
     lanes.set(path, lane);
   }
-  if (lane.next == null && !lane.running && lane.sent === seconds) return Promise.resolve(true);
+  const mark = watched ? "watched" : seconds;
+  if (lane.next == null && !lane.running && lane.sent === mark) return Promise.resolve(true);
   let resolve;
   let reject;
   const done = new Promise((ok, fail) => {
@@ -100,22 +104,23 @@ function postWatch(path, seconds) {
     reject = fail;
   });
   if (lane.next) lane.next.resolve(false);
-  lane.next = { seconds, resolve, reject };
+  lane.next = { seconds, mark, watched, resolve, reject };
   const pump = () => {
     if (lane.running || !lane.next) return;
     const job = lane.next;
     lane.next = null;
-    if (lane.sent === job.seconds) {
+    if (lane.sent === job.mark) {
       job.resolve(true);
       pump();
       return;
     }
     lane.running = true;
     const query = new URLSearchParams({ path, seconds: String(job.seconds) });
+    if (job.watched) query.set("watched", "1");
     fetch(`${getApiUrl()}/api/videos/progress?${query}`, getFetchOptions({ method: "POST", keepalive: true }))
       .then((res) => {
         if (!res.ok) throw new Error(`Could not save the watch position (${res.status})`);
-        lane.sent = job.seconds;
+        lane.sent = job.mark;
         job.resolve(true);
       })
       .catch((err) => job.reject(err))
@@ -128,7 +133,7 @@ function postWatch(path, seconds) {
   return done;
 }
 
-function store(path, seconds) {
+function store(path, seconds, watched = false) {
   const hint = hints.get(path);
   if (!hint || hint.seconds !== seconds) hints.set(path, { seconds, at: Infinity });
   // Once the server has answered, a later library list is the newer word.
@@ -138,7 +143,7 @@ function store(path, seconds) {
     const now = hints.get(path);
     if (now && now.seconds === seconds && now.at === Infinity) now.at = performance.now();
   };
-  return postWatch(path, seconds).then(
+  return postWatch(path, seconds, watched).then(
     (stored) => {
       if (stored) settle();
     },
@@ -192,17 +197,39 @@ export async function resumeAt(path) {
   }
 }
 
+// A video counts as watched to its end once playback is past 96% of it, or
+// inside its last ten seconds, which is more than that of a short clip.
+// What is left then is the credits. The server uses the same rule for what
+// plays on the TV.
+export function watchedToTheEnd(seconds, duration) {
+  const time = Number(seconds);
+  const total = Number(duration);
+  if (!(total > 0) || !(time > 0)) return false;
+  return time > total * 0.96 || time >= total - 10;
+}
+
 export function saveWatchPosition(path, seconds, duration) {
   if (!path) return Promise.resolve();
   const time = Number(seconds);
   const total = Number(duration);
   if (!Number.isFinite(time) || time < 1) return Promise.resolve();
-  if (total > 0 && time >= total - 10) return clearWatchPosition(path);
+  if (watchedToTheEnd(time, total)) return markWatched(path);
   return store(path, Math.floor(time)).catch((err) => {
     console.warn("🎬 Could not save the watch position:", err?.message || err);
   });
 }
 
+// markWatched records that the video was watched to its end. It has nothing
+// left to continue, so its position goes as well.
+export function markWatched(path) {
+  if (!path) return Promise.resolve();
+  return store(path, 0, true).catch((err) => {
+    console.warn("🎬 Could not record the video as watched:", err?.message || err);
+  });
+}
+
+// clearWatchPosition forgets where a video was left, without saying it was
+// watched: it was stopped, or taken out of "Continue watching".
 export function clearWatchPosition(path) {
   if (!path) return Promise.resolve();
   return store(path, 0).catch((err) => {

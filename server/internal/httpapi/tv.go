@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"livingroom.cloud/server/internal/tv"
+	"livingroom.cloud/server/internal/videos"
 )
 
 // newTV prepares the remote control for the screen plugged into the device.
@@ -135,17 +136,20 @@ func (s *Server) tvProgress(path string, seconds, duration float64, finished boo
 	if s.Videos == nil || path == "" {
 		return
 	}
-	if !finished && duration > 0 && seconds >= duration-10 {
-		finished = true
-	}
-	at := int(seconds)
-	if finished {
-		at = 0
-	} else if at < 1 {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// Watched to the end, or as good as: it is recorded as watched and is
+	// no longer something to continue.
+	if finished || videos.Finished(seconds, duration) {
+		if err := s.Videos.MarkWatched(ctx, path); err != nil {
+			slog.Debug("📺 could not record what the TV played as watched", "path", path, "err", err)
+		}
+		return
+	}
+	at := int(seconds)
+	if at < 1 {
+		return
+	}
 	if err := s.Videos.RememberWatch(ctx, path, at); err != nil {
 		slog.Debug("📺 could not save the TV's watch position", "path", path, "err", err)
 	}

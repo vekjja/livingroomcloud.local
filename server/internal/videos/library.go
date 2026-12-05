@@ -150,6 +150,9 @@ type Item struct {
 	// WatchedAt is when the resume point was last saved, in Unix
 	// milliseconds. Zero or absent means it has not been watched.
 	WatchedAt int64 `json:"watchedAt,omitempty"`
+	// Watched says the video was watched to its end at some time. It has no
+	// resume point then, unless it was started again since.
+	Watched bool `json:"watched,omitempty"`
 }
 
 type entry struct {
@@ -334,6 +337,27 @@ func (l *Library) RememberWatch(ctx context.Context, path string, seconds int) e
 		return l.Catalog.Forget(ctx, path)
 	}
 	return l.Catalog.Remember(ctx, path, seconds)
+}
+
+// MarkWatched records that a video was watched to its end and clears its
+// resume point, so it is no longer something to continue.
+func (l *Library) MarkWatched(ctx context.Context, path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return errors.New("missing path")
+	}
+	if l == nil || l.Catalog == nil {
+		return errNoDatabase
+	}
+	return l.Catalog.MarkWatched(ctx, path)
+}
+
+// WatchedAll is every video that was watched to its end, and when.
+func (l *Library) WatchedAll(ctx context.Context) (map[string]time.Time, error) {
+	if l == nil || l.Catalog == nil {
+		return map[string]time.Time{}, nil
+	}
+	return l.Catalog.Watched(ctx)
 }
 
 // Source is the file to stream for a ready video.

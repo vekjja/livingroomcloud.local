@@ -39,7 +39,7 @@ import { bindMediaSession, describeMedia, setMediaPosition, setMediaState } from
 import { posterSrc, stillArt } from "./libraryModel";
 import { ControlButton, PlayerPortal, Scrubber, VolumeControl, formatClock } from "./PlayerControls";
 import { subscribeVideoPlay, subscribeVideoPrime, takeVideoPlay } from "./videoPlayRequest";
-import { clearWatchPosition, peekResume, resumeAt, resumeIsFresh, saveWatchPosition } from "../../../utils/watchProgress";
+import { clearWatchPosition, markWatched, peekResume, resumeAt, resumeIsFresh, saveWatchPosition } from "../../../utils/watchProgress";
 import { notify } from "../../../utils/notify";
 import { setVideoOutput, tvControl, tvPlay, tvPress, useTvHost, useTvStatus, useVideoOutput } from "../../../utils/tv";
 import TvStage from "../../tv/TvStage";
@@ -284,7 +284,8 @@ export default function MoviePlayerModule({
     const path = watchPathRef.current;
     if (!path) return;
     if (finished) {
-      clearWatchPosition(path);
+      // It played to its end.
+      markWatched(path);
       watchPathRef.current = "";
       return;
     }

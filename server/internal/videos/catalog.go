@@ -44,6 +44,29 @@ type Catalog interface {
 	// Positions is every resume point, so the library list can carry them.
 	Positions(context.Context) (map[string]WatchMark, error)
 	Relocate(context.Context, string, string) error
+	// MarkWatched records that a video was watched to its end, and clears
+	// its resume point: there is nothing left to continue. Watched is every
+	// video so recorded, with when.
+	MarkWatched(context.Context, string) error
+	Watched(context.Context) (map[string]time.Time, error)
+}
+
+// A video counts as watched to its end once playback is past this share of
+// it, or inside its last seconds, which is more than that share of a short
+// clip. What is left then is the credits.
+const (
+	watchedShare = 0.96
+	watchedTail  = 10.0
+)
+
+// Finished reports whether a position in a video of this length counts as
+// having watched it. A video whose length is not known is never finished by
+// its position alone.
+func Finished(seconds, duration float64) bool {
+	if duration <= 0 || seconds <= 0 {
+		return false
+	}
+	return seconds > duration*watchedShare || seconds >= duration-watchedTail
 }
 
 // WatchMark is a saved resume point and when it was last saved, so the
@@ -128,8 +151,59 @@ func (p *Postgres) Delete(ctx context.Context, path string) error {
 		slog.Warn("🗄️ could not delete the watch position", "path", path, "err", err)
 		return err
 	}
+	if _, err := p.pool.Exec(ctx, `DELETE FROM watched WHERE path = $1`, path); err != nil {
+		slog.Warn("🗄️ could not delete the watched mark", "path", path, "err", err)
+		return err
+	}
 	slog.Info("🗄️ movie deleted", "path", path)
 	return nil
+}
+
+// MarkWatched records that the video was watched to its end. Its resume
+// point goes: the next play starts at the beginning.
+func (p *Postgres) MarkWatched(ctx context.Context, path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return errNoDatabase
+	}
+	if err := p.connect(ctx); err != nil {
+		slog.Warn("🗄️ movie catalog unavailable", "err", err)
+		return err
+	}
+	if _, err := p.pool.Exec(ctx, `
+		INSERT INTO watched (path) VALUES ($1)
+		ON CONFLICT (path) DO UPDATE SET at = now()
+	`, path); err != nil {
+		slog.Warn("🗄️ could not record the video as watched", "path", path, "err", err)
+		return err
+	}
+	if _, err := p.pool.Exec(ctx, `DELETE FROM watch WHERE path = $1`, path); err != nil {
+		slog.Warn("🗄️ could not clear the watch position", "path", path, "err", err)
+		return err
+	}
+	return nil
+}
+
+// Watched is every video that was watched to its end, and when.
+func (p *Postgres) Watched(ctx context.Context) (map[string]time.Time, error) {
+	if err := p.connect(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := p.pool.Query(ctx, `SELECT path, at FROM watched`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var path string
+		var at time.Time
+		if err := rows.Scan(&path, &at); err != nil {
+			return nil, err
+		}
+		out[path] = at
+	}
+	return out, rows.Err()
 }
 
 // Remember stores how far playback got. A later device seeks to this time.
@@ -227,6 +301,15 @@ func (p *Postgres) Relocate(ctx context.Context, from, to string) error {
 	_, err := p.pool.Exec(ctx, `UPDATE watch SET path = $2, updated_at = now() WHERE path = $1`, from, to)
 	if err != nil {
 		slog.Warn("🗄️ could not move the watch position", "from", from, "to", to, "err", err)
+		return err
+	}
+	// That it was watched follows the video to its new name as well.
+	if _, err := p.pool.Exec(ctx, `DELETE FROM watched WHERE path = $1`, to); err != nil {
+		return err
+	}
+	_, err = p.pool.Exec(ctx, `UPDATE watched SET path = $2 WHERE path = $1`, from, to)
+	if err != nil {
+		slog.Warn("🗄️ could not move the watched mark", "from", from, "to", to, "err", err)
 	}
 	return err
 }
@@ -287,6 +370,15 @@ func (p *Postgres) connect(ctx context.Context) error {
 			path text PRIMARY KEY,
 			seconds int NOT NULL,
 			updated_at timestamptz NOT NULL DEFAULT now()
+		)
+	`); err != nil {
+		pool.Close()
+		return err
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS watched (
+			path text PRIMARY KEY,
+			at timestamptz NOT NULL DEFAULT now()
 		)
 	`); err != nil {
 		pool.Close()
