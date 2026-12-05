@@ -3,26 +3,31 @@
  *
  * Turning it on connects the device to livingroom.cloud. A code then links
  * it to an account there, and that account's owner can open the dashboard
- * from anywhere. The switch and the code only work from the device's own
- * network.
+ * from anywhere. The owner can let other people onto the couch: they open
+ * the same dashboard by signing in with their own Google account. The
+ * switch, the code, and the couch only work from the device's own network.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Box, Button, Collapse, IconButton, Link, Switch, Tooltip, Typography } from "@mui/material";
+import { Box, Button, Collapse, IconButton, InputBase, Link, Switch, Tooltip, Typography } from "@mui/material";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import PublicRoundedIcon from "@mui/icons-material/PublicRounded";
 import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
 import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
+import WeekendRoundedIcon from "@mui/icons-material/WeekendRounded";
 import QRCode from "qrcode";
 import { MUTED, SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
 import {
+  fetchCouch,
   fetchRemote,
   plainAddress,
   remoteSummary,
   requestPairing,
+  seatGuest,
   setRemoteEnabled,
   unlinkRemote,
+  unseatGuest,
 } from "../../utils/remote";
 
 const POLL_MS = 5000;
@@ -124,6 +129,107 @@ function PairingCode({ pairing, onDone }) {
         </Typography>
       </Box>
     </Box>
+  );
+}
+
+// Couch lists the people the owner lets open this dashboard from outside,
+// and adds and removes them. It is shown on the device's own network, to a
+// device that is linked: only then is there an owner to share for.
+function Couch() {
+  const [couch, setCouch] = useState(null);
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const live = useRef(true);
+
+  const run = useCallback(async (work) => {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await work();
+      if (live.current) setCouch(next);
+      return true;
+    } catch (err) {
+      if (live.current) setError(err?.message || "That did not work");
+      return false;
+    } finally {
+      if (live.current) setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    live.current = true;
+    run(fetchCouch);
+    return () => {
+      live.current = false;
+    };
+  }, [run]);
+
+  const guests = couch?.guests || [];
+  const full = Boolean(couch?.max) && guests.length >= couch.max;
+  const typed = email.trim();
+
+  const add = async (event) => {
+    event?.preventDefault();
+    if (!typed || busy) return;
+    if (await run(() => seatGuest(typed))) setEmail("");
+  };
+
+  return (
+    <>
+      <SettingsRow
+        icon={<WeekendRoundedIcon />}
+        label="On the couch"
+        detail={
+          guests.length
+            ? "These people can open this dashboard at livingroom.cloud, signed in with Google."
+            : "Let somebody else open this dashboard at livingroom.cloud. Nobody is on the couch yet."
+        }
+      />
+      {guests.map((guest) => (
+        <SettingsRow key={guest} icon={<PersonRoundedIcon />} label={guest} mono>
+          <Button
+            size="small"
+            onClick={() => run(() => unseatGuest(guest))}
+            disabled={busy}
+            aria-label={`Remove ${guest}`}
+            sx={{ ...pillButton, color: "error.main" }}
+          >
+            Remove
+          </Button>
+        </SettingsRow>
+      ))}
+      <Box component="form" onSubmit={add} sx={{ display: "flex", alignItems: "center", gap: 1, px: 2, py: 1.25 }}>
+        <InputBase
+          type="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          placeholder="name@gmail.com"
+          disabled={busy || full || !couch}
+          inputProps={{ "aria-label": "Google account email to add to the couch", autoCapitalize: "none", autoCorrect: "off", spellCheck: false }}
+          sx={{
+            flex: "1 1 auto",
+            minWidth: 0,
+            px: 1.5,
+            height: 38,
+            borderRadius: 5,
+            fontSize: "0.875rem",
+            bgcolor: "rgba(255, 255, 255, 0.07)",
+            border: "1px solid transparent",
+            "&.Mui-focused": { borderColor: "primary.main" },
+          }}
+        />
+        <Button type="submit" size="small" variant="contained" disabled={busy || full || !typed || !couch} sx={{ ...pillButton, color: "#000" }}>
+          Add
+        </Button>
+      </Box>
+      <SettingsNote>
+        {full
+          ? `The couch is full. It seats ${couch.max}.`
+          : "Type the address of their Google account. They sign in with it at livingroom.cloud and find this device under \"Shared with you\". They see and can do what you can from outside, so add people you trust."}
+      </SettingsNote>
+      {error ? <SettingsNote tone="error">{error}</SettingsNote> : null}
+    </>
   );
 }
 
@@ -236,6 +342,10 @@ export default function RemoteAccessCard() {
             <CopyButton text={status.url} />
           </SettingsRow>
         ) : null}
+      </Collapse>
+
+      <Collapse in={online && Boolean(status?.linked) && !outside} unmountOnExit>
+        <Couch />
       </Collapse>
 
       <Collapse in={online && !status?.linked && !outside} unmountOnExit>

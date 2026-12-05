@@ -64,6 +64,12 @@ func (r *rig) launch() {
 		hdmi:  func() int { return 1 },
 		retry: 10 * time.Millisecond,
 	}
+	r.start()
+}
+
+// start runs the player. A test that changes how it sees the screen stops
+// it first, with quit, and starts it again.
+func (r *rig) start() {
 	ctx, stop := context.WithCancel(context.Background())
 	r.stop = stop
 	r.done = make(chan struct{})
@@ -648,5 +654,281 @@ func TestAWallpaperReplacesTheLogo(t *testing.T) {
 
 	// When the film stops, the logo is back.
 	r.control("stop", nil)
+	r.untilTrue("the logo", r.showsLogo)
+}
+
+func TestTheScreensModes(t *testing.T) {
+	native, modes := parseModes("2560x1440\n1920x1080\n1920x1080\n1920x1080i\n3840x2160\n1280x720\n\nnonsense\n")
+	if native != "2560x1440" {
+		t.Fatalf("native = %q, want the first one listed", native)
+	}
+	want := []string{"3840x2160", "2560x1440", "1920x1080", "1280x720"}
+	if !reflect.DeepEqual(modes, want) {
+		t.Fatalf("modes = %v, want %v", modes, want)
+	}
+
+	// A machine with no HDMI outputs cannot say, and the TV counts as there.
+	if scr := readScreen(t.TempDir()); scr.Known || !scr.connected() {
+		t.Fatalf("no HDMI outputs: %+v", scr)
+	}
+	sysfs := t.TempDir()
+	write := func(socket, status, modes string) {
+		dir := filepath.Join(sysfs, "card1-HDMI-A-"+socket)
+		_ = os.MkdirAll(dir, 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "status"), []byte(status+"\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "modes"), []byte(modes), 0o644)
+	}
+	write("1", "disconnected", "")
+	write("2", "disconnected", "")
+	if scr := readScreen(sysfs); !scr.Known || scr.connected() {
+		t.Fatalf("nothing plugged in: %+v", scr)
+	}
+	write("2", "connected", "1920x1080\n1280x720\n")
+	if scr := readScreen(sysfs); scr.Socket != 2 || scr.Native != "1920x1080" || !scr.offers("1280x720") || scr.offers("3840x2160") {
+		t.Fatalf("a screen in the second socket: %+v", scr)
+	}
+}
+
+func TestAPausedFilmKeepsTheSoundOutputFed(t *testing.T) {
+	r := newRig(t)
+	if got := r.mpv.prop("audio-stream-silence"); got != true {
+		t.Fatalf("audio-stream-silence = %v, want it on", got)
+	}
+}
+
+func TestAScreenThatIsUnplugged(t *testing.T) {
+	r := newRig(t)
+	r.quit()
+	plugged := true
+	var mu sync.Mutex
+	r.player.display = func() screen {
+		mu.Lock()
+		defer mu.Unlock()
+		if plugged {
+			return screen{Known: true, Socket: 1, Native: "1920x1080", Modes: []string{"1920x1080"}}
+		}
+		return screen{Known: true}
+	}
+	r.player.grace = 30 * time.Millisecond
+	r.start()
+
+	r.play(PlayRequest{Kind: KindVideo, Paths: []string{"/Videos/film.mkv"}, Position: 120})
+	if st := r.status(); !st.Available || !st.Installed || st.Display != "1920x1080" {
+		t.Fatalf("with a screen: %+v", st)
+	}
+
+	// The cable comes out. mpv is ended, the place in the film is kept, and
+	// the dashboard is told there is no TV, though one is set up.
+	r.mpv.mu.Lock()
+	r.mpv.stayDown = true
+	r.mpv.mu.Unlock()
+	mu.Lock()
+	plugged = false
+	mu.Unlock()
+	if st := r.status(); st.Available {
+		t.Fatalf("the moment the screen is gone: %+v", st)
+	}
+	if err := r.player.Play(context.Background(), PlayRequest{Kind: KindVideo, Paths: []string{"/Videos/film.mkv"}}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("play with no screen: %v", err)
+	}
+	r.untilTrue("mpv to be ended", func() bool {
+		r.mpv.mu.Lock()
+		defer r.mpv.mu.Unlock()
+		return r.mpv.quits == 1
+	})
+	r.untilTrue("the place in the film", func() bool {
+		for _, saved := range r.progress() {
+			if saved.Path == "/Videos/film.mkv" && saved.Seconds == 120 && !saved.Finished {
+				return true
+			}
+		}
+		return false
+	})
+	if st := r.status(); st.Available || !st.Installed || st.Kind != "" {
+		t.Fatalf("with no screen: %+v", st)
+	}
+}
+
+func TestChangingTheResolutionCarriesOn(t *testing.T) {
+	r := newRig(t)
+	r.quit()
+	r.player.display = func() screen {
+		return screen{Known: true, Socket: 1, Native: "3840x2160", Modes: []string{"3840x2160", "1920x1080", "1280x720"}}
+	}
+	r.start()
+	ctx := context.Background()
+
+	// A device whose launcher does not read the choice offers none.
+	r.player.ModeFile = filepath.Join(r.dir, "absent", "mode")
+	if st := r.status(); len(st.Modes) != 0 {
+		t.Fatalf("modes offered without a place to keep the choice: %v", st.Modes)
+	}
+	if err := r.player.SetResolution(ctx, "1920x1080"); err == nil {
+		t.Fatal("a resolution was accepted that nothing would apply")
+	}
+
+	r.player.ModeFile = filepath.Join(r.dir, "mode")
+	if st := r.status(); len(st.Modes) != 3 || st.Mode != "" || st.Native != "3840x2160" {
+		t.Fatalf("what the screen offers: %+v", st)
+	}
+	if err := r.player.SetResolution(ctx, "640x480"); err == nil {
+		t.Fatal("a resolution the screen does not offer was accepted")
+	}
+
+	r.play(PlayRequest{Kind: KindVideo, Paths: []string{"/Videos/s01e01.mkv", "/Videos/s01e02.mkv", "/Videos/s01e03.mkv"}, Index: 1, Position: 300})
+	r.untilTrue("the queue", func() bool {
+		queue, _ := r.mpv.queue()
+		return len(queue) == 3
+	})
+	r.control("volume", 0.4)
+	r.control("pause", nil)
+
+	r.control("resolution", "1920x1080")
+	if data, _ := os.ReadFile(r.player.ModeFile); strings.TrimSpace(string(data)) != "1920x1080" {
+		t.Fatalf("the launcher would read %q", data)
+	}
+	// While mpv starts again the dashboard still sees the episode.
+	if st := r.status(); !st.Available || st.Path != "/Videos/s01e02.mkv" {
+		t.Fatalf("during the restart: %+v", st)
+	}
+	// The mpv that plays it from here on is a new one.
+	r.untilTrue("mpv to start again", func() bool { return r.mpv.spawnCount() == 1 })
+	st := r.until("the episode to come back", func(st Status) bool {
+		queue, pos := r.mpv.queue()
+		return !st.Loading && st.Path == "/Videos/s01e02.mkv" && len(queue) == 3 && pos == 1
+	})
+	if !st.Paused || int(st.Position) != 300 || st.Mode != "1920x1080" || st.Volume < 0.39 || st.Volume > 0.41 {
+		t.Fatalf("after the restart: %+v", st)
+	}
+	if r.mpv.quitCount() != 1 {
+		t.Fatalf("mpv was restarted %d times", r.mpv.quits)
+	}
+
+	// The same choice again changes nothing. "auto" forgets it.
+	r.control("resolution", "1920x1080")
+	if r.mpv.quitCount() != 1 {
+		t.Fatal("choosing the resolution in use restarted mpv")
+	}
+	r.control("resolution", "auto")
+	if _, err := os.Stat(r.player.ModeFile); err == nil {
+		t.Fatal("auto left the choice in place")
+	}
+	r.untilTrue("mpv to start once more", func() bool { return r.mpv.spawnCount() == 2 })
+	r.until("the episode after going back to auto", func(st Status) bool {
+		queue, pos := r.mpv.queue()
+		return !st.Loading && st.Mode == "" && st.Path == "/Videos/s01e02.mkv" && len(queue) == 3 && pos == 1
+	})
+}
+
+func TestPicturesFromAFolder(t *testing.T) {
+	r := newRig(t)
+	r.quit()
+	r.player.grace = 20 * time.Millisecond // also how often the pictures are looked at
+	folder := filepath.Join(r.dir, "Pictures")
+	for _, name := range []string{"b.jpg", "a.JPG", "sub/c.png", ".hidden.jpg", "notes.txt", ".trash/d.jpg"} {
+		path := filepath.Join(folder, filepath.FromSlash(name))
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte("picture"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	empty := filepath.Join(r.dir, "Empty")
+	_ = os.MkdirAll(empty, 0o755)
+	r.player.SlidesFile = filepath.Join(r.dir, "pictures.json")
+	r.player.Folder = func(path string) (string, error) {
+		switch path {
+		case "/Pictures":
+			return folder, nil
+		case "/Empty":
+			return empty, nil
+		}
+		return "", os.ErrNotExist
+	}
+	r.start()
+	ctx := context.Background()
+	shown := func() string {
+		queue, pos := r.mpv.queue()
+		if len(queue) != 1 || pos != 0 {
+			return ""
+		}
+		return queue[0]
+	}
+	a, b, c := filepath.Join(folder, "a.JPG"), filepath.Join(folder, "b.jpg"), filepath.Join(folder, "sub", "c.png")
+
+	for _, bad := range []string{"/Nowhere", "/Empty"} {
+		if err := r.player.SetSlideshow(ctx, Slideshow{Folder: bad}); err == nil {
+			t.Fatalf("%s was accepted as a folder of pictures", bad)
+		}
+	}
+	if !r.showsLogo() {
+		t.Fatal("a refused folder took the logo off the screen")
+	}
+
+	// A folder with shuffle off: its first picture, and it stays.
+	if err := r.player.SetSlideshow(ctx, Slideshow{Folder: "/Pictures"}); err != nil {
+		t.Fatal(err)
+	}
+	r.untilTrue("the first picture", func() bool { return shown() == a })
+	st := r.status()
+	if st.Slides != 3 || st.Slideshow.Folder != "/Pictures" || st.Slideshow.Every != defaultSlideSeconds || st.Picture == "" {
+		t.Fatalf("status: %+v", st)
+	}
+	if got := r.mpv.prop("vf"); got != pictureFit {
+		t.Fatalf("a picture is shown with vf %q, want it fitted to the screen", got)
+	}
+	time.Sleep(80 * time.Millisecond)
+	if shown() != a {
+		t.Fatalf("with shuffle off the picture changed to %s", shown())
+	}
+
+	// Shuffle on, in order: each picture has its time, then the next.
+	if err := r.player.SetSlideshow(ctx, Slideshow{Folder: "/Pictures", Shuffle: true, Every: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.status().Slideshow.Every; got != minSlideSeconds {
+		t.Fatalf("every = %d, want the shortest allowed", got)
+	}
+	overdue := func() {
+		r.player.mu.Lock()
+		r.player.slides.shown = time.Now().Add(-time.Hour)
+		r.player.mu.Unlock()
+	}
+	for _, want := range []string{b, c, a} {
+		overdue()
+		r.untilTrue("the next picture", func() bool { return shown() == want })
+	}
+
+	// A film is not interrupted, and is drawn as it is.
+	r.play(PlayRequest{Kind: KindVideo, Paths: []string{"/Videos/film.mkv"}})
+	if got := r.mpv.prop("vf"); got != "" {
+		t.Fatalf("a film plays with vf %q", got)
+	}
+	overdue()
+	time.Sleep(80 * time.Millisecond)
+	if st := r.status(); st.Kind != KindVideo {
+		t.Fatalf("the pictures took the film off: %+v", st)
+	}
+	r.control("stop", nil)
+	r.untilTrue("a picture after the film", func() bool { return strings.HasPrefix(shown(), folder) })
+
+	// Random: never the picture that is already up.
+	if err := r.player.SetSlideshow(ctx, Slideshow{Folder: "/Pictures", Shuffle: true, Random: true, Every: 30}); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		before := r.player.slide(false)
+		if after := r.player.slide(true); after == before {
+			t.Fatalf("random picked the picture that was already up: %s", after)
+		}
+	}
+
+	// The choice survives a restart of the server, and no folder is the logo again.
+	restarted := &Player{SlidesFile: filepath.Join(r.dir, "pictures.json")}
+	if got := restarted.slideshow(); got.Folder != "/Pictures" || !got.Random || got.Every != 30 {
+		t.Fatalf("after a restart: %+v", got)
+	}
+	if err := r.player.SetSlideshow(ctx, Slideshow{}); err != nil {
+		t.Fatal(err)
+	}
 	r.untilTrue("the logo", r.showsLogo)
 }

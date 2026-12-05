@@ -15,6 +15,7 @@ import AudiotrackRoundedIcon from "@mui/icons-material/AudiotrackRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import ClosedCaptionRoundedIcon from "@mui/icons-material/ClosedCaptionRounded";
 import Forward10RoundedIcon from "@mui/icons-material/Forward10Rounded";
+import HdRoundedIcon from "@mui/icons-material/HdRounded";
 import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import Replay10RoundedIcon from "@mui/icons-material/Replay10Rounded";
@@ -26,6 +27,7 @@ import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import { ControlButton, Scrubber, VolumeControl, formatClock } from "../modules/movie/PlayerControls";
 import { tvPress } from "../../utils/tv";
 import { useTvControls } from "./useTvControls";
+import TvResolutionMenu, { canChooseResolution, resolutionLabel } from "./TvResolutionMenu";
 
 const menuPaperSx = {
   minWidth: 180,
@@ -53,6 +55,9 @@ export default function TvStage({ status, idle, empty, title, subtitle, art, onP
   const tv = useTvControls(status);
   const [audioMenu, setAudioMenu] = useState(null);
   const [subMenu, setSubMenu] = useState(null);
+  const [modeMenu, setModeMenu] = useState(null);
+  const sharpness = canChooseResolution(status);
+  const modeLabel = `Resolution${status.display ? `: ${resolutionLabel(status.display)}` : ""}`;
 
   const several = status.count > 1;
   const audios = status.audios || [];
@@ -212,7 +217,7 @@ export default function TvStage({ status, idle, empty, title, subtitle, art, onP
           background: "linear-gradient(transparent, rgba(0,0,0,0.7))",
           "@container (max-width: 660px)": { "& .pc-volume-slider": { display: "none" } },
           "@container (max-width: 540px)": { "& .pc-total": { display: "none" } },
-          "@container (max-width: 440px)": { "& .pc-skip": { display: "none" } },
+          "@container (max-width: 440px)": { "& .pc-skip, & .pc-mode": { display: "none" } },
           "@container (max-width: 330px)": { "& .pc-prev, & .pc-next": { display: "none" } },
           "@container (max-width: 270px)": { "& .pc-volume": { display: "none" } },
           "@container (max-width: 220px)": { "& .pc-time": { display: "none" } },
@@ -224,6 +229,11 @@ export default function TvStage({ status, idle, empty, title, subtitle, art, onP
               <PlayArrowRoundedIcon />
             </ControlButton>
             <Box sx={{ flex: "1 1 auto", minWidth: 0 }} />
+            {sharpness ? (
+              <ControlButton label={modeLabel} active={Boolean(status.mode)} onClick={(event) => setModeMenu(event.currentTarget)}>
+                <HdRoundedIcon />
+              </ControlButton>
+            ) : null}
             <ControlButton label="Play here, not on the TV" onClick={onPlayHere} disabled={busy}>
               <TvOffRoundedIcon />
             </ControlButton>
@@ -281,6 +291,16 @@ export default function TvStage({ status, idle, empty, title, subtitle, art, onP
                   <ClosedCaptionRoundedIcon />
                 </ControlButton>
               ) : null}
+              {sharpness ? (
+                <ControlButton
+                  className="pc-mode"
+                  label={modeLabel}
+                  active={Boolean(status.mode)}
+                  onClick={(event) => setModeMenu(event.currentTarget)}
+                >
+                  <HdRoundedIcon />
+                </ControlButton>
+              ) : null}
               <ControlButton label="Play here, not on the TV" onClick={onPlayHere} disabled={busy}>
                 <TvOffRoundedIcon />
               </ControlButton>
@@ -292,6 +312,7 @@ export default function TvStage({ status, idle, empty, title, subtitle, art, onP
         )}
       </Box>
 
+      <TvResolutionMenu status={status} anchor={modeMenu} onClose={() => setModeMenu(null)} menuProps={menuProps} />
       <Menu anchorEl={audioMenu} open={Boolean(audioMenu)} onClose={() => setAudioMenu(null)} {...menuProps}>
         {audios.map((track) => (
           <MenuItem

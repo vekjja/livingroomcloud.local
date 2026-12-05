@@ -32,6 +32,9 @@ type message struct {
 
 var errClosed = errors.New("the TV player closed the connection")
 
+// errUnplugged ends a session because the screen is gone.
+var errUnplugged = errors.New("the screen was unplugged")
+
 // conn is one connection to mpv. Any number of goroutines may send commands.
 type conn struct {
 	nc net.Conn

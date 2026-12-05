@@ -8,11 +8,13 @@ import {
   Typography,
   Button,
   ButtonBase,
+  Checkbox,
   Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   IconButton,
   InputBase,
   LinearProgress,
@@ -30,10 +32,14 @@ import MoreVertIcon from "@mui/icons-material/MoreVert";
 import MovieOutlinedIcon from "@mui/icons-material/MovieOutlined";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import SearchIcon from "@mui/icons-material/Search";
+import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import {
+  convertVideo,
   deleteVideo,
   deleteVideoGroup,
+  keepsOriginal,
+  rememberKeepOriginal,
   refreshVideoGroup,
   refreshVideoMetadata,
   renameVideo,
@@ -45,6 +51,8 @@ import {
   underRoot,
 } from "../../../utils/videoLibrary";
 import { primeVideoPlay, requestVideoPlay } from "./videoPlayRequest";
+import { notify } from "../../../utils/notify";
+import { useTvStatus, useVideoOutput } from "../../../utils/tv";
 import { useSessionState } from "../moduleSession";
 import {
   continueWatching,
@@ -775,6 +783,11 @@ export default function VideoLibraryModule({
   const [editYear, setEditYear] = useState("");
   const [editBusy, setEditBusy] = useState("");
   const [editError, setEditError] = useState("");
+  const [keepOriginal, setKeepOriginal] = useState(keepsOriginal);
+  // Whether a video picked here goes to the TV, which plays every kind.
+  const tv = useTvStatus();
+  const output = useVideoOutput();
+  const forTv = Boolean(tv?.available) && (output === "tv" || tv.kind === "video");
   const listedRef = useRef(null);
   const root = videoRoot(config);
   const scrollRef = useRef(null);
@@ -844,7 +857,7 @@ export default function VideoLibraryModule({
         const ready = mine.filter((item) => item.status === "ready");
         const listed = ready
           .map((item) =>
-            [item.path, item.poster, item.posterStamp, item.showPoster, item.showPosterStamp, item.seasonPoster, item.seasonPosterStamp, item.year, item.season, item.episode, item.episodeTo, item.rating, item.imdbId, item.episodeTitle, item.title, item.plot, item.genre, item.runtime, item.duration, item.resume, item.watchedAt].join("\t")
+            [item.path, item.poster, item.posterStamp, item.showPoster, item.showPosterStamp, item.seasonPoster, item.seasonPosterStamp, item.year, item.season, item.episode, item.episodeTo, item.rating, item.imdbId, item.episodeTitle, item.title, item.plot, item.genre, item.runtime, item.duration, item.resume, item.watchedAt, item.convert, item.original].join("\t")
           )
           .join("\n");
         if (listed !== listedRef.current) {
@@ -870,6 +883,52 @@ export default function VideoLibraryModule({
   const openVideo = (file) => {
     onPlay?.(file, root);
     requestVideoPlay(file);
+  };
+
+  // playSomething picks a video by chance. A title is drawn first and then,
+  // for a show, one of its episodes, so a long show is no likelier than a
+  // film. In a browser it keeps to videos the browser can play, when there
+  // are any, so the pick starts at once.
+  const playSomething = () => {
+    const kind = filter || "all";
+    let pool = movies.filter((file) => (kind === "shows" ? isEpisode(file) : kind === "movies" ? !isEpisode(file) : true));
+    if (!forTv) {
+      const playable = pool.filter((file) => !file.convert);
+      if (playable.length) pool = playable;
+    }
+    if (!pool.length) return;
+    const titles = new Map();
+    pool.forEach((file) => {
+      const title = libraryTitle(file, root);
+      if (!titles.has(title)) titles.set(title, []);
+      titles.get(title).push(file);
+    });
+    const groups = [...titles.values()];
+    const group = groups[Math.floor(Math.random() * groups.length)];
+    openVideo(group[Math.floor(Math.random() * group.length)]);
+  };
+
+  // convertEdited has the device make the video in the editor playable in a
+  // browser. The Conversions card shows how it goes.
+  const convertEdited = async () => {
+    const file = editing;
+    if (!file?.path || editBusy) return;
+    setEditBusy("convert");
+    setEditError("");
+    try {
+      rememberKeepOriginal(keepOriginal);
+      await convertVideo(file.path, keepOriginal);
+      notify(`${file.title || libraryTitle(file, root)} is being converted. It is back in the library when that is done.`, {
+        title: "Converting",
+      });
+      editPath.current = "";
+      setAudioTracks([]);
+      setEditing(null);
+    } catch (err) {
+      setEditError(err?.message || "The video could not be converted");
+    } finally {
+      setEditBusy("");
+    }
   };
 
   const openItem = (item) => {
@@ -1198,6 +1257,21 @@ export default function VideoLibraryModule({
           {browsing && movies.length > 0 ? (
             <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mb: 2, flex: "0 0 auto" }}>
               <SearchField value={searchQuery || ""} onChange={setSearchQuery} />
+              <Tooltip title="Play something at random">
+                <IconButton
+                  aria-label="Play something at random"
+                  onClick={playSomething}
+                  sx={{
+                    width: 38,
+                    height: 38,
+                    color: "primary.main",
+                    bgcolor: "rgba(255, 255, 255, 0.07)",
+                    "&:hover": { bgcolor: "rgba(255, 255, 255, 0.14)" },
+                  }}
+                >
+                  <ShuffleRoundedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
               {hasBoth ? (
                 <Box sx={{ display: "flex", gap: 0.75 }}>
                   {FILTERS.map(([value, label]) => {
@@ -1314,7 +1388,37 @@ export default function VideoLibraryModule({
             disabled={Boolean(editBusy)}
             sx={editFieldSx}
           />
-          {!editing?.scope && audioTracks.length > 1 ? (
+          {!editing?.scope && editing?.convert ? (
+            <Box sx={{ mt: 2, display: "flex", flexDirection: "column", gap: 0.5, alignItems: "flex-start" }}>
+              <Typography variant="caption" color="text.secondary">
+                For browsers
+              </Typography>
+              <Typography variant="body2">
+                This video is as it arrived. A TV plays it, and a browser needs it converted
+                {editing.changes?.length ? `: ${editing.changes.join(", ")}.` : "."}
+              </Typography>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={keepOriginal}
+                    onChange={(event) => setKeepOriginal(event.target.checked)}
+                    disabled={Boolean(editBusy)}
+                  />
+                }
+                label={<Typography variant="body2">Keep the original for the TV</Typography>}
+              />
+              <Button variant="outlined" color="primary" onClick={convertEdited} disabled={Boolean(editBusy)} sx={{ textTransform: "none" }}>
+                {editBusy === "convert" ? "Asking" : "Convert for browsers"}
+              </Button>
+            </Box>
+          ) : null}
+          {!editing?.scope && editing?.original ? (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+              In the library twice: a browser plays the MP4, and a TV the original beside it.
+            </Typography>
+          ) : null}
+          {!editing?.scope && !editing?.convert && audioTracks.length > 1 ? (
             <Box sx={{ mt: 2, display: "flex", flexDirection: "column", gap: 1 }}>
               <Typography variant="caption" color="text.secondary">
                 Audio

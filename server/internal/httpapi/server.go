@@ -208,6 +208,9 @@ func videoShelf(data string) string {
 func newVideoLibrary(root, virtual, data string, layout Layout) *videos.Library {
 	lib := videos.New(root, virtual, filepath.Join(data, "converted"))
 	lib.Shelf = videoShelf(data)
+	// A video a browser cannot play stays as it arrived until a browser
+	// asks for it. LIVINGROOM_CONVERT=always converts each one on arrival.
+	lib.OnDemand = !strings.EqualFold(strings.TrimSpace(os.Getenv("LIVINGROOM_CONVERT")), "always")
 	dsn := layout.Database
 	if dsn == "" {
 		dsn = defaultMovieDSN()
@@ -264,6 +267,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/videos/progress", s.authed(s.videoProgress))
 	mux.HandleFunc("POST /api/videos/progress", s.authed(s.videoProgress))
 	mux.HandleFunc("POST /api/videos/audio", s.authed(s.switchVideoAudio))
+	mux.HandleFunc("POST /api/videos/convert", s.authed(s.convertVideo))
 	mux.HandleFunc("POST /api/videos/retry", s.authed(s.retryVideo))
 	mux.HandleFunc("POST /api/videos/pause", s.authed(s.pauseVideo))
 	mux.HandleFunc("POST /api/videos/resume", s.authed(s.resumeVideo))
@@ -295,10 +299,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tv/wallpaper", s.authed(s.tvWallpaper))
 	mux.HandleFunc("POST /api/tv/wallpaper", s.authed(s.setTVWallpaper))
 	mux.HandleFunc("POST /api/tv/wallpaper/reset", s.authed(s.resetTVWallpaper))
+	mux.HandleFunc("POST /api/tv/wallpaper/folder", s.authed(s.setTVPictures))
 	mux.HandleFunc("GET /api/remote", s.authed(s.remoteStatus))
 	mux.HandleFunc("POST /api/remote", s.authed(s.localOnly(s.setRemote)))
 	mux.HandleFunc("POST /api/remote/pairing", s.authed(s.localOnly(s.remotePairing)))
 	mux.HandleFunc("POST /api/remote/unlink", s.authed(s.localOnly(s.remoteUnlink)))
+	mux.HandleFunc("GET /api/remote/guests", s.authed(s.localOnly(s.remoteCouch)))
+	mux.HandleFunc("POST /api/remote/guests", s.authed(s.localOnly(s.remoteSeat)))
+	mux.HandleFunc("POST /api/remote/guests/remove", s.authed(s.localOnly(s.remoteUnseat)))
 	if s.Dashboard != "" {
 		mux.Handle("GET /", s.dashboard())
 	}

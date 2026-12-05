@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"math"
 	"os"
@@ -84,6 +85,24 @@ type Status struct {
 	// Wallpaper is when the picture that replaces the logo was chosen, in
 	// seconds since 1970. Zero means the TV shows the logo.
 	Wallpaper int64 `json:"wallpaper"`
+	// Installed says this device was set up to play on a TV. Without a
+	// screen plugged in it is installed and not available.
+	Installed bool `json:"installed"`
+	// Slideshow is the folder of pictures chosen for the idle TV and how
+	// they follow each other, Slides how many pictures it holds, and Picture
+	// a mark that changes whenever the picture on the idle TV does.
+	Slideshow Slideshow `json:"slideshow"`
+	Slides    int       `json:"slides"`
+	Picture   string    `json:"picture"`
+	// Display is the resolution the screen is driven at, such as
+	// "1920x1080". Modes are the ones it offers, largest first, and Native
+	// is the one it asks for. Mode is the one chosen in the dashboard, or
+	// empty while the screen's own choice is used. Modes is empty on a
+	// device where the resolution cannot be chosen.
+	Display string   `json:"display,omitempty"`
+	Native  string   `json:"native,omitempty"`
+	Modes   []string `json:"modes"`
+	Mode    string   `json:"mode"`
 }
 
 // PlayRequest is a list of things to play and where in it to start.
@@ -115,8 +134,22 @@ type Player struct {
 	// be continued later on any device.
 	Progress func(path string, seconds, duration float64, finished bool)
 
+	// ModeFile holds the resolution chosen in the dashboard, for the
+	// launcher that starts mpv. Empty means none can be chosen.
+	ModeFile string
+	// SlidesFile remembers the folder of pictures chosen for the idle TV,
+	// and Folder turns that folder, as the dashboard names it, into one on
+	// disk.
+	SlidesFile string
+	Folder     func(path string) (string, error)
+
 	// hdmi reports which HDMI socket has a screen. Tests replace it.
 	hdmi func() int
+	// display reports what is plugged into the HDMI outputs. Tests replace it.
+	display func() screen
+	// grace is how long a screen may be gone before mpv is ended. Tests
+	// shorten it.
+	grace time.Duration
 	// retry is how long to wait before looking for mpv again. Tests shorten it.
 	retry time.Duration
 
@@ -143,6 +176,13 @@ type Player struct {
 	count    int
 	err      string
 	offline  string
+	// shown is the resolution mpv drives the screen at.
+	shown string
+	// pending is what a restarting mpv was playing.
+	pending *resume
+	// unplugged is when the screen was first seen gone.
+	unplugged time.Time
+	slides    slideState
 }
 
 // media is what the dashboard last sent to the TV.
@@ -181,7 +221,7 @@ func (p *Player) Run(ctx context.Context) {
 // screen has no socket at all, which is not worth a line.
 func (p *Player) noteOffline(err error) {
 	reason := ""
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errUnplugged) {
 		reason = err.Error()
 	}
 	p.mu.Lock()
@@ -205,9 +245,18 @@ func (p *Player) session(ctx context.Context) error {
 	if err := p.setup(ctx, c); err != nil {
 		return err
 	}
-	slog.Info("📺 TV player connected", "socket", p.Socket)
+	slog.Info("📺 TV player connected", "socket", p.Socket, "display", p.shownMode())
+	if kept := p.takePending(); kept != nil {
+		p.carryOn(ctx, c, kept)
+	}
 	ticker := time.NewTicker(saveEvery)
 	defer ticker.Stop()
+	every := screenEvery
+	if p.grace > 0 && p.grace < every {
+		every = p.grace
+	}
+	look := time.NewTicker(every)
+	defer look.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -215,6 +264,11 @@ func (p *Player) session(ctx context.Context) error {
 			return nil
 		case <-c.done:
 			return errClosed
+		case <-look.C:
+			if p.watchScreen(ctx, c) {
+				return errUnplugged
+			}
+			p.turnSlide(ctx, c)
 		case <-c.wake:
 			for _, msg := range c.take() {
 				p.handle(ctx, c, msg)
@@ -245,8 +299,18 @@ func (p *Player) setup(ctx context.Context, c *conn) error {
 	}
 	// A still picture stays up until something replaces it.
 	_ = p.set(ctx, c, "image-display-duration", "inf")
+	// A paused film keeps sending silence to the TV. Left unfed, the Pi's
+	// HDMI sound output can hold a steady tone until the film carries on.
+	_ = p.set(ctx, c, "audio-stream-silence", true)
 	p.chooseAudio(ctx, c)
 	p.chooseDecoder(ctx, c)
+	var width, height int
+	_ = p.get(ctx, c, "display-width", &width)
+	_ = p.get(ctx, c, "display-height", &height)
+	shown := ""
+	if width > 0 && height > 0 {
+		shown = fmt.Sprintf("%dx%d", width, height)
+	}
 
 	var file string
 	_ = p.get(ctx, c, "path", &file)
@@ -258,6 +322,8 @@ func (p *Player) setup(ctx context.Context, c *conn) error {
 	p.offline = ""
 	p.loading = false
 	p.startSet = false
+	p.shown = shown
+	p.unplugged = time.Time{}
 	if adopted {
 		p.media = saved
 		p.file = file
@@ -285,6 +351,13 @@ func (p *Player) backdrop(ctx context.Context, c *conn, kind string) {
 		files = []string{picture}
 	}
 	_ = p.set(ctx, c, "cover-art-files", files)
+	// A film is drawn as it is. A picture is first brought down to a size
+	// every Pi can draw.
+	fit := pictureFit
+	if kind == KindVideo {
+		fit = ""
+	}
+	_, _ = p.do(ctx, c, "vf", "set", fit)
 }
 
 func (p *Player) detach(c *conn) {
@@ -331,10 +404,29 @@ func (p *Player) set(ctx context.Context, c *conn, name string, value any) error
 // picture is what the TV shows while nothing plays: the owner's wallpaper
 // when there is one, and the logo otherwise.
 func (p *Player) picture() string {
+	if slide := p.slide(false); slide != "" {
+		return slide
+	}
 	if at := p.wallpaperTime(); at != 0 {
 		return p.Wallpaper
 	}
 	return p.Splash
+}
+
+// Picture is the file the idle TV shows at this moment, for a preview.
+func (p *Player) Picture() string { return p.picture() }
+
+// pictureStamp changes whenever the idle picture does: another file, or
+// the same file with other contents.
+func (p *Player) pictureStamp() string {
+	picture := p.picture()
+	st, err := os.Stat(picture)
+	if err != nil {
+		return ""
+	}
+	sum := fnv.New32a()
+	_, _ = sum.Write([]byte(picture))
+	return fmt.Sprintf("%x-%x", sum.Sum32(), st.ModTime().UnixNano())
 }
 
 // wallpaperTime is when the wallpaper was chosen, or zero without one.
@@ -559,10 +651,21 @@ func (p *Player) Status(ctx context.Context) Status {
 	if c != nil && playing {
 		p.refresh(ctx, c)
 	}
+	scr := p.screenNow()
+	installed := p.installed()
+	chosen := p.chosenMode()
+	choosable := p.canChooseMode()
+	slideshow := p.slideshow()
+	slides := len(p.slidePictures())
+	picture := p.pictureStamp()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := Status{
-		Available: p.c != nil,
+		Slideshow: slideshow,
+		Slides:    slides,
+		Picture:   picture,
+		Available: p.c != nil && scr.connected(),
+		Installed: installed || p.c != nil,
 		Volume:    clamp(p.volume/100, 0, 1),
 		Muted:     p.muted,
 		Speed:     1,
@@ -571,8 +674,29 @@ func (p *Player) Status(ctx context.Context) Status {
 		Subtitles: []Track{},
 		Error:     p.err,
 		Wallpaper: p.wallpaperTime(),
+		Modes:     []string{},
 	}
-	if p.c == nil || p.media == nil {
+	if st.Available {
+		st.Display, st.Native = p.shown, scr.Native
+		if choosable && len(scr.Modes) > 1 {
+			st.Modes, st.Mode = scr.Modes, chosen
+		}
+	}
+	// mpv is starting again, for a change of resolution. What it was playing
+	// is on its way back, and is shown as that.
+	if kept := p.pending; kept != nil && p.c == nil && scr.connected() && time.Now().Before(kept.until) {
+		st.Available = true
+		st.Volume, st.Muted = clamp(kept.volume/100, 0, 1), kept.muted
+		if len(kept.req.Paths) > 0 {
+			st.Kind, st.Path = kept.req.Kind, kept.req.Paths[kept.req.Index]
+			st.Index, st.Count = kept.req.Index, len(kept.req.Paths)
+			st.Loading, st.Paused = true, kept.paused
+			st.Position = math.Max(0, kept.req.Position)
+			st.Shuffle, st.Repeat = kept.req.Shuffle, repeatOf(kept.req.Repeat)
+		}
+		return st
+	}
+	if !st.Available || p.media == nil {
 		return st
 	}
 	st.Kind = p.media.Kind
@@ -600,12 +724,23 @@ func (p *Player) Status(ctx context.Context) Status {
 }
 
 func (p *Player) connection() (*conn, error) {
+	// mpv outlives the screen for a few seconds. Nothing is sent to a TV
+	// that is not there.
+	if !p.screenNow().connected() {
+		return nil, ErrUnavailable
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.c == nil {
 		return nil, ErrUnavailable
 	}
 	return p.c, nil
+}
+
+func (p *Player) shownMode() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.shown
 }
 
 // Play replaces whatever is on the TV with the items in req.
@@ -805,6 +940,11 @@ func (p *Player) Stop(ctx context.Context) error {
 func (p *Player) Control(ctx context.Context, action string, value json.RawMessage) error {
 	if action == "stop" {
 		return p.Stop(ctx)
+	}
+	if action == "resolution" {
+		var mode string
+		_ = json.Unmarshal(value, &mode)
+		return p.SetResolution(ctx, mode)
 	}
 	c, err := p.connection()
 	if err != nil {

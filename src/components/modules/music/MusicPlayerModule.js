@@ -816,11 +816,13 @@ export default function MusicPlayerModule({
         />
         <Box sx={{ flex: "1 1 auto" }} />
         {smallButton("Stop", handleStop, <StopRoundedIcon />, { disabled: !isPlaying })}
-        {tv?.available
-          ? smallButton(musicOnTv ? "Playing on the TV" : "Play on the TV", handlePlayOnTv, <TvRoundedIcon />, {
-              active: musicOnTv,
-              disabled: !hasTracks || sendingToTv,
-            })
+        {tv?.available || tv?.installed
+          ? smallButton(
+              !tv.available ? "No TV is connected" : musicOnTv ? "Playing on the TV" : "Play on the TV",
+              handlePlayOnTv,
+              <TvRoundedIcon />,
+              { active: musicOnTv, disabled: !tv.available || !hasTracks || sendingToTv }
+            )
           : null}
         {smallButton(isCasting ? "Casting" : "Cast to a device", handleCast, <CastRoundedIcon />, {
           active: isCasting,

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeMPV is the part of mpv's control socket this package uses: a
@@ -28,6 +29,53 @@ type fakeMPV struct {
 	// covers is the "cover-art-files" setting each file was opened with.
 	// mpv shows such a picture in place of the file's own video.
 	covers map[string]any
+	// quits counts the times mpv was told to quit. Its service starts it
+	// again, as new, unless stayDown says there is no screen to start on.
+	quits    int
+	stayDown bool
+	// spawns counts the times it has been started again since.
+	spawns int
+}
+
+// freshProps is what mpv starts with.
+func freshProps() map[string]any {
+	return map[string]any{
+		"pause": false, "volume": 100.0, "mute": false, "speed": 1.0,
+		"aid": false, "sid": false, "track-list": []any{},
+		"audio-device": "auto", "audio-device-list": []any{},
+		"start": "none", "loop-file": false, "loop-playlist": false,
+		"display-width": 1920.0, "display-height": 1080.0,
+	}
+}
+
+func (f *fakeMPV) quitCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.quits
+}
+
+// respawn is what the player's service does after mpv quits: a new mpv on
+// the same socket, with nothing of the old one left.
+func (f *fakeMPV) respawn() {
+	f.stop()
+	time.Sleep(20 * time.Millisecond)
+	f.mu.Lock()
+	down := f.stayDown
+	f.playlist, f.pos = nil, -1
+	f.props = freshProps()
+	f.mu.Unlock()
+	if !down {
+		f.start()
+		f.mu.Lock()
+		f.spawns++
+		f.mu.Unlock()
+	}
+}
+
+func (f *fakeMPV) spawnCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.spawns
 }
 
 func newFakeMPV(t *testing.T) *fakeMPV {
@@ -45,12 +93,7 @@ func newFakeMPV(t *testing.T) *fakeMPV {
 		broken:  map[string]bool{},
 		covers:  map[string]any{},
 		pos:     -1,
-		props: map[string]any{
-			"pause": false, "volume": 100.0, "mute": false, "speed": 1.0,
-			"aid": false, "sid": false, "track-list": []any{},
-			"audio-device": "auto", "audio-device-list": []any{},
-			"start": "none", "loop-file": false, "loop-playlist": false,
-		},
+		props:   freshProps(),
 	}
 	f.start()
 	t.Cleanup(f.stop)
@@ -220,6 +263,17 @@ func (f *fakeMPV) run(nc net.Conn, args []any) (any, string) {
 		if prop == "idle-active" {
 			return f.pos < 0, "success"
 		}
+		if prop == "playlist" {
+			list := []any{}
+			for i, file := range f.playlist {
+				item := map[string]any{"filename": file}
+				if i == f.pos {
+					item["current"] = true
+				}
+				list = append(list, item)
+			}
+			return list, "success"
+		}
 		value, ok := f.props[prop]
 		if !ok {
 			return nil, "property unavailable"
@@ -278,6 +332,11 @@ func (f *fakeMPV) run(nc net.Conn, args []any) (any, string) {
 			f.emit(map[string]any{"event": "end-file", "reason": "stop"})
 		}
 		f.open(-1)
+	case "quit":
+		f.quits++
+		go f.respawn()
+	case "vf":
+		f.props["vf"] = text(2)
 	default:
 		return nil, "invalid parameter"
 	}

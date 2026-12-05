@@ -127,7 +127,7 @@ func (l *Library) Tracks(ctx context.Context, virtual string) (mediaTracks, erro
 // A player asks for the same file many times: once to start and again for
 // every seek. Once the copy exists, each of those is two stat calls.
 func (l *Library) Playable(ctx context.Context, virtual string, audio int) (string, error) {
-	full, err := l.Source(virtual)
+	full, err := l.browserSource(virtual)
 	if err != nil {
 		return "", err
 	}
@@ -161,7 +161,7 @@ func (l *Library) Playable(ctx context.Context, virtual string, audio int) (stri
 
 // SubtitleFile is a WebVTT copy of one text subtitle track.
 func (l *Library) SubtitleFile(ctx context.Context, virtual string, index int) (string, error) {
-	full, err := l.Source(virtual)
+	full, err := l.browserSource(virtual)
 	if err != nil {
 		return "", err
 	}

@@ -47,6 +47,10 @@ func (s *Server) streamVideo(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("🎬 video stream not ready", "path", virtual)
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "not_ready"})
 		return
+	case errors.Is(err, videos.ErrNeedsConvert):
+		// The dashboard asks for the conversion before it asks for this.
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "needs_convert"})
+		return
 	case err != nil:
 		slog.Warn("🎬 video stream failed", "path", virtual, "audio", audio, "err", err)
 		http.NotFound(w, r)
@@ -253,6 +257,32 @@ func (s *Server) switchVideoAudio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// convertVideo queues a video that is in the library as it arrived, so a
+// browser can play it. The answer names the path it will have when done.
+func (s *Server) convertVideo(w http.ResponseWriter, r *http.Request) {
+	if s.Videos == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "The video library is not available"})
+		return
+	}
+	virtual := r.URL.Query().Get("path")
+	// keep=1 leaves the file as it arrived beside the MP4, for the TV.
+	keep := r.URL.Query().Get("keep") == "1"
+	target, err := s.Videos.Convert(r.Context(), virtual, keep)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "That video is not in the library"})
+	case errors.Is(err, videos.ErrNotReady):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "That video is not ready yet"})
+	case errors.Is(err, videos.ErrNoFFmpeg):
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "This device cannot convert videos: ffmpeg is not installed"})
+	case err != nil:
+		slog.Warn("🎬 could not queue the conversion", "path", virtual, "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "That video could not be queued for converting"})
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": target})
+	}
 }
 
 func (s *Server) retryVideo(w http.ResponseWriter, r *http.Request) {

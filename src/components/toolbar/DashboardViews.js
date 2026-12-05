@@ -17,6 +17,8 @@ import TorrentDownloadsModule from "../modules/torrents/TorrentDownloadsModule";
 import VideoConversionsModule from "../modules/conversions/VideoConversionsModule";
 import SystemInfoModule from "../modules/systemInfo/SystemInfoModule";
 import ToolbarButton from "./ToolbarButton";
+import { useTvStatus } from "../../utils/tv";
+
 import {
   activateDashboardModule,
   addDashboardModule,
@@ -25,6 +27,15 @@ import {
 } from "./placeModule";
 import { useToolbarPanel } from "./toolbarView";
 import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
+
+// What plays on the TV counts for a player's button as much as what plays in
+// this browser: the same color while it plays, and the same when it is
+// paused. `kind` is "video" or "music".
+function useShownPlayback(kind, playback) {
+  const tv = useTvStatus();
+  if (tv?.available && tv.kind === kind) return { isPlaying: true, isPaused: Boolean(tv.paused) };
+  return playback;
+}
 
 const TOOLBAR_MUSIC = { musicDir: "/Music", name: "Music" };
 
@@ -188,11 +199,12 @@ export function LibraryButton({ config, deviceOnline, offlineTitle, saveConfig, 
 // card on the dashboard, then minimizes it and brings it back.
 export function PlayerButton({ config, deviceOnline, offlineTitle, playback = null }) {
   const onDashboard = hasDashboardModule(config, "moviePlayer");
+  const shown = useShownPlayback("video", playback);
   return (
     <ToolbarButton
       title={!deviceOnline ? offlineTitle : SECTIONS.movie.title}
       disabled={!deviceOnline}
-      activity={deviceOnline ? mediaActivity(playback) : ""}
+      activity={deviceOnline ? mediaActivity(shown) : ""}
       placed={showsDashboardModule(config, "moviePlayer")}
       onClick={() => (onDashboard ? requestModuleToggle({ type: "moviePlayer" }) : requestPlayer())}
     >
@@ -211,6 +223,7 @@ export function MusicButton({
 }) {
   const panel = useToolbarPanel("music");
   const onDashboard = hasDashboardModule(config, "musicPlayer");
+  const shown = useShownPlayback("music", playback);
   // Closing the toolbar window unmounts the player. Keep it mounted while the
   // song is only in that window so minimizing it does not stop playback.
   const [retain, setRetain] = useState(false);
@@ -224,7 +237,7 @@ export function MusicButton({
         title={!deviceOnline ? offlineTitle : "Music"}
         disabled={!deviceOnline}
         selected={panel.open}
-        activity={deviceOnline ? mediaActivity(playback) : ""}
+        activity={deviceOnline ? mediaActivity(shown) : ""}
         placed={showsDashboardModule(config, "musicPlayer")}
         onClick={() => activateDashboardModule(config, panel, "musicPlayer")}
       >

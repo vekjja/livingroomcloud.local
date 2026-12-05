@@ -3,7 +3,9 @@
 // buttons, and the calls that steer it.
 //
 // A device without a screen answers "available: false", and everything that
-// uses this hides itself.
+// uses this hides itself. One that is set up for a TV with none plugged in
+// also answers "installed: true", and its "Play on the TV" buttons stay in
+// view, switched off.
 
 import { useEffect, useState } from "react";
 import { apiJson, getApiUrl, getFetchOptions } from "./api";
@@ -34,7 +36,9 @@ function emit() {
 
 function interval() {
   if (typeof document !== "undefined" && document.hidden) return HIDDEN_MS;
-  if (!status?.available) return ABSENT_MS;
+  // A device set up for a TV is asked more often, so the buttons come to
+  // life soon after a screen is plugged in.
+  if (!status?.available) return status?.installed ? IDLE_MS : ABSENT_MS;
   return status.kind ? PLAYING_MS : IDLE_MS;
 }
 
@@ -244,6 +248,15 @@ export function useVideoOutput() {
 
 // The wallpaper: a picture the TV shows in place of the logo while nothing
 // plays. `status.wallpaper` is when it was chosen, and zero means the logo.
+
+/**
+ * setTvPictures chooses a folder on the device whose pictures the idle TV
+ * shows: { folder, shuffle, every, random }. `every` is seconds. An empty
+ * folder turns it off.
+ */
+export function setTvPictures(settings) {
+  return wallpaperRequest("/api/tv/wallpaper/folder", JSON.stringify(settings), "application/json");
+}
 
 /** tvWallpaperUrl is the picture the TV shows while idle, for a preview. */
 export function tvWallpaperUrl(stamp) {

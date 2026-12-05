@@ -3,8 +3,9 @@ import Module from "../Module";
 import { resizedModule } from "../moduleConfig";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
-import { Box, Button, CircularProgress, ListItemIcon, Menu, MenuItem, Typography } from "@mui/material";
+import { Box, Button, Checkbox, CircularProgress, FormControlLabel, ListItemIcon, Menu, MenuItem, Typography } from "@mui/material";
 import AudiotrackRoundedIcon from "@mui/icons-material/AudiotrackRounded";
+import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import ClosedCaptionRoundedIcon from "@mui/icons-material/ClosedCaptionRounded";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
@@ -22,7 +23,17 @@ import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
 import { libraryLabel } from "../../../utils/files";
-import { episodeCode, fetchVideoTracks, fetchVideos, underRoot, videoStreamUrl, videoSubtitleUrl } from "../../../utils/videoLibrary";
+import {
+  convertVideo,
+  episodeCode,
+  fetchVideoTracks,
+  fetchVideos,
+  keepsOriginal,
+  rememberKeepOriginal,
+  underRoot,
+  videoStreamUrl,
+  videoSubtitleUrl,
+} from "../../../utils/videoLibrary";
 import { createVideoPlayback } from "./videoPlayback";
 import { bindMediaSession, describeMedia, setMediaPosition, setMediaState } from "./mediaSession";
 import { posterSrc, stillArt } from "./libraryModel";
@@ -34,6 +45,9 @@ import { setVideoOutput, tvControl, tvPlay, tvPress, useTvHost, useTvStatus, use
 import TvStage from "../../tv/TvStage";
 
 const REFRESH_MS = 15000;
+// While a video is being converted for this card, its progress is read
+// this often.
+const CONVERTING_MS = 3000;
 
 function stripExtension(name) {
   return String(name || "").replace(/\.[^./]+$/, "");
@@ -144,6 +158,7 @@ function videoSnapshot(file) {
     episode: Number(file.episode) || 0,
     episodeTo: Number(file.episodeTo) || 0,
     episodeTitle: file.episodeTitle || "",
+    convert: Boolean(file.convert),
   };
 }
 
@@ -187,6 +202,17 @@ export default function MoviePlayerModule({
   const [flash, setFlash] = useState(null);
   const [pip, setPip] = useState(false);
   const [sending, setSending] = useState(false);
+  // A video that is in the library as it arrived plays on a TV, and has to
+  // be converted before a browser can play it. The card holds such a video
+  // and asks whether to convert it. Once that is done it plays. `from` is
+  // its path now and `to` the one it will have.
+  const [convertJob, setConvertJob] = useState(null);
+  // Whether the conversion keeps the original beside the MP4, for the TV.
+  const [keepOriginal, setKeepOriginal] = useState(keepsOriginal);
+  // How far the conversion is: { status, progress }.
+  const [convertView, setConvertView] = useState(null);
+  const convertJobRef = useRef(null);
+  convertJobRef.current = convertJob;
   // The screen plugged into the device, when it has one. While it plays a
   // video, this card plays nothing itself and is the TV's remote.
   const tv = useTvStatus();
@@ -453,22 +479,23 @@ export default function MoviePlayerModule({
         const ready = items
           .filter((item) => underRoot(item, root) && item.status === "ready")
           .sort(byShelfOrder(root));
-        const listed = ready.map((item) => item.path).join("\n");
+        const listed = ready.map((item) => (item.convert ? `${item.path}\t` : item.path)).join("\n");
         if (listed !== listedRef.current) {
           listedRef.current = listed;
           setMovies(ready);
         }
+        followConvert(items, ready);
       } catch (err) {
         if (!cancelled) console.warn("🎬 Error loading videos:", err.message || err);
       }
     };
     load();
-    const timer = setInterval(load, REFRESH_MS);
+    const timer = setInterval(load, convertJob ? CONVERTING_MS : REFRESH_MS);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [deviceOnline, config?.videoDir, config?.movieDir]);
+  }, [deviceOnline, config?.videoDir, config?.movieDir, Boolean(convertJob)]);
 
   const readTracks = async (path) => {
     setAudios([]);
@@ -509,6 +536,15 @@ export default function MoviePlayerModule({
   const openMovie = async (file, autoplay) => {
     const player = playerRef.current;
     if (!player || !file?.path) return;
+    if (file.convert) {
+      // The card asks before anything is converted.
+      holdForConvert(file, autoplay);
+      return;
+    }
+    if (convertJobRef.current) {
+      setConvertJob(null);
+      setConvertView(null);
+    }
     dropPrime();
     if (autoplay) {
       rememberWatch(false);
@@ -615,6 +651,68 @@ export default function MoviePlayerModule({
 
   const playMovie = (file) => openMovie(file, true);
   const restoreMovie = (file) => openMovie(file, false);
+
+  // askConvert has the device convert the video the card holds. It is
+  // called when "Convert" is pressed, and never by itself.
+  const askConvert = async (path) => {
+    const mine = (job) => job && job.from === path;
+    setConvertJob((job) => (mine(job) ? { ...job, asked: true, error: "" } : job));
+    try {
+      rememberKeepOriginal(keepOriginal);
+      const to = await convertVideo(path, keepOriginal);
+      setConvertJob((job) => (mine(job) ? { ...job, to, asked: true } : job));
+    } catch (err) {
+      const error = err?.message || "The video could not be queued for converting";
+      setConvertJob((job) => (mine(job) ? { ...job, asked: false, error } : job));
+    }
+  };
+
+  // holdForConvert puts a video on the card that this browser cannot play
+  // yet, with the question whether to convert it. `picked` says the video
+  // was chosen just now, and not only put back as the last one watched.
+  const holdForConvert = (file, picked) => {
+    releaseToTv();
+    setCurrent(file);
+    if (picked) {
+      const snapshot = videoSnapshot(file);
+      if (snapshot) onUpdate?.(moduleKey, { lastVideo: snapshot });
+    }
+    if (convertJobRef.current?.from !== file.path) {
+      setConvertJob({ from: file.path, to: "", asked: false, error: "" });
+      setConvertView(null);
+    }
+  };
+
+  // followConvert reads from the library list how the conversion is going,
+  // and plays the video when it is done. `items` is every video and `ready`
+  // the ones this card lists.
+  const followConvert = (items, ready) => {
+    const job = convertJobRef.current;
+    const shown = currentRef.current;
+    if (!job) {
+      // The video on the card turns out to be one a browser cannot play:
+      // the page was opened with it, before the list was read.
+      const item = shown && !remoteRef.current ? ready.find((entry) => entry.path === shown.path) : null;
+      if (item?.convert) holdForConvertRef.current(item, false);
+      return;
+    }
+    const done = job.to ? items.find((item) => item.path === job.to && item.status === "ready" && !item.convert) : null;
+    if (done) {
+      setConvertJob(null);
+      setConvertView(null);
+      if (!remoteRef.current && shown?.path === job.from) playMovieRef.current(done);
+      return;
+    }
+    const source = items.find((item) => item.path === job.from);
+    if (!source) return;
+    if (job.asked && job.to && source.status === "ready" && source.convert && source.error) {
+      setConvertJob({ ...job, asked: false, error: source.error });
+      return;
+    }
+    setConvertView({ status: source.status, progress: Number(source.progress) || 0 });
+  };
+  const holdForConvertRef = useRef(holdForConvert);
+  holdForConvertRef.current = holdForConvert;
 
   const playMovieRef = useRef(playMovie);
   playMovieRef.current = playMovie;
@@ -774,7 +872,7 @@ export default function MoviePlayerModule({
     }
     const prime = (file) => {
       const player = playerRef.current;
-      if (!player || !file?.path || remoteRef.current) return;
+      if (!player || !file?.path || file.convert || remoteRef.current) return;
       const hinted = peekResume(file.path, file);
       if (!player.prime(videoStreamUrl(file.path, 0, file.size), hinted == null ? 0 : hinted)) return;
       // The element now holds the pressed file. Save where the video on
@@ -1325,6 +1423,26 @@ export default function MoviePlayerModule({
   const controlsVisible = Boolean(current) && !remote && (controlsOn || !playing || menuOpen || scrubbing);
   controlsVisibleRef.current = controlsVisible;
   const parts = current ? titleParts(listedFile || current, root) : null;
+  // What the card says about the video it holds for converting.
+  const converting = (() => {
+    if (!convertJob) return null;
+    const changes = (listedFile?.changes || current?.changes || []).join(" · ");
+    if (convertJob.error) return { busy: false, percent: 0, title: "This video could not be converted", hint: convertJob.error };
+    if (!convertJob.asked) {
+      return {
+        busy: false,
+        percent: 0,
+        title: "Convert this video to play it in a browser?",
+        hint: changes ? `It plays on a TV as it is. For a browser: ${changes}.` : "It plays on a TV as it is.",
+      };
+    }
+    const status = convertView?.status;
+    const percent = Math.round(Math.max(0, Math.min(1, convertView?.progress || 0)) * 100);
+    const hint = "It starts here when it is ready.";
+    if (status === "converting") return { busy: true, percent, title: `Converting ${percent}%`, hint };
+    if (status === "paused") return { busy: true, percent, title: "The conversion is paused", hint: "Another conversion went ahead of it." };
+    return { busy: true, percent: 0, title: "Waiting to be converted", hint };
+  })();
   const nextLabel = nextEpisode ? `Next: S${Number(nextEpisode.season)} · E${Number(nextEpisode.episode)}` : "Next";
 
   const playbackControls = (
@@ -1413,8 +1531,13 @@ export default function MoviePlayerModule({
             <PictureInPictureAltRoundedIcon />
           </ControlButton>
         ) : null}
-        {tv?.available ? (
-          <ControlButton className="pc-tv" label="Play on the TV" onClick={sendToTv} disabled={!current || sending}>
+        {tv?.available || tv?.installed ? (
+          <ControlButton
+            className="pc-tv"
+            label={tv.available ? "Play on the TV" : "No TV is connected"}
+            onClick={sendToTv}
+            disabled={!tv.available || !current || sending}
+          >
             <TvRoundedIcon />
           </ControlButton>
         ) : null}
@@ -1556,7 +1679,69 @@ export default function MoviePlayerModule({
                 </Box>
               </Box>
             ) : null}
-            {error && !opening && !remote ? (
+            {convertJob && current && !remote ? (
+              <Box
+                data-no-dnd="true"
+                onClick={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                sx={{ ...centerSx, pointerEvents: "auto", cursor: "default", bgcolor: "rgba(0,0,0,0.55)", zIndex: 1 }}
+              >
+                {converting.busy ? (
+                  <CircularProgress
+                    size={40}
+                    thickness={4}
+                    variant={converting.percent > 0 ? "determinate" : "indeterminate"}
+                    value={converting.percent}
+                  />
+                ) : (
+                  <AutorenewRoundedIcon sx={{ fontSize: 40, color: convertJob.error ? "error.main" : "primary.main" }} />
+                )}
+                <Typography sx={{ color: "#fff", fontWeight: 700, fontSize: "0.9375rem" }}>{converting.title}</Typography>
+                <Typography className="player-hint" sx={{ color: "rgba(255,255,255,0.7)", fontSize: "0.8125rem", maxWidth: 460 }}>
+                  {converting.hint}
+                </Typography>
+                {!convertJob.asked ? (
+                  <FormControlLabel
+                    className="player-hint"
+                    sx={{ m: 0, color: "rgba(255,255,255,0.85)" }}
+                    control={
+                      <Checkbox
+                        size="small"
+                        checked={keepOriginal}
+                        onChange={(event) => setKeepOriginal(event.target.checked)}
+                        sx={{ color: "rgba(255,255,255,0.6)", py: 0.25 }}
+                      />
+                    }
+                    label={<Typography sx={{ fontSize: "0.8125rem" }}>Keep the original for the TV</Typography>}
+                  />
+                ) : null}
+                <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1, mt: 0.5 }}>
+                  {!convertJob.asked ? (
+                    <Button
+                      size="small"
+                      variant="contained"
+                      onClick={() => askConvert(current.path)}
+                      sx={{ textTransform: "none", fontWeight: 700, borderRadius: 5, color: "#000", boxShadow: "none" }}
+                    >
+                      {convertJob.error ? "Try again" : "Convert"}
+                    </Button>
+                  ) : null}
+                  {tv?.available ? (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<TvRoundedIcon />}
+                      onClick={sendToTv}
+                      disabled={sending}
+                      sx={{ textTransform: "none", borderRadius: 5, color: "#fff", borderColor: "rgba(255,255,255,0.4)" }}
+                    >
+                      Play on the TV
+                    </Button>
+                  ) : null}
+                </Box>
+              </Box>
+            ) : null}
+            {error && !opening && !remote && !convertJob ? (
               <Box sx={centerSx}>
                 <ErrorOutlineRoundedIcon sx={{ fontSize: 40, color: "error.main" }} />
                 <Typography sx={{ color: "#fff", fontWeight: 600, fontSize: "0.9375rem" }}>{error}</Typography>
@@ -1570,7 +1755,7 @@ export default function MoviePlayerModule({
                 </Box>
               </Box>
             ) : null}
-            {current && !remote && !playing && !opening && !buffering && !error && !upNext ? (
+            {current && !remote && !convertJob && !playing && !opening && !buffering && !error && !upNext ? (
               <Box sx={centerSx}>
                 <Box
                   sx={{

@@ -213,12 +213,16 @@ export default function DeviceSettingsInfoTab({
       {current === "network" ? (
         <>
           <WifiCard />
-          <RemoteAccessCard />
           <NetworkInfoCard deviceInfo={deviceInfo} config={config} />
         </>
       ) : null}
       {current === "appearance" ? <CustomizationCard /> : null}
-      {current === "security" ? <AuthInfoCard config={config} onSave={saveConfigToDevice} /> : null}
+      {current === "security" ? (
+        <>
+          <AuthInfoCard config={config} onSave={saveConfigToDevice} />
+          <RemoteAccessCard />
+        </>
+      ) : null}
       {current === "about" ? (
         <>
           <UpdatePanel />
