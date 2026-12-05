@@ -30,7 +30,7 @@ export default function UpdatePrompt() {
   // The page was reloaded by an update that just finished.
   useEffect(() => {
     const installed = takeInstalledVersion();
-    if (installed) notify(`Living Room Cloud is now version ${installed}.`, { severity: "success", title: "Updated" });
+    if (installed) notify(`All set! Living Room Cloud is now on version ${installed}.`, { severity: "success", title: "Updated" });
   }, []);
 
   useEffect(() => {
@@ -65,8 +65,8 @@ export default function UpdatePrompt() {
       <DialogContent sx={{ pb: 0 }}>
         {installing ? null : (
           <Typography sx={{ fontSize: "0.875rem", color: MUTED, mb: 2, textAlign: "left" }}>
-            Living Room Cloud {version} is ready to install. Anything playing stops for a few seconds while the
-            server restarts.
+            Living Room Cloud {version} is fresh out of the oven. Installing takes about a minute, and anything
+            playing pauses for a few seconds while the device restarts.
           </Typography>
         )}
         <Box sx={{ "& > *:last-child": { mb: 0 } }}>

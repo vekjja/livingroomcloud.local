@@ -277,8 +277,8 @@ function Couch() {
       </Box>
       <SettingsNote>
         {full
-          ? `The couch is full. It seats ${couch.max}.`
-          : "Type the address of their Google account. They sign in with it at livingroom.cloud and find this device under \"Shared with you\". A viewer can watch and listen; an admin can do what you can from outside, so make admins only of people you trust."}
+          ? `The couch is full! It seats ${couch.max}.`
+          : "Add the email of their Google account. They sign in with it at livingroom.cloud and find this device under \"Shared with you\". Viewers can watch and listen; admins can change things too, so save that seat for people you trust."}
       </SettingsNote>
       {error ? <SettingsNote tone="error">{error}</SettingsNote> : null}
     </>

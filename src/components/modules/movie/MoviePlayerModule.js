@@ -24,6 +24,7 @@ import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
 import { libraryLabel } from "../../../utils/files";
 import {
+  changesSentence,
   convertVideo,
   episodeCode,
   fetchVideoTracks,
@@ -117,7 +118,7 @@ function mediaDescription(file, root) {
 // The library keeps HEVC video as it is, because converting it on a
 // Raspberry Pi takes hours. Chrome and Safari play it. A browser that has
 // no HEVC decoder gets this instead of "format not supported".
-const HEVC_HELP = "This browser cannot play HEVC video. Open this video in Chrome or Safari.";
+const HEVC_HELP = "This browser can't play HEVC video. Chrome and Safari can, so try one of those!";
 
 function canPlayHevc(tenBit) {
   const probe = document.createElement("video");
@@ -1525,30 +1526,32 @@ export default function MoviePlayerModule({
   // What the card says about the video it holds for converting.
   const converting = (() => {
     if (!convertJob) return null;
-    const changes = (listedFile?.changes || current?.changes || []).join(" · ");
-    if (convertJob.error) return { busy: false, percent: 0, title: "This video could not be converted", hint: convertJob.error };
+    const changes = changesSentence(listedFile?.changes || current?.changes);
+    if (convertJob.error) return { busy: false, percent: 0, title: "Hmm, this one wouldn't convert", hint: convertJob.error };
     if (!convertJob.asked && !isAdmin) {
       return {
         busy: false,
         percent: 0,
-        title: "This video has to be converted to play in a browser",
-        hint: "It plays on a TV as it is. An admin can convert it for browsers.",
+        title: "This one needs converting before it plays here",
+        hint: "Your TV can play it right now. An admin can convert it for browsers.",
       };
     }
     if (!convertJob.asked) {
       return {
         busy: false,
         percent: 0,
-        title: "Convert this video to play it in a browser?",
-        hint: changes ? `It plays on a TV as it is. For a browser: ${changes}.` : "It plays on a TV as it is.",
+        title: "Convert this one for the browser?",
+        hint: changes
+          ? `Your TV can play it right now. For browsers it needs a quick touch-up: ${changes}.`
+          : "Your TV can play it right now. Browsers need it converted first.",
       };
     }
     const status = convertView?.status;
     const percent = Math.round(Math.max(0, Math.min(1, convertView?.progress || 0)) * 100);
-    const hint = "It starts here when it is ready.";
+    const hint = "It'll start playing right here when it's done.";
     if (status === "converting") return { busy: true, percent, title: `Converting ${percent}%`, hint };
-    if (status === "paused") return { busy: true, percent, title: "The conversion is paused", hint: "Another conversion went ahead of it." };
-    return { busy: true, percent: 0, title: "Waiting to be converted", hint };
+    if (status === "paused") return { busy: true, percent, title: "Taking a short break", hint: "Another video jumped ahead in line." };
+    return { busy: true, percent: 0, title: "Waiting in line to convert", hint };
   })();
   const nextLabel = nextEpisode ? `Next: S${Number(nextEpisode.season)} · E${Number(nextEpisode.episode)}` : "Next";
 
@@ -1641,7 +1644,7 @@ export default function MoviePlayerModule({
         {tv?.available || tv?.installed ? (
           <ControlButton
             className="pc-tv"
-            label={tv.available ? "Play on the TV" : "No TV is connected"}
+            label={tv.available ? "Play on the TV" : "No TV plugged in"}
             onClick={sendToTv}
             disabled={!tv.available || !current || sending}
           >
@@ -1819,7 +1822,7 @@ export default function MoviePlayerModule({
                         sx={{ color: "rgba(255,255,255,0.6)", py: 0.25 }}
                       />
                     }
-                    label={<Typography sx={{ fontSize: "0.8125rem" }}>Keep the original for the TV</Typography>}
+                    label={<Typography sx={{ fontSize: "0.8125rem" }}>Keep the original too, for the TV</Typography>}
                   />
                 ) : null}
                 <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1, mt: 0.5 }}>

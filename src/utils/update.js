@@ -65,7 +65,7 @@ function unreachable() {
   if (!restartSince) restartSince = Date.now();
   if (!restartWarned && Date.now() - restartSince > RESTART_LIMIT_MS) {
     restartWarned = true;
-    notify("The server has not come back after the update. Check that the device is still on.", {
+    notify("The device hasn't come back after the update yet. Check that it's still plugged in.", {
       severity: "error",
       title: "Update",
     });

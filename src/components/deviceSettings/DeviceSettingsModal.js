@@ -67,7 +67,7 @@ export default function DeviceSettingsModal({
       return;
     }
     handleCloseModal();
-    notify(`${name} is restarting. This page reloads when it is back.`, { title: "Restarting", duration: 60000 });
+    notify(`${name} is restarting. This page will reload when it's back.`, { title: "Back in a minute", duration: 60000 });
 
     // The device answers for a moment more, then goes away, then comes back.
     // Reload once it has been away, or after long enough that it must have been.
@@ -93,7 +93,7 @@ export default function DeviceSettingsModal({
         return;
       }
       if (waited > 5 * 60 * 1000) {
-        notify(`${name} has not come back after five minutes. Check that it has power.`, {
+        notify(`${name} still isn't back after five minutes. Is it plugged in?`, {
           severity: "error",
           title: "Still restarting",
         });
@@ -129,7 +129,7 @@ export default function DeviceSettingsModal({
       return;
     }
     handleCloseModal();
-    notify(`${name} is shutting down. Give it half a minute before you unplug it.`, {
+    notify(`${name} is shutting down. Give it half a minute before you unplug it. Good night!`, {
       title: "Shutting down",
       duration: 60000,
     });
@@ -215,11 +215,11 @@ export default function DeviceSettingsModal({
       />
     </SettingsModal>
     <Dialog open={confirmRestart} onClose={() => setConfirmRestart(false)}>
-      <DialogTitle>Restart device</DialogTitle>
+      <DialogTitle>Restart?</DialogTitle>
       <DialogContent>
         <Typography variant="body2">
-          Restart {config?.deviceName || "Living Room Cloud"}? The whole device reboots. Playback,
-          downloads and conversions stop until it is back, in about a minute.
+          {config?.deviceName || "Living Room Cloud"} will take a quick nap and be back in about a minute.
+          Playback, downloads and conversions pause until it wakes up.
         </Typography>
       </DialogContent>
       <DialogActions>
@@ -230,12 +230,12 @@ export default function DeviceSettingsModal({
       </DialogActions>
     </Dialog>
     <Dialog open={confirmShutdown} onClose={() => setConfirmShutdown(false)}>
-      <DialogTitle>Shut down device</DialogTitle>
+      <DialogTitle>Shut down?</DialogTitle>
       <DialogContent>
         <Typography variant="body2">
-          Shut down {config?.deviceName || "Living Room Cloud"}? It stops what it is doing, saves, and powers
-          off. Playback, downloads and conversions stop, and this dashboard cannot turn it back on: unplug it and
-          plug it in again, or press the power button on a Pi 5.
+          {config?.deviceName || "Living Room Cloud"} will tidy up, save everything and power off. This dashboard
+          can't wake it again, so when you want it back, unplug it and plug it in (or press the power button on a
+          Pi 5).
         </Typography>
       </DialogContent>
       <DialogActions>

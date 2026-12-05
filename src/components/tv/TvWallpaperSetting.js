@@ -140,11 +140,11 @@ export default function TvWallpaperSetting() {
     ? "Your picture"
     : "The Living Room Cloud logo";
   const detail = folder
-    ? `${count} ${count === 1 ? "picture" : "pictures"} in ${folder}. The TV shows them while it is idle, and behind songs that have no cover.`
-    : "A wide picture fills the screen. The TV shows it at once when it is idle, and behind songs that have no cover.";
+    ? `${count} ${count === 1 ? "picture" : "pictures"} in ${folder}. They show while the TV is resting, and behind songs without cover art.`
+    : "Wide pictures fill the screen best. It shows while the TV is resting, and behind songs without cover art.";
 
   return (
-    <SettingsSection title="TV wallpaper" description="What the TV shows while nothing is playing.">
+    <SettingsSection title="TV wallpaper" description="Something nice for the TV to show between shows.">
       <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 2, p: 1.5 }}>
         <Box
           sx={{
@@ -201,7 +201,7 @@ export default function TvWallpaperSetting() {
 
       {folder ? (
         <>
-          <OptionRow label="Shuffle the pictures" detail="Move on to another picture after a while. Off, the first one stays.">
+          <OptionRow label="Shuffle the pictures" detail="Switch to a new picture every so often. Turn it off to keep the first one up.">
             <Switch
               checked={Boolean(show.shuffle)}
               disabled={busy}
@@ -209,7 +209,7 @@ export default function TvWallpaperSetting() {
               inputProps={{ "aria-label": "Shuffle the pictures" }}
             />
           </OptionRow>
-          <OptionRow label="Change every" detail="How long each picture stays on the TV.">
+          <OptionRow label="Change every" detail="How long each picture gets its moment on screen.">
             <Select
               size="small"
               value={TIMES.some(([seconds]) => seconds === show.every) ? show.every : 60}
@@ -225,7 +225,7 @@ export default function TvWallpaperSetting() {
               ))}
             </Select>
           </OptionRow>
-          <OptionRow label="Random order" detail="Pick the next picture by chance. Off, they follow the order of their names.">
+          <OptionRow label="Random order" detail="Keep it a surprise. Off, they go in order by name.">
             <Switch
               checked={Boolean(show.random)}
               disabled={busy || !show.shuffle}

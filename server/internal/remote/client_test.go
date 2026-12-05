@@ -188,6 +188,11 @@ func (f *fakeRelay) hangUp() {
 
 // get sends a request to the device through the tunnel.
 func (f *fakeRelay) get(path string) (*http.Response, error) {
+	return f.send(http.MethodGet, path, "")
+}
+
+// send sends a request with a body to the device through the tunnel.
+func (f *fakeRelay) send(method, path, body string) (*http.Response, error) {
 	f.mu.Lock()
 	session := f.session
 	f.mu.Unlock()
@@ -198,7 +203,7 @@ func (f *fakeRelay) get(path string) (*http.Response, error) {
 		DialContext: func(context.Context, string, string) (net.Conn, error) { return session.Open() },
 	}}
 	defer client.CloseIdleConnections()
-	req, _ := http.NewRequest(http.MethodGet, "http://device"+path, nil)
+	req, _ := http.NewRequest(method, "http://device"+path, strings.NewReader(body))
 	req.Header.Set("X-Forwarded-For", "203.0.113.7")
 	return client.Do(req)
 }
@@ -507,5 +512,61 @@ func TestTheCouch(t *testing.T) {
 	relay.mu.Unlock()
 	if _, err := c.GetCouch(ctx); !errors.Is(err, ErrNoCouch) {
 		t.Fatalf("an older relay: %v", err)
+	}
+}
+
+func TestHearsAboutReleasesFromTheRelay(t *testing.T) {
+	relay := newFakeRelay(t)
+	heard := make(chan string, 1)
+	c, err := New(Options{
+		File:      filepath.Join(t.TempDir(), "remote.json"),
+		Relay:     relay.server.URL,
+		Name:      func() string { return "Test Room" },
+		Version:   "1.2.3",
+		OnRelease: func(tag string) { heard <- tag },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go c.Run(ctx, dashboard())
+	if err := c.SetEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the device to come online", func() bool { return c.Status(ctx).State == StateOnline })
+
+	res, err := relay.send(http.MethodPost, "/_relay/release", `{"tag":"v1.3.0"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatalf("the device answered %d", res.StatusCode)
+	}
+	select {
+	case tag := <-heard:
+		if tag != "v1.3.0" {
+			t.Fatalf("the device heard %q", tag)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the device was not told")
+	}
+
+	// Anything else of the relay's is not the dashboard's either.
+	for _, call := range [][2]string{{http.MethodGet, "/_relay/release"}, {http.MethodPost, "/_relay/other"}} {
+		res, err := relay.send(call[0], call[1], "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusNotFound {
+			t.Errorf("%s %s answered %d", call[0], call[1], res.StatusCode)
+		}
+	}
+	select {
+	case tag := <-heard:
+		t.Fatalf("the device heard %q from a request that was not an announcement", tag)
+	case <-time.After(50 * time.Millisecond):
 	}
 }

@@ -142,6 +142,13 @@ func New(layout Layout) (*Server, error) {
 		Relay:   layout.Relay,
 		Name:    s.deviceName,
 		Version: system.Version,
+		// A release announced through the relay is looked for soon, not at
+		// the next twice-daily check.
+		OnRelease: func(tag string) {
+			if s.Updates != nil {
+				s.Updates.Nudge(tag)
+			}
+		},
 	})
 	if err != nil {
 		stop()

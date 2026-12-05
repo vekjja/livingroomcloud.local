@@ -63,6 +63,9 @@ type Options struct {
 	Name func() string
 	// Version is this server's release.
 	Version string
+	// OnRelease is told when the relay says a release was just published,
+	// with its tag, such as "v0.6.0". It is called on its own goroutine.
+	OnRelease func(tag string)
 }
 
 // Status is what the dashboard shows about remote access.
@@ -93,6 +96,8 @@ type Client struct {
 	name    func() string
 	version string
 	http    *http.Client
+	// onRelease is told about a release the relay announces.
+	onRelease func(tag string)
 
 	mu      sync.Mutex
 	saved   saved
@@ -132,14 +137,15 @@ func New(opts Options) (*Client, error) {
 		name = func() string { return "" }
 	}
 	c := &Client{
-		file:    opts.File,
-		relay:   relay,
-		name:    name,
-		version: opts.Version,
-		http:    &http.Client{Timeout: 20 * time.Second},
-		saved:   state,
-		state:   StateOff,
-		wake:    make(chan struct{}, 1),
+		file:      opts.File,
+		relay:     relay,
+		name:      name,
+		version:   opts.Version,
+		http:      &http.Client{Timeout: 20 * time.Second},
+		onRelease: opts.OnRelease,
+		saved:     state,
+		state:     StateOff,
+		wake:      make(chan struct{}, 1),
 	}
 	if state.Enabled {
 		c.state = StateConnecting
@@ -453,7 +459,7 @@ func (c *Client) serve(parent context.Context, handler http.Handler) error {
 	defer session.Close()
 
 	server := &http.Server{
-		Handler:           handler,
+		Handler:           c.fromRelay(handler),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		// No write timeout: a film is one response that lasts for hours.
@@ -570,4 +576,39 @@ func Role(r *http.Request) string {
 		return "viewer"
 	}
 	return "admin"
+}
+
+// relayPrefix is where the relay itself talks to the device. The relay
+// never forwards a browser's request for an address under it, so a request
+// there that came down the tunnel is the relay's own.
+const relayPrefix = "/_relay/"
+
+// fromRelay answers what the relay says to the device, and passes every
+// other request on to the dashboard.
+//
+// POST /_relay/release {"tag":"v0.6.0"} is a release that was just
+// published. The device looks for it soon, at a moment of its own: the
+// message is only a reason to look, and the release is checked with GitHub
+// as on every other look.
+func (c *Client) fromRelay(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, relayPrefix) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != relayPrefix+"release" {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			Tag string `json:"tag"`
+		}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&body)
+		tag := strings.TrimSpace(body.Tag)
+		slog.Info("📣 the relay says a release is out", "tag", tag)
+		if c.onRelease != nil {
+			go c.onRelease(tag)
+		}
+		w.WriteHeader(http.StatusAccepted)
+	})
 }

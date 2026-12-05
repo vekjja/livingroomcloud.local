@@ -234,7 +234,7 @@ export default function TvStage({ status, idle, empty, title, subtitle, art, onP
                 <HdRoundedIcon />
               </ControlButton>
             ) : null}
-            <ControlButton label="Play here, not on the TV" onClick={onPlayHere} disabled={busy}>
+            <ControlButton label="Watch here instead" onClick={onPlayHere} disabled={busy}>
               <TvOffRoundedIcon />
             </ControlButton>
           </Box>
@@ -301,7 +301,7 @@ export default function TvStage({ status, idle, empty, title, subtitle, art, onP
                   <HdRoundedIcon />
                 </ControlButton>
               ) : null}
-              <ControlButton label="Play here, not on the TV" onClick={onPlayHere} disabled={busy}>
+              <ControlButton label="Watch here instead" onClick={onPlayHere} disabled={busy}>
                 <TvOffRoundedIcon />
               </ControlButton>
               <ControlButton label="Stop the TV" onClick={() => tvPress("stop")}>

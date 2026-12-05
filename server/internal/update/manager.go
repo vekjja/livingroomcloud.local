@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,6 +62,10 @@ type Manager struct {
 	// Smoke runs a freshly unpacked binary and returns the version it prints.
 	Smoke  func(ctx context.Context, exe string) (string, error)
 	System *System
+	// Spread is how long a device may wait after hearing about a release
+	// before it looks. Each waits a random part of it, so they do not all
+	// ask GitHub at the same moment. Zero means NudgeSpread.
+	Spread time.Duration
 
 	mu       sync.Mutex
 	loaded   bool
@@ -70,6 +75,49 @@ type Manager struct {
 	phase    string
 	progress float64
 	err      string
+	// nudged is set while a look that a release announcement asked for is
+	// waiting its turn.
+	nudged bool
+}
+
+// NudgeSpread is how long devices take, between them, to look for a release
+// they were told about.
+const NudgeSpread = 2 * time.Minute
+
+// Nudge is word that a release was just published, with its tag. A release
+// that is not newer than this one changes nothing. Otherwise the device
+// looks soon, after a random wait within Spread, and the dashboard offers
+// the update as it would after any other look. It reports whether a look
+// was planned: a second word while one is waiting adds nothing.
+func (m *Manager) Nudge(tag string) bool {
+	if m.Source == nil {
+		return false
+	}
+	if tag != "" && !Newer(tag, m.Current) {
+		return false
+	}
+	m.mu.Lock()
+	if m.nudged {
+		m.mu.Unlock()
+		return false
+	}
+	m.nudged = true
+	spread := m.Spread
+	if spread <= 0 {
+		spread = NudgeSpread
+	}
+	m.mu.Unlock()
+	wait := time.Duration(rand.Int64N(int64(spread) + 1))
+	slog.Info("⬆️ a release was announced; looking soon", "tag", tag, "in", wait.Round(time.Second).String())
+	time.AfterFunc(wait, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		_, _ = m.Check(ctx)
+		m.mu.Lock()
+		m.nudged = false
+		m.mu.Unlock()
+	})
+	return true
 }
 
 // savedCheck survives a restart, so the dashboard still knows about a

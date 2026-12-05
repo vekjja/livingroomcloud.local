@@ -1,7 +1,8 @@
 import { Box, Fab, Tooltip, useMediaQuery } from "@mui/material";
 
-// A card that is open on the dashboard turns its button around: the icon
-// color becomes the fill. A minimized card, or none, leaves the button as it was.
+// A card that is open on the dashboard, or a view open over it, turns its
+// button around: the icon color becomes the fill. A minimized card, or none,
+// leaves the button as it was.
 const PLACED_SX = {
   color: "primary.contrastText",
   backgroundColor: "primary.main",
@@ -31,7 +32,7 @@ export default function ToolbarButton({
 }) {
   const compact = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
   // Playing, downloading, and converting keep their own colors.
-  const tone = disabled ? null : activitySx(activity) || (placed ? PLACED_SX : null);
+  const tone = disabled ? null : activitySx(activity) || (placed || selected ? PLACED_SX : null);
   const button = compact ? (
     <Box
       component="button"
@@ -76,6 +77,7 @@ export default function ToolbarButton({
       size="medium"
       color="primary"
       aria-label={title}
+      aria-pressed={selected}
       onClick={onClick}
       disabled={disabled}
       sx={{
