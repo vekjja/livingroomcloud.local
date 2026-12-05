@@ -2,6 +2,7 @@
 // queue and build the stream URL for a video that is ready.
 
 import { getApiUrl, getFetchOptions } from "./api";
+import { safeGetItem, safeSetItem } from "./storage";
 import { getAuthToken } from "./auth";
 import { noteLibraryPositions } from "./watchProgress";
 
@@ -113,6 +114,34 @@ export async function deleteVideo(path) {
   );
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || "Could not delete the video");
+}
+
+// Whether a conversion keeps the file as it arrived, beside the MP4, for the
+// TV to play. The last choice made in this browser is offered again.
+const KEEP_KEY = "livingroom.keepOriginal";
+
+export function keepsOriginal() {
+  return safeGetItem(KEEP_KEY) === "1";
+}
+
+export function rememberKeepOriginal(keep) {
+  safeSetItem(KEEP_KEY, keep ? "1" : "0");
+}
+
+// convertVideo asks the device to convert a video that is in the library as
+// it arrived, so a browser can play it. With `keep` the original stays
+// beside the MP4. It answers with the path the video will have when that is
+// done.
+export async function convertVideo(path, keep = false) {
+  const query = new URLSearchParams({ path });
+  if (keep) query.set("keep", "1");
+  const res = await fetch(
+    `${getApiUrl()}/api/videos/convert?${query}`,
+    getFetchOptions({ method: "POST" })
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Could not convert (${res.status})`);
+  return body.path || path;
 }
 
 export async function retryVideo(path) {

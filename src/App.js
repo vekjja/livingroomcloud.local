@@ -42,6 +42,8 @@ const Modules = lazy(() => import("./components/modules/Modules"));
 const Login = lazy(() => import("./components/auth/Login"));
 const SettingsButtonBar = lazy(() => import("./components/toolbar/SettingsButtonBar"));
 const UpdatePrompt = lazy(() => import("./components/update/UpdatePrompt"));
+const TvRemote = lazy(() => import("./components/tv/TvRemote"));
+const TvLockScreen = lazy(() => import("./components/tv/TvLockScreen"));
 
 function mediaPlaying(music, video) {
   return (
@@ -542,6 +544,15 @@ function App() {
             />
           </Suspense>
         </Container>
+        {/* The remote for the screen plugged into the device. It shows on
+            every dashboard while something plays there. */}
+        {authenticated && authChecked && (
+          <Suspense fallback={null}>
+            <TvRemote />
+            {/* The same remote on a phone's lock screen. */}
+            <TvLockScreen localPlaying={playing} />
+          </Suspense>
+        )}
       </MusicPlayerProvider>
 
       {/* Show login modal when not authenticated */}

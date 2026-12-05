@@ -10,27 +10,43 @@ import (
 	"strings"
 )
 
-// Where provisioning installs the unit that reboots the machine. The server
-// runs without root, so it cannot reboot the machine itself. It asks systemd
-// to start that root-owned unit instead, and PolicyKit allows this account
-// to start it.
+// The units provisioning installs to reboot the machine and to power it off.
+// The server runs without root, so it can do neither itself. It asks systemd
+// to start a root-owned unit instead, and PolicyKit allows this account to
+// start those two.
 const (
-	rebootUnit     = "livingroom-reboot.service"
-	rebootUnitFile = "/etc/systemd/system/" + rebootUnit
+	rebootUnit   = "livingroom-reboot.service"
+	powerOffUnit = "livingroom-poweroff.service"
+	unitFolder   = "/etc/systemd/system/"
 )
 
-// rebootHost returns as soon as systemd accepts the job. The unit waits a
-// moment before it reboots, so the answer still reaches the dashboard.
-func rebootHost(ctx context.Context) error {
-	if _, err := os.Stat(rebootUnitFile); err != nil {
-		return errors.New("restarting is not set up on this machine")
+// startPowerUnit returns as soon as systemd accepts the job. The unit waits
+// a moment before it acts, so the answer still reaches the dashboard. `verb`
+// is what the unit does, for the messages: "restart" or "shut down".
+func startPowerUnit(ctx context.Context, unit, verb string) error {
+	if _, err := os.Stat(unitFolder + unit); err != nil {
+		if verb == "restart" {
+			return errors.New("restarting is not set up on this machine")
+		}
+		return errors.New("shutting down is not set up on this machine")
 	}
-	out, err := exec.CommandContext(ctx, "systemctl", "--no-ask-password", "--no-block", "start", rebootUnit).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "systemctl", "--no-ask-password", "--no-block", "start", unit).CombinedOutput()
 	if err != nil {
-		slog.Warn("🔄 could not start the restart", "err", err, "output", strings.TrimSpace(string(out)))
-		return errors.New("this server is not allowed to restart the machine")
+		slog.Warn("🔄 could not start the "+verb, "err", err, "output", strings.TrimSpace(string(out)))
+		return errors.New("this server is not allowed to " + verb + " the machine")
 	}
 	return nil
+}
+
+func rebootHost(ctx context.Context) error {
+	return startPowerUnit(ctx, rebootUnit, "restart")
+}
+
+// powerOffHost shuts the machine down the way "systemctl poweroff" does:
+// every service is stopped in order, the disks are written out and
+// unmounted, and then the power goes off.
+func powerOffHost(ctx context.Context) error {
+	return startPowerUnit(ctx, powerOffUnit, "shut down")
 }
 
 func (s *Server) restartDevice(w http.ResponseWriter, r *http.Request) {
@@ -44,5 +60,19 @@ func (s *Server) restartDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("🔄 restarting the machine", "client", clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) shutDownDevice(w http.ResponseWriter, r *http.Request) {
+	if s.PowerOff == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "shutting down is not set up on this machine"})
+		return
+	}
+	if err := s.PowerOff(r.Context()); err != nil {
+		slog.Warn("⏻ shutdown refused", "client", clientIP(r), "err", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	slog.Info("⏻ shutting the machine down", "client", clientIP(r))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

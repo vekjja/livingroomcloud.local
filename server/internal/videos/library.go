@@ -1,8 +1,14 @@
-// Package videos keeps every file in the video library playable by a browser's
-// <video> element. Downloads land in Root. Once a file has finished copying,
-// it is converted if needed and saved under Shelf with the same folders and a
-// readable name. The original file is deleted, and when a download folder has
-// no videos left its leftover torrent files go with it.
+// Package videos keeps the video library. Downloads land in Root. Once a
+// file has finished copying it is saved under Shelf with the same folders and
+// a readable name, which is what the title, the poster, and the rest are
+// looked up by. When a download folder has no videos left its leftover
+// torrent files go with it.
+//
+// A browser's <video> element plays only some files. One it cannot play is
+// converted, and the original deleted. With OnDemand that waits until a
+// browser asks for the video: until then it stays as it arrived, which a TV
+// plugged into the device plays as it is. Without OnDemand every such file
+// is converted as it arrives.
 package videos
 
 import (
@@ -97,6 +103,10 @@ func looksLikeVideo(path string) bool {
 // ErrNotReady is returned for a video that is still waiting to be converted.
 var ErrNotReady = errors.New("video is not ready to stream")
 
+// ErrNeedsConvert is returned to a browser for a video that is in the
+// library as it arrived, in a form the browser cannot play.
+var ErrNeedsConvert = errors.New("video has to be converted for a browser")
+
 // Item is one video as the dashboard sees it.
 type Item struct {
 	Path              string  `json:"path"`
@@ -127,12 +137,22 @@ type Item struct {
 	Duration float64  `json:"duration"`
 	Changes  []string `json:"changes,omitempty"`
 	Error    string   `json:"error,omitempty"`
+	// Convert marks a ready video that is still as it arrived, in a form a
+	// browser cannot play. A TV plays it. Changes says what converting it
+	// would do.
+	Convert bool `json:"convert,omitempty"`
+	// Original marks a video that is in the library twice: the MP4 a
+	// browser plays, and beside it the file as it arrived, which a TV plays.
+	Original bool `json:"original,omitempty"`
 	// Resume is the saved watch position in seconds. Nil means this response
 	// did not look it up, so the player asks on its own.
 	Resume *int `json:"resume,omitempty"`
 	// WatchedAt is when the resume point was last saved, in Unix
 	// milliseconds. Zero or absent means it has not been watched.
 	WatchedAt int64 `json:"watchedAt,omitempty"`
+	// Watched says the video was watched to its end at some time. It has no
+	// resume point then, unless it was started again since.
+	Watched bool `json:"watched,omitempty"`
 }
 
 type entry struct {
@@ -159,6 +179,20 @@ type entry struct {
 	done      chan error
 	yield     chan struct{}
 	audioPick int
+	// asked: a browser asked for this library video to be converted. It
+	// keeps its name and its place, and only its form changes.
+	asked bool
+	// keep: the conversion that was asked for leaves the file as it arrived
+	// in place, beside the MP4.
+	keep bool
+	// original is that file, for a video that is in the library twice.
+	original string
+}
+
+// setOriginal records, or forgets, the file a video arrived as.
+func (e *entry) setOriginal(path string) {
+	e.original = path
+	e.Original = path != ""
 }
 
 // errSuspended means the encode was stopped so another video can go first.
@@ -189,6 +223,9 @@ type Library struct {
 	// A paused or partial download stays out of the converter until it is gone
 	// from this list. Nil means the library has no download client to ask.
 	Unfinished func(context.Context) ([]string, error)
+	// OnDemand leaves a video a browser cannot play as it arrived, and
+	// converts it when Convert is called for it.
+	OnDemand bool
 
 	mu          sync.Mutex
 	entries     map[string]*entry
@@ -201,6 +238,8 @@ type Library struct {
 	scanned  bool
 	summary  string
 	noFFmpeg bool
+	// notes is the last list of unconverted videos written to the shelf.
+	notes string
 }
 
 // UseServices connects the movie catalog and OMDb when the values are set.
@@ -300,6 +339,27 @@ func (l *Library) RememberWatch(ctx context.Context, path string, seconds int) e
 	return l.Catalog.Remember(ctx, path, seconds)
 }
 
+// MarkWatched records that a video was watched to its end and clears its
+// resume point, so it is no longer something to continue.
+func (l *Library) MarkWatched(ctx context.Context, path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return errors.New("missing path")
+	}
+	if l == nil || l.Catalog == nil {
+		return errNoDatabase
+	}
+	return l.Catalog.MarkWatched(ctx, path)
+}
+
+// WatchedAll is every video that was watched to its end, and when.
+func (l *Library) WatchedAll(ctx context.Context) (map[string]time.Time, error) {
+	if l == nil || l.Catalog == nil {
+		return map[string]time.Time{}, nil
+	}
+	return l.Catalog.Watched(ctx)
+}
+
 // Source is the file to stream for a ready video.
 func (l *Library) Source(virtual string) (string, error) {
 	l.mu.Lock()
@@ -324,12 +384,17 @@ func (l *Library) Delete(ctx context.Context, virtual string) error {
 		l.mu.Unlock()
 		return fs.ErrNotExist
 	}
-	full := e.full
+	full, original := e.full, e.original
 	l.mu.Unlock()
 
 	if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
 		slog.Warn("🗑️ could not delete the video", "path", virtual, "err", err)
 		return err
+	}
+	if original != "" {
+		if err := os.Remove(original); err != nil && !os.IsNotExist(err) {
+			slog.Warn("🗑️ could not delete the original of the video", "path", virtual, "err", err)
+		}
 	}
 	l.mu.Lock()
 	delete(l.entries, virtual)
@@ -362,6 +427,9 @@ func (l *Library) DeleteGroup(ctx context.Context, title string, season int) err
 		if item.full != "" {
 			if err := os.Remove(item.full); err != nil && !os.IsNotExist(err) {
 				slog.Warn("🗑️ could not delete the video", "path", item.path, "err", err)
+			}
+			if item.original != "" {
+				_ = os.Remove(item.original)
 			}
 			_ = os.Remove(posterBeside(item.full))
 			l.removeLibraryFolder(filepath.Dir(item.full))
@@ -461,6 +529,7 @@ func (l *Library) RefreshGroup(ctx context.Context, title string, year, season i
 
 type doomedVideo struct {
 	path, full, part string
+	original         string
 	proc             *os.Process
 }
 
@@ -474,7 +543,7 @@ func (l *Library) takeGroup(title string, season int) []doomedVideo {
 		}
 		e.removed = true
 		delete(l.entries, path)
-		out = append(out, doomedVideo{path: path, full: e.full, part: e.part, proc: e.proc})
+		out = append(out, doomedVideo{path: path, full: e.full, part: e.part, original: e.original, proc: e.proc})
 	}
 	return out
 }
@@ -673,7 +742,7 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 		l.mu.Unlock()
 		return "", fs.ErrNotExist
 	}
-	full := e.full
+	full, original := e.full, e.original
 	rec := Record{
 		Path: e.Path, Title: rel.Title, Year: rel.Year,
 		Season: e.Season, Episode: e.Episode, EpisodeTo: e.EpisodeTo, EpisodeTitle: rel.EpisodeTitle,
@@ -688,6 +757,15 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 	dest := filepath.Join(filepath.Dir(full), libraryName(rel)+ext)
 	if err := relocateVideo(full, dest); err != nil {
 		return "", err
+	}
+	// The file the video arrived as keeps the same name as the MP4.
+	if original != "" && dest != full {
+		renamed := keptName(dest, original)
+		if err := moveFile(original, renamed); err != nil {
+			slog.Warn("📚 could not rename the original of the video", "path", original, "err", err)
+		} else {
+			original = renamed
+		}
 	}
 	next := l.virtualOf(dest)
 	if info != nil {
@@ -740,6 +818,7 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 	delete(l.entries, virtual)
 	current.Path = next
 	current.full = dest
+	current.setOriginal(original)
 	current.Name = filepath.Base(dest)
 	current.applyRelease(rel)
 	current.IMDbID, current.Rating, current.Plot = rec.IMDbID, rec.Rating, rec.Plot
@@ -1233,6 +1312,8 @@ func (l *Library) Run(ctx context.Context) {
 			}
 			l.convert(ctx, e)
 		}
+		// What was just filed or converted changes which videos are waiting.
+		l.saveNotes()
 		l.catalogOne(ctx)
 		l.saveNextPoster(ctx)
 		l.fixOnePoster(ctx)
@@ -1453,10 +1534,12 @@ func (l *Library) scan(ctx context.Context) {
 
 		e := l.check(ctx, f.full, f.virtual, f.stamp)
 		e.Size, e.since = f.size, since
-		switch e.Status {
-		case Queued:
+		switch {
+		case e.Status == Queued && e.moveOnly && e.Convert:
+			slog.Info("📚 video goes into the library as it is", "path", e.Path, "a browser needs", strings.Join(e.Changes, ", "))
+		case e.Status == Queued && !e.moveOnly:
 			slog.Info("🎬 video needs converting", "path", e.Path, "changes", strings.Join(e.Changes, ", "))
-		case Failed:
+		case e.Status == Failed:
 			slog.Warn("🎬 video check failed", "path", e.Path, "err", e.Error)
 		}
 		l.mu.Lock()
@@ -1501,6 +1584,7 @@ func (l *Library) scan(ctx context.Context) {
 	}
 	l.scanned = true
 	l.scanShelf()
+	l.saveNotes()
 	l.applyCatalog(ctx)
 	// An unmounted or empty library would otherwise throw away old conversions.
 	if len(files) > 0 {
@@ -1878,8 +1962,18 @@ func (l *Library) scanShelf() {
 	if l.Shelf == "" || l.Shelf == l.Root {
 		return
 	}
+	var notes map[string]note
+	if l.OnDemand {
+		notes = l.loadNotes()
+	}
+	originals := l.pairShelf()
 	_ = filepath.WalkDir(l.Shelf, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !extensions[strings.ToLower(filepath.Ext(path))] {
+			return nil
+		}
+		// The file a video arrived as, kept beside its MP4, is that video's
+		// other form and not a video of its own.
+		if originals.kept[path] {
 			return nil
 		}
 		info, err := d.Info()
@@ -1898,6 +1992,10 @@ func (l *Library) scanShelf() {
 				full: path, stamp: stampOf(info), since: info.ModTime(),
 			}
 			e.applyRelease(rel)
+			if l.OnDemand {
+				e.Convert, e.Changes = noted(notes, virtual, path, e.stamp)
+			}
+			e.setOriginal(originals.of[path])
 			l.entries[virtual] = e
 		}
 		l.mu.Unlock()
@@ -1939,19 +2037,30 @@ func (l *Library) check(ctx context.Context, full, virtual, stamp string) *entry
 		e.Poster = l.posterVirtual(full)
 		return e
 	}
-	if pl.ready && l.Shelf != "" && l.Shelf != l.Root {
+	// With OnDemand a video a browser cannot play is kept as it arrived. It
+	// still goes into the library under its readable name.
+	asIs := l.OnDemand && !pl.ready
+	if asIs {
+		e.Convert, e.Changes = true, pl.changes
+	}
+	if (pl.ready || asIs) && !l.onShelf(full) && l.Shelf != "" && l.Shelf != l.Root {
 		e.moveOnly = true
 		e.Status = Queued
-		e.target = l.destination(full, rel)
+		e.target = l.destinationAs(full, rel, e.libraryExt())
 		if occupied(e.target, full) {
 			e.moveOnly = false
 			e.Status = Failed
-			e.Error = filepath.Base(e.target) + " already exists in this folder; remove one of them to convert this file"
+			e.Error = filepath.Base(e.target) + " already exists in this folder; remove one of them to add this file"
 		}
 		return e
 	}
 	if pl.ready {
 		e.Status = Ready
+		return e
+	}
+	if asIs {
+		e.Status = Ready
+		e.Poster = l.posterVirtual(full)
 		return e
 	}
 	e.Changes = pl.changes
@@ -2033,12 +2142,12 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 		}
 		e.legacy = ""
 	}
-	if e.proc == nil {
+	if e.proc == nil && !e.asked {
 		rel := l.identify(ctx, e)
 		if l.wasRemoved(e) {
 			return
 		}
-		e.target = l.destination(e.full, rel)
+		e.target = l.destinationAs(e.full, rel, e.libraryExt())
 	}
 	if e.moveOnly {
 		slog.Info("📚 moving video into the library", "path", e.Path, "to", e.target)
@@ -2082,8 +2191,9 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 		return
 	}
 	var info fs.FileInfo
+	keptOriginal := ""
 	if err == nil && !e.moveOnly {
-		info, err = l.publish(e, tmp)
+		info, keptOriginal, err = l.publish(e, tmp)
 	} else if err == nil {
 		info, err = os.Stat(e.target)
 	}
@@ -2101,8 +2211,21 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 		}
 		return
 	}
+	// A library video that was converted where it stands has a new name:
+	// the place it was watched to and its catalog row follow it there.
+	moved := err == nil && e.asked && l.virtualOf(e.target) != e.Path
+	if moved && l.Catalog != nil {
+		if err := l.Catalog.Relocate(ctx, e.Path, l.virtualOf(e.target)); err != nil {
+			slog.Warn("🗄️ could not move the watch position", "path", e.Path, "err", err)
+		}
+	}
 	if err == nil {
 		l.remember(ctx, e)
+	}
+	if moved && l.Catalog != nil {
+		if err := l.Catalog.Delete(ctx, e.Path); err != nil {
+			slog.Warn("🗄️ could not remove the old catalog row", "path", e.Path, "err", err)
+		}
 	}
 
 	l.mu.Lock()
@@ -2110,41 +2233,94 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 	switch {
 	case err == nil:
 		from := e.Path
+		kept := e.moveOnly && e.Convert
 		delete(l.entries, e.Path)
 		e.full, e.stamp, e.target = e.target, stampOf(info), ""
 		e.Path, e.Name, e.Size = l.virtualOf(e.full), info.Name(), info.Size()
-		e.Status, e.Progress, e.Changes = Ready, 1, nil
+		e.Status, e.Progress, e.Error = Ready, 1, ""
+		e.moveOnly, e.asked = false, false
+		if e.keep {
+			e.setOriginal(keptOriginal)
+			e.keep = false
+		}
+		if kept {
+			// Still as it arrived. A browser has to ask for the rest.
+			e.Progress = 0
+			slog.Info("📚 video is in the library as it arrived", "from", from, "to", e.Path)
+		} else {
+			e.Convert, e.Changes = false, nil
+			slog.Info("🎬 video converted", "from", from, "to", e.Path, "took", time.Since(e.started).Round(time.Second).String())
+		}
 		l.entries[e.Path] = e
-		slog.Info("🎬 video converted", "from", from, "to", e.Path, "took", time.Since(e.started).Round(time.Second).String())
 	case ctx.Err() != nil:
 		e.Status, e.Progress = Queued, 0
 		slog.Info("🎬 video convert stopped", "path", e.Path, "reason", "server stopping")
+	case e.asked:
+		// The video is still in the library as it was, and still plays on
+		// a TV. Only the conversion that was asked for did not work.
+		e.Status, e.Progress, e.Error = Ready, 0, err.Error()
+		e.asked, e.target = false, ""
+		slog.Warn("🎬 video convert failed; it stays as it arrived", "path", e.Path, "err", err)
 	default:
 		e.Status, e.Error = Failed, err.Error()
 		slog.Warn("🎬 video convert failed", "path", e.Path, "err", err)
 	}
 }
 
-// publish moves a checked conversion into the library and deletes the download.
-func (l *Library) publish(e *entry, tmp string) (fs.FileInfo, error) {
+// publish moves a checked conversion into the library. The file it was made
+// from is deleted, or, when the conversion was asked to keep it, stays
+// beside the MP4. That kept file is the second value returned.
+func (l *Library) publish(e *entry, tmp string) (fs.FileInfo, string, error) {
 	original := e.full
 	if err := os.MkdirAll(filepath.Dir(e.target), 0o755); err != nil {
-		return nil, fmt.Errorf("could not create the library folder: %w", err)
+		return nil, "", fmt.Errorf("could not create the library folder: %w", err)
+	}
+	kept := ""
+	if e.keep {
+		kept = original
+		// An MP4 converted under its own name makes room for the new one.
+		if samePath(original, e.target) {
+			kept = keptName(e.target, original)
+			if err := os.Rename(original, kept); err != nil {
+				return nil, "", fmt.Errorf("could not keep the original: %w", err)
+			}
+		}
 	}
 	if err := moveFile(tmp, e.target); err != nil {
-		return nil, fmt.Errorf("could not move the converted file into place: %w", err)
+		return nil, "", fmt.Errorf("could not move the converted file into place: %w", err)
 	}
 	info, err := os.Stat(e.target)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	l.removeDownload(original)
-	return info, nil
+	if kept != "" {
+		return info, kept, nil
+	}
+	// A video converted under its own name has already been replaced by the
+	// move. Removing "the original" then would remove the conversion.
+	if old, err := os.Stat(original); err != nil || !os.SameFile(old, info) {
+		l.removeDownload(original)
+	}
+	return info, "", nil
 }
 
-// destination is the library path for a finished video. Folders are kept and
-// cleaned; the file gets a readable name.
+// destination is the library path for a converted video. Folders are kept
+// and cleaned; the file gets a readable name.
 func (l *Library) destination(full string, rel release) string {
+	return l.destinationAs(full, rel, ".mp4")
+}
+
+// libraryExt is the kind of file this video is in the library: MP4 once it
+// is converted, and its own kind while it is kept as it arrived.
+func (e *entry) libraryExt() string {
+	if ext := strings.ToLower(filepath.Ext(e.full)); e.Convert && ext != "" {
+		return ext
+	}
+	return ".mp4"
+}
+
+// destinationAs is destination for a file of another kind, such as ".mkv".
+func (l *Library) destinationAs(full string, rel release, ext string) string {
 	base := l.Root
 	parentRoot := l.Root
 	if l.Shelf != "" {
@@ -2165,7 +2341,7 @@ func (l *Library) destination(full string, rel release) string {
 		}
 		relDir = filepath.Join(parts...)
 	}
-	return filepath.Join(base, relDir, libraryName(rel)+".mp4")
+	return filepath.Join(base, relDir, libraryName(rel)+ext)
 }
 
 func releaseOf(full string) release {

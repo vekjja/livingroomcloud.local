@@ -42,8 +42,9 @@ and the layout is remembered.
 
 | | |
 | --- | --- |
-| 🎬 **Video library and player** | Copy or upload your own video files and they become a library with posters, grouped into films and into shows by season and episode. Files a browser cannot play are converted in the background. The player remembers where you stopped, switches audio tracks, and shows subtitles. |
+| 🎬 **Video library and player** | Copy or upload your own video files and they become a library with posters, grouped into films and into shows by season and episode. A file a browser cannot play is converted when you ask for it, and plays on a TV as it is. A shuffle button plays something at random, and a film watched past 96% is marked as watched and leaves "Continue watching", where any card can also be removed by hand. The player remembers where you stopped, switches audio tracks, and shows subtitles. |
 | 🎵 **Music player** | Plays the MP3, FLAC, M4A, AAC, OGG, and WAV files in your music folder, with shuffle and repeat. Music keeps playing while you use the rest of the dashboard. |
+| 📺 **Play on the TV** | Plug the Pi into a TV with an HDMI cable and send a film, an episode, or your music to it. The TV shows only the picture, and the dashboard on your phone is the remote: pause, seek, volume, audio tracks, and subtitles. |
 | 📁 **File browser** | Upload from the device in your hand, make folders, rename, and delete. USB drives plugged into the Pi show up next to the built-in storage. |
 | 🧲 **Torrent downloader** | Search for a torrent, pick which of its files you want, and save them to your videos, your music, or any folder. The queue shows progress and speed, with pause, resume, and priority. Use it for files you have the right to download, such as Linux images and freely licensed media. |
 | 📶 **Wi-Fi setup** | Join a network from the dashboard, or turn the Pi into its own access point so devices connect to it directly where there is no router. When no saved network can be joined, the Pi shares that access point by itself so you can reach it and choose one. A network it has joined before is rejoined in one tap, without typing the password again. |
@@ -55,13 +56,14 @@ and the layout is remembered.
 ## How it works
 
 One Go binary serves the dashboard, the API, and the media streams. It leans on
-four programs that provisioning installs next to it.
+five programs that provisioning installs next to it.
 
 ```mermaid
 flowchart LR
     browser["Browser<br/>phone · laptop · TV"]
     releases["GitHub Releases"]
     relay["livingroom.cloud<br/>relay"]
+    tv["TV"]
 
     subgraph pi["Raspberry Pi"]
         server["livingroom<br/>Go server"]
@@ -71,6 +73,7 @@ flowchart LR
         postgres[("PostgreSQL<br/>library catalog")]
         qbit["qBittorrent<br/>downloads"]
         nm["NetworkManager<br/>Wi-Fi · access point"]
+        mpv["mpv<br/>plays on the TV"]
     end
 
     browser <-->|"HTTP"| server
@@ -80,6 +83,8 @@ flowchart LR
     server --- postgres
     server --- qbit
     server --- nm
+    server --- mpv
+    mpv -->|"HDMI"| tv
     server -. "checks twice a day" .-> releases
     server -. "remote access, when on" .-> relay
 ```
@@ -88,13 +93,24 @@ flowchart LR
 | --- | --- |
 | [`server/`](../server) | The server. Go, standard library HTTP, one binary. |
 | [`src/`](../src) | The dashboard. React 19 and Material UI. |
-| [`ansible/`](../ansible) | Provisioning for a fresh Raspberry Pi OS install: packages, Wi-Fi, PostgreSQL, qBittorrent, firewall, and the systemd units. |
+| [`ansible/`](../ansible) | Provisioning for a fresh Raspberry Pi OS install: packages, Wi-Fi, PostgreSQL, qBittorrent, firewall, the TV player, and the systemd units. |
 | [`scripts/`](../scripts) | Build helpers, including the release bundle. |
 | [`.github/workflows/`](workflows) | The build and release pipelines. |
 
-Video conversion uses the Pi's hardware encoder when the board has one and
-falls back to software when it does not. Posters and descriptions come from
-[OMDb](https://www.omdbapi.com/) when an API key is set.
+A video goes into the library under a readable name as soon as it has
+arrived, and posters and descriptions come from
+[OMDb](https://www.omdbapi.com/) by that name when an API key is set. The file
+itself is left as it arrived. A browser plays MP4 with H.264 or HEVC video and
+AAC or MP3 sound. Anything else plays on a TV plugged into the Pi, with the
+sound it came with, and is converted for browsers when you ask: the player
+asks when you play such a video in a browser, and a video's settings in the
+library have **Convert for browsers**. The converted MP4 takes the original's
+place, or, with **Keep the original for the TV**, sits beside it. A video
+that is there in both forms is one video in the library: a browser plays the
+MP4 and the TV plays the original.
+Conversion uses the Pi's hardware encoder when the board has one and falls
+back to software when it does not. `LIVINGROOM_CONVERT=always` in the server's
+environment converts every such file as it arrives instead.
 
 NetworkManager joins the saved Wi-Fi networks. The server watches the link and
 shares an access point when none can be joined. See
@@ -126,6 +142,14 @@ The dashboard opens on <http://localhost:3000> and talks to the server on port
 ```sh
 cd server && go test ./...    # server tests
 pnpm build                    # production dashboard into build/
+```
+
+To try [playing on the TV](#on-the-tv) without a Pi, run mpv in a window and
+point the server at it:
+
+```sh
+mpv --idle --force-window --input-ipc-server=/tmp/livingroom-tv.sock
+LIVINGROOM_TV_SOCKET=/tmp/livingroom-tv.sock pnpm dev
 ```
 
 ## Install on a Raspberry Pi
@@ -184,6 +208,56 @@ password changes.
   out of the dashboard. It does not hide the password from someone who can
   read the network's traffic.
 
+### On the TV
+
+Plug the Pi into a TV with an HDMI cable. The TV shows the Living Room Cloud
+logo, and the video and music players in the dashboard get a **Play on the
+TV** button.
+
+While a video plays on the TV, the video player card stops playing it in the
+browser and becomes the TV's remote, on every device that has the dashboard
+open. After **Play on the TV**, that browser keeps sending the videos you
+pick to the TV, also once the TV has stopped, until **Play here** brings
+them back to the browser. Music on the TV, and a video while the player card
+is closed or minimized, are steered from a remote at the bottom of the
+dashboard. On a phone that remote is always there while the TV plays, above
+whatever window is open, and the same controls are on the lock screen.
+
+`pnpm provision` sets this up. It installs [mpv](https://mpv.io), which plays
+straight on the HDMI output, and starts it in place of the desktop and its
+login screen. The server tells mpv what to play. While the Pi starts, the
+screen shows the logo in place of the Raspberry Pi OS welcome picture.
+
+**Settings › Appearance** has a **TV wallpaper**: what the TV shows in place
+of the logo while nothing plays. It is one picture of your own, or a folder of
+pictures on the device, which can follow each other every so often, in order
+or at random.
+
+- **Files play as they are.** A video that has not been converted for a
+  browser plays on the TV as it arrived. A film carries on from where you
+  stopped it in the browser, and where you stop on the TV is remembered the
+  same way.
+- **With no screen plugged in, Play on the TV is switched off.** Unplugging
+  the screen stops what is playing and keeps its place.
+- **A keyboard or mouse plugged into the Pi does nothing.** Use SSH to work on
+  the device. `sudo systemctl stop livingroom-tv` gives the keyboard back, and
+  `sudo systemctl start getty@tty1` brings back the login prompt.
+- **Sound goes to the TV** over the same HDMI cable.
+- **The screen is driven at the resolution it asks for.** The TV's controls
+  in the dashboard have a resolution menu to pick a lower one, which is
+  easier on a small Pi with a 4K screen. Changing it takes a few seconds, and
+  what was playing carries on.
+- **The Pi's decoder chips are used where the board has them:** HEVC on a
+  Pi 5 and a Pi 4, H.264 on a Pi 4 and a Zero 2 W. Everything else is decoded
+  by the processor, which on a Zero 2 W may be too slow for 1080p.
+
+Two settings under `livingroomcloud` in
+[`host_vars/livingroomcloud.yml`](../ansible/playbooks/host_vars/livingroomcloud.yml)
+change this. `tv: false` leaves the screen and the desktop alone.
+`tv_options` lists extra [mpv options](https://mpv.io/manual/stable/#options),
+such as `sub-font-size=60` for larger subtitles. Run `pnpm provision` after
+changing either.
+
 ## Remote access
 
 Open the dashboard from anywhere by signing in at
@@ -193,7 +267,7 @@ Open the dashboard from anywhere by signing in at
 
 **At home, on the dashboard:**
 
-1. Open **Settings**, then **Network**, and find **Remote access**.
+1. Open **Settings**, then **Security**, and find **Remote access**.
 2. Turn on **Reach this device from outside your network**. The Pi connects
    out to `cloud.livingroom.cloud` and stays connected. Nothing is opened on
    your router.
@@ -212,10 +286,16 @@ takes.
 
 ### What to know
 
-- **Only the linked account gets in.** Until a code is entered the Pi is
-  connected but nobody can reach it.
-- **It can only be changed from home.** The switch, the code, and **Unlink**
-  are refused when the dashboard is opened from outside, so somebody who gets
+- **Only the linked account gets in, and the people you put on the couch.**
+  Until a code is entered the Pi is connected but nobody can reach it. Once
+  it is linked, **On the couch** under Remote access lets you add other
+  people by the address of their Google account. They sign in at
+  livingroom.cloud with that account and find your device under **Shared
+  with you**. They see the same dashboard you see from outside and can do
+  the same there, so add people you trust. **Remove** ends their access at
+  once.
+- **It can only be changed from home.** The switch, the code, **Unlink**, and
+  the couch are refused when the dashboard is opened from outside, so somebody who gets
   in remotely cannot lock you out or move the device to their account.
 - **Sign-in still applies.** With a username and password set under Security,
   the dashboard asks for them remotely too.
@@ -284,6 +364,7 @@ use another file. Every setting is optional.
 | `qbitUrl`, `qbitUser`, `qbitPassword` | none | Where qBittorrent's WebUI is and how to sign in. |
 | `updateRepo` | `vekjja/livingroomcloud.local` | GitHub repository releases come from, as `owner/name`. |
 | `updateToken` | none | GitHub token with read access. Needed only for a private repository. |
+| `tvSocket` | `/run/livingroom-tv/mpv.sock` | Where the mpv that plays on the TV listens for the server. `LIVINGROOM_TV_SOCKET` in the environment sets it too. |
 | `relayUrl` | `https://cloud.livingroom.cloud` | The relay used for remote access. `LIVINGROOM_RELAY` in the environment sets it too. |
 
 </details>

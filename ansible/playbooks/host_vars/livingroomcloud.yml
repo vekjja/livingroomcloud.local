@@ -9,6 +9,11 @@ livingroomcloud:
   log: "~/.livingroom/livingroom.log"
   dashboard_dir: "~/.livingroom/dashboard"
   database: "postgres:///livingroomcloud?host=/var/run/postgresql"
+  # Play on a TV plugged into HDMI. This replaces the desktop and its login
+  # screen with the player. tv_options are extra lines for mpv, such as
+  # "sub-font-size=60" for larger subtitles.
+  tv: true
+  tv_options: []
   qbit_user: admin
   qbit_url: "http://127.0.0.1:8080"
   qbit_search_plugins:

@@ -78,8 +78,56 @@ func (s *Server) remoteUnlink(w http.ResponseWriter, r *http.Request) {
 	s.remoteStatus(w, r)
 }
 
+// The couch is the people the owner lets open this device from outside. It
+// names them by their email addresses, so it is read and changed on the
+// device's own network only: a guest looking at the dashboard from outside
+// is not shown who else is on it.
+
+func (s *Server) remoteCouch(w http.ResponseWriter, r *http.Request) {
+	couch, err := s.Remote.GetCouch(r.Context())
+	if err != nil {
+		s.remoteFailure(w, "🌍 could not read the couch", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, couch)
+}
+
+// couchEmail reads the address a change of the couch is about.
+func couchEmail(r *http.Request) string {
+	var body struct {
+		Email string `json:"email"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&body)
+	return body.Email
+}
+
+func (s *Server) remoteSeat(w http.ResponseWriter, r *http.Request) {
+	couch, err := s.Remote.Seat(r.Context(), couchEmail(r))
+	if err != nil {
+		s.remoteFailure(w, "🌍 could not add to the couch", err)
+		return
+	}
+	slog.Info("🛋️ somebody was let onto the couch", "guests", len(couch.Guests), "client", clientIP(r))
+	writeJSON(w, http.StatusOK, couch)
+}
+
+func (s *Server) remoteUnseat(w http.ResponseWriter, r *http.Request) {
+	couch, err := s.Remote.Unseat(r.Context(), couchEmail(r))
+	if err != nil {
+		s.remoteFailure(w, "🌍 could not remove from the couch", err)
+		return
+	}
+	slog.Info("🛋️ somebody was taken off the couch", "guests", len(couch.Guests), "client", clientIP(r))
+	writeJSON(w, http.StatusOK, couch)
+}
+
 func (s *Server) remoteFailure(w http.ResponseWriter, message string, err error) {
+	var refused *remote.Refused
 	switch {
+	case errors.As(err, &refused):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": refused.Message})
+	case errors.Is(err, remote.ErrNoCouch):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "Sharing is not available from livingroom.cloud yet"})
 	case errors.Is(err, remote.ErrOff):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "Turn remote access on first"})
 	case errors.Is(err, remote.ErrUpdateRequired):

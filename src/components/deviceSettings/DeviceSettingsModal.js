@@ -33,6 +33,7 @@ export default function DeviceSettingsModal({
   docked = false,
 }) {
   const [confirmRestart, setConfirmRestart] = useState(false);
+  const [confirmShutdown, setConfirmShutdown] = useState(false);
 
   /**
    * Handle modal close
@@ -101,6 +102,37 @@ export default function DeviceSettingsModal({
       setTimeout(check, 2000);
     };
     setTimeout(check, 3000);
+  }, [config, handleCloseModal]);
+
+  /**
+   * Shut the device down. It does not come back by itself, so nothing waits
+   * for it.
+   */
+  const handleShutdown = useCallback(async () => {
+    setConfirmShutdown(false);
+    const name = config?.deviceName || "Living Room Cloud";
+    try {
+      const res = await fetch(buildApiUrl("/api/shutdown"), getFetchOptions({ method: "POST" }));
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const reason = String(body.error || `The device answered ${res.status}.`);
+        notify(reason.charAt(0).toUpperCase() + reason.slice(1), { severity: "error", title: "Could not shut down" });
+        return;
+      }
+    } catch (error) {
+      // The device answers before it goes down, so no answer means it was never asked.
+      console.warn("⏻ shutdown request did not get an answer:", error?.message || error);
+      notify(`${name} did not answer. Check that it is on and connected.`, {
+        severity: "error",
+        title: "Could not shut down",
+      });
+      return;
+    }
+    handleCloseModal();
+    notify(`${name} is shutting down. Give it half a minute before you unplug it.`, {
+      title: "Shutting down",
+      duration: 60000,
+    });
   }, [config, handleCloseModal]);
 
   /**
@@ -178,6 +210,7 @@ export default function DeviceSettingsModal({
         infoError=""
         mode={config?.wifi?.mode || "client"}
         onRestart={() => setConfirmRestart(true)}
+        onShutdown={() => setConfirmShutdown(true)}
         onLogout={handleLogout}
       />
     </SettingsModal>
@@ -193,6 +226,22 @@ export default function DeviceSettingsModal({
         <Button onClick={() => setConfirmRestart(false)}>Cancel</Button>
         <Button color="error" onClick={handleRestart}>
           Restart
+        </Button>
+      </DialogActions>
+    </Dialog>
+    <Dialog open={confirmShutdown} onClose={() => setConfirmShutdown(false)}>
+      <DialogTitle>Shut down device</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2">
+          Shut down {config?.deviceName || "Living Room Cloud"}? It stops what it is doing, saves, and powers
+          off. Playback, downloads and conversions stop, and this dashboard cannot turn it back on: unplug it and
+          plug it in again, or press the power button on a Pi 5.
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => setConfirmShutdown(false)}>Cancel</Button>
+        <Button color="error" onClick={handleShutdown}>
+          Shut down
         </Button>
       </DialogActions>
     </Dialog>

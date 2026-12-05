@@ -3,8 +3,9 @@ import Module from "../Module";
 import { resizedModule } from "../moduleConfig";
 import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
-import { Box, Button, CircularProgress, ListItemIcon, Menu, MenuItem, Typography } from "@mui/material";
+import { Box, Button, Checkbox, CircularProgress, FormControlLabel, ListItemIcon, Menu, MenuItem, Typography } from "@mui/material";
 import AudiotrackRoundedIcon from "@mui/icons-material/AudiotrackRounded";
+import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import ClosedCaptionRoundedIcon from "@mui/icons-material/ClosedCaptionRounded";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
@@ -19,17 +20,34 @@ import ReplayRoundedIcon from "@mui/icons-material/ReplayRounded";
 import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
 import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
+import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
 import { libraryLabel } from "../../../utils/files";
-import { episodeCode, fetchVideoTracks, fetchVideos, underRoot, videoStreamUrl, videoSubtitleUrl } from "../../../utils/videoLibrary";
+import {
+  convertVideo,
+  episodeCode,
+  fetchVideoTracks,
+  fetchVideos,
+  keepsOriginal,
+  rememberKeepOriginal,
+  underRoot,
+  videoStreamUrl,
+  videoSubtitleUrl,
+} from "../../../utils/videoLibrary";
 import { createVideoPlayback } from "./videoPlayback";
 import { bindMediaSession, describeMedia, setMediaPosition, setMediaState } from "./mediaSession";
 import { posterSrc, stillArt } from "./libraryModel";
 import { ControlButton, PlayerPortal, Scrubber, VolumeControl, formatClock } from "./PlayerControls";
 import { subscribeVideoPlay, subscribeVideoPrime, takeVideoPlay } from "./videoPlayRequest";
-import { clearWatchPosition, peekResume, resumeAt, resumeIsFresh, saveWatchPosition } from "../../../utils/watchProgress";
+import { clearWatchPosition, markWatched, peekResume, resumeAt, resumeIsFresh, saveWatchPosition } from "../../../utils/watchProgress";
+import { notify } from "../../../utils/notify";
+import { setVideoOutput, tvControl, tvPlay, tvPress, useTvHost, useTvStatus, useVideoOutput } from "../../../utils/tv";
+import TvStage from "../../tv/TvStage";
 
 const REFRESH_MS = 15000;
+// While a video is being converted for this card, its progress is read
+// this often.
+const CONVERTING_MS = 3000;
 
 function stripExtension(name) {
   return String(name || "").replace(/\.[^./]+$/, "");
@@ -140,6 +158,7 @@ function videoSnapshot(file) {
     episode: Number(file.episode) || 0,
     episodeTo: Number(file.episodeTo) || 0,
     episodeTitle: file.episodeTitle || "",
+    convert: Boolean(file.convert),
   };
 }
 
@@ -182,6 +201,45 @@ export default function MoviePlayerModule({
   const [nextIn, setNextIn] = useState(null);
   const [flash, setFlash] = useState(null);
   const [pip, setPip] = useState(false);
+  const [sending, setSending] = useState(false);
+  // A video that is in the library as it arrived plays on a TV, and has to
+  // be converted before a browser can play it. The card holds such a video
+  // and asks whether to convert it. Once that is done it plays. `from` is
+  // its path now and `to` the one it will have.
+  const [convertJob, setConvertJob] = useState(null);
+  // Whether the conversion keeps the original beside the MP4, for the TV.
+  const [keepOriginal, setKeepOriginal] = useState(keepsOriginal);
+  // How far the conversion is: { status, progress }.
+  const [convertView, setConvertView] = useState(null);
+  const convertJobRef = useRef(null);
+  convertJobRef.current = convertJob;
+  // The screen plugged into the device, when it has one. While it plays a
+  // video, this card plays nothing itself and is the TV's remote.
+  const tv = useTvStatus();
+  const tvMode = Boolean(tv?.available && tv.kind === "video" && tv.path);
+  const tvPath = tvMode ? tv.path : "";
+  // "Play on the TV" was pressed in this browser, and "Play here" has not
+  // been since. Videos picked here go to the TV, also after it has stopped.
+  const output = useVideoOutput();
+  const castMode = output === "tv" && Boolean(tv?.available);
+  // Either way the card shows the TV's side, and plays nothing itself.
+  const remote = tvMode || castMode;
+  const remoteRef = useRef(remote);
+  remoteRef.current = remote;
+  const tvModeRef = useRef(tvMode);
+  tvModeRef.current = tvMode;
+  const wasTvRef = useRef(false);
+  const wasRemoteRef = useRef(false);
+  // Where the TV was when it was last heard from, to carry on from here.
+  const tvLastRef = useRef(null);
+  if (tvMode) {
+    tvLastRef.current = { path: tv.path, position: Number(tv.position) || 0, duration: Number(tv.duration) || 0 };
+  }
+  // "Play here" was pressed: when the TV lets go, the video plays in the card.
+  const playHereRef = useRef(false);
+  // A card that is minimized shows nothing, so the remote under the
+  // dashboard has the controls then.
+  useTvHost(tvMode && !config?.minimized);
 
   const videoRef = useRef(null);
   const stageRef = useRef(null);
@@ -209,6 +267,8 @@ export default function MoviePlayerModule({
   lastVideoRef.current = config?.lastVideo;
   const currentRef = useRef(current);
   currentRef.current = current;
+  const shownRef = useRef({});
+  shownRef.current = { opening, buffering, error, isPlaying, isPaused, ended };
   // Pressing a library row starts that file in the element before the click
   // makes it the video on screen. Until then the element does not hold the
   // video the title and the clock describe, so nothing it reports is shown
@@ -224,7 +284,8 @@ export default function MoviePlayerModule({
     const path = watchPathRef.current;
     if (!path) return;
     if (finished) {
-      clearWatchPosition(path);
+      // It played to its end.
+      markWatched(path);
       watchPathRef.current = "";
       return;
     }
@@ -346,6 +407,33 @@ export default function MoviePlayerModule({
         setEnded(true);
       },
       onStall: (stalled) => setBuffering(stalled && !primedRef.current),
+      // The picture is moving. Nothing that says otherwise is true any more:
+      // not a spinner, not an error, not a paused button.
+      onMoving: () => {
+        if (primedRef.current || !currentRef.current) return;
+        const shown = shownRef.current;
+        if (shown.opening) setOpening(false);
+        if (shown.buffering) setBuffering(false);
+        if (shown.error) setError("");
+        if (shown.ended) setEnded(false);
+        if (!shown.isPlaying) setIsPlaying(true);
+        if (shown.isPaused) setIsPaused(false);
+      },
+      // Play or pause from the phone's own player or the lock screen.
+      onPlayState: (on) => {
+        if (primedRef.current || !currentRef.current) return;
+        const shown = shownRef.current;
+        if (on) {
+          if (shown.ended) setEnded(false);
+          if (!shown.isPlaying) setIsPlaying(true);
+          if (shown.isPaused) setIsPaused(false);
+          return;
+        }
+        if (shown.isPlaying && !shown.isPaused) {
+          rememberWatch(false);
+          setIsPaused(true);
+        }
+      },
       onReady: ({ duration: total, warning: note }) => {
         if (primedRef.current) return;
         durationRef.current = total || 0;
@@ -392,22 +480,23 @@ export default function MoviePlayerModule({
         const ready = items
           .filter((item) => underRoot(item, root) && item.status === "ready")
           .sort(byShelfOrder(root));
-        const listed = ready.map((item) => item.path).join("\n");
+        const listed = ready.map((item) => (item.convert ? `${item.path}\t` : item.path)).join("\n");
         if (listed !== listedRef.current) {
           listedRef.current = listed;
           setMovies(ready);
         }
+        followConvert(items, ready);
       } catch (err) {
         if (!cancelled) console.warn("🎬 Error loading videos:", err.message || err);
       }
     };
     load();
-    const timer = setInterval(load, REFRESH_MS);
+    const timer = setInterval(load, convertJob ? CONVERTING_MS : REFRESH_MS);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [deviceOnline, config?.videoDir, config?.movieDir]);
+  }, [deviceOnline, config?.videoDir, config?.movieDir, Boolean(convertJob)]);
 
   const readTracks = async (path) => {
     setAudios([]);
@@ -448,6 +537,15 @@ export default function MoviePlayerModule({
   const openMovie = async (file, autoplay) => {
     const player = playerRef.current;
     if (!player || !file?.path) return;
+    if (file.convert) {
+      // The card asks before anything is converted.
+      holdForConvert(file, autoplay);
+      return;
+    }
+    if (convertJobRef.current) {
+      setConvertJob(null);
+      setConvertView(null);
+    }
     dropPrime();
     if (autoplay) {
       rememberWatch(false);
@@ -486,6 +584,14 @@ export default function MoviePlayerModule({
       const pending = autoplay
         ? player.playFrom(videoStreamUrl(file.path, 0, file.size), at)
         : player.load(videoStreamUrl(file.path, 0, file.size), at);
+      if (!autoplay) {
+        // A phone loads nothing until play is tapped, so waiting here for
+        // the first frame would hold a spinner, and block Play, for good.
+        // The video is on screen and paused now; the frame follows.
+        setOpening(false);
+        setIsPlaying(true);
+        setIsPaused(true);
+      }
       if (autoplay && !fresh) {
         const started = at;
         const seeks = seekGenRef.current;
@@ -504,10 +610,10 @@ export default function MoviePlayerModule({
       if (autoplay) {
         setIsPaused(false);
         setIsPlaying(true);
-      } else {
+      } else if (!player.wantsPlay()) {
+        // Play may have been pressed while the frame was loading, here or in
+        // the phone's own full screen player. That play stands.
         player.pause();
-        setIsPlaying(true);
-        setIsPaused(true);
       }
       // The track list is an ffprobe of the same disk the movie is reading.
       // Give the opening pictures and the first seek that disk first.
@@ -518,6 +624,22 @@ export default function MoviePlayerModule({
       }, 4000);
     } catch (err) {
       if (seq !== seqRef.current) return;
+      // Replaced by another file, or a pause came before the first frame.
+      // Neither is a failure.
+      if (err?.superseded || err?.name === "AbortError") {
+        const video = videoRef.current;
+        if (!primedRef.current && video && !video.error) {
+          setIsPlaying(true);
+          setIsPaused(video.paused);
+        }
+        return;
+      }
+      // The browser wants a tap before it plays. The video waits, paused.
+      if (err?.name === "NotAllowedError") {
+        setIsPlaying(true);
+        setIsPaused(true);
+        return;
+      }
       console.error(autoplay ? "🎬 Playback failed:" : "🎬 Could not restore the video:", err);
       setError(err?.message || "Playback failed");
       setIsPlaying(false);
@@ -531,10 +653,201 @@ export default function MoviePlayerModule({
   const playMovie = (file) => openMovie(file, true);
   const restoreMovie = (file) => openMovie(file, false);
 
+  // askConvert has the device convert the video the card holds. It is
+  // called when "Convert" is pressed, and never by itself.
+  const askConvert = async (path) => {
+    const mine = (job) => job && job.from === path;
+    setConvertJob((job) => (mine(job) ? { ...job, asked: true, error: "" } : job));
+    try {
+      rememberKeepOriginal(keepOriginal);
+      const to = await convertVideo(path, keepOriginal);
+      setConvertJob((job) => (mine(job) ? { ...job, to, asked: true } : job));
+    } catch (err) {
+      const error = err?.message || "The video could not be queued for converting";
+      setConvertJob((job) => (mine(job) ? { ...job, asked: false, error } : job));
+    }
+  };
+
+  // holdForConvert puts a video on the card that this browser cannot play
+  // yet, with the question whether to convert it. `picked` says the video
+  // was chosen just now, and not only put back as the last one watched.
+  const holdForConvert = (file, picked) => {
+    releaseToTv();
+    setCurrent(file);
+    if (picked) {
+      const snapshot = videoSnapshot(file);
+      if (snapshot) onUpdate?.(moduleKey, { lastVideo: snapshot });
+    }
+    if (convertJobRef.current?.from !== file.path) {
+      setConvertJob({ from: file.path, to: "", asked: false, error: "" });
+      setConvertView(null);
+    }
+  };
+
+  // followConvert reads from the library list how the conversion is going,
+  // and plays the video when it is done. `items` is every video and `ready`
+  // the ones this card lists.
+  const followConvert = (items, ready) => {
+    const job = convertJobRef.current;
+    const shown = currentRef.current;
+    if (!job) {
+      // The video on the card turns out to be one a browser cannot play:
+      // the page was opened with it, before the list was read.
+      const item = shown && !remoteRef.current ? ready.find((entry) => entry.path === shown.path) : null;
+      if (item?.convert) holdForConvertRef.current(item, false);
+      return;
+    }
+    const done = job.to ? items.find((item) => item.path === job.to && item.status === "ready" && !item.convert) : null;
+    if (done) {
+      setConvertJob(null);
+      setConvertView(null);
+      if (!remoteRef.current && shown?.path === job.from) playMovieRef.current(done);
+      return;
+    }
+    const source = items.find((item) => item.path === job.from);
+    if (!source) return;
+    if (job.asked && job.to && source.status === "ready" && source.convert && source.error) {
+      setConvertJob({ ...job, asked: false, error: source.error });
+      return;
+    }
+    setConvertView({ status: source.status, progress: Number(source.progress) || 0 });
+  };
+  const holdForConvertRef = useRef(holdForConvert);
+  holdForConvertRef.current = holdForConvert;
+
   const playMovieRef = useRef(playMovie);
   playMovieRef.current = playMovie;
   const restoreMovieRef = useRef(restoreMovie);
   restoreMovieRef.current = restoreMovie;
+
+  // castToTv plays a video on the screen plugged into the device. The other
+  // episodes of a show go along, so the TV carries on with the next one by
+  // itself.
+  const castToTv = async (file, position) => {
+    if (!file?.path) return false;
+    const shelf = videoRoot(config);
+    setSending(true);
+    try {
+      // A card that has just opened has not read the library yet.
+      let shelved = movies;
+      if (!shelved.length) {
+        try {
+          const { items } = await fetchVideos();
+          shelved = items.filter((item) => underRoot(item, shelf) && item.status === "ready").sort(byShelfOrder(shelf));
+        } catch {
+          shelved = [];
+        }
+      }
+      const here = shelved.find((item) => item.path === file.path) || file;
+      const show = shelved.filter((item) => item.path === file.path || sameShow(item, here, shelf));
+      const paths = show.some((item) => item.path === file.path) ? show.map((item) => item.path) : [file.path];
+      await tvPlay({ kind: "video", paths, index: Math.max(0, paths.indexOf(file.path)), position: position > 0 ? position : 0 });
+      return true;
+    } catch (err) {
+      notify(err?.message || "Could not play on the TV", { severity: "error", title: "TV" });
+      return false;
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // A video picked while the card shows the TV's side goes to the TV, from
+  // where it was left. Picking the one that is already there changes nothing.
+  const pickForTv = async (file) => {
+    if (!file?.path || tvLastRef.current?.path === file.path) return;
+    const snapshot = videoSnapshot(file);
+    if (snapshot) onUpdate?.(moduleKey, { lastVideo: snapshot });
+    setCurrent(file);
+    const hinted = peekResume(file.path, file);
+    const at = hinted != null && resumeIsFresh(file.path) ? hinted : await resumeAt(file.path);
+    castToTvRef.current(file, at);
+  };
+  const castToTvRef = useRef(castToTv);
+  castToTvRef.current = castToTv;
+  const pickForTvRef = useRef(pickForTv);
+  pickForTvRef.current = pickForTv;
+
+  // The TV took a video, from this card or from another device. Whatever
+  // was playing here stops, and the element lets go of its file.
+  const releaseToTv = () => {
+    if (watchPathRef.current && !primedRef.current && playerRef.current?.isPlaying()) rememberWatch(false);
+    dropPrime();
+    watchPathRef.current = "";
+    seqRef.current += 1;
+    clearTimeout(tracksTimerRef.current);
+    playerRef.current?.stop();
+    setIsPlaying(false);
+    setIsPaused(false);
+    setOpening(false);
+    setBuffering(false);
+    setError("");
+    setWarning("");
+    setEnded(false);
+    setBuffered([]);
+    setDuration(0);
+    durationRef.current = 0;
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      const pending = exit?.call(document);
+      if (pending?.catch) pending.catch(() => {});
+    }
+    videoRef.current?.webkitExitFullscreen?.();
+    if (document.pictureInPictureElement) document.exitPictureInPicture?.().catch(() => {});
+  };
+
+  // The TV stopped. This browser takes note of the place it got to, so the
+  // video carries on from there wherever it is played next.
+  useEffect(() => {
+    if (tvMode === wasTvRef.current) return;
+    wasTvRef.current = tvMode;
+    if (tvMode) return;
+    const last = tvLastRef.current;
+    tvLastRef.current = null;
+    if (last?.path) saveWatchPosition(last.path, last.position, last.duration);
+  }, [tvMode]);
+
+  // The card goes over to the TV's side, or comes back from it. Coming
+  // back, its video is in the card again: paused, or playing when "Play
+  // here" asked for that.
+  useEffect(() => {
+    if (remote === wasRemoteRef.current) return;
+    wasRemoteRef.current = remote;
+    if (remote) {
+      releaseToTv();
+      return;
+    }
+    const here = playHereRef.current;
+    playHereRef.current = false;
+    const file = currentRef.current;
+    if (!file?.path) return;
+    if (here) playMovieRef.current(file);
+    else restoreMovieRef.current(file);
+  }, [remote]);
+
+  // The card names the video that is on the TV, which moves on by itself
+  // from one episode to the next.
+  useEffect(() => {
+    if (!tvPath || currentRef.current?.path === tvPath) return;
+    const file = movies.find((item) => item.path === tvPath);
+    if (!file) return;
+    setCurrent(file);
+    const snapshot = videoSnapshot(file);
+    if (snapshot) onUpdate?.(moduleKey, { lastVideo: snapshot });
+  }, [tvPath, movies]);
+
+  // "Play here": videos play in this browser again, starting with the one
+  // on the TV, from the place the TV got to.
+  const playHere = async () => {
+    playHereRef.current = true;
+    setVideoOutput("here");
+    if (!tvModeRef.current) return;
+    try {
+      await tvControl("stop");
+    } catch (err) {
+      playHereRef.current = false;
+      notify(err?.message || "The TV could not do that", { severity: "error", title: "TV" });
+    }
+  };
 
   useEffect(() => {
     if (!deviceOnline) return undefined;
@@ -545,7 +858,8 @@ export default function MoviePlayerModule({
         behavior: "smooth",
         block: "nearest",
       });
-      playMovieRef.current(req.file);
+      if (remoteRef.current) pickForTvRef.current(req.file);
+      else playMovieRef.current(req.file);
     };
     const waiting = takeVideoPlay();
     if (waiting) {
@@ -553,11 +867,13 @@ export default function MoviePlayerModule({
     } else if (!restoredRef.current) {
       restoredRef.current = true;
       const last = lastVideoRef.current;
-      if (last?.path) restoreMovieRef.current(last);
+      // On the TV's side the card only names the video. It loads nothing.
+      if (last?.path && remoteRef.current) setCurrent(last);
+      else if (last?.path) restoreMovieRef.current(last);
     }
     const prime = (file) => {
       const player = playerRef.current;
-      if (!player || !file?.path) return;
+      if (!player || !file?.path || file.convert || remoteRef.current) return;
       const hinted = peekResume(file.path, file);
       if (!player.prime(videoStreamUrl(file.path, 0, file.size), hinted == null ? 0 : hinted)) return;
       // The element now holds the pressed file. Save where the video on
@@ -652,7 +968,19 @@ export default function MoviePlayerModule({
       playMovie(current);
     } else {
       setIsPaused(false);
-      player.play().then(() => setIsPlaying(true));
+      player
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch((err) => {
+          if (err?.name === "AbortError" || err?.name === "NotAllowedError") {
+            setIsPaused(Boolean(videoRef.current?.paused));
+            return;
+          }
+          console.error("🎬 Playback failed:", err);
+          setError(err?.message || "Playback failed");
+          setIsPlaying(false);
+          setIsPaused(false);
+        });
     }
   };
 
@@ -741,6 +1069,32 @@ export default function MoviePlayerModule({
     playerRef.current?.setMuted(next);
   };
 
+  // sendToTv plays this video on the screen plugged into the device, from
+  // where it is here. It is paused here at once, so the two do not play
+  // over each other, and the card becomes the TV's remote when the TV has it.
+  const sendToTv = async () => {
+    if (!current?.path || sending) return;
+    const player = playerRef.current;
+    const path = current.path;
+    const followed = watchPathRef.current === path && !primedRef.current;
+    const position = followed ? watchTimeRef.current : peekResume(path, current) || 0;
+    if (followed && player?.isPlaying()) {
+      rememberWatch(false);
+      player.pause();
+      setIsPaused(true);
+    }
+    if (await castToTv(current, position)) setVideoOutput("tv");
+  };
+
+  // The TV is idle and videos go to it: Play sends the card's video there.
+  const castCurrent = () => {
+    if (!current?.path) {
+      onOpenLibrary?.();
+      return;
+    }
+    if (!sending) pickForTv(current);
+  };
+
   // The default rate is what the element goes back to when it opens the
   // next file, so the chosen speed carries over to the next episode.
   const chooseRate = (value) => {
@@ -764,17 +1118,38 @@ export default function MoviePlayerModule({
 
   // The system's controls and the keyboard reach the newest handlers
   // through this, so they are connected once and not on every render.
+  // While the TV has the video they steer the TV, and must not start it here.
   const controlsRef = useRef({});
-  controlsRef.current = { playPause: handlePlayPause, step: stepMovie, seekBy, seekTo: handleSeek };
+  controlsRef.current = remote && !tvMode
+    ? { play: castCurrent, pause: () => {}, step: () => {}, seekBy: () => {}, seekTo: () => {} }
+    : tvMode
+    ? {
+        play: () => tvPress("resume"),
+        pause: () => tvPress("pause"),
+        step: (delta) => tvPress(delta > 0 ? "next" : "previous"),
+        seekBy: (delta) => tvPress("seek", Math.max(0, (Number(tv.position) || 0) + delta)),
+        seekTo: (seconds) => tvPress("seek", seconds),
+      }
+    : {
+        play: () => {
+          if (!playerRef.current?.isPlaying()) handlePlayPause();
+        },
+        pause: () => {
+          if (playerRef.current?.isPlaying()) handlePlayPause();
+        },
+        step: stepMovie,
+        seekBy,
+        seekTo: handleSeek,
+      };
 
   useEffect(() => {
     const open = () => Boolean(currentRef.current);
     const release = bindMediaSession({
       play: () => {
-        if (open() && !playerRef.current?.isPlaying()) controlsRef.current.playPause();
+        if (open()) controlsRef.current.play();
       },
       pause: () => {
-        if (open() && playerRef.current?.isPlaying()) controlsRef.current.playPause();
+        if (open()) controlsRef.current.pause();
       },
       seekbackward: (details) => controlsRef.current.seekBy(-(details?.seekOffset || SKIP_SECONDS)),
       seekforward: (details) => controlsRef.current.seekBy(details?.seekOffset || SKIP_SECONDS),
@@ -814,7 +1189,7 @@ export default function MoviePlayerModule({
   const root = videoRoot(config);
   const nextFile = currentIndex >= 0 && currentIndex < movies.length - 1 ? movies[currentIndex + 1] : null;
   const nextEpisode = sameShow(listedFile, nextFile, root) ? nextFile : null;
-  const upNext = ended && !nextOff ? nextEpisode : null;
+  const upNext = ended && !nextOff && !remote ? nextEpisode : null;
   const upNextRef = useRef(upNext);
   upNextRef.current = upNext;
   const upNextPath = upNext?.path || "";
@@ -875,11 +1250,19 @@ export default function MoviePlayerModule({
       } catch {
         pending = null;
       }
+      // The native player can refuse, for one, before the video has loaded.
+      const native = () => {
+        try {
+          video.webkitEnterFullscreen?.();
+        } catch (err) {
+          console.warn("🎬 Full screen:", err?.message || err);
+        }
+      };
       if (pending?.catch) {
-        pending.catch(() => video.webkitEnterFullscreen?.());
+        pending.catch(native);
         return;
       }
-      if (!request) video.webkitEnterFullscreen?.();
+      if (!request) native();
     };
     const request = stage?.requestFullscreen || stage?.webkitRequestFullscreen;
     let pending;
@@ -896,6 +1279,7 @@ export default function MoviePlayerModule({
   };
 
   const handleStageClick = () => {
+    if (remote) return;
     // On a touch screen the first tap on a playing video brings the
     // controls up. The next tap pauses.
     if (tapRef.current.touch && tapRef.current.hidden && current) {
@@ -917,9 +1301,48 @@ export default function MoviePlayerModule({
   const handleStageDoubleClick = (event) => {
     event.preventDefault();
     event.stopPropagation();
+    if (remote) return;
     clearTimeout(clickTimerRef.current);
     clickTimerRef.current = null;
     handleFullscreen();
+  };
+
+  // While the TV has the video, the same keys steer the TV.
+  const handleTvKey = (event, target) => {
+    const total = Number(tv?.duration) || 0;
+    const skip = (delta) => {
+      if (tvMode && total > 0) tvPress("seek", Math.max(0, Math.min(total, (Number(tv.position) || 0) + delta)));
+    };
+    // With nothing on the TV yet, Play sends the card's video there.
+    const toggle = () => (tvMode ? tvPress("toggle") : castCurrent());
+    switch (event.key) {
+      case " ":
+      case "Spacebar":
+        if (target?.closest("button, a, [role='button']")) return;
+        toggle();
+        break;
+      case "k":
+      case "K":
+        toggle();
+        break;
+      case "ArrowLeft":
+      case "j":
+      case "J":
+        skip(-SKIP_SECONDS);
+        break;
+      case "ArrowRight":
+      case "l":
+      case "L":
+        skip(SKIP_SECONDS);
+        break;
+      case "m":
+      case "M":
+        if (tvMode) tvPress("mute", !tv?.muted);
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
   };
 
   // Space or K plays and pauses, the arrows skip and change the volume,
@@ -929,6 +1352,10 @@ export default function MoviePlayerModule({
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("input, textarea, select, [role='slider'], .MuiSlider-root")) return;
+    if (remote) {
+      handleTvKey(event, target);
+      return;
+    }
     switch (event.key) {
       case " ":
       case "Spacebar":
@@ -972,13 +1399,51 @@ export default function MoviePlayerModule({
   };
 
   const playing = isPlaying && !isPaused;
+  // What the TV plays, as the library lists it.
+  // What the TV plays, as the library lists it. With the TV idle, the
+  // video the card would send there.
+  const tvFile = tvMode
+    ? movies.find((file) => file.path === tvPath) || (current?.path === tvPath ? current : null)
+    : remote
+    ? listedFile
+    : null;
+  const tvParts = !remote
+    ? null
+    : tvFile
+    ? titleParts(tvFile, root)
+    : tvMode
+    ? { title: stripExtension(tvPath.split("/").pop()), subtitle: "" }
+    : { title: "Nothing playing", subtitle: "Pick something from your library" };
+  // An episode's own frame, or the film's poster.
+  const tvStill = tvFile ? stillArt(tvFile) : null;
+  const tvArt = tvStill?.path ? posterSrc(tvStill.path, tvStill.stamp) : "";
   const seekable = Boolean(current) && duration > 0;
   const menuOpen = Boolean(audioMenu || subMenu || speedMenu);
   // The controls stay up while the video is not moving, a menu is open, or
   // the bar is being dragged. While it plays they hide after a moment.
-  const controlsVisible = Boolean(current) && (controlsOn || !playing || menuOpen || scrubbing);
+  const controlsVisible = Boolean(current) && !remote && (controlsOn || !playing || menuOpen || scrubbing);
   controlsVisibleRef.current = controlsVisible;
   const parts = current ? titleParts(listedFile || current, root) : null;
+  // What the card says about the video it holds for converting.
+  const converting = (() => {
+    if (!convertJob) return null;
+    const changes = (listedFile?.changes || current?.changes || []).join(" · ");
+    if (convertJob.error) return { busy: false, percent: 0, title: "This video could not be converted", hint: convertJob.error };
+    if (!convertJob.asked) {
+      return {
+        busy: false,
+        percent: 0,
+        title: "Convert this video to play it in a browser?",
+        hint: changes ? `It plays on a TV as it is. For a browser: ${changes}.` : "It plays on a TV as it is.",
+      };
+    }
+    const status = convertView?.status;
+    const percent = Math.round(Math.max(0, Math.min(1, convertView?.progress || 0)) * 100);
+    const hint = "It starts here when it is ready.";
+    if (status === "converting") return { busy: true, percent, title: `Converting ${percent}%`, hint };
+    if (status === "paused") return { busy: true, percent, title: "The conversion is paused", hint: "Another conversion went ahead of it." };
+    return { busy: true, percent: 0, title: "Waiting to be converted", hint };
+  })();
   const nextLabel = nextEpisode ? `Next: S${Number(nextEpisode.season)} · E${Number(nextEpisode.episode)}` : "Next";
 
   const playbackControls = (
@@ -1067,6 +1532,16 @@ export default function MoviePlayerModule({
             <PictureInPictureAltRoundedIcon />
           </ControlButton>
         ) : null}
+        {tv?.available || tv?.installed ? (
+          <ControlButton
+            className="pc-tv"
+            label={tv.available ? "Play on the TV" : "No TV is connected"}
+            onClick={sendToTv}
+            disabled={!tv.available || !current || sending}
+          >
+            <TvRoundedIcon />
+          </ControlButton>
+        ) : null}
         <ControlButton className="pc-stop" label="Stop and close" onClick={handleStop} disabled={!isPlaying}>
           <StopRoundedIcon />
         </ControlButton>
@@ -1120,7 +1595,7 @@ export default function MoviePlayerModule({
         moduleConfig={config}
         online={deviceOnline || isPlaying}
         playback={
-          isPlaying ? (isPaused ? "paused" : "playing") : undefined
+          tvMode ? (tv.paused ? "paused" : "playing") : isPlaying ? (isPaused ? "paused" : "playing") : undefined
         }
         onDelete={() => onDelete?.(moduleKey)}
       >
@@ -1182,7 +1657,7 @@ export default function MoviePlayerModule({
                 ...(front ? null : { filter: "saturate(1)" }),
               }}
             />
-            {!current && !opening ? (
+            {!current && !opening && !remote ? (
               <Box sx={centerSx}>
                 <VideoLibraryRoundedIcon sx={{ fontSize: 44, color: "rgba(255,255,255,0.45)" }} />
                 <Typography sx={{ color: "#fff", fontWeight: 700 }}>Nothing playing</Typography>
@@ -1205,21 +1680,83 @@ export default function MoviePlayerModule({
                 </Box>
               </Box>
             ) : null}
-            {error && !opening ? (
+            {convertJob && current && !remote ? (
+              <Box
+                data-no-dnd="true"
+                onClick={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                sx={{ ...centerSx, pointerEvents: "auto", cursor: "default", bgcolor: "rgba(0,0,0,0.55)", zIndex: 1 }}
+              >
+                {converting.busy ? (
+                  <CircularProgress
+                    size={40}
+                    thickness={4}
+                    variant={converting.percent > 0 ? "determinate" : "indeterminate"}
+                    value={converting.percent}
+                  />
+                ) : (
+                  <AutorenewRoundedIcon sx={{ fontSize: 40, color: convertJob.error ? "error.main" : "primary.main" }} />
+                )}
+                <Typography sx={{ color: "#fff", fontWeight: 700, fontSize: "0.9375rem" }}>{converting.title}</Typography>
+                <Typography className="player-hint" sx={{ color: "rgba(255,255,255,0.7)", fontSize: "0.8125rem", maxWidth: 460 }}>
+                  {converting.hint}
+                </Typography>
+                {!convertJob.asked ? (
+                  <FormControlLabel
+                    className="player-hint"
+                    sx={{ m: 0, color: "rgba(255,255,255,0.85)" }}
+                    control={
+                      <Checkbox
+                        size="small"
+                        checked={keepOriginal}
+                        onChange={(event) => setKeepOriginal(event.target.checked)}
+                        sx={{ color: "rgba(255,255,255,0.6)", py: 0.25 }}
+                      />
+                    }
+                    label={<Typography sx={{ fontSize: "0.8125rem" }}>Keep the original for the TV</Typography>}
+                  />
+                ) : null}
+                <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1, mt: 0.5 }}>
+                  {!convertJob.asked ? (
+                    <Button
+                      size="small"
+                      variant="contained"
+                      onClick={() => askConvert(current.path)}
+                      sx={{ textTransform: "none", fontWeight: 700, borderRadius: 5, color: "#000", boxShadow: "none" }}
+                    >
+                      {convertJob.error ? "Try again" : "Convert"}
+                    </Button>
+                  ) : null}
+                  {tv?.available ? (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<TvRoundedIcon />}
+                      onClick={sendToTv}
+                      disabled={sending}
+                      sx={{ textTransform: "none", borderRadius: 5, color: "#fff", borderColor: "rgba(255,255,255,0.4)" }}
+                    >
+                      Play on the TV
+                    </Button>
+                  ) : null}
+                </Box>
+              </Box>
+            ) : null}
+            {error && !opening && !remote && !convertJob ? (
               <Box sx={centerSx}>
                 <ErrorOutlineRoundedIcon sx={{ fontSize: 40, color: "error.main" }} />
                 <Typography sx={{ color: "#fff", fontWeight: 600, fontSize: "0.9375rem" }}>{error}</Typography>
                 <Typography sx={{ color: "rgba(255,255,255,0.6)", fontSize: "0.8125rem" }}>Press play to try again</Typography>
               </Box>
             ) : null}
-            {opening || (buffering && !error) ? (
+            {!remote && (opening || (buffering && !error)) ? (
               <Box sx={centerSx}>
                 <Box sx={centerBadgeSx}>
                   <CircularProgress size={34} thickness={4} />
                 </Box>
               </Box>
             ) : null}
-            {current && !playing && !opening && !buffering && !error && !upNext ? (
+            {current && !remote && !convertJob && !playing && !opening && !buffering && !error && !upNext ? (
               <Box sx={centerSx}>
                 <Box
                   sx={{
@@ -1255,7 +1792,7 @@ export default function MoviePlayerModule({
                 {flash.back ? <Replay10RoundedIcon /> : <Forward10RoundedIcon />}
               </Box>
             ) : null}
-            {parts ? (
+            {parts && !remote ? (
               <Box
                 sx={{
                   position: "absolute",
@@ -1362,13 +1899,28 @@ export default function MoviePlayerModule({
                 "@container (max-width: 540px)": { "& .pc-pip, & .pc-total": { display: "none" } },
                 "@container (max-width: 440px)": { "& .pc-speed, & .pc-skip": { display: "none" } },
                 "@container (max-width: 330px)": { "& .pc-stop": { display: "none" } },
-                "@container (max-width: 270px)": { "& .pc-volume, & .pc-next": { display: "none" } },
+                "@container (max-width: 270px)": { "& .pc-volume, & .pc-next, & .pc-tv": { display: "none" } },
                 "@container (max-width: 220px)": { "& .pc-time": { display: "none" } },
                 "@container (max-height: 150px)": { pt: 1, pb: 0.25 },
               }}
             >
-              <PlayerPortal.Provider value={fullscreen ? stageRef.current : null}>{playbackControls}</PlayerPortal.Provider>
+              {remote ? null : (
+                <PlayerPortal.Provider value={fullscreen ? stageRef.current : null}>{playbackControls}</PlayerPortal.Provider>
+              )}
             </Box>
+            {remote ? (
+              <TvStage
+                status={tv}
+                idle={!tvMode}
+                empty={!tvMode && !current}
+                title={tvParts.title}
+                subtitle={tvParts.subtitle}
+                art={tvArt}
+                onPlay={castCurrent}
+                onPlayHere={playHere}
+                busy={sending}
+              />
+            ) : null}
           </Box>
 
           {warning ? (

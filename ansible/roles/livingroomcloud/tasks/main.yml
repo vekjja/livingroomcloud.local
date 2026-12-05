@@ -120,10 +120,29 @@
       ExecStartPre=/bin/sleep 1
       ExecStart=/usr/bin/systemctl --no-block reboot
 
-# The server runs without root. This lets its account start those two units,
-# and nothing else, so "Update" in the dashboard can run apt and "Restart"
-# can reboot the machine.
-- name: Allow the app to start a system update or a restart
+# "Shut down" in the dashboard starts this unit. systemd stops every service
+# in order, writes the disks out, and powers the machine off.
+- name: Install the shutdown unit
+  tags: [config]
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/livingroom-poweroff.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Shut down the Living Room Cloud machine
+
+      [Service]
+      Type=oneshot
+      ExecStartPre=/bin/sleep 1
+      ExecStart=/usr/bin/systemctl --no-block poweroff
+
+# The server runs without root. This lets its account start those three
+# units, and nothing else, so "Update" in the dashboard can run apt, and
+# "Restart" and "Shut down" can reboot the machine and power it off.
+- name: Allow the app to start a system update, a restart, or a shutdown
   tags: [config]
   become: true
   ansible.builtin.copy:
@@ -133,7 +152,7 @@
     mode: "0644"
     content: |
       polkit.addRule(function(action, subject) {
-          var units = ["livingroom-system-update.service", "livingroom-reboot.service"];
+          var units = ["livingroom-system-update.service", "livingroom-reboot.service", "livingroom-poweroff.service"];
           if (action.id == "org.freedesktop.systemd1.manage-units" &&
               units.indexOf(action.lookup("unit")) >= 0 &&
               action.lookup("verb") == "start" &&
@@ -173,6 +192,10 @@
   ansible.builtin.systemd:
     name: livingroom
     state: restarted
+
+- name: Set up the TV
+  tags: [config]
+  ansible.builtin.import_tasks: tv.yml
 
 - name: Read the version from git
   tags: [deploy]

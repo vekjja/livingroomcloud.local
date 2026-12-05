@@ -30,6 +30,15 @@ func (s *Server) listVideos(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if seen, err := s.Videos.WatchedAll(r.Context()); err != nil {
+		slog.Warn("🎬 could not read which videos were watched", "err", err)
+	} else {
+		for i := range items {
+			if _, ok := seen[items[i].Path]; ok {
+				items[i].Watched = true
+			}
+		}
+	}
 	writePolledJSON(w, r, map[string]any{
 		"items":  items,
 		"ffmpeg": videos.HasFFmpeg(),
@@ -46,6 +55,10 @@ func (s *Server) streamVideo(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, videos.ErrNotReady):
 		slog.Warn("🎬 video stream not ready", "path", virtual)
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "not_ready"})
+		return
+	case errors.Is(err, videos.ErrNeedsConvert):
+		// The dashboard asks for the conversion before it asks for this.
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "needs_convert"})
 		return
 	case err != nil:
 		slog.Warn("🎬 video stream failed", "path", virtual, "audio", audio, "err", err)
@@ -231,6 +244,17 @@ func (s *Server) videoProgress(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"seconds": seconds})
 		return
 	}
+	// watched=1: the player got to the end of it. That is recorded, and the
+	// place in the video is forgotten.
+	if r.URL.Query().Get("watched") == "1" {
+		if err := s.Videos.MarkWatched(r.Context(), path); err != nil {
+			slog.Warn("🎬 could not record the video as watched", "path", path, "err", err)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not save the watch position"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
 	seconds, _ := strconv.Atoi(r.URL.Query().Get("seconds"))
 	if err := s.Videos.RememberWatch(r.Context(), path, seconds); err != nil {
 		slog.Warn("🎬 could not save the watch position", "path", path, "seconds", seconds, "err", err)
@@ -253,6 +277,32 @@ func (s *Server) switchVideoAudio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// convertVideo queues a video that is in the library as it arrived, so a
+// browser can play it. The answer names the path it will have when done.
+func (s *Server) convertVideo(w http.ResponseWriter, r *http.Request) {
+	if s.Videos == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "The video library is not available"})
+		return
+	}
+	virtual := r.URL.Query().Get("path")
+	// keep=1 leaves the file as it arrived beside the MP4, for the TV.
+	keep := r.URL.Query().Get("keep") == "1"
+	target, err := s.Videos.Convert(r.Context(), virtual, keep)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "That video is not in the library"})
+	case errors.Is(err, videos.ErrNotReady):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "That video is not ready yet"})
+	case errors.Is(err, videos.ErrNoFFmpeg):
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "This device cannot convert videos: ffmpeg is not installed"})
+	case err != nil:
+		slog.Warn("🎬 could not queue the conversion", "path", virtual, "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "That video could not be queued for converting"})
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": target})
+	}
 }
 
 func (s *Server) retryVideo(w http.ResponseWriter, r *http.Request) {

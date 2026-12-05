@@ -36,6 +36,9 @@ type Host struct {
 	// RelayURL is the relay that makes the dashboard reachable from outside
 	// the network, once remote access is turned on in Settings.
 	RelayURL string `json:"relayUrl"`
+	// TVSocket is the control socket of the mpv that plays on the screen
+	// plugged into the device. Provisioning sets up the usual one.
+	TVSocket string `json:"tvSocket"`
 }
 
 // Resolve finds the config file.
