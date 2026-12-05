@@ -11,6 +11,7 @@ import DownloadOptionsModule from "./torrents/DownloadOptionsModule";
 import { ModuleLayoutContext } from "./moduleLayoutContext";
 import { rememberModuleLayout, withRememberedLayout } from "./moduleLayout";
 import { subscribeModuleToggle } from "./moduleFocus";
+import { useIsAdmin } from "../../utils/access";
 import { requestLibrary, subscribePlayer } from "./movie/videoPlayRequest";
 import {
   MODULE_GUTTER,
@@ -18,6 +19,9 @@ import {
   moduleSlotWidth,
   viewableCardHeight,
 } from "./moduleConfig";
+
+// Cards for what only an admin may use. A viewer's dashboard leaves them out.
+const ADMIN_MODULES = new Set(["torrents", "downloadOptions", "torrentDownloads", "videoConversions", "logs"]);
 
 // Buttons, fields, and sliders keep their own gestures. Everything else on
 // the card can start a move. A finger on a scrolling list still scrolls.
@@ -406,7 +410,11 @@ export default function Modules({
   }, [modules, boardWidth, heights, boardTop, viewTop, viewportHeight, saveConfig, bringToFront]);
 
   // Use useMemo to ensure stable references
-  const moduleItems = useMemo(() => modules, [modules]);
+  const isAdmin = useIsAdmin();
+  const moduleItems = useMemo(
+    () => (isAdmin ? modules : modules.filter((module) => !ADMIN_MODULES.has(module.type))),
+    [modules, isAdmin]
+  );
   metricsRef.current = { items: moduleItems, heights, boardWidth };
   previewRef.current = resizePreview;
 

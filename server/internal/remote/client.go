@@ -551,3 +551,23 @@ func ClientIP(r *http.Request) string {
 	}
 	return strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
 }
+
+// headerRole is what the relay says about the person behind a request:
+// "admin" or "viewer". The relay sets it on every request it forwards,
+// over anything the browser sent.
+const headerRole = "X-Livingroom-Remote-Role"
+
+// Role is the role the relay gave the person behind a request that came
+// through it: their device's owner, or a guest on its couch. A request
+// from this network has no say in it. A relay from before there were roles
+// says nothing, and everyone it lets in was then the owner or a guest with
+// the owner's reach, so that counts as admin.
+func Role(r *http.Request) string {
+	if !Via(r) {
+		return ""
+	}
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get(headerRole)), "viewer") {
+		return "viewer"
+	}
+	return "admin"
+}

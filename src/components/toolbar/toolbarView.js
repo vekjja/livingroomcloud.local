@@ -1,7 +1,9 @@
-import { createContext, useCallback, useContext, useState } from "react";
+import { createContext, useCallback, useContext } from "react";
 
-// One toolbar view is open at a time on a phone. The same button closes it,
-// and another button replaces it. Wider windows keep each view's own dialog.
+// One toolbar view is open at a time. The same button closes it, and
+// another button replaces it. On a phone a view is a sheet docked under the
+// toolbar; on a wider screen it is a dialog, and the toolbar stays above it
+// and usable.
 export const ToolbarViewContext = createContext({
   active: null,
   isMobile: false,
@@ -12,23 +14,12 @@ export const ToolbarViewContext = createContext({
 
 export function useToolbarPanel(id) {
   const ctx = useContext(ToolbarViewContext);
-  const [localOpen, setLocalOpen] = useState(false);
-  const mobile = ctx.isMobile;
-  const toggle = useCallback(() => {
-    if (mobile) ctx.toggle(id);
-    else setLocalOpen(true);
-  }, [mobile, ctx.toggle, id]);
-  const show = useCallback(() => {
-    if (mobile) ctx.open(id);
-    else setLocalOpen(true);
-  }, [mobile, ctx.open, id]);
-  const close = useCallback(() => {
-    if (mobile) ctx.close(id);
-    else setLocalOpen(false);
-  }, [mobile, ctx.close, id]);
+  const toggle = useCallback(() => ctx.toggle(id), [ctx.toggle, id]);
+  const show = useCallback(() => ctx.open(id), [ctx.open, id]);
+  const close = useCallback(() => ctx.close(id), [ctx.close, id]);
   return {
-    open: mobile ? ctx.active === id : localOpen,
-    docked: mobile,
+    open: ctx.active === id,
+    docked: ctx.isMobile,
     toggle,
     show,
     close,

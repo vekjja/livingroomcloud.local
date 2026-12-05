@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -47,10 +48,22 @@ func (s *Server) listVideos(w http.ResponseWriter, r *http.Request) {
 
 // streamVideo serves the original file when the browser can play it, or the
 // converted copy. ServeContent answers the Range requests a <video> seeks with.
+//
+// original=1 asks for the file as it arrived, for a video that has not been
+// converted. A browser that can play its picture plays that, and decodes
+// sound it cannot play itself on its own. The dashboard asks for it only
+// when it has checked that it can.
 func (s *Server) streamVideo(w http.ResponseWriter, r *http.Request) {
 	virtual := r.URL.Query().Get("path")
 	audio, _ := strconv.Atoi(r.URL.Query().Get("audio"))
-	full, err := s.Videos.Playable(r.Context(), virtual, audio)
+	original := r.URL.Query().Get("original") == "1"
+	var full string
+	var err error
+	if original {
+		full, err = s.Videos.TVSource(virtual)
+	} else {
+		full, err = s.Videos.Playable(r.Context(), virtual, audio)
+	}
 	switch {
 	case errors.Is(err, videos.ErrNotReady):
 		slog.Warn("🎬 video stream not ready", "path", virtual)
@@ -87,7 +100,7 @@ func (s *Server) streamVideo(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Range") == "" || strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") {
 		slog.Info("🎬 video stream", "path", virtual, "file", st.Name(), "size", st.Size())
 	}
-	w.Header().Set("Content-Type", "video/mp4")
+	w.Header().Set("Content-Type", videoType(full))
 	w.Header().Set("Cache-Control", "private, max-age=604800")
 	// The tag changes when the file does. A browser resuming a download it
 	// already holds part of sends it back, and gets the rest only if the
@@ -333,4 +346,22 @@ func (s *Server) videoAction(w http.ResponseWriter, r *http.Request, verb string
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// videoType is the content type of a video file, by its ending. Browsers
+// look at the file itself, but name it right all the same.
+func videoType(file string) string {
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".mkv":
+		return "video/x-matroska"
+	case ".webm":
+		return "video/webm"
+	case ".mov":
+		return "video/quicktime"
+	case ".avi":
+		return "video/x-msvideo"
+	case ".ts", ".m2ts":
+		return "video/mp2t"
+	}
+	return "video/mp4"
 }

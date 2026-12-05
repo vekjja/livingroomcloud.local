@@ -9,6 +9,7 @@ import {
 import { defaultColors } from "../../theme/colors";
 import { MUTED, SettingsSection } from "./settingsUi";
 import TvWallpaperSetting from "../tv/TvWallpaperSetting";
+import { useIsAdmin } from "../../utils/access";
 
 // One-click palettes. Each sets the colors people notice most and leaves the
 // rest at their defaults. The accent is what a paused player takes and the
@@ -41,6 +42,7 @@ function samePalette(a, b) {
 }
 
 export default function CustomizationCard() {
+  const isAdmin = useIsAdmin();
   const { colors, setColor, resetColors } = useThemeColors();
   const isDefault = themeColorsAreDefault(colors);
 
@@ -162,7 +164,8 @@ export default function CustomizationCard() {
           })}
         </Box>
       </SettingsSection>
-      <TvWallpaperSetting />
+      {/* The TV's picture is the device's, and an admin's to change. */}
+      {isAdmin ? <TvWallpaperSetting /> : null}
     </>
   );
 }

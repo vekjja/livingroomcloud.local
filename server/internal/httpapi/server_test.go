@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"livingroom.cloud/server/internal/fsys"
+	"livingroom.cloud/server/internal/remote"
 	"livingroom.cloud/server/internal/system"
 )
 
@@ -356,15 +357,15 @@ func TestThePasswordStaysOnTheServer(t *testing.T) {
 	// one that is stored must survive that.
 	_, cfg := send(t, http.MethodGet, base+"/api/config", token, "")
 	auth, _ := cfg["auth"].(map[string]any)
-	if cfg["deviceName"] != "Den" || auth["passwordSet"] != true || auth["username"] != "kev" {
+	if cfg["deviceName"] != "Den" || auth["passwordSet"] != true || auth["username"] != nil {
 		t.Fatalf("config = %#v", cfg)
 	}
 	back, _ := json.Marshal(cfg)
 	if res, _ := send(t, http.MethodPut, base+"/api/config", token, string(back)); res.StatusCode != http.StatusOK {
 		t.Fatalf("save again %d", res.StatusCode)
 	}
-	if _, _, password := s.Config.Auth(); password != "hunter2" {
-		t.Fatalf("password = %q", password)
+	if _, admin, _ := s.Config.Auth(); admin != "hunter2" {
+		t.Fatalf("password = %q", admin)
 	}
 	if res, _ := send(t, http.MethodGet, base+"/api/ping", token, ""); res.StatusCode != http.StatusOK {
 		t.Fatalf("the token stopped working: %d", res.StatusCode)
@@ -536,4 +537,117 @@ func toneWAV() []byte {
 	copy(data[36:40], "data")
 	binary.LittleEndian.PutUint32(data[40:44], uint32(samples))
 	return data
+}
+
+// The viewer password lets a person watch and listen. What changes the
+// device is for the admin. Through the relay, a guest the owner made a
+// viewer is a viewer whatever password they type.
+func TestAdminAndViewer(t *testing.T) {
+	s, base := testServer(t)
+	if err := s.Config.Merge(map[string]any{
+		"auth": map[string]any{"enabled": true, "password": "secret", "viewerPassword": "popcorn"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	signIn := func(password string) (string, string) {
+		t.Helper()
+		res, body := send(t, http.MethodPost, base+"/api/auth/login", "", `{"password":"`+password+`"}`)
+		token, _ := body["token"].(string)
+		role, _ := body["role"].(string)
+		if res.StatusCode != http.StatusOK || token == "" {
+			t.Fatalf("login with %q: %d %#v", password, res.StatusCode, body)
+		}
+		return token, role
+	}
+	admin, adminRole := signIn("secret")
+	viewer, viewerRole := signIn("popcorn")
+	if adminRole != "admin" || viewerRole != "viewer" {
+		t.Fatalf("roles = %q %q", adminRole, viewerRole)
+	}
+	// A dashboard from before there were two passwords still sends a username.
+	if res, _ := send(t, http.MethodPost, base+"/api/auth/login", "", `{"username":"old","password":"secret"}`); res.StatusCode != http.StatusOK {
+		t.Fatalf("a login with a username: %d", res.StatusCode)
+	}
+	_, ping := send(t, http.MethodGet, base+"/api/ping", viewer, "")
+	if ping["role"] != "viewer" {
+		t.Fatalf("ping for a viewer = %#v", ping)
+	}
+
+	watching := []struct{ method, path, body string }{
+		{http.MethodGet, "/api/videos", ""},
+		{http.MethodGet, "/api/files?path=/Music", ""},
+		{http.MethodPost, "/api/videos/progress?path=/Videos/a.mp4&seconds=30", ""},
+		{http.MethodGet, "/api/config", ""},
+	}
+	changing := []struct{ method, path, body string }{
+		{http.MethodPut, "/api/config", `{"deviceName":"Mine now"}`},
+		{http.MethodPost, "/api/files/mkdir", `{"path":"/Music","name":"x"}`},
+		{http.MethodPost, "/api/files/delete", `{"path":"/Music/a.mp3"}`},
+		{http.MethodPost, "/api/videos/delete?path=/Videos/a.mp4", ""},
+		{http.MethodPost, "/api/videos/convert?path=/Videos/a.mkv", ""},
+		{http.MethodGet, "/api/torrents", ""},
+		{http.MethodGet, "/api/logs", ""},
+		{http.MethodPost, "/api/restart", ""},
+		{http.MethodPost, "/api/shutdown", ""},
+		{http.MethodPost, "/api/update/install", ""},
+		{http.MethodPost, "/api/tv/wallpaper/reset", ""},
+		{http.MethodGet, "/api/remote/guests", ""},
+	}
+	for _, c := range watching {
+		if res, _ := send(t, c.method, base+c.path, viewer, c.body); res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+			t.Errorf("a viewer was refused %s %s: %d", c.method, c.path, res.StatusCode)
+		}
+	}
+	for _, c := range changing {
+		if res, _ := send(t, c.method, base+c.path, viewer, c.body); res.StatusCode != http.StatusForbidden {
+			t.Errorf("a viewer got %d for %s %s, want 403", res.StatusCode, c.method, c.path)
+		}
+		if res, _ := send(t, c.method, base+c.path, admin, c.body); res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusUnauthorized {
+			t.Errorf("the admin was refused %s %s: %d", c.method, c.path, res.StatusCode)
+		}
+	}
+
+	// Through the relay. The relay says what the owner made each guest.
+	tunneled := remote.Tunneled(s.Handler())
+	through := func(token, role, method, path string) int {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		if role != "" {
+			req.Header.Set("X-Livingroom-Remote-Role", role)
+		}
+		rec := httptest.NewRecorder()
+		tunneled.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := through(admin, "viewer", http.MethodGet, "/api/torrents"); code != http.StatusForbidden {
+		t.Fatalf("a guest made a viewer, with the admin password: %d, want 403", code)
+	}
+	if code := through(admin, "admin", http.MethodGet, "/api/torrents"); code == http.StatusForbidden {
+		t.Fatal("a guest made an admin, with the admin password, was refused")
+	}
+	if code := through(viewer, "admin", http.MethodGet, "/api/torrents"); code != http.StatusForbidden {
+		t.Fatalf("a guest made an admin, with the viewer password: %d, want 403", code)
+	}
+	// A relay from before there were roles says nothing: the password decides.
+	if code := through(admin, "", http.MethodGet, "/api/torrents"); code == http.StatusForbidden {
+		t.Fatal("a relay with no roles took the admin's reach away")
+	}
+	// On this network, the header is nobody's to send.
+	req := httptest.NewRequest(http.MethodGet, "/api/torrents", nil)
+	req.Header.Set("Authorization", "Bearer "+viewer)
+	req.Header.Set("X-Livingroom-Remote-Role", "admin")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("a viewer on this network claiming the relay's admin: %d", rec.Code)
+	}
+
+	// With no password required, a guest the owner made a viewer is still one.
+	if err := s.Config.Merge(map[string]any{"auth": map[string]any{"enabled": false}}); err != nil {
+		t.Fatal(err)
+	}
+	if code := through("", "viewer", http.MethodPost, "/api/restart"); code != http.StatusForbidden {
+		t.Fatalf("a viewer guest with no password required: %d, want 403", code)
+	}
 }

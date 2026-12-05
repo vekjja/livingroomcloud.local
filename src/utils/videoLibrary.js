@@ -201,6 +201,17 @@ export function videoStreamUrl(path, audio = 0, size = 0) {
   return `${getApiUrl()}/api/videos/stream?${query}`;
 }
 
+// videoOriginalUrl is the file a video arrived as, for a browser that plays
+// it without its being converted. The size keeps a replaced file from being
+// played from an old cached copy.
+export function videoOriginalUrl(path, size = 0) {
+  const query = new URLSearchParams({ path, original: "1" });
+  if (Number(size) > 0) query.set("v", String(size));
+  const token = getAuthToken();
+  if (token) query.set("token", token);
+  return `${getApiUrl()}/api/videos/stream?${query}`;
+}
+
 export async function switchVideoAudio(path, audio) {
   const query = new URLSearchParams({ path, audio: String(audio) });
   const res = await fetch(
