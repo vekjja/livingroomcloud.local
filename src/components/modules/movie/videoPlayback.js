@@ -9,6 +9,14 @@
 const RETRY_MS = [1000, 3000, 8000];
 const NETWORK_ERROR = 2;
 
+// A wait that ends because the element was given another file, or was
+// emptied, is not a failure. Callers can tell it apart by this flag.
+function superseded() {
+  const err = new Error("The video was replaced before it opened");
+  err.superseded = true;
+  return err;
+}
+
 function waitFor(video, ok, ...fail) {
   let cancel = () => {};
   const promise = new Promise((resolve, reject) => {
@@ -21,7 +29,7 @@ function waitFor(video, ok, ...fail) {
       fn(value);
     };
     const onOk = () => finish(resolve);
-    const onFail = () => finish(reject, new Error(mediaError(video)));
+    const onFail = (event) => finish(reject, event?.type === "abort" ? superseded() : new Error(mediaError(video)));
     cancel = () => finish(resolve);
     video.addEventListener(ok, onOk);
     fail.forEach((name) => video.addEventListener(name, onFail));
@@ -66,6 +74,9 @@ export function createVideoPlayback(video, hooks = {}) {
   let retryTimer = 0;
   let lastTime = 0;
   let recoveredAt = 0;
+  // The clock at the last timeupdate. When it moves forward between two of
+  // them the picture is playing, whatever the events said before.
+  let tickTime = -1;
 
   const reportBuffer = () => hooks.onBuffer?.(bufferedRanges(video));
   const duration = () => {
@@ -96,6 +107,14 @@ export function createVideoPlayback(video, hooks = {}) {
     // reads zero then, and that must not be shown or saved as the place.
     if (recovering) return;
     const time = video.currentTime || 0;
+    const moved = tickTime >= 0 && time > tickTime && time - tickTime < 2;
+    tickTime = time;
+    if (moved && !video.paused && !video.seeking && video.readyState >= 3) {
+      // Phones do not always send "playing" after "waiting". A clock that
+      // moves is the picture moving, so the spinner goes.
+      if (stallTimer) setStalled(false);
+      hooks.onMoving?.();
+    }
     if (time > 0) {
       lastTime = time;
       // The reopened file has played on, so the next break gets every try.
@@ -122,7 +141,7 @@ export function createVideoPlayback(video, hooks = {}) {
     if (wantPlay) playEl().catch(() => {});
   };
   const onError = () => {
-    if (!video.getAttribute("src")) return;
+    if (!video.getAttribute("src") || !video.error) return;
     // Only a file that had been playing is tried again. One that never
     // opened is missing or not playable, and asking again will not help.
     const broken = loaded && video.error?.code === NETWORK_ERROR;
@@ -155,6 +174,22 @@ export function createVideoPlayback(video, hooks = {}) {
   const onWaiting = () => {
     if (wantPlay) setStalled(true);
   };
+  // Play and pause can come from outside this page: the phone's own full
+  // screen player, the lock screen, a call that interrupts. What the element
+  // does is what is wanted.
+  const onPlay = () => {
+    wantPlay = true;
+    hooks.onPlayState?.(true);
+  };
+  const onPause = () => {
+    // A broken download being reopened pauses the element on the way.
+    if (recovering) return;
+    wantPlay = false;
+    if (!video.ended) hooks.onPlayState?.(false);
+  };
+  const onSeeking = () => {
+    tickTime = -1;
+  };
   // While a broken download is being reopened the spinner stays, through
   // the error and the emptied element, until the picture moves again.
   const onSettled = (event) => {
@@ -171,6 +206,9 @@ export function createVideoPlayback(video, hooks = {}) {
   video.addEventListener("ended", onEnded);
   video.addEventListener("error", onError);
   video.addEventListener("waiting", onWaiting);
+  video.addEventListener("play", onPlay);
+  video.addEventListener("pause", onPause);
+  video.addEventListener("seeking", onSeeking);
   SETTLED.forEach((name) => video.addEventListener(name, onSettled));
   window.addEventListener("online", onOnline);
 
@@ -201,6 +239,7 @@ export function createVideoPlayback(video, hooks = {}) {
     applied = next;
     loaded = false;
     lastTime = startAt;
+    tickTime = -1;
     video.preload = preload;
     video.src = next;
     return true;
@@ -299,6 +338,9 @@ export function createVideoPlayback(video, hooks = {}) {
       show();
     },
     isPlaying: () => wantPlay && !video.paused && !video.ended,
+    // True once play has been asked for, by this page or by the phone's own
+    // controls, and not yet taken back by a pause.
+    wantsPlay: () => wantPlay,
     stop() {
       wantPlay = false;
       forgetRecovery();
@@ -316,6 +358,9 @@ export function createVideoPlayback(video, hooks = {}) {
       clearTimeout(stallTimer);
       window.removeEventListener("online", onOnline);
       video.removeEventListener("waiting", onWaiting);
+      video.removeEventListener("play", onPlay);
+      video.removeEventListener("pause", onPause);
+      video.removeEventListener("seeking", onSeeking);
       SETTLED.forEach((name) => video.removeEventListener(name, onSettled));
       video.removeEventListener("timeupdate", onTime);
       video.removeEventListener("durationchange", onDuration);

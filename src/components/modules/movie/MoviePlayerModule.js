@@ -209,6 +209,8 @@ export default function MoviePlayerModule({
   lastVideoRef.current = config?.lastVideo;
   const currentRef = useRef(current);
   currentRef.current = current;
+  const shownRef = useRef({});
+  shownRef.current = { opening, buffering, error, isPlaying, isPaused, ended };
   // Pressing a library row starts that file in the element before the click
   // makes it the video on screen. Until then the element does not hold the
   // video the title and the clock describe, so nothing it reports is shown
@@ -346,6 +348,33 @@ export default function MoviePlayerModule({
         setEnded(true);
       },
       onStall: (stalled) => setBuffering(stalled && !primedRef.current),
+      // The picture is moving. Nothing that says otherwise is true any more:
+      // not a spinner, not an error, not a paused button.
+      onMoving: () => {
+        if (primedRef.current || !currentRef.current) return;
+        const shown = shownRef.current;
+        if (shown.opening) setOpening(false);
+        if (shown.buffering) setBuffering(false);
+        if (shown.error) setError("");
+        if (shown.ended) setEnded(false);
+        if (!shown.isPlaying) setIsPlaying(true);
+        if (shown.isPaused) setIsPaused(false);
+      },
+      // Play or pause from the phone's own player or the lock screen.
+      onPlayState: (on) => {
+        if (primedRef.current || !currentRef.current) return;
+        const shown = shownRef.current;
+        if (on) {
+          if (shown.ended) setEnded(false);
+          if (!shown.isPlaying) setIsPlaying(true);
+          if (shown.isPaused) setIsPaused(false);
+          return;
+        }
+        if (shown.isPlaying && !shown.isPaused) {
+          rememberWatch(false);
+          setIsPaused(true);
+        }
+      },
       onReady: ({ duration: total, warning: note }) => {
         if (primedRef.current) return;
         durationRef.current = total || 0;
@@ -486,6 +515,14 @@ export default function MoviePlayerModule({
       const pending = autoplay
         ? player.playFrom(videoStreamUrl(file.path, 0, file.size), at)
         : player.load(videoStreamUrl(file.path, 0, file.size), at);
+      if (!autoplay) {
+        // A phone loads nothing until play is tapped, so waiting here for
+        // the first frame would hold a spinner, and block Play, for good.
+        // The video is on screen and paused now; the frame follows.
+        setOpening(false);
+        setIsPlaying(true);
+        setIsPaused(true);
+      }
       if (autoplay && !fresh) {
         const started = at;
         const seeks = seekGenRef.current;
@@ -504,10 +541,10 @@ export default function MoviePlayerModule({
       if (autoplay) {
         setIsPaused(false);
         setIsPlaying(true);
-      } else {
+      } else if (!player.wantsPlay()) {
+        // Play may have been pressed while the frame was loading, here or in
+        // the phone's own full screen player. That play stands.
         player.pause();
-        setIsPlaying(true);
-        setIsPaused(true);
       }
       // The track list is an ffprobe of the same disk the movie is reading.
       // Give the opening pictures and the first seek that disk first.
@@ -518,6 +555,22 @@ export default function MoviePlayerModule({
       }, 4000);
     } catch (err) {
       if (seq !== seqRef.current) return;
+      // Replaced by another file, or a pause came before the first frame.
+      // Neither is a failure.
+      if (err?.superseded || err?.name === "AbortError") {
+        const video = videoRef.current;
+        if (!primedRef.current && video && !video.error) {
+          setIsPlaying(true);
+          setIsPaused(video.paused);
+        }
+        return;
+      }
+      // The browser wants a tap before it plays. The video waits, paused.
+      if (err?.name === "NotAllowedError") {
+        setIsPlaying(true);
+        setIsPaused(true);
+        return;
+      }
       console.error(autoplay ? "🎬 Playback failed:" : "🎬 Could not restore the video:", err);
       setError(err?.message || "Playback failed");
       setIsPlaying(false);
@@ -652,7 +705,19 @@ export default function MoviePlayerModule({
       playMovie(current);
     } else {
       setIsPaused(false);
-      player.play().then(() => setIsPlaying(true));
+      player
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch((err) => {
+          if (err?.name === "AbortError" || err?.name === "NotAllowedError") {
+            setIsPaused(Boolean(videoRef.current?.paused));
+            return;
+          }
+          console.error("🎬 Playback failed:", err);
+          setError(err?.message || "Playback failed");
+          setIsPlaying(false);
+          setIsPaused(false);
+        });
     }
   };
 
@@ -875,11 +940,19 @@ export default function MoviePlayerModule({
       } catch {
         pending = null;
       }
+      // The native player can refuse, for one, before the video has loaded.
+      const native = () => {
+        try {
+          video.webkitEnterFullscreen?.();
+        } catch (err) {
+          console.warn("🎬 Full screen:", err?.message || err);
+        }
+      };
       if (pending?.catch) {
-        pending.catch(() => video.webkitEnterFullscreen?.());
+        pending.catch(native);
         return;
       }
-      if (!request) video.webkitEnterFullscreen?.();
+      if (!request) native();
     };
     const request = stage?.requestFullscreen || stage?.webkitRequestFullscreen;
     let pending;
