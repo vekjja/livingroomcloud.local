@@ -140,6 +140,7 @@ export default function TvRemote() {
     <Box
       component="section"
       aria-label="TV remote"
+      data-app-chrome=""
       ref={sectionRef}
       sx={{
         flex: "0 0 auto",

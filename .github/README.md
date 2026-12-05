@@ -45,7 +45,8 @@ and the layout is remembered.
 | 🎬 **Video library and player** | Copy or upload your own video files and they become a library with posters, grouped into films and into shows by season and episode. A file a browser cannot play is converted when you ask for it, and plays on a TV as it is. A shuffle button plays something at random, and a film watched past 96% is marked as watched and leaves "Continue watching", where any card can also be removed by hand. The player remembers where you stopped, switches audio tracks, and shows subtitles. |
 | 🎵 **Music player** | Plays the MP3, FLAC, M4A, AAC, OGG, and WAV files in your music folder, with shuffle and repeat. Music keeps playing while you use the rest of the dashboard. |
 | 📺 **Play on the TV** | Plug the Pi into a TV with an HDMI cable and send a film, an episode, or your music to it. The TV shows only the picture, and the dashboard on your phone is the remote: pause, seek, volume, audio tracks, and subtitles. |
-| 📁 **File browser** | Upload from the device in your hand, make folders, rename, and delete. USB drives plugged into the Pi show up next to the built-in storage. |
+| 📁 **File browser** | Upload from the device in your hand, make folders, rename, and delete. USB drives are mounted as they are plugged in and show up next to the built-in storage. |
+| 💽 **USB drives** | Pick a USB drive in Settings › Storage for downloads, for saved videos, or both. Its videos join the library whenever it is plugged in. |
 | 🧲 **Torrent downloader** | Search for a torrent, pick which of its files you want, and save them to your videos, your music, or any folder. The queue shows progress and speed, with pause, resume, and priority. Use it for files you have the right to download, such as Linux images and freely licensed media. |
 | 📶 **Wi-Fi setup** | Join a network from the dashboard, or turn the Pi into its own access point so devices connect to it directly where there is no router. When no saved network can be joined, the Pi shares that access point by itself so you can reach it and choose one. A network it has joined before is rejoined in one tap, without typing the password again. |
 | 📊 **System cards** | Processor, memory, network, and storage at a glance, a live log viewer, and the queue of video conversions. |
@@ -217,6 +218,40 @@ stops working when its password changes.
 - The server speaks HTTP, not HTTPS. A password keeps other people on your network
   out of the dashboard. It does not hide the password from someone who can
   read the network's traffic.
+
+### USB drives
+
+A USB drive is mounted at `/media/<its label>` as soon as it is plugged in,
+and unmounted when it is pulled out. FAT, exFAT, NTFS, ext4, btrfs, and XFS
+drives work. On FAT, exFAT, and NTFS the server's account owns everything; a
+new, empty Linux-formatted drive is handed to that account.
+
+**Settings › Storage** lists the drives and picks one for downloads and one
+for saved videos. On a drive everything goes in a `Living Room Cloud` folder,
+with `Downloads` and `Videos` in it, and the rest of the drive is left alone.
+The video library lists those folders on every drive that has them while the
+drive is plugged in. With the chosen drive unplugged, new downloads and videos
+go to the SD card until it is back. Videos already saved are not moved.
+
+**Power.** A Pi 5 on anything less than the official 27 W (5 V, 5 A) supply
+limits all its USB ports together to 600 mA. That is enough for a flash
+drive or most SSDs, and too little for most bus-powered hard drives: the Pi
+switches the ports off, and the drive never appears. Use the 27 W supply, a
+powered USB hub, or a drive with its own power adapter. Settings › Storage
+says when this has happened.
+
+**Wi-Fi.** A drive running at USB 3 speed, in one of the blue ports, gives
+off radio noise in the 2.4 GHz band right beside the Pi's Wi-Fi antenna. The
+Pi can still hear its network but can no longer send, so it drops off it,
+and the access point it falls back to is on 2.4 GHz too. Use a black USB 2.0
+port, which is fast enough to stream from, or join a 5 GHz network, or use
+Ethernet.
+
+The provisioning tasks are tagged `usb`:
+
+```sh
+cd ansible && ansible-playbook playbooks/provision.yml --tags usb
+```
 
 ### On the TV
 

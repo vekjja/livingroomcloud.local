@@ -1,6 +1,6 @@
 /**
- * The settings screen: who this player is, then Network, Appearance,
- * Security, and About tabs.
+ * The settings screen: who this player is, then Network, Storage,
+ * Appearance, Security, and About tabs.
  */
 
 import React from "react";
@@ -14,12 +14,14 @@ import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
 import PaletteOutlinedIcon from "@mui/icons-material/PaletteOutlined";
 import PowerSettingsNewRoundedIcon from "@mui/icons-material/PowerSettingsNewRounded";
 import RestartAltRoundedIcon from "@mui/icons-material/RestartAltRounded";
+import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
 import WifiRoundedIcon from "@mui/icons-material/WifiRounded";
 import NetworkInfoCard from "./NetworkInfoCard";
 import ChipInfoCard from "./ChipInfoCard";
 import AuthInfoCard from "./AuthInfoCard";
 import WifiCard from "./WifiCard";
 import RemoteAccessCard from "./RemoteAccessCard";
+import StorageCard from "./StorageCard";
 import CustomizationCard from "./CustomizationCard";
 import UpdatePanel from "../update/UpdatePanel";
 import { MUTED, formatUptime } from "./settingsUi";
@@ -29,6 +31,7 @@ import { useIsAdmin } from "../../utils/access";
 
 const TABS = [
   { value: "network", label: "Network", icon: <WifiRoundedIcon /> },
+  { value: "storage", label: "Storage", icon: <StorageRoundedIcon /> },
   { value: "appearance", label: "Appearance", icon: <PaletteOutlinedIcon /> },
   { value: "security", label: "Security", icon: <LockOutlinedIcon /> },
   { value: "about", label: "About", icon: <InfoOutlinedIcon /> },
@@ -229,6 +232,7 @@ export default function DeviceSettingsInfoTab({
           <NetworkInfoCard deviceInfo={deviceInfo} config={config} />
         </>
       ) : null}
+      {current === "storage" ? <StorageCard config={config} onSave={saveConfigToDevice} /> : null}
       {current === "appearance" ? <CustomizationCard /> : null}
       {current === "security" ? (
         <>

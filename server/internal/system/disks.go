@@ -19,6 +19,8 @@ type Disk struct {
 	Used  uint64 `json:"used"`
 	Free  uint64 `json:"free"`
 	Home  bool   `json:"home,omitempty"`
+	// USB is a drive plugged into a USB port.
+	USB bool `json:"usb,omitempty"`
 }
 
 type rawMount struct {
@@ -28,6 +30,7 @@ type rawMount struct {
 	total  uint64
 	used   uint64
 	free   uint64
+	usb    bool
 }
 
 // Home is the directory this process treats as the user's home.
@@ -87,6 +90,7 @@ func disksFrom(mounts []rawMount, home string) []Disk {
 			Total: chosen.total,
 			Used:  chosen.used,
 			Free:  chosen.free,
+			USB:   chosen.usb,
 		}
 		if id == homeID {
 			disk.Path = home

@@ -26,7 +26,7 @@ import {
   SearchButton,
   SystemButton,
 } from "./DashboardViews";
-import { ToolbarViewContext } from "./toolbarView";
+import { CHROME, ToolbarViewContext, emptyChromeClick } from "./toolbarView";
 import { useIsAdmin } from "../../utils/access";
 
 // Buttons for what only an admin may use: finding and downloading
@@ -536,6 +536,18 @@ export default function SettingsButtonBar({
     [activeView, isMobile, toggleView, openView, closeView]
   );
 
+  // A click on an empty part of the header, the toolbar, or the TV remote
+  // closes the open view. A button there keeps its own job: the same one
+  // closes its view and another one swaps it.
+  useEffect(() => {
+    if (!activeView) return undefined;
+    const onClick = (event) => {
+      if (emptyChromeClick(event.target)) setActiveView(null);
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, [activeView]);
+
 
   useEffect(() => {
     const el = barRef.current;
@@ -565,6 +577,7 @@ export default function SettingsButtonBar({
     <Paper
       ref={barRef}
       elevation={0}
+      {...{ [CHROME]: "" }}
       sx={{
         position: "sticky",
         top: "var(--app-header-height, 52px)",
