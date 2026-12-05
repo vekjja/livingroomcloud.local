@@ -29,6 +29,7 @@ import (
 	"livingroom.cloud/server/internal/remote"
 	"livingroom.cloud/server/internal/system"
 	"livingroom.cloud/server/internal/torrents"
+	"livingroom.cloud/server/internal/tv"
 	"livingroom.cloud/server/internal/update"
 	"livingroom.cloud/server/internal/videos"
 )
@@ -59,11 +60,15 @@ type Server struct {
 	Updates  *update.Manager
 	// Remote keeps the connection that makes the dashboard reachable from
 	// outside the network, when the owner has turned that on.
-	Remote    *remote.Client
+	Remote *remote.Client
+	// TV plays on the screen plugged into the device, when there is one.
+	TV        *tv.Player
 	LogFile   string
 	Dashboard string
 	// Reboot restarts the machine. Tests replace it.
 	Reboot func(ctx context.Context) error
+	// PowerOff shuts the machine down. Tests replace it.
+	PowerOff func(ctx context.Context) error
 	// Disks finds the disks the file browser may open. Tests replace it.
 	Disks func() []system.Disk
 
@@ -121,6 +126,7 @@ func New(layout Layout) (*Server, error) {
 		LogFile:   logFile,
 		Dashboard: dash,
 		Reboot:    rebootHost,
+		PowerOff:  powerOffHost,
 		Disks:     func() []system.Disk { return system.Discover(system.Home()) },
 		stop:      stop,
 		stopped:   make(chan struct{}),
@@ -139,6 +145,7 @@ func New(layout Layout) (*Server, error) {
 		return nil, err
 	}
 	s.refreshDisks()
+	s.TV = s.newTV(layout)
 	if s.Torrents != nil && s.Videos != nil {
 		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
 	}
@@ -147,6 +154,7 @@ func New(layout Layout) (*Server, error) {
 		go s.maintainTorrents(ctx)
 		go s.Updates.Run(ctx)
 		go s.Remote.Run(ctx, s.Handler())
+		go s.TV.Run(ctx)
 		s.Videos.Run(ctx)
 	}()
 	slog.Info("🏠 living room cloud ready", "data", dataAbs, "dashboard", dash, "libraries", roots.Paths(), "ffmpeg", videos.HasFFmpeg())
@@ -280,6 +288,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/update/install", s.authed(s.updateInstall))
 	mux.HandleFunc("POST /api/update/system", s.authed(s.updateSystem))
 	mux.HandleFunc("POST /api/restart", s.authed(s.restartDevice))
+	mux.HandleFunc("POST /api/shutdown", s.authed(s.shutDownDevice))
+	mux.HandleFunc("GET /api/tv", s.authed(s.tvStatus))
+	mux.HandleFunc("POST /api/tv/play", s.authed(s.tvPlay))
+	mux.HandleFunc("POST /api/tv/control", s.authed(s.tvControl))
+	mux.HandleFunc("GET /api/tv/wallpaper", s.authed(s.tvWallpaper))
+	mux.HandleFunc("POST /api/tv/wallpaper", s.authed(s.setTVWallpaper))
+	mux.HandleFunc("POST /api/tv/wallpaper/reset", s.authed(s.resetTVWallpaper))
 	mux.HandleFunc("GET /api/remote", s.authed(s.remoteStatus))
 	mux.HandleFunc("POST /api/remote", s.authed(s.localOnly(s.setRemote)))
 	mux.HandleFunc("POST /api/remote/pairing", s.authed(s.localOnly(s.remotePairing)))
@@ -339,7 +354,8 @@ func logHTTP(r *http.Request) bool {
 	}
 	p := r.URL.Path
 	// The viewer polls this. Logging it would fill the file with itself.
-	if p == "/api/logs" {
+	// The TV's status is asked for every second while something plays there.
+	if p == "/api/logs" || (p == "/api/tv" && r.Method == http.MethodGet) {
 		return false
 	}
 	return strings.HasPrefix(p, "/api/")

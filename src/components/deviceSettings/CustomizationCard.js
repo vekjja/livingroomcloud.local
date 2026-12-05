@@ -8,6 +8,7 @@ import {
 } from "../../theme/themeColors";
 import { defaultColors } from "../../theme/colors";
 import { MUTED, SettingsSection } from "./settingsUi";
+import TvWallpaperSetting from "../tv/TvWallpaperSetting";
 
 // One-click palettes. Each sets the colors people notice most and leaves the
 // rest at their defaults.
@@ -137,6 +138,7 @@ export default function CustomizationCard() {
           })}
         </Box>
       </SettingsSection>
+      <TvWallpaperSetting />
     </>
   );
 }

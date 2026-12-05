@@ -68,12 +68,16 @@ export default function SettingsModal({
                 position: "fixed",
                 top: "var(--app-chrome-bottom, 116px)",
                 right: 0,
-                bottom: 0,
+                // The TV's remote, when it is showing, keeps its place under this.
+                bottom: "var(--tv-remote-height, 0px)",
                 left: 0,
                 width: "100%",
                 minWidth: 0,
                 maxWidth: "100%",
+                // The sheet reaches from the toolbar to the bottom edge and no
+                // further, whatever height its own window asks for.
                 height: "auto",
+                minHeight: 0,
                 maxHeight: "none",
                 margin: 0,
                 borderRadius: 0,
@@ -84,8 +88,8 @@ export default function SettingsModal({
                 width: "100%",
                 minWidth: "100%",
                 maxWidth: "100%",
-                height: "100%",
-                maxHeight: "100%",
+                height: "calc(100% - var(--tv-remote-height, 0px))",
+                maxHeight: "calc(100% - var(--tv-remote-height, 0px))",
                 margin: 0,
                 borderRadius: 0,
               }
@@ -107,6 +111,9 @@ export default function SettingsModal({
               },
             }
           : {
+              // On a phone the window starts at the top, so the room left
+              // for the TV's remote is at the bottom.
+              ...(isMobile ? { "& .MuiDialog-container": { alignItems: "flex-start" } } : null),
               "& .MuiDialog-paper": {
                 margin: isMobile ? 0 : "auto",
               },

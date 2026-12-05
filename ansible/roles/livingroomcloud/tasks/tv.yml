@@ -1,0 +1,294 @@
+# Playing on a TV plugged into the HDMI output.
+#
+# mpv runs straight on the screen, in place of the desktop and its login
+# screen. The server tells it what to play, and the dashboard is the remote.
+# A device with no screen is not changed by this beyond starting without the
+# desktop: the player waits for one to be plugged in.
+#
+# Set "tv: false" under livingroomcloud in host_vars to leave the screen
+# alone. That also undoes the pieces below, apart from the desktop, which
+# "sudo systemctl set-default graphical.target" brings back.
+
+- name: Play on the TV
+  when: livingroomcloud.tv | default(true)
+  become: true
+  block:
+    # kbd has kbd_mode and chvt, which turn the keyboard off. Without the
+    # recommended packages mpv does not pull in a video downloader.
+    - name: Install the TV player
+      ansible.builtin.apt:
+        name:
+          - mpv
+          - kbd
+        state: present
+        install_recommends: false
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install the TV launcher
+      ansible.builtin.copy:
+        src: livingroom-tv.sh
+        dest: /usr/local/bin/livingroom-tv
+        owner: root
+        group: root
+        mode: "0755"
+      register: livingroom_tv_launcher
+
+    - name: Create the settings directory
+      ansible.builtin.file:
+        path: /etc/livingroom
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # The server picks the sound output and the video decoder for the board
+    # it runs on, so neither is set here. A line under tv_options that sets
+    # audio-device or hwdec takes their place.
+    - name: Install the TV settings
+      ansible.builtin.copy:
+        dest: /etc/livingroom/tv.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # How mpv plays on the TV. Written by "pnpm provision": to change a
+          # setting, list it under livingroomcloud.tv_options in host_vars.
+          # Each line is an mpv option without the leading dashes.
+
+          # Draw straight on the HDMI output. There is no desktop.
+          vo=gpu
+          gpu-context=drm
+          gpu-api=opengl
+
+          # The cheapest scaling. A Pi drops frames with mpv's usual one.
+          scale=bilinear
+          cscale=bilinear
+          dscale=bilinear
+          dither-depth=no
+          correct-downscaling=no
+          linear-downscaling=no
+          sigmoid-upscaling=no
+          deband=no
+          hdr-compute-peak=no
+
+          # Read little ahead. A Zero 2 W has 512 MB for everything.
+          demuxer-max-bytes=48MiB
+          demuxer-max-back-bytes=16MiB
+          {% for option in livingroomcloud.tv_options | default([]) %}
+          {% if loop.first %}
+
+          # From livingroomcloud.tv_options.
+          {% endif %}
+          {{ option }}
+          {% endfor %}
+      register: livingroom_tv_settings
+
+    - name: Read the groups on the device
+      ansible.builtin.getent:
+        database: group
+
+    # The player takes the first console, where the login prompt would be.
+    # No TTYReset here: it would turn the keyboard back on after the
+    # launcher turned it off.
+    - name: Install the TV unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/livingroom-tv.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Living Room Cloud on the TV
+          After=systemd-user-sessions.service plymouth-quit-wait.service getty@tty1.service sound.target
+          Conflicts=getty@tty1.service
+
+          [Service]
+          User={{ ansible_facts.user_id }}
+          Group={{ ansible_facts.user_id }}
+          # video and render open the screen and the decoder chips, audio
+          # opens the sound card.
+          SupplementaryGroups={{ ['video', 'render', 'audio'] | select('in', ansible_facts.getent_group) | join(' ') }}
+          # /run/livingroom-tv holds the socket the server talks to mpv on.
+          RuntimeDirectory=livingroom-tv
+          TTYPath=/dev/tty1
+          StandardInput=tty
+          StandardOutput=journal
+          StandardError=journal
+          # The keyboard is turned off on the console that is showing, so
+          # that has to be this one.
+          ExecStartPre=-+/usr/bin/chvt 1
+          ExecStart=/usr/local/bin/livingroom-tv
+          # Give the keyboard back when the player is stopped by hand.
+          ExecStopPost=-+/usr/bin/kbd_mode -f -u -C /dev/tty1
+          Restart=always
+          RestartSec=3
+          NoNewPrivileges=true
+
+          [Install]
+          WantedBy=multi-user.target
+      register: livingroom_tv_unit
+
+    # Alt+SysRq+R would turn the keyboard back on, and other SysRq keys
+    # restart the machine.
+    - name: Turn the SysRq keys off
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/90-livingroom-tv.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Living Room Cloud: the keyboard does nothing while the TV plays.
+          kernel.sysrq = 0
+      register: livingroom_tv_sysrq
+
+    - name: Apply the SysRq setting
+      when: livingroom_tv_sysrq.changed
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/90-livingroom-tv.conf
+      changed_when: true
+
+    # Until the player has the keyboard, Ctrl+Alt+Del would restart the
+    # machine.
+    - name: Turn Ctrl+Alt+Del off
+      ansible.builtin.systemd:
+        name: ctrl-alt-del.target
+        masked: true
+
+    - name: Read what the device starts into
+      ansible.builtin.command: systemctl get-default
+      register: livingroom_boot_target
+      changed_when: false
+
+    # No desktop means no login screen, and the memory it took is free.
+    - name: Start without the desktop
+      when: livingroom_boot_target.stdout | trim != 'multi-user.target'
+      ansible.builtin.command: systemctl set-default multi-user.target
+      changed_when: true
+
+    # The desktop holds the screen while it runs. A system without one has
+    # no such unit, and that is fine.
+    - name: Close the desktop that is running
+      ansible.builtin.command: systemctl stop display-manager.service
+      changed_when: false
+      failed_when: false
+
+    # Raspberry Pi OS shows its own welcome picture while it starts. The
+    # picture and the script that draws it belong to a system package, which
+    # puts both back, and its theme, each time it is updated. A diversion
+    # tells the package manager to keep its copies under another name, so
+    # the two files here stay. A system without the picture is left as it is.
+    - name: Check for the Raspberry Pi OS boot picture
+      ansible.builtin.stat:
+        path: /usr/share/plymouth/themes/pix/pix.script
+      register: livingroom_boot_theme
+
+    - name: Show the logo while the device starts
+      when: livingroom_boot_theme.stat.exists
+      block:
+        - name: Keep system updates from putting the welcome picture back
+          community.general.dpkg_divert:
+            path: "/usr/share/plymouth/themes/pix/{{ item }}"
+            rename: true
+          loop:
+            - splash.png
+            - pix.script
+
+        - name: Install the boot picture
+          ansible.builtin.copy:
+            src: "{{ item.src }}"
+            dest: "/usr/share/plymouth/themes/pix/{{ item.dest }}"
+            owner: root
+            group: root
+            mode: "0644"
+          loop:
+            - { src: livingroom-boot.png, dest: splash.png }
+            - { src: livingroom-boot.script, dest: pix.script }
+          register: livingroom_boot_picture
+
+        # The picture is shown from the first seconds, before the disk is
+        # mounted, so a copy of it lives in the start-up image. This takes
+        # a minute or two, and runs only when the picture has changed.
+        - name: Put the boot picture in the start-up image
+          when: livingroom_boot_picture.changed
+          ansible.builtin.command: update-initramfs -u -k all
+          changed_when: true
+
+    - name: Enable the TV player
+      ansible.builtin.systemd:
+        name: livingroom-tv
+        enabled: true
+        daemon_reload: true
+
+    - name: Start the TV player
+      ansible.builtin.systemd:
+        name: livingroom-tv
+        state: "{{ 'restarted' if (livingroom_tv_unit.changed or livingroom_tv_launcher.changed or livingroom_tv_settings.changed) else 'started' }}"
+
+- name: Leave the screen alone
+  when: not (livingroomcloud.tv | default(true))
+  become: true
+  block:
+    - name: Check for the TV player
+      ansible.builtin.stat:
+        path: /etc/systemd/system/livingroom-tv.service
+      register: livingroom_tv_installed
+
+    - name: Stop the TV player
+      when: livingroom_tv_installed.stat.exists
+      ansible.builtin.systemd:
+        name: livingroom-tv
+        state: stopped
+        enabled: false
+
+    - name: Remove the TV player
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/livingroom-tv.service
+        - /usr/local/bin/livingroom-tv
+        - /etc/livingroom/tv.conf
+        - /etc/sysctl.d/90-livingroom-tv.conf
+
+    - name: Turn Ctrl+Alt+Del back on
+      ansible.builtin.systemd:
+        name: ctrl-alt-del.target
+        masked: false
+        daemon_reload: true
+
+    - name: Bring the login prompt back
+      when: livingroom_tv_installed.stat.exists
+      ansible.builtin.command: systemctl start getty@tty1.service
+      changed_when: true
+      failed_when: false
+
+    # The Raspberry Pi OS welcome picture comes back from where the package
+    # manager kept it.
+    - name: Check for the boot picture
+      ansible.builtin.stat:
+        path: /usr/share/plymouth/themes/pix/pix.script.distrib
+      register: livingroom_boot_kept
+
+    - name: Put the Raspberry Pi OS boot picture back
+      when: livingroom_boot_kept.stat.exists
+      block:
+        - name: Remove the boot picture
+          ansible.builtin.file:
+            path: "/usr/share/plymouth/themes/pix/{{ item }}"
+            state: absent
+          loop:
+            - splash.png
+            - pix.script
+
+        - name: Let system updates manage the welcome picture again
+          community.general.dpkg_divert:
+            path: "/usr/share/plymouth/themes/pix/{{ item }}"
+            state: absent
+            rename: true
+          loop:
+            - splash.png
+            - pix.script
+
+        - name: Put the welcome picture in the start-up image
+          ansible.builtin.command: update-initramfs -u -k all
+          changed_when: true

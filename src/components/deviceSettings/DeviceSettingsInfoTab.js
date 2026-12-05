@@ -12,6 +12,7 @@ import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
 import PaletteOutlinedIcon from "@mui/icons-material/PaletteOutlined";
+import PowerSettingsNewRoundedIcon from "@mui/icons-material/PowerSettingsNewRounded";
 import RestartAltRoundedIcon from "@mui/icons-material/RestartAltRounded";
 import WifiRoundedIcon from "@mui/icons-material/WifiRounded";
 import NetworkInfoCard from "./NetworkInfoCard";
@@ -32,7 +33,7 @@ const TABS = [
   { value: "about", label: "About", icon: <InfoOutlinedIcon /> },
 ];
 
-function Identity({ deviceInfo, config, onRestart, onLogout }) {
+function Identity({ deviceInfo, config, onRestart, onShutdown, onLogout }) {
   const name = bannerTitle(config?.deviceName || "Living Room Cloud");
   const uptime = formatUptime(deviceInfo?.uptime);
   const address = deviceInfo?.mdns || deviceInfo?.ip || "";
@@ -102,7 +103,7 @@ function Identity({ deviceInfo, config, onRestart, onLogout }) {
           {[address, uptime ? `Up ${uptime}` : "", version].filter(Boolean).join(" · ")}
         </Typography>
       </Box>
-      <Box sx={{ display: "flex", gap: 1, flex: "0 0 auto" }}>
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, flex: "0 1 auto" }}>
         <Button
           size="small"
           variant="outlined"
@@ -112,6 +113,17 @@ function Identity({ deviceInfo, config, onRestart, onLogout }) {
         >
           Restart
         </Button>
+        {onShutdown ? (
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<PowerSettingsNewRoundedIcon />}
+            onClick={onShutdown}
+            sx={{ textTransform: "none", borderRadius: 5, borderColor: "rgba(255,255,255,0.25)", color: "text.primary" }}
+          >
+            Shut down
+          </Button>
+        ) : null}
         {config?.auth?.enabled && onLogout ? (
           <Button
             size="small"
@@ -135,6 +147,7 @@ export default function DeviceSettingsInfoTab({
   infoLoading,
   infoError,
   onRestart,
+  onShutdown,
   onLogout,
 }) {
   const [tab, setTab] = useSessionState("deviceSettings", "tab", "network");
@@ -169,7 +182,7 @@ export default function DeviceSettingsInfoTab({
 
   return (
     <Box sx={{ pb: 2, width: "100%" }}>
-      <Identity deviceInfo={deviceInfo} config={config} onRestart={onRestart} onLogout={onLogout} />
+      <Identity deviceInfo={deviceInfo} config={config} onRestart={onRestart} onShutdown={onShutdown} onLogout={onLogout} />
       <Tabs
         value={current}
         onChange={(_, value) => setTab(value)}
