@@ -1,5 +1,9 @@
 /**
- * Sign-in settings. The switch and fields edit a draft; Save sends it.
+ * Password settings. The switch and fields edit a draft; Save sends it.
+ *
+ * There are two passwords. The admin password lets a person do everything.
+ * The viewer password, which is optional, lets a person watch and listen:
+ * they cannot change settings, files, or the library, or download.
  */
 
 import React, { useEffect, useState } from "react";
@@ -9,19 +13,44 @@ import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import { SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
 
-// The server never sends the password, only whether one is set. The
-// password field starts empty, and leaving it empty keeps the one in use.
+// The server never sends a password, only whether one is set. The fields
+// start empty, and leaving one empty keeps the password in use.
 function fromConfig(config) {
   return {
     enabled: Boolean(config?.auth?.enabled),
-    username: config?.auth?.username || "",
     password: "",
+    viewerPassword: "",
+    removeViewer: false,
   };
+}
+
+function PasswordField({ label, helperText, value, onChange, shown, onToggle }) {
+  return (
+    <TextField
+      fullWidth
+      size="small"
+      label={label}
+      helperText={helperText}
+      type={shown ? "text" : "password"}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      autoComplete="new-password"
+      InputProps={{
+        endAdornment: (
+          <InputAdornment position="end">
+            <IconButton aria-label={shown ? "Hide password" : "Show password"} onClick={onToggle} edge="end" size="small">
+              {shown ? <VisibilityOffIcon /> : <VisibilityIcon />}
+            </IconButton>
+          </InputAdornment>
+        ),
+      }}
+    />
+  );
 }
 
 export default function AuthInfoCard({ config, onSave }) {
   const [draft, setDraft] = useState(() => fromConfig(config));
-  const [showPassword, setShowPassword] = useState(false);
+  const [shown, setShown] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -29,81 +58,91 @@ export default function AuthInfoCard({ config, onSave }) {
   }, [config]);
 
   const saved = fromConfig(config);
-  const hasPassword = Boolean(config?.auth?.passwordSet);
+  const hasAdmin = Boolean(config?.auth?.passwordSet);
+  const hasViewer = Boolean(config?.auth?.viewerPasswordSet);
+  const change = (next) => setDraft((now) => ({ ...now, ...next }));
   const dirty =
     draft.enabled !== saved.enabled ||
-    (draft.enabled && (draft.username !== saved.username || draft.password !== ""));
-  // Turning sign-in on needs a password: a new one, or the one already set.
-  const incomplete = draft.enabled && (!draft.username.trim() || (!draft.password && !hasPassword));
+    (draft.enabled && (draft.password !== "" || draft.viewerPassword !== "" || draft.removeViewer));
+  // Requiring a password needs an admin password: a new one, or the one set.
+  const noAdmin = draft.enabled && !draft.password && !hasAdmin;
+  const same = draft.viewerPassword !== "" && draft.viewerPassword === draft.password;
+  const incomplete = noAdmin || same;
 
   const save = async () => {
     setSaving(true);
     try {
-      const auth = { enabled: draft.enabled, username: draft.username.trim() };
+      const auth = { enabled: draft.enabled };
       if (draft.password) auth.password = draft.password;
+      if (draft.viewerPassword) auth.viewerPassword = draft.viewerPassword;
+      else if (draft.removeViewer) auth.removeViewerPassword = true;
       await onSave({ auth });
     } finally {
       setSaving(false);
     }
   };
 
+  const summary = saved.enabled
+    ? hasViewer
+      ? "On · an admin password, and a viewer password for watching"
+      : "On · an admin password"
+    : "Off · anyone on your network can open it";
+
   return (
-    <SettingsSection title="Sign-in" description="Ask for a username and password before anyone can use this dashboard.">
+    <SettingsSection title="Password" description="Ask for a password before anyone can use this dashboard.">
       <SettingsRow
         icon={<LockRoundedIcon />}
-        label="Require sign-in"
-        detail={saved.enabled ? `On · signed in as ${saved.username || "unknown"}` : "Off · anyone on your network can open it"}
-        onClick={() => setDraft((now) => ({ ...now, enabled: !now.enabled }))}
+        label="Require password"
+        detail={summary}
+        onClick={() => change({ enabled: !draft.enabled })}
       >
         <Switch
           checked={draft.enabled}
           onClick={(event) => event.stopPropagation()}
-          onChange={(event) => setDraft((now) => ({ ...now, enabled: event.target.checked }))}
-          inputProps={{ "aria-label": "Require sign-in" }}
+          onChange={(event) => change({ enabled: event.target.checked })}
+          inputProps={{ "aria-label": "Require password" }}
         />
       </SettingsRow>
       <Collapse in={draft.enabled} unmountOnExit>
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, px: 2, py: 1.75 }}>
-          <TextField
-            fullWidth
-            size="small"
-            label="Username"
-            value={draft.username}
-            onChange={(event) => setDraft((now) => ({ ...now, username: event.target.value }))}
-            placeholder="admin"
-            autoComplete="off"
-          />
-          <TextField
-            fullWidth
-            size="small"
-            label={hasPassword ? "New password" : "Password"}
-            helperText={hasPassword ? "Leave empty to keep the current password." : ""}
-            type={showPassword ? "text" : "password"}
+          <PasswordField
+            label={hasAdmin ? "New admin password" : "Admin password"}
+            helperText={hasAdmin ? "Leave empty to keep it. Lets a person do everything." : "Lets a person do everything."}
             value={draft.password}
-            onChange={(event) => setDraft((now) => ({ ...now, password: event.target.value }))}
-            autoComplete="new-password"
-            InputProps={{
-              endAdornment: (
-                <InputAdornment position="end">
-                  <IconButton
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                    onClick={() => setShowPassword((now) => !now)}
-                    edge="end"
-                    size="small"
-                  >
-                    {showPassword ? <VisibilityOffIcon /> : <VisibilityIcon />}
-                  </IconButton>
-                </InputAdornment>
-              ),
-            }}
+            onChange={(password) => change({ password })}
+            shown={shown}
+            onToggle={() => setShown((now) => !now)}
           />
+          <PasswordField
+            label={hasViewer && !draft.removeViewer ? "New viewer password" : "Viewer password (optional)"}
+            helperText={
+              same
+                ? "The two passwords have to be different."
+                : "Lets a person watch and listen, without changing settings, files, or the library."
+            }
+            value={draft.viewerPassword}
+            onChange={(viewerPassword) => change({ viewerPassword, removeViewer: false })}
+            shown={shown}
+            onToggle={() => setShown((now) => !now)}
+          />
+          {hasViewer && !draft.viewerPassword ? (
+            <Box>
+              <Button
+                size="small"
+                onClick={() => change({ removeViewer: !draft.removeViewer })}
+                sx={{ textTransform: "none", color: draft.removeViewer ? "text.secondary" : "error.main", px: 0 }}
+              >
+                {draft.removeViewer ? "Keep the viewer password" : "Remove the viewer password"}
+              </Button>
+            </Box>
+          ) : null}
         </Box>
       </Collapse>
       <Collapse in={dirty} unmountOnExit>
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 1, px: 2, py: 1.25 }}>
           {draft.enabled && !saved.enabled ? (
             <Box sx={{ flex: "1 1 auto" }}>
-              <SettingsNote>You will sign in with these details next time you open the dashboard.</SettingsNote>
+              <SettingsNote>You will type the password next time you open the dashboard.</SettingsNote>
             </Box>
           ) : null}
           <Button size="small" onClick={() => setDraft(saved)} disabled={saving} sx={{ textTransform: "none" }}>

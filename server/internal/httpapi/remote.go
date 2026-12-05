@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"livingroom.cloud/server/internal/remote"
 )
@@ -92,27 +93,36 @@ func (s *Server) remoteCouch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, couch)
 }
 
-// couchEmail reads the address a change of the couch is about.
-func couchEmail(r *http.Request) string {
+// couchChange reads the address a change of the couch is about, and the
+// role it gives. A guest added without one is a viewer.
+func couchChange(r *http.Request) (email, role string) {
 	var body struct {
 		Email string `json:"email"`
+		Role  string `json:"role"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&body)
-	return body.Email
+	role = strings.TrimSpace(strings.ToLower(body.Role))
+	if role == "" {
+		role = remote.GuestViewer
+	}
+	return body.Email, role
 }
 
+// remoteSeat adds somebody to the couch, or changes what they may do.
 func (s *Server) remoteSeat(w http.ResponseWriter, r *http.Request) {
-	couch, err := s.Remote.Seat(r.Context(), couchEmail(r))
+	email, role := couchChange(r)
+	couch, err := s.Remote.Seat(r.Context(), email, role)
 	if err != nil {
 		s.remoteFailure(w, "🌍 could not add to the couch", err)
 		return
 	}
-	slog.Info("🛋️ somebody was let onto the couch", "guests", len(couch.Guests), "client", clientIP(r))
+	slog.Info("🛋️ somebody was let onto the couch", "role", role, "guests", len(couch.Guests), "client", clientIP(r))
 	writeJSON(w, http.StatusOK, couch)
 }
 
 func (s *Server) remoteUnseat(w http.ResponseWriter, r *http.Request) {
-	couch, err := s.Remote.Unseat(r.Context(), couchEmail(r))
+	email, _ := couchChange(r)
+	couch, err := s.Remote.Unseat(r.Context(), email)
 	if err != nil {
 		s.remoteFailure(w, "🌍 could not remove from the couch", err)
 		return

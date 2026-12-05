@@ -2,10 +2,10 @@ import React, { useState } from "react";
 import { Box, TextField, Button, Alert, CircularProgress } from "@mui/material";
 import { buildApiUrl } from "../../utils/api";
 import { setAuthToken } from "../../utils/auth";
+import { setRole } from "../../utils/access";
 import SettingsModal from "../common/SettingsModal";
 
 const Login = ({ onLoginSuccess }) => {
-  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -21,7 +21,7 @@ const Login = ({ onLoginSuccess }) => {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ password }),
       });
 
       const data = await response.json().catch(() => ({}));
@@ -34,9 +34,10 @@ const Login = ({ onLoginSuccess }) => {
         throw new Error(`Too many attempts. Try again in ${wait}.`);
       }
       if (!response.ok) {
-        throw new Error(response.status === 401 ? "Wrong username or password." : data.error || "Login failed");
+        throw new Error(response.status === 401 ? "That password is not right." : data.error || "Login failed");
       }
 
+      setRole(data.role);
       // If auth is disabled, token will be empty string
       if (data.token) {
         setAuthToken(data.token);
@@ -56,6 +57,8 @@ const Login = ({ onLoginSuccess }) => {
       open={true}
       onClose={() => {}} // Prevent closing - user must login
       disableEscapeKeyDown={true} // Prevent ESC key from closing
+      // Above the toolbar, which is no use before a password is given.
+      zIndex={1400}
       title="Living Room Cloud"
       maxWidth="sm"
       actions={
@@ -83,21 +86,11 @@ const Login = ({ onLoginSuccess }) => {
         )}
 
         <TextField
-          label="Username"
-          variant="outlined"
-          fullWidth
-          autoFocus
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          required
-          disabled={loading}
-          autoComplete="username"
-        />
-        <TextField
           label="Password"
           type="password"
           variant="outlined"
           fullWidth
+          autoFocus
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required

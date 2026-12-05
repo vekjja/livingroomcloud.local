@@ -9,7 +9,19 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Box, Button, Collapse, IconButton, InputBase, Link, Switch, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Collapse,
+  IconButton,
+  InputBase,
+  Link,
+  Switch,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import PublicRoundedIcon from "@mui/icons-material/PublicRounded";
@@ -132,12 +144,37 @@ function PairingCode({ pairing, onDone }) {
   );
 }
 
+// RoleSwitch picks what a guest may do: watch and listen, or everything.
+function RoleSwitch({ value, onChange, disabled, label }) {
+  return (
+    <ToggleButtonGroup
+      size="small"
+      exclusive
+      value={value}
+      disabled={disabled}
+      aria-label={label}
+      onChange={(_, next) => {
+        if (next && next !== value) onChange(next);
+      }}
+      sx={{
+        flex: "0 0 auto",
+        "& .MuiToggleButton-root": { textTransform: "none", py: 0.25, px: 1.25, fontSize: "0.75rem", lineHeight: 1.6 },
+      }}
+    >
+      <ToggleButton value="viewer">Viewer</ToggleButton>
+      <ToggleButton value="admin">Admin</ToggleButton>
+    </ToggleButtonGroup>
+  );
+}
+
 // Couch lists the people the owner lets open this dashboard from outside,
 // and adds and removes them. It is shown on the device's own network, to a
 // device that is linked: only then is there an owner to share for.
 function Couch() {
   const [couch, setCouch] = useState(null);
   const [email, setEmail] = useState("");
+  // What somebody added from here may do. Watching is the safe default.
+  const [newRole, setNewRole] = useState("viewer");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const live = useRef(true);
@@ -166,13 +203,16 @@ function Couch() {
   }, [run]);
 
   const guests = couch?.guests || [];
+  // A site from before there were roles gives none: each guest then had
+  // the owner's reach.
+  const roleOf = (guest) => couch?.roles?.[guest] || "admin";
   const full = Boolean(couch?.max) && guests.length >= couch.max;
   const typed = email.trim();
 
   const add = async (event) => {
     event?.preventDefault();
     if (!typed || busy) return;
-    if (await run(() => seatGuest(typed))) setEmail("");
+    if (await run(() => seatGuest(typed, newRole))) setEmail("");
   };
 
   return (
@@ -187,7 +227,18 @@ function Couch() {
         }
       />
       {guests.map((guest) => (
-        <SettingsRow key={guest} icon={<PersonRoundedIcon />} label={guest} mono>
+        <SettingsRow
+          key={guest}
+          icon={<PersonRoundedIcon />}
+          label={guest}
+          detail={roleOf(guest) === "admin" ? "Admin · can do what you can from outside" : "Viewer · can watch and listen"}
+        >
+          <RoleSwitch
+            value={roleOf(guest)}
+            disabled={busy}
+            label={`What ${guest} may do`}
+            onChange={(role) => run(() => seatGuest(guest, role))}
+          />
           <Button
             size="small"
             onClick={() => run(() => unseatGuest(guest))}
@@ -219,6 +270,7 @@ function Couch() {
             "&.Mui-focused": { borderColor: "primary.main" },
           }}
         />
+        <RoleSwitch value={newRole} disabled={busy || full || !couch} label="What they may do" onChange={setNewRole} />
         <Button type="submit" size="small" variant="contained" disabled={busy || full || !typed || !couch} sx={{ ...pillButton, color: "#000" }}>
           Add
         </Button>
@@ -226,7 +278,7 @@ function Couch() {
       <SettingsNote>
         {full
           ? `The couch is full. It seats ${couch.max}.`
-          : "Type the address of their Google account. They sign in with it at livingroom.cloud and find this device under \"Shared with you\". They see and can do what you can from outside, so add people you trust."}
+          : "Type the address of their Google account. They sign in with it at livingroom.cloud and find this device under \"Shared with you\". A viewer can watch and listen; an admin can do what you can from outside, so make admins only of people you trust."}
       </SettingsNote>
       {error ? <SettingsNote tone="error">{error}</SettingsNote> : null}
     </>

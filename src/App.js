@@ -14,6 +14,7 @@ import CloudCircleIcon from "@mui/icons-material/CloudCircle";
 import { bannerTitle } from "./utils/format";
 import { apiJson, getApiUrl, UNAUTHORIZED_EVENT } from "./utils/api";
 import { getAuthToken } from "./utils/auth";
+import { setRole } from "./utils/access";
 import { notify } from "./utils/notify";
 import {
   configForDevice,
@@ -253,10 +254,11 @@ function App() {
             });
             if (!stopped) setDeviceInfo(info);
           } else {
-            await apiJson("/api/ping", {
+            const ping = await apiJson("/api/ping", {
               timeoutMs: REQUEST_TIMEOUT_MS,
               signal: controller.signal,
             });
+            setRole(ping?.role);
           }
           reachable = true;
         } catch (err) {
@@ -272,6 +274,10 @@ function App() {
       if (stopped) return;
       if (reachable && !connected) {
         try {
+          // What this person may do can have changed while the server was
+          // away: a new password, or the owner changing a guest's role.
+          const ping = await apiJson("/api/ping", { signal: controller.signal });
+          setRole(ping?.role);
           applyConfig(await apiJson("/api/config", { signal: controller.signal }));
         } catch (err) {
           if (err?.status === 401) {
@@ -463,7 +469,8 @@ function App() {
           height: "auto",
           px: 2,
           pt: "env(safe-area-inset-top)",
-          zIndex: 1000,
+          // Above an open view on a wider screen, as the toolbar is.
+          zIndex: { xs: 1000, sm: 1305 },
           textAlign: "center",
           display: "flex",
           alignItems: "center",

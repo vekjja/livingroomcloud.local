@@ -160,8 +160,10 @@ func (l *Library) Playable(ctx context.Context, virtual string, audio int) (stri
 }
 
 // SubtitleFile is a WebVTT copy of one text subtitle track.
+// A video that has not been converted has its subtitles read from the file
+// as it arrived: a browser that plays it directly shows them as WebVTT.
 func (l *Library) SubtitleFile(ctx context.Context, virtual string, index int) (string, error) {
-	full, err := l.browserSource(virtual)
+	full, err := l.Source(virtual)
 	if err != nil {
 		return "", err
 	}

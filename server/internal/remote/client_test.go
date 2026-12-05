@@ -34,8 +34,10 @@ type fakeRelay struct {
 	name      string
 	linked    bool
 	tunnels   int
-	// guests is the couch, and noCouch a relay from before there was one.
+	// guests is the couch, roles what each may do, and noCouch a relay
+	// from before there was one.
 	guests  []string
+	roles   map[string]string
 	noCouch bool
 	// minVersion, when set, is the oldest device release this relay serves.
 	minVersion string
@@ -129,7 +131,13 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			refuse(http.StatusUnprocessableEntity, "That is not an email address")
 			return
 		case r.Method == http.MethodPost:
-			f.guests = append(f.guests, email)
+			if f.roles == nil {
+				f.roles = map[string]string{}
+			}
+			if _, seated := f.roles[email]; !seated {
+				f.guests = append(f.guests, email)
+			}
+			f.roles[email] = r.URL.Query().Get("role")
 		case r.Method == http.MethodDelete:
 			kept := []string{}
 			for _, guest := range f.guests {
@@ -139,7 +147,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			}
 			f.guests = kept
 		}
-		_ = json.NewEncoder(w).Encode(Couch{Guests: f.guests, Max: 20})
+		_ = json.NewEncoder(w).Encode(Couch{Guests: f.guests, Roles: f.roles, Max: 20})
 	})
 	f.server = httptest.NewServer(mux)
 	t.Cleanup(func() {
@@ -468,16 +476,24 @@ func TestTheCouch(t *testing.T) {
 	if err != nil || len(couch.Guests) != 0 || couch.Guests == nil || couch.Max != 20 {
 		t.Fatalf("an empty couch: %+v, %v", couch, err)
 	}
-	if _, err := c.Seat(ctx, "  "); !errors.As(err, &refused) {
+	if _, err := c.Seat(ctx, "  ", GuestViewer); !errors.As(err, &refused) {
 		t.Fatalf("seating nobody: %v", err)
 	}
-	if _, err := c.Seat(ctx, "not an address"); !errors.As(err, &refused) || refused.Message != "That is not an email address" {
+	if _, err := c.Seat(ctx, "ann@example.com", "owner"); !errors.As(err, &refused) {
+		t.Fatalf("seating somebody with a role there is not: %v", err)
+	}
+	if _, err := c.Seat(ctx, "not an address", GuestViewer); !errors.As(err, &refused) || refused.Message != "That is not an email address" {
 		t.Fatalf("seating something that is not an address: %v", err)
 	}
 	// An address with a plus in it arrives as it was typed.
-	couch, err = c.Seat(ctx, " ann+tv@example.com ")
-	if err != nil || len(couch.Guests) != 1 || couch.Guests[0] != "ann+tv@example.com" {
+	couch, err = c.Seat(ctx, " ann+tv@example.com ", GuestViewer)
+	if err != nil || len(couch.Guests) != 1 || couch.Guests[0] != "ann+tv@example.com" || couch.Roles["ann+tv@example.com"] != GuestViewer {
 		t.Fatalf("seating a guest: %+v, %v", couch, err)
+	}
+	// Seating them again changes what they may do.
+	couch, err = c.Seat(ctx, "ann+tv@example.com", GuestAdmin)
+	if err != nil || len(couch.Guests) != 1 || couch.Roles["ann+tv@example.com"] != GuestAdmin {
+		t.Fatalf("making a guest an admin: %+v, %v", couch, err)
 	}
 	couch, err = c.Unseat(ctx, "ann+tv@example.com")
 	if err != nil || len(couch.Guests) != 0 {

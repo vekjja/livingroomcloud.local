@@ -1,4 +1,9 @@
-// Package auth checks the dashboard's sign-in and issues bearer tokens.
+// Package auth checks the dashboard's password and issues bearer tokens.
+//
+// There are two passwords. The admin password lets a person do everything.
+// The viewer password, which is optional, lets a person watch and listen:
+// the server turns away what changes the device, its files, or its
+// settings. A token carries the role of the password it was issued for.
 package auth
 
 import (
@@ -10,6 +15,21 @@ import (
 	"sync"
 	"time"
 )
+
+// The two roles. Admin may do everything; Viewer may watch and listen.
+const (
+	Admin  = "admin"
+	Viewer = "viewer"
+)
+
+// Lesser is the role with less reach of the two. Anything that is not
+// Admin counts as Viewer, so an unknown role never gives more.
+func Lesser(a, b string) string {
+	if a == Admin && b == Admin {
+		return Admin
+	}
+	return Viewer
+}
 
 const (
 	tokenLife = 24 * time.Hour
@@ -25,7 +45,7 @@ const (
 	maxClients = 2048
 )
 
-// ErrInvalid is a wrong username or password.
+// ErrInvalid is a password that is neither of the two.
 var ErrInvalid = errors.New("invalid credentials")
 
 // LockedError is returned while a client has to wait before the next try.
@@ -35,8 +55,19 @@ type LockedError struct {
 
 func (e *LockedError) Error() string { return "too many sign-in attempts" }
 
+// Passwords is what the device is set to: whether a password is required,
+// and the two passwords. An empty viewer password means there is none.
+type Passwords struct {
+	Required bool
+	Admin    string
+	Viewer   string
+}
+
 type tokenRec struct {
 	exp  time.Time
+	role string
+	// cred is the password the token was issued for, as it was then. A
+	// changed password ends the tokens issued for the old one.
 	cred [32]byte
 }
 
@@ -46,17 +77,17 @@ type missRec struct {
 	until  time.Time
 }
 
-// Service checks credentials from the live config and remembers tokens.
+// Service checks passwords from the live config and remembers tokens.
 type Service struct {
-	creds  func() (enabled bool, username, password string)
+	creds  func() Passwords
 	now    func() time.Time
 	mu     sync.Mutex
 	tokens map[string]tokenRec
 	misses map[string]*missRec
 }
 
-// New binds the service to the current credentials.
-func New(creds func() (bool, string, string)) *Service {
+// New binds the service to the current passwords.
+func New(creds func() Passwords) *Service {
 	return &Service{
 		creds:  creds,
 		now:    time.Now,
@@ -65,46 +96,51 @@ func New(creds func() (bool, string, string)) *Service {
 	}
 }
 
-// Enabled reports whether the dashboard asks for a sign-in.
+// Enabled reports whether the dashboard asks for a password.
 func (s *Service) Enabled() bool {
-	enabled, _, _ := s.creds()
-	return enabled
+	return s.creds().Required
 }
 
-// Login checks a sign-in from client, which is the address it came from.
-// With sign-in turned off it accepts anything and returns an empty token,
-// which tells the dashboard it does not need to store one. A client that
-// keeps getting it wrong gets a LockedError and is not checked at all
-// until the wait is over.
-func (s *Service) Login(client, username, password string) (string, error) {
-	enabled, sum, user, pass := s.current()
-	if !enabled {
-		return "", nil
+// Login checks a password from client, which is the address it came from,
+// and answers with a token and the role it gives. With no password required
+// it accepts anything as an admin and returns an empty token, which tells
+// the dashboard it does not need to store one. A client that keeps getting
+// it wrong gets a LockedError and is not checked at all until the wait is
+// over.
+func (s *Service) Login(client, password string) (string, string, error) {
+	p := s.creds()
+	if !p.Required {
+		return "", Admin, nil
 	}
 	now := s.now()
 	s.mu.Lock()
 	if rec := s.misses[client]; rec != nil && now.Before(rec.until) {
 		wait := rec.until.Sub(now)
 		s.mu.Unlock()
-		return "", &LockedError{Wait: wait}
+		return "", "", &LockedError{Wait: wait}
 	}
 	s.mu.Unlock()
 
-	// A sign-in without a password cannot succeed: turning sign-in on
-	// requires one. It is not a guess either, so it is not held against
-	// the client.
+	// An empty password cannot succeed: requiring a password needs one. It
+	// is not a guess either, so it is not held against the client.
 	if password == "" {
-		return "", ErrInvalid
+		return "", "", ErrInvalid
 	}
-	if !same(username, user) || !same(password, pass) {
+	role := ""
+	switch {
+	case same(password, p.Admin):
+		role = Admin
+	case p.Viewer != "" && same(password, p.Viewer):
+		role = Viewer
+	default:
 		if wait := s.miss(client, now); wait > 0 {
-			return "", &LockedError{Wait: wait}
+			return "", "", &LockedError{Wait: wait}
 		}
-		return "", ErrInvalid
+		return "", "", ErrInvalid
 	}
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		return "", err
+		return "", "", err
 	}
 	token := hex.EncodeToString(buf)
 	s.mu.Lock()
@@ -114,12 +150,12 @@ func (s *Service) Login(client, username, password string) (string, error) {
 			delete(s.tokens, old)
 		}
 	}
-	s.tokens[token] = tokenRec{exp: now.Add(tokenLife), cred: sum}
+	s.tokens[token] = tokenRec{exp: now.Add(tokenLife), role: role, cred: credential(p, role)}
 	s.mu.Unlock()
-	return token, nil
+	return token, role, nil
 }
 
-// miss records a wrong sign-in and returns how long the client is locked
+// miss records a wrong password and returns how long the client is locked
 // out, which is zero for the first few.
 func (s *Service) miss(client string, now time.Time) time.Duration {
 	s.mu.Lock()
@@ -165,34 +201,35 @@ func (s *Service) forgetOldest(now time.Time) {
 	}
 }
 
-// Valid reports whether token may call protected routes.
-// Changing the password invalidates tokens issued earlier.
-func (s *Service) Valid(token string) bool {
-	enabled, sum, _, _ := s.current()
-	if !enabled {
-		return true
+// Valid reports whether token may call protected routes, and with which
+// role. With no password required, anyone is an admin. Changing a password
+// ends the tokens issued for it, and only those.
+func (s *Service) Valid(token string) (string, bool) {
+	p := s.creds()
+	if !p.Required {
+		return Admin, true
 	}
 	if token == "" {
-		return false
+		return "", false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, ok := s.tokens[token]
-	if !ok || s.now().After(rec.exp) || rec.cred != sum {
+	if !ok || s.now().After(rec.exp) || rec.cred != credential(p, rec.role) {
 		delete(s.tokens, token)
-		return false
+		return "", false
 	}
-	return true
+	return rec.role, true
 }
 
-func (s *Service) current() (enabled bool, sum [32]byte, username, password string) {
-	enabled, username, password = s.creds()
-	flag := "0"
-	if enabled {
-		flag = "1"
+// credential is the fingerprint of the password for a role. Removing the
+// viewer password changes it, so viewer tokens end with it.
+func credential(p Passwords, role string) [32]byte {
+	password := p.Admin
+	if role == Viewer {
+		password = p.Viewer
 	}
-	sum = sha256.Sum256([]byte(flag + "\n" + username + "\n" + password))
-	return enabled, sum, username, password
+	return sha256.Sum256([]byte(role + "\n" + password))
 }
 
 func same(a, b string) bool {

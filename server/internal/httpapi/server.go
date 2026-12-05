@@ -133,7 +133,10 @@ func New(layout Layout) (*Server, error) {
 		restart:   make(chan struct{}),
 	}
 	s.Updates = newUpdates(layout, dataAbs, dash, s.requestRestart)
-	s.Auth = auth.New(store.Auth)
+	s.Auth = auth.New(func() auth.Passwords {
+		required, admin, viewer := store.Auth()
+		return auth.Passwords{Required: required, Admin: admin, Viewer: viewer}
+	})
 	s.Remote, err = remote.New(remote.Options{
 		File:    filepath.Join(dataAbs, "remote.json"),
 		Relay:   layout.Relay,
@@ -244,19 +247,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("GET /api/ping", s.authed(s.ping))
 	mux.HandleFunc("GET /api/config", s.authed(s.getConfig))
-	mux.HandleFunc("PUT /api/config", s.authed(s.setConfig))
+	mux.HandleFunc("PUT /api/config", s.admin(s.setConfig))
 	mux.HandleFunc("GET /api/info", s.authed(s.info))
-	mux.HandleFunc("GET /api/logs", s.authed(s.logs))
+	mux.HandleFunc("GET /api/logs", s.admin(s.logs))
 	mux.HandleFunc("GET /api/wifi", s.authed(s.wifiStatus))
-	mux.HandleFunc("POST /api/wifi/scan", s.authed(s.wifiScan))
-	mux.HandleFunc("POST /api/wifi/join", s.authed(s.wifiJoin))
-	mux.HandleFunc("POST /api/wifi/ap", s.authed(s.wifiAccessPoint))
+	mux.HandleFunc("POST /api/wifi/scan", s.admin(s.wifiScan))
+	mux.HandleFunc("POST /api/wifi/join", s.admin(s.wifiJoin))
+	mux.HandleFunc("POST /api/wifi/ap", s.admin(s.wifiAccessPoint))
 	mux.HandleFunc("GET /api/storage", s.authed(s.storage))
 	mux.HandleFunc("GET /api/files", s.authed(s.listFiles))
-	mux.HandleFunc("POST /api/files/mkdir", s.authed(s.mkdir))
-	mux.HandleFunc("POST /api/files/rename", s.authed(s.rename))
-	mux.HandleFunc("POST /api/files/delete", s.authed(s.delete))
-	mux.HandleFunc("PUT /api/files/upload", s.authed(s.upload))
+	mux.HandleFunc("POST /api/files/mkdir", s.admin(s.mkdir))
+	mux.HandleFunc("POST /api/files/rename", s.admin(s.rename))
+	mux.HandleFunc("POST /api/files/delete", s.admin(s.delete))
+	mux.HandleFunc("PUT /api/files/upload", s.admin(s.upload))
 	mux.HandleFunc("GET /api/stream", s.authed(s.stream))
 	mux.HandleFunc("GET /api/audio/info", s.authed(s.audioInfo))
 	mux.HandleFunc("GET /api/videos", s.authed(s.listVideos))
@@ -266,47 +269,47 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/videos/poster", s.authed(s.videoPoster))
 	mux.HandleFunc("GET /api/videos/progress", s.authed(s.videoProgress))
 	mux.HandleFunc("POST /api/videos/progress", s.authed(s.videoProgress))
-	mux.HandleFunc("POST /api/videos/audio", s.authed(s.switchVideoAudio))
-	mux.HandleFunc("POST /api/videos/convert", s.authed(s.convertVideo))
-	mux.HandleFunc("POST /api/videos/retry", s.authed(s.retryVideo))
-	mux.HandleFunc("POST /api/videos/pause", s.authed(s.pauseVideo))
-	mux.HandleFunc("POST /api/videos/resume", s.authed(s.resumeVideo))
-	mux.HandleFunc("POST /api/videos/priority", s.authed(s.prioritizeVideo))
-	mux.HandleFunc("POST /api/videos/delete", s.authed(s.deleteVideo))
-	mux.HandleFunc("POST /api/videos/rename", s.authed(s.renameVideo))
-	mux.HandleFunc("POST /api/videos/metadata", s.authed(s.refreshVideo))
-	mux.HandleFunc("POST /api/videos/group/delete", s.authed(s.deleteVideoGroup))
-	mux.HandleFunc("POST /api/videos/group/rename", s.authed(s.renameVideoGroup))
-	mux.HandleFunc("POST /api/videos/group/metadata", s.authed(s.refreshVideoGroup))
-	mux.HandleFunc("GET /api/torrents", s.authed(s.listTorrents))
-	mux.HandleFunc("POST /api/torrents/search", s.authed(s.startTorrentSearch))
-	mux.HandleFunc("GET /api/torrents/search", s.authed(s.torrentSearchResults))
-	mux.HandleFunc("POST /api/torrents/stage", s.authed(s.stageTorrent))
-	mux.HandleFunc("POST /api/torrents/begin", s.authed(s.beginTorrent))
-	mux.HandleFunc("POST /api/torrents/discard", s.authed(s.discardTorrent))
-	mux.HandleFunc("POST /api/torrents/add", s.authed(s.addTorrent))
-	mux.HandleFunc("POST /api/torrents/priority", s.authed(s.prioritizeTorrent))
-	mux.HandleFunc("POST /api/torrents/control", s.authed(s.controlTorrent))
+	mux.HandleFunc("POST /api/videos/audio", s.admin(s.switchVideoAudio))
+	mux.HandleFunc("POST /api/videos/convert", s.admin(s.convertVideo))
+	mux.HandleFunc("POST /api/videos/retry", s.admin(s.retryVideo))
+	mux.HandleFunc("POST /api/videos/pause", s.admin(s.pauseVideo))
+	mux.HandleFunc("POST /api/videos/resume", s.admin(s.resumeVideo))
+	mux.HandleFunc("POST /api/videos/priority", s.admin(s.prioritizeVideo))
+	mux.HandleFunc("POST /api/videos/delete", s.admin(s.deleteVideo))
+	mux.HandleFunc("POST /api/videos/rename", s.admin(s.renameVideo))
+	mux.HandleFunc("POST /api/videos/metadata", s.admin(s.refreshVideo))
+	mux.HandleFunc("POST /api/videos/group/delete", s.admin(s.deleteVideoGroup))
+	mux.HandleFunc("POST /api/videos/group/rename", s.admin(s.renameVideoGroup))
+	mux.HandleFunc("POST /api/videos/group/metadata", s.admin(s.refreshVideoGroup))
+	mux.HandleFunc("GET /api/torrents", s.admin(s.listTorrents))
+	mux.HandleFunc("POST /api/torrents/search", s.admin(s.startTorrentSearch))
+	mux.HandleFunc("GET /api/torrents/search", s.admin(s.torrentSearchResults))
+	mux.HandleFunc("POST /api/torrents/stage", s.admin(s.stageTorrent))
+	mux.HandleFunc("POST /api/torrents/begin", s.admin(s.beginTorrent))
+	mux.HandleFunc("POST /api/torrents/discard", s.admin(s.discardTorrent))
+	mux.HandleFunc("POST /api/torrents/add", s.admin(s.addTorrent))
+	mux.HandleFunc("POST /api/torrents/priority", s.admin(s.prioritizeTorrent))
+	mux.HandleFunc("POST /api/torrents/control", s.admin(s.controlTorrent))
 	mux.HandleFunc("GET /api/update", s.authed(s.updateStatus))
-	mux.HandleFunc("POST /api/update/check", s.authed(s.updateCheck))
-	mux.HandleFunc("POST /api/update/install", s.authed(s.updateInstall))
-	mux.HandleFunc("POST /api/update/system", s.authed(s.updateSystem))
-	mux.HandleFunc("POST /api/restart", s.authed(s.restartDevice))
-	mux.HandleFunc("POST /api/shutdown", s.authed(s.shutDownDevice))
+	mux.HandleFunc("POST /api/update/check", s.admin(s.updateCheck))
+	mux.HandleFunc("POST /api/update/install", s.admin(s.updateInstall))
+	mux.HandleFunc("POST /api/update/system", s.admin(s.updateSystem))
+	mux.HandleFunc("POST /api/restart", s.admin(s.restartDevice))
+	mux.HandleFunc("POST /api/shutdown", s.admin(s.shutDownDevice))
 	mux.HandleFunc("GET /api/tv", s.authed(s.tvStatus))
 	mux.HandleFunc("POST /api/tv/play", s.authed(s.tvPlay))
 	mux.HandleFunc("POST /api/tv/control", s.authed(s.tvControl))
 	mux.HandleFunc("GET /api/tv/wallpaper", s.authed(s.tvWallpaper))
-	mux.HandleFunc("POST /api/tv/wallpaper", s.authed(s.setTVWallpaper))
-	mux.HandleFunc("POST /api/tv/wallpaper/reset", s.authed(s.resetTVWallpaper))
-	mux.HandleFunc("POST /api/tv/wallpaper/folder", s.authed(s.setTVPictures))
+	mux.HandleFunc("POST /api/tv/wallpaper", s.admin(s.setTVWallpaper))
+	mux.HandleFunc("POST /api/tv/wallpaper/reset", s.admin(s.resetTVWallpaper))
+	mux.HandleFunc("POST /api/tv/wallpaper/folder", s.admin(s.setTVPictures))
 	mux.HandleFunc("GET /api/remote", s.authed(s.remoteStatus))
-	mux.HandleFunc("POST /api/remote", s.authed(s.localOnly(s.setRemote)))
-	mux.HandleFunc("POST /api/remote/pairing", s.authed(s.localOnly(s.remotePairing)))
-	mux.HandleFunc("POST /api/remote/unlink", s.authed(s.localOnly(s.remoteUnlink)))
-	mux.HandleFunc("GET /api/remote/guests", s.authed(s.localOnly(s.remoteCouch)))
-	mux.HandleFunc("POST /api/remote/guests", s.authed(s.localOnly(s.remoteSeat)))
-	mux.HandleFunc("POST /api/remote/guests/remove", s.authed(s.localOnly(s.remoteUnseat)))
+	mux.HandleFunc("POST /api/remote", s.admin(s.localOnly(s.setRemote)))
+	mux.HandleFunc("POST /api/remote/pairing", s.admin(s.localOnly(s.remotePairing)))
+	mux.HandleFunc("POST /api/remote/unlink", s.admin(s.localOnly(s.remoteUnlink)))
+	mux.HandleFunc("GET /api/remote/guests", s.admin(s.localOnly(s.remoteCouch)))
+	mux.HandleFunc("POST /api/remote/guests", s.admin(s.localOnly(s.remoteSeat)))
+	mux.HandleFunc("POST /api/remote/guests/remove", s.admin(s.localOnly(s.remoteUnseat)))
 	if s.Dashboard != "" {
 		mux.Handle("GET /", s.dashboard())
 	}
@@ -413,8 +416,9 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 
 // ping is what the dashboard asks every few seconds to see that the server
 // is still there and still accepts its token.
-func (s *Server) ping(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+func (s *Server) ping(w http.ResponseWriter, r *http.Request) {
+	role, _ := s.role(r)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "role": role})
 }
 
 func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
@@ -431,7 +435,11 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Config.Merge(patch); err != nil {
 		if errors.Is(err, config.ErrPasswordRequired) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Set a password before turning sign-in on"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Set an admin password before requiring one"})
+			return
+		}
+		if errors.Is(err, config.ErrSamePassword) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "The viewer password has to differ from the admin password"})
 			return
 		}
 		slog.Error("⚙️ save config failed", "err", err)
@@ -442,16 +450,18 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.Config.Public())
 }
 
+// login takes a password and answers with a token and the role it gives.
+// A dashboard from before there were two passwords also sends a username,
+// which is not looked at.
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Username string `json:"username"`
 		Password string `json:"password"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid credentials"})
 		return
 	}
-	token, err := s.Auth.Login(clientIP(r), body.Username, body.Password)
+	token, role, err := s.Auth.Login(clientIP(r), body.Password)
 	var locked *auth.LockedError
 	switch {
 	case errors.As(err, &locked):
@@ -461,21 +471,26 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		if seconds < 1 {
 			seconds = 1
 		}
-		slog.Warn("🔑 login locked", "user", body.Username, "client", clientIP(r), "wait_seconds", seconds)
+		slog.Warn("🔑 login locked", "client", clientIP(r), "wait_seconds", seconds)
 		w.Header().Set("Retry-After", strconv.Itoa(seconds))
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many attempts", "retryAfter": seconds})
 		return
 	case err != nil:
 		if body.Password != "" {
-			slog.Warn("🔑 login failed", "user", body.Username, "client", clientIP(r))
+			slog.Warn("🔑 login failed", "client", clientIP(r))
 		}
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
 	if token != "" {
-		slog.Info("🔑 login", "user", body.Username, "client", clientIP(r))
+		slog.Info("🔑 login", "role", role, "client", clientIP(r))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"token": token})
+	// The role a person gets through the relay can be less than the
+	// password's: it is the lesser of the two.
+	if remote.Via(r) {
+		role = auth.Lesser(role, remote.Role(r))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": token, "role": role})
 }
 
 func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
@@ -486,23 +501,47 @@ func (s *Server) snapshot() system.Snapshot {
 	return s.Host.Collect()
 }
 
-func (s *Server) allowed(r *http.Request) bool {
-	enabled, _, _ := s.Config.Auth()
-	if !enabled {
-		return true
+// role is what the person behind a request may do: auth.Admin or
+// auth.Viewer. Without a password required, everyone here is an admin.
+// With one, it is the role of the password their token came from. Through
+// the relay, it is also no more than the role the relay gave them: their
+// device's owner is an admin, and a guest on the couch is what the owner
+// made them. The second value is false for a request without a valid token.
+func (s *Server) role(r *http.Request) (string, bool) {
+	role, ok := s.Auth.Valid(tokenFrom(r))
+	if !ok {
+		return "", false
 	}
-	return s.Auth.Valid(tokenFrom(r))
+	if remote.Via(r) {
+		role = auth.Lesser(role, remote.Role(r))
+	}
+	return role, true
 }
 
+// authed lets anyone in who may use the dashboard: an admin or a viewer.
 func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.allowed(r) {
+		if _, ok := s.role(r); !ok {
 			slog.Warn("🔑 unauthorized", "path", r.URL.Path, "client", clientIP(r))
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
 		next(w, r)
 	}
+}
+
+// admin lets only an admin in. It is for what changes the device: its
+// settings, its files and library, downloads, updates, and switching it
+// off. A viewer may watch and listen, here and on the TV.
+func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
+	return s.authed(func(w http.ResponseWriter, r *http.Request) {
+		if role, _ := s.role(r); role != auth.Admin {
+			slog.Warn("🔑 not an admin", "path", r.URL.Path, "client", clientIP(r))
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Only an admin can do that"})
+			return
+		}
+		next(w, r)
+	})
 }
 
 func (s *Server) recover(next http.Handler) http.Handler {
