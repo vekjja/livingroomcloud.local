@@ -4,6 +4,10 @@
 // looked up by. When a download folder has no videos left its leftover
 // torrent files go with it.
 //
+// Drives adds download folders and shelves on other disks, such as a USB
+// drive. They are listed with the rest while the drive is plugged in, and a
+// new video can be saved to one of them instead of Shelf.
+//
 // A browser's <video> element plays only some files. One it cannot play is
 // converted, and the original deleted. With OnDemand that waits until a
 // browser asks for the video: until then it stays as it arrived, which a TV
@@ -226,6 +230,15 @@ type Library struct {
 	// OnDemand leaves a video a browser cannot play as it arrived, and
 	// converts it when Convert is called for it.
 	OnDemand bool
+	// Drives says which folders on other disks the library uses as well.
+	// A drive can be unplugged at any time, so it is asked before each scan.
+	// Nil means there are none.
+	Drives func() Places
+
+	// places is the last answer from Drives. It has a lock of its own
+	// because it is read while mu is held.
+	placesMu sync.Mutex
+	places   Places
 
 	mu          sync.Mutex
 	entries     map[string]*entry
@@ -238,8 +251,8 @@ type Library struct {
 	scanned  bool
 	summary  string
 	noFFmpeg bool
-	// notes is the last list of unconverted videos written to the shelf.
-	notes string
+	// notes is the last list of unconverted videos written to each shelf.
+	notes map[string]string
 }
 
 // UseServices connects the movie catalog and OMDb when the values are set.
@@ -863,7 +876,10 @@ func relocateVideo(src, dst string) error {
 }
 
 func (l *Library) removeLibraryFolder(dir string) {
-	root := filepath.Clean(l.Shelf)
+	root := filepath.Clean(l.shelfOf(dir))
+	if root == "." {
+		root = filepath.Clean(l.Shelf)
+	}
 	if root == "" || root == "." {
 		root = filepath.Clean(l.Root)
 	}
@@ -1389,47 +1405,66 @@ func (l *Library) scan(ctx context.Context) {
 	}
 	var files []found
 	var leftovers []string
-	l.sweepParts(l.Root)
-	l.sweepParts(l.Shelf)
-	err := filepath.WalkDir(l.Root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if path == l.Root {
-				return err
+	l.refreshPlaces()
+	for _, root := range l.roots() {
+		l.sweepParts(root)
+	}
+	for _, shelf := range l.shelves() {
+		l.sweepParts(shelf)
+	}
+	// A name already found in another download folder keeps that file.
+	taken := map[string]bool{}
+	walk := func(root string) error {
+		return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				if path == root {
+					return err
+				}
+				return nil
 			}
-			return nil
-		}
-		name := d.Name()
-		if path != l.Root && (strings.HasPrefix(name, ".") || d.IsDir() && isPartialDir(name)) {
-			if d.IsDir() {
-				return filepath.SkipDir
+			name := d.Name()
+			if path != root && (strings.HasPrefix(name, ".") || d.IsDir() && isPartialDir(name)) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
 			}
-			return nil
-		}
-		if d.IsDir() || isSample(name) {
-			return nil
-		}
-		if !extensions[strings.ToLower(filepath.Ext(path))] {
-			if _, ok := videoStem(name); ok {
-				leftovers = append(leftovers, path)
+			if d.IsDir() || isSample(name) {
+				return nil
 			}
+			if !extensions[strings.ToLower(filepath.Ext(path))] {
+				if _, ok := videoStem(name); ok {
+					leftovers = append(leftovers, path)
+				}
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			virtual := l.virtualOf(path)
+			if taken[virtual] {
+				return nil
+			}
+			taken[virtual] = true
+			files = append(files, found{
+				full:    path,
+				virtual: virtual,
+				stamp:   stampOf(info),
+				size:    info.Size(),
+				mod:     info.ModTime(),
+			})
 			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		files = append(files, found{
-			full:    path,
-			virtual: l.virtualOf(path),
-			stamp:   stampOf(info),
-			size:    info.Size(),
-			mod:     info.ModTime(),
 		})
-		return nil
-	})
-	if err != nil {
+	}
+	if err := walk(l.Root); err != nil {
 		slog.Warn("🎬 video scan failed", "root", l.Root, "err", err)
 		return
+	}
+	for _, root := range l.currentPlaces().Roots {
+		if err := walk(root); err != nil {
+			slog.Warn("🎬 could not read a download folder on a drive", "root", root, "err", err)
+		}
 	}
 	if missing := !HasFFmpeg(); missing != l.noFFmpeg {
 		l.noFFmpeg = missing
@@ -1876,7 +1911,12 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 	}
 	l.mu.Unlock()
 	shared := map[string]int{}
-	folderArt := posterHashes(l.Shelf)
+	folderArt := map[string]bool{}
+	for _, shelf := range l.shelves() {
+		for sum := range posterHashes(shelf) {
+			folderArt[sum] = true
+		}
+	}
 	sums := map[string]string{}
 	for _, video := range videos {
 		sum := hashFile(posterBeside(video.full))
@@ -1967,7 +2007,15 @@ func (l *Library) scanShelf() {
 		notes = l.loadNotes()
 	}
 	originals := l.pairShelf()
-	_ = filepath.WalkDir(l.Shelf, func(path string, d fs.DirEntry, err error) error {
+	for _, shelf := range l.shelves() {
+		l.scanOneShelf(shelf, notes, originals)
+	}
+}
+
+// scanOneShelf lists the videos on one shelf. A name already listed from
+// another shelf keeps that video.
+func (l *Library) scanOneShelf(shelf string, notes map[string]note, originals shelfPairs) {
+	_ = filepath.WalkDir(shelf, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !extensions[strings.ToLower(filepath.Ext(path))] {
 			return nil
 		}
@@ -2321,13 +2369,15 @@ func (e *entry) libraryExt() string {
 
 // destinationAs is destination for a file of another kind, such as ".mkv".
 func (l *Library) destinationAs(full string, rel release, ext string) string {
+	// A new video goes to the chosen shelf. One already on a shelf, being
+	// converted or renamed, stays on the shelf it is on.
 	base := l.Root
-	parentRoot := l.Root
+	parentRoot := l.rootOf(full)
 	if l.Shelf != "" {
-		base = l.Shelf
+		base = l.target()
 	}
-	if l.onShelf(full) {
-		parentRoot = l.Shelf
+	if shelf := l.shelfOf(full); shelf != "" {
+		base, parentRoot = shelf, shelf
 	}
 	parent, err := filepath.Rel(parentRoot, filepath.Dir(full))
 	relDir := ""
@@ -2473,7 +2523,7 @@ func (l *Library) removeDownload(original string) {
 		return
 	}
 	dir := filepath.Dir(original)
-	root := filepath.Clean(l.Root)
+	root := filepath.Clean(l.rootOf(original))
 	for {
 		dir = filepath.Clean(dir)
 		if dir == root || !strings.HasPrefix(dir, root+string(os.PathSeparator)) {
@@ -2525,14 +2575,16 @@ func (l *Library) Poster(virtual string) (string, error) {
 		return "", fs.ErrNotExist
 	}
 	rel := strings.TrimPrefix(virtual, strings.TrimRight(l.Virtual, "/")+"/")
-	full := filepath.Join(l.Shelf, filepath.FromSlash(rel))
-	if !l.onShelf(full) {
-		return "", fs.ErrNotExist
+	for _, shelf := range l.shelves() {
+		full := filepath.Join(shelf, filepath.FromSlash(rel))
+		if !inside(shelf, full) {
+			continue
+		}
+		if _, err := os.Stat(full); err == nil {
+			return full, nil
+		}
 	}
-	if _, err := os.Stat(full); err != nil {
-		return "", err
-	}
-	return full, nil
+	return "", fs.ErrNotExist
 }
 
 func (l *Library) posterVirtual(video string) string {
@@ -3053,10 +3105,126 @@ func (l *Library) sharesFolder(video string) bool {
 }
 
 func (l *Library) onShelf(full string) bool {
+	return l.shelfOf(full) != ""
+}
+
+// Places is the folders on other disks, such as a USB drive, that the
+// library uses as well as Root and Shelf.
+type Places struct {
+	// Roots are download folders, watched like Root.
+	Roots []string
+	// Shelves hold saved videos, listed like Shelf.
+	Shelves []string
+	// Target is the shelf a new video is saved to. Empty means Shelf.
+	Target string
+}
+
+// refreshPlaces asks Drives again. A target that is not one of the shelves
+// becomes one, so what is saved there is listed.
+func (l *Library) refreshPlaces() {
+	if l.Drives == nil {
+		return
+	}
+	p := l.Drives()
+	seen := map[string]bool{filepath.Clean(l.Root): true}
+	if l.Shelf != "" {
+		seen[filepath.Clean(l.Shelf)] = true
+	}
+	tidy := func(dirs []string) []string {
+		var out []string
+		for _, dir := range dirs {
+			if dir == "" {
+				continue
+			}
+			dir = filepath.Clean(dir)
+			if !seen[dir] {
+				seen[dir] = true
+				out = append(out, dir)
+			}
+		}
+		return out
+	}
+	next := Places{Roots: tidy(p.Roots)}
+	target := ""
+	if p.Target != "" {
+		target = filepath.Clean(p.Target)
+	}
+	shelves := p.Shelves
+	if target != "" {
+		shelves = append([]string{target}, shelves...)
+	}
+	next.Shelves = tidy(shelves)
+	if target != "" && l.Shelf != "" && !samePath(target, l.Shelf) {
+		next.Target = target
+	}
+	l.placesMu.Lock()
+	changed := fmt.Sprint(next) != fmt.Sprint(l.places)
+	l.places = next
+	l.placesMu.Unlock()
+	if changed {
+		slog.Info("💽 video folders on drives", "downloads", next.Roots, "shelves", next.Shelves, "new videos to", next.Target)
+	}
+}
+
+func (l *Library) currentPlaces() Places {
+	l.placesMu.Lock()
+	defer l.placesMu.Unlock()
+	return l.places
+}
+
+// roots is Root and the download folders on other disks.
+func (l *Library) roots() []string {
+	return append([]string{l.Root}, l.currentPlaces().Roots...)
+}
+
+// shelves is Shelf and the shelves on other disks. Without a Shelf there
+// are none.
+func (l *Library) shelves() []string {
 	if l.Shelf == "" {
+		return nil
+	}
+	return append([]string{l.Shelf}, l.currentPlaces().Shelves...)
+}
+
+// shelfOf is the shelf that holds full, or "" when none does.
+func (l *Library) shelfOf(full string) string {
+	for _, shelf := range l.shelves() {
+		if inside(shelf, full) {
+			return shelf
+		}
+	}
+	return ""
+}
+
+// rootOf is the download folder that holds full: one on a drive, or Root.
+func (l *Library) rootOf(full string) string {
+	for _, root := range l.currentPlaces().Roots {
+		if inside(root, full) {
+			return root
+		}
+	}
+	return l.Root
+}
+
+// target is the shelf a new video is saved to.
+func (l *Library) target() string {
+	if t := l.currentPlaces().Target; t != "" {
+		return t
+	}
+	return l.Shelf
+}
+
+// Wake asks for a scan now, after the folders the library uses changed.
+func (l *Library) Wake() {
+	l.poke()
+}
+
+// inside reports whether full is dir or below it.
+func inside(dir, full string) bool {
+	if dir == "" {
 		return false
 	}
-	rel, err := filepath.Rel(l.Shelf, full)
+	rel, err := filepath.Rel(dir, full)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
@@ -3312,9 +3480,9 @@ func (l *Library) prune(keep map[string]bool) {
 }
 
 func (l *Library) virtualOf(full string) string {
-	base := l.Root
-	if l.onShelf(full) {
-		base = l.Shelf
+	base := l.rootOf(full)
+	if shelf := l.shelfOf(full); shelf != "" {
+		base = shelf
 	}
 	rel, err := filepath.Rel(base, full)
 	if err != nil || strings.HasPrefix(rel, "..") {

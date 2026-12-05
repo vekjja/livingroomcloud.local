@@ -4,6 +4,7 @@ package system
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -36,6 +37,7 @@ func collectMounts() []rawMount {
 			total:  total,
 			used:   used,
 			free:   free,
+			usb:    usbDevice(source),
 		})
 	}
 	return out
@@ -52,4 +54,17 @@ func usageFrom(bsize, blocks, bavail uint64) (total, used, free uint64) {
 	}
 	used = total - free
 	return total, used, free
+}
+
+// usbDevice reports whether a disk such as /dev/sda1 hangs off a USB port.
+// Its place in /sys says so: the path to the disk goes through the USB bus.
+func usbDevice(source string) bool {
+	if !strings.HasPrefix(source, "/dev/") {
+		return false
+	}
+	if real, err := filepath.EvalSymlinks(source); err == nil {
+		source = real
+	}
+	sys, err := filepath.EvalSymlinks(filepath.Join("/sys/class/block", filepath.Base(source)))
+	return err == nil && strings.Contains(sys, "/usb")
 }

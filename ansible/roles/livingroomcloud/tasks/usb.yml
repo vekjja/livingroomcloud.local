@@ -1,0 +1,87 @@
+# USB drives: mounted at /media/<label> as they are plugged in, so they show
+# up in the file browser, and can be picked in Settings › Storage for
+# downloads and saved videos.
+#
+# udev starts livingroom-usb@<device>.service for each USB partition with a
+# filesystem on it, and systemd stops it when the drive is pulled out or the
+# machine shuts down. /usr/local/sbin/livingroom-usb does the mounting.
+
+- name: Mount USB drives
+  become: true
+  block:
+    # ntfsfix clears the mark Windows leaves on an NTFS drive that was not
+    # ejected, which otherwise keeps it from being written to. The kernel
+    # reads FAT, exFAT, NTFS, and Linux filesystems by itself.
+    - name: Install the drive tools
+      ansible.builtin.apt:
+        name:
+          - exfatprogs
+          - ntfs-3g
+        state: present
+        install_recommends: false
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install the USB drive helper
+      ansible.builtin.copy:
+        src: livingroom-usb.sh
+        dest: /usr/local/sbin/livingroom-usb
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the USB drive unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/livingroom-usb@.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=USB drive %i for Living Room Cloud
+          # Stopped, and so unmounted, when the drive goes away.
+          BindsTo=dev-%i.device
+          After=dev-%i.device
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          Environment=LIVINGROOM_USER={{ ansible_facts.user_id }}
+          ExecStart=/usr/local/sbin/livingroom-usb mount %i
+          ExecStop=/usr/local/sbin/livingroom-usb unmount %i
+          TimeoutSec=2min
+      register: livingroom_usb_unit
+
+    - name: Install the USB drive rule
+      ansible.builtin.copy:
+        dest: /etc/udev/rules.d/90-livingroom-usb.rules
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # A USB drive with a filesystem on it is mounted for Living Room
+          # Cloud. See /usr/local/sbin/livingroom-usb.
+          #
+          # The drive is found by where it is plugged in: somewhere above it
+          # is a USB port. ID_BUS does not say so for every drive, as a USB
+          # enclosure that passes ATA commands through is called "ata".
+          # The EFI system partition a Mac or a PC puts on a drive is not
+          # mounted: it holds boot files, not anything to watch or keep.
+          ACTION!="remove", SUBSYSTEM=="block", SUBSYSTEMS=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{UDISKS_IGNORE}!="1", ENV{ID_PART_ENTRY_TYPE}!="c12a7328-f81f-11d2-ba4b-00a0c93ec93b", ENV{ID_PART_ENTRY_TYPE}!="0xef", TAG+="systemd", ENV{SYSTEMD_WANTS}+="livingroom-usb@%k.service"
+      register: livingroom_usb_rule
+
+    - name: Load the USB drive unit
+      when: livingroom_usb_unit.changed
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Load the USB drive rule
+      when: livingroom_usb_rule.changed
+      ansible.builtin.command: udevadm control --reload-rules
+      changed_when: true
+
+    # A drive that was plugged in before the rule existed is mounted now.
+    - name: Mount the drives already plugged in
+      when: livingroom_usb_rule.changed or livingroom_usb_unit.changed
+      ansible.builtin.command: udevadm trigger --action=add --subsystem-match=block
+      changed_when: true

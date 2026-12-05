@@ -444,6 +444,7 @@ function App() {
 
       <Container
         ref={headerRef}
+        data-app-chrome=""
         disableGutters
         maxWidth={false}
         sx={{
