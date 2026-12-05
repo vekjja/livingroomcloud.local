@@ -205,6 +205,8 @@ type recordList struct {
 	del   func(string)
 	rows  map[string]Record
 	watch map[string]int
+	// seen is the videos recorded as watched.
+	seen map[string]time.Time
 }
 
 func (r recordList) Save(_ context.Context, rec Record) error {
@@ -258,6 +260,23 @@ func (r recordList) Positions(context.Context) (map[string]WatchMark, error) {
 		out[path] = WatchMark{Seconds: seconds}
 	}
 	return out, nil
+}
+
+func (r recordList) MarkWatched(_ context.Context, path string) error {
+	if r.seen != nil {
+		r.seen[path] = time.Now()
+	}
+	if r.watch != nil {
+		delete(r.watch, path)
+	}
+	return nil
+}
+
+func (r recordList) Watched(context.Context) (map[string]time.Time, error) {
+	if r.seen == nil {
+		return map[string]time.Time{}, nil
+	}
+	return r.seen, nil
 }
 
 func (r recordList) Relocate(_ context.Context, from, to string) error {
@@ -1507,5 +1526,54 @@ func run(t *testing.T, name string, args ...string) {
 	t.Helper()
 	if out, err := exec.Command(name, args...).CombinedOutput(); err != nil {
 		t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+	}
+}
+
+func TestFinishedIsPastNinetySixPercentOrInTheLastSeconds(t *testing.T) {
+	cases := []struct {
+		seconds, duration float64
+		want              bool
+	}{
+		{0, 6000, false},
+		{5700, 6000, false}, // 95%
+		{5760, 6000, false}, // exactly 96% is not past it
+		{5761, 6000, true},  // just past
+		{5990, 6000, true},  // the last seconds
+		{6000, 6000, true},  // the end
+		{45, 60, false},     // a short clip, three quarters in
+		{50, 60, true},      // a short clip, its last ten seconds
+		{3000, 0, false},    // a video whose length is not known
+	}
+	for _, c := range cases {
+		if got := Finished(c.seconds, c.duration); got != c.want {
+			t.Errorf("Finished(%v of %v) = %v, want %v", c.seconds, c.duration, got, c.want)
+		}
+	}
+}
+
+func TestMarkWatchedClearsTheResumePoint(t *testing.T) {
+	catalog := recordList{watch: map[string]int{}, seen: map[string]time.Time{}}
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.Catalog = catalog
+	ctx := context.Background()
+	if err := lib.RememberWatch(ctx, "/Videos/Film.mp4", 1200); err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.MarkWatched(ctx, "/Videos/Film.mp4"); err != nil {
+		t.Fatal(err)
+	}
+	if at, _ := lib.Watch(ctx, "/Videos/Film.mp4"); at != 0 {
+		t.Fatalf("a watched video still has a resume point at %d", at)
+	}
+	seen, err := lib.WatchedAll(ctx)
+	if err != nil || seen["/Videos/Film.mp4"].IsZero() {
+		t.Fatalf("watched = %v, %v", seen, err)
+	}
+	// Started again, it is something to continue, and still watched.
+	if err := lib.RememberWatch(ctx, "/Videos/Film.mp4", 30); err != nil {
+		t.Fatal(err)
+	}
+	if seen, _ := lib.WatchedAll(ctx); seen["/Videos/Film.mp4"].IsZero() {
+		t.Fatal("starting a watched video again forgot that it was watched")
 	}
 }

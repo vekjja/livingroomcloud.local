@@ -14,6 +14,17 @@ export const requestPairing = () => apiJson("/api/remote/pairing", { method: "PO
 
 export const unlinkRemote = () => apiJson("/api/remote/unlink", { method: "POST", timeoutMs: 20000 });
 
+// The couch: the people the owner lets open this dashboard from
+// livingroom.cloud, by the address of their Google account. It answers
+// { guests, max }, and is read and changed on the device's own network only.
+export const fetchCouch = () => apiJson("/api/remote/guests", { timeoutMs: 20000 });
+
+export const seatGuest = (email) =>
+  apiJson("/api/remote/guests", { method: "POST", body: JSON.stringify({ email }), timeoutMs: 20000 });
+
+export const unseatGuest = (email) =>
+  apiJson("/api/remote/guests/remove", { method: "POST", body: JSON.stringify({ email }), timeoutMs: 20000 });
+
 // What the switch row says under its label.
 export function remoteSummary(status) {
   if (!status) return "Checking…";

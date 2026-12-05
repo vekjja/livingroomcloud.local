@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -33,6 +34,9 @@ type fakeRelay struct {
 	name      string
 	linked    bool
 	tunnels   int
+	// guests is the couch, and noCouch a relay from before there was one.
+	guests  []string
+	noCouch bool
 	// minVersion, when set, is the oldest device release this relay serves.
 	minVersion string
 }
@@ -102,6 +106,40 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		f.linked = false
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/v1/device/guests", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := f.prove(w, r); !ok {
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		refuse := func(status int, reason string) {
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": reason})
+		}
+		email := r.URL.Query().Get("email")
+		switch {
+		case f.noCouch:
+			http.NotFound(w, r)
+			return
+		case !f.linked:
+			refuse(http.StatusConflict, "Link this device to an account first")
+			return
+		case r.Method == http.MethodPost && !strings.Contains(email, "@"):
+			refuse(http.StatusUnprocessableEntity, "That is not an email address")
+			return
+		case r.Method == http.MethodPost:
+			f.guests = append(f.guests, email)
+		case r.Method == http.MethodDelete:
+			kept := []string{}
+			for _, guest := range f.guests {
+				if guest != email {
+					kept = append(kept, guest)
+				}
+			}
+			f.guests = kept
+		}
+		_ = json.NewEncoder(w).Encode(Couch{Guests: f.guests, Max: 20})
 	})
 	f.server = httptest.NewServer(mux)
 	t.Cleanup(func() {
@@ -402,4 +440,56 @@ func TestSaysWhenTheRelayWantsANewerDevice(t *testing.T) {
 	relay.minVersion = ""
 	relay.mu.Unlock()
 	waitFor(t, "the device to come online", func() bool { return c.Status(ctx).State == StateOnline })
+}
+
+func TestTheCouch(t *testing.T) {
+	relay := newFakeRelay(t)
+	c := newClient(t, relay, filepath.Join(t.TempDir(), "remote.json"))
+	ctx := context.Background()
+
+	// With remote access off there is nobody to ask.
+	if _, err := c.GetCouch(ctx); !errors.Is(err, ErrOff) {
+		t.Fatalf("the couch while off: %v", err)
+	}
+	if err := c.SetEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+
+	// A device nobody owns has no couch, and is told why in words.
+	var refused *Refused
+	if _, err := c.GetCouch(ctx); !errors.As(err, &refused) || refused.Message != "Link this device to an account first" {
+		t.Fatalf("the couch of an unlinked device: %v", err)
+	}
+	relay.mu.Lock()
+	relay.linked = true
+	relay.mu.Unlock()
+
+	couch, err := c.GetCouch(ctx)
+	if err != nil || len(couch.Guests) != 0 || couch.Guests == nil || couch.Max != 20 {
+		t.Fatalf("an empty couch: %+v, %v", couch, err)
+	}
+	if _, err := c.Seat(ctx, "  "); !errors.As(err, &refused) {
+		t.Fatalf("seating nobody: %v", err)
+	}
+	if _, err := c.Seat(ctx, "not an address"); !errors.As(err, &refused) || refused.Message != "That is not an email address" {
+		t.Fatalf("seating something that is not an address: %v", err)
+	}
+	// An address with a plus in it arrives as it was typed.
+	couch, err = c.Seat(ctx, " ann+tv@example.com ")
+	if err != nil || len(couch.Guests) != 1 || couch.Guests[0] != "ann+tv@example.com" {
+		t.Fatalf("seating a guest: %+v, %v", couch, err)
+	}
+	couch, err = c.Unseat(ctx, "ann+tv@example.com")
+	if err != nil || len(couch.Guests) != 0 {
+		t.Fatalf("unseating a guest: %+v, %v", couch, err)
+	}
+
+	// A relay from before there was a couch says nothing useful. The device
+	// says what that means.
+	relay.mu.Lock()
+	relay.noCouch = true
+	relay.mu.Unlock()
+	if _, err := c.GetCouch(ctx); !errors.Is(err, ErrNoCouch) {
+		t.Fatalf("an older relay: %v", err)
+	}
 }

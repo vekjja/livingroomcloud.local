@@ -111,6 +111,9 @@
           SupplementaryGroups={{ ['video', 'render', 'audio'] | select('in', ansible_facts.getent_group) | join(' ') }}
           # /run/livingroom-tv holds the socket the server talks to mpv on.
           RuntimeDirectory=livingroom-tv
+          # /var/lib/livingroom-tv holds the resolution chosen in the
+          # dashboard. The server runs as the same user and writes it.
+          StateDirectory=livingroom-tv
           TTYPath=/dev/tty1
           StandardInput=tty
           StandardOutput=journal

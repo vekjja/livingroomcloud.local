@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"livingroom.cloud/server/internal/tv"
+	"livingroom.cloud/server/internal/videos"
 )
 
 // newTV prepares the remote control for the screen plugged into the device.
@@ -32,6 +33,10 @@ func (s *Server) newTV(layout Layout) *tv.Player {
 	}
 	player.Splash = splash
 	player.Wallpaper = filepath.Join(s.Data, "tv", "wallpaper.jpg")
+	player.ModeFile = tv.DefaultModeFile
+	player.SlidesFile = filepath.Join(s.Data, "tv", "pictures.json")
+	// A folder of pictures is any folder the file browser can open.
+	player.Folder = s.resolve
 	return player
 }
 
@@ -46,10 +51,7 @@ const (
 // tvWallpaper serves what the TV shows while nothing plays, for the preview
 // in Settings: the wallpaper, or the logo.
 func (s *Server) tvWallpaper(w http.ResponseWriter, r *http.Request) {
-	file := s.TV.Splash
-	if s.TV.Status(r.Context()).Wallpaper != 0 {
-		file = s.TV.Wallpaper
-	}
+	file := s.TV.Picture()
 	if file == "" {
 		http.NotFound(w, r)
 		return
@@ -105,12 +107,13 @@ func (s *Server) resetTVWallpaper(w http.ResponseWriter, r *http.Request) {
 }
 
 // tvFile is the file on disk for a path the dashboard asked the TV to play.
-// A video goes out as the library holds it, the same file a browser gets.
+// A video goes out as it arrived when the library still has that file, and
+// as the MP4 a browser gets otherwise.
 func (s *Server) tvFile(kind, path string) (string, error) {
 	path = strings.TrimSpace(path)
 	full := ""
 	if kind == tv.KindVideo && s.Videos != nil {
-		full, _ = s.Videos.Source(path)
+		full, _ = s.Videos.TVSource(path)
 	}
 	if full == "" {
 		var err error
@@ -133,17 +136,20 @@ func (s *Server) tvProgress(path string, seconds, duration float64, finished boo
 	if s.Videos == nil || path == "" {
 		return
 	}
-	if !finished && duration > 0 && seconds >= duration-10 {
-		finished = true
-	}
-	at := int(seconds)
-	if finished {
-		at = 0
-	} else if at < 1 {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// Watched to the end, or as good as: it is recorded as watched and is
+	// no longer something to continue.
+	if finished || videos.Finished(seconds, duration) {
+		if err := s.Videos.MarkWatched(ctx, path); err != nil {
+			slog.Debug("📺 could not record what the TV played as watched", "path", path, "err", err)
+		}
+		return
+	}
+	at := int(seconds)
+	if at < 1 {
+		return
+	}
 	if err := s.Videos.RememberWatch(ctx, path, at); err != nil {
 		slog.Debug("📺 could not save the TV's watch position", "path", path, "err", err)
 	}
@@ -193,4 +199,24 @@ func (s *Server) tvRefused(w http.ResponseWriter, err error) {
 		message = string(problem)
 	}
 	writeJSON(w, status, map[string]string{"error": message})
+}
+
+// setTVPictures chooses a folder on the device whose pictures the idle TV
+// shows, and how they follow each other. An empty folder turns that off.
+func (s *Server) setTVPictures(w http.ResponseWriter, r *http.Request) {
+	var req tv.Slideshow
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "The TV did not understand that"})
+		return
+	}
+	if err := s.TV.SetSlideshow(r.Context(), req); err != nil {
+		var problem tv.Problem
+		if errors.As(err, &problem) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": string(problem)})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "The setting could not be saved"})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.TV.Status(r.Context()))
 }

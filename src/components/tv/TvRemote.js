@@ -21,6 +21,7 @@ import ClosedCaptionRoundedIcon from "@mui/icons-material/ClosedCaptionRounded";
 import ExpandLessRoundedIcon from "@mui/icons-material/ExpandLessRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import Forward10RoundedIcon from "@mui/icons-material/Forward10Rounded";
+import HdRoundedIcon from "@mui/icons-material/HdRounded";
 import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import RepeatOneRoundedIcon from "@mui/icons-material/RepeatOneRounded";
@@ -39,6 +40,7 @@ import { ArtTile } from "../modules/music/musicUi";
 import { tvPress, useTvHosted, useTvStatus } from "../../utils/tv";
 import { useTvControls } from "./useTvControls";
 import { useTvMedia } from "./tvMedia";
+import TvResolutionMenu, { canChooseResolution, resolutionLabel } from "./TvResolutionMenu";
 
 const MUTED = "rgba(255, 255, 255, 0.62)";
 const REPEAT_NEXT = { off: "all", all: "one", one: "off" };
@@ -78,6 +80,7 @@ export default function TvRemote() {
   const [open, setOpen] = useState(false);
   const [audioMenu, setAudioMenu] = useState(null);
   const [subMenu, setSubMenu] = useState(null);
+  const [modeMenu, setModeMenu] = useState(null);
   const controls = useTvControls(status);
   const hosted = useTvHosted();
   const shown = useTvMedia(status);
@@ -241,6 +244,15 @@ export default function TvRemote() {
                   <ClosedCaptionRoundedIcon />
                 </RemoteButton>
               ) : null}
+              {canChooseResolution(status) && !music ? (
+                <RemoteButton
+                  label={`Resolution${status.display ? `: ${resolutionLabel(status.display)}` : ""}`}
+                  active={Boolean(status.mode)}
+                  onClick={(event) => setModeMenu(event.currentTarget)}
+                >
+                  <HdRoundedIcon />
+                </RemoteButton>
+              ) : null}
             </Box>
           </Box>
         ) : null}
@@ -307,6 +319,7 @@ export default function TvRemote() {
         </Box>
       </Box>
 
+      <TvResolutionMenu status={status} anchor={modeMenu} onClose={() => setModeMenu(null)} menuProps={menuProps} />
       <Menu anchorEl={audioMenu} open={Boolean(audioMenu)} onClose={() => setAudioMenu(null)} {...menuProps}>
         {audios.map((track) => (
           <MenuItem

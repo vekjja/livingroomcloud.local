@@ -11,6 +11,9 @@ mpv=/usr/bin/mpv
 conf=/etc/livingroom/tv.conf
 socket=/run/livingroom-tv/mpv.sock
 console=/dev/tty1
+# The resolution picked in the dashboard, such as 1920x1080. The server
+# writes it here and ends mpv, and the unit starts this script again.
+chosen=/var/lib/livingroom-tv/mode
 
 # The keyboard does nothing from here on. In this mode the kernel hands key
 # presses on without acting on them, so Ctrl+Alt+F2 opens no other console
@@ -55,15 +58,16 @@ if knows drm-device && [ -e "/dev/dri/$card" ]; then
     set -- "$@" "--drm-device=/dev/dri/$card"
 fi
 
-# A 4K screen is driven at 1080p unless tv.conf sets drm-mode. A Pi drops
-# frames when it has to scale every picture to 4K.
-if ! grep -qs '^[[:space:]]*drm-mode[[:space:]]*=' "$conf"; then
-    width=$(head -n 1 "$screen/modes" 2>/dev/null)
-    width=${width%%x*}
-    case "$width" in '' | *[!0-9]*) width=0 ;; esac
-    if [ "$width" -gt 1920 ] && grep -qsx '1920x1080' "$screen/modes"; then
-        set -- "$@" "--drm-mode=1920x1080"
-    fi
+# The screen is driven at the resolution it asks for. One picked in the
+# dashboard comes first, as long as this screen offers it: a choice made for
+# another TV is not forced on this one. tv.conf may set drm-mode as well.
+mode=""
+if [ -r "$chosen" ]; then
+    mode=$(head -n 1 "$chosen" | tr -cd '0-9x')
+fi
+if [ -n "$mode" ] && grep -qsx "$mode" "$screen/modes"; then
+    echo "livingroom-tv: at $mode, as chosen in the dashboard"
+    set -- "$@" "--drm-mode=$mode"
 fi
 
 # mpv's own on-screen tools are for a keyboard, and each one takes memory.

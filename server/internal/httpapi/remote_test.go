@@ -49,6 +49,8 @@ func TestRemoteAccessIsSwitchedFromTheLocalNetworkOnly(t *testing.T) {
 		{"/api/remote", `{"enabled":true}`},
 		{"/api/remote/pairing", ""},
 		{"/api/remote/unlink", ""},
+		{"/api/remote/guests", `{"email":"mallory@example.com"}`},
+		{"/api/remote/guests/remove", `{"email":"ann@example.com"}`},
 	} {
 		if rec := call(http.MethodPost, change.path, change.body); rec.Code != http.StatusForbidden {
 			t.Errorf("POST %s through the relay: %d, want 403", change.path, rec.Code)
@@ -56,6 +58,19 @@ func TestRemoteAccessIsSwitchedFromTheLocalNetworkOnly(t *testing.T) {
 	}
 	if s.Remote.Status(t.Context()).Enabled {
 		t.Fatal("remote access was turned on through the relay")
+	}
+	// Who is on the couch is not shown to somebody looking in from outside.
+	if rec := call(http.MethodGet, "/api/remote/guests", ""); rec.Code != http.StatusForbidden {
+		t.Errorf("GET /api/remote/guests through the relay: %d, want 403", rec.Code)
+	}
+	// At home, with remote access off, the couch says to turn it on.
+	res, err = http.Get(base + "/api/remote/guests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("the couch while remote access is off: %d, want 409", res.StatusCode)
 	}
 }
 
