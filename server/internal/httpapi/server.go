@@ -71,6 +71,9 @@ type Server struct {
 	PowerOff func(ctx context.Context) error
 	// Disks finds the disks the file browser may open. Tests replace it.
 	Disks func() []system.Disk
+	// USBPower says whether the board is short of power for USB drives.
+	// Tests replace it.
+	USBPower func() system.USBPower
 
 	stop        context.CancelFunc
 	stopped     chan struct{}
@@ -128,6 +131,7 @@ func New(layout Layout) (*Server, error) {
 		Reboot:    rebootHost,
 		PowerOff:  powerOffHost,
 		Disks:     func() []system.Disk { return system.Discover(system.Home()) },
+		USBPower:  system.ReadUSBPower,
 		stop:      stop,
 		stopped:   make(chan struct{}),
 		restart:   make(chan struct{}),
@@ -155,6 +159,10 @@ func New(layout Layout) (*Server, error) {
 		return nil, err
 	}
 	s.refreshDisks()
+	if s.Videos != nil {
+		// Download folders and video shelves on USB drives.
+		s.Videos.Drives = s.drivePlaces
+	}
 	s.TV = s.newTV(layout)
 	if s.Torrents != nil && s.Videos != nil {
 		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
@@ -262,6 +270,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/wifi/join", s.admin(s.wifiJoin))
 	mux.HandleFunc("POST /api/wifi/ap", s.admin(s.wifiAccessPoint))
 	mux.HandleFunc("GET /api/storage", s.authed(s.storage))
+	mux.HandleFunc("GET /api/drives", s.authed(s.listDrives))
 	mux.HandleFunc("GET /api/files", s.authed(s.listFiles))
 	mux.HandleFunc("POST /api/files/mkdir", s.admin(s.mkdir))
 	mux.HandleFunc("POST /api/files/rename", s.admin(s.rename))
@@ -440,6 +449,15 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "The settings could not be read"})
 		return
 	}
+	_, storageChanged := patch["storage"]
+	if storageChanged {
+		checked, err := s.checkStorage(patch["storage"])
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		patch["storage"] = checked
+	}
 	if err := s.Config.Merge(patch); err != nil {
 		if errors.Is(err, config.ErrPasswordRequired) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Set an admin password before requiring one"})
@@ -454,6 +472,10 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("⚙️ config saved", "keys", len(patch))
+	if storageChanged && s.Videos != nil {
+		slog.Info("💽 storage chosen", "downloads", s.storageChoice().Downloads, "videos", s.storageChoice().Videos)
+		s.Videos.Wake()
+	}
 	writeJSON(w, http.StatusOK, s.Config.Public())
 }
 

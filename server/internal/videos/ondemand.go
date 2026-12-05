@@ -173,17 +173,19 @@ func (l *Library) pairShelf() shelfPairs {
 	}
 	mp4s := map[string]string{}
 	var others []string
-	_ = filepath.WalkDir(l.Shelf, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !extensions[strings.ToLower(filepath.Ext(path))] {
+	for _, shelf := range l.shelves() {
+		_ = filepath.WalkDir(shelf, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !extensions[strings.ToLower(filepath.Ext(path))] {
+				return nil
+			}
+			if strings.EqualFold(filepath.Ext(path), ".mp4") && !keptStem(path) {
+				mp4s[key(path)] = path
+			} else {
+				others = append(others, path)
+			}
 			return nil
-		}
-		if strings.EqualFold(filepath.Ext(path), ".mp4") && !keptStem(path) {
-			mp4s[key(path)] = path
-		} else {
-			others = append(others, path)
-		}
-		return nil
-	})
+		})
+	}
 	sort.Strings(others)
 	for _, path := range others {
 		mp4, ok := mp4s[key(path)]
@@ -222,27 +224,37 @@ type note struct {
 // The library is read from the shelf's file names when the server starts,
 // without opening each file. A name does not say whether a browser plays
 // the file, so the videos that are waiting to be converted are written
-// down here, in the shelf itself.
-func (l *Library) notesFile() string {
-	if l.Shelf == "" || samePath(l.Shelf, l.Root) {
+// down here, in the shelf itself. Each shelf has its own list, so a USB
+// drive's goes where the drive goes.
+func (l *Library) notesFile(shelf string) string {
+	if shelf == "" || samePath(shelf, l.Root) {
 		return ""
 	}
-	return filepath.Join(l.Shelf, ".unconverted.json")
+	return filepath.Join(shelf, ".unconverted.json")
 }
 
+// loadNotes reads the lists on every shelf there is.
 func (l *Library) loadNotes() map[string]note {
 	out := map[string]note{}
-	file := l.notesFile()
-	if file == "" {
+	if l.Shelf == "" || samePath(l.Shelf, l.Root) {
 		return out
 	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return out
-	}
-	if err := json.Unmarshal(data, &out); err != nil {
-		slog.Warn("🎬 could not read the list of unconverted videos", "file", file, "err", err)
-		return map[string]note{}
+	for _, shelf := range l.shelves() {
+		file := l.notesFile(shelf)
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		var one map[string]note
+		if err := json.Unmarshal(data, &one); err != nil {
+			slog.Warn("🎬 could not read the list of unconverted videos", "file", file, "err", err)
+			continue
+		}
+		for virtual, n := range one {
+			if _, ok := out[virtual]; !ok {
+				out[virtual] = n
+			}
+		}
 	}
 	return out
 }
@@ -260,23 +272,46 @@ func noted(notes map[string]note, virtual, full, stamp string) (bool, []string) 
 
 // saveNotes writes the list when it has changed.
 func (l *Library) saveNotes() {
-	file := l.notesFile()
-	if file == "" || !l.OnDemand {
+	if !l.OnDemand || l.Shelf == "" || samePath(l.Shelf, l.Root) {
+		return
+	}
+	shelves := l.shelves()
+	l.mu.Lock()
+	notes := map[string]map[string]note{}
+	for _, shelf := range shelves {
+		notes[shelf] = map[string]note{}
+	}
+	for virtual, e := range l.entries {
+		if !e.Convert || e.full == "" {
+			continue
+		}
+		if shelf := l.shelfOf(e.full); shelf != "" {
+			notes[shelf][virtual] = note{Stamp: e.stamp, Changes: e.Changes}
+		}
+	}
+	if l.notes == nil {
+		l.notes = map[string]string{}
+	}
+	l.mu.Unlock()
+	for _, shelf := range shelves {
+		l.saveShelfNotes(shelf, notes[shelf])
+	}
+}
+
+// saveShelfNotes writes one shelf's list when it has changed.
+func (l *Library) saveShelfNotes(shelf string, notes map[string]note) {
+	file := l.notesFile(shelf)
+	data, err := json.Marshal(notes)
+	if file == "" || err != nil {
 		return
 	}
 	l.mu.Lock()
-	notes := map[string]note{}
-	for virtual, e := range l.entries {
-		if e.Convert && e.full != "" && l.onShelf(e.full) {
-			notes[virtual] = note{Stamp: e.stamp, Changes: e.Changes}
-		}
-	}
+	same := string(data) == l.notes[shelf]
 	l.mu.Unlock()
-	data, err := json.Marshal(notes)
-	if err != nil || string(data) == l.notes {
+	if same {
 		return
 	}
-	if _, err := os.Stat(l.Shelf); err != nil {
+	if _, err := os.Stat(shelf); err != nil {
 		return
 	}
 	tmp := file + ".new"
@@ -287,5 +322,7 @@ func (l *Library) saveNotes() {
 		slog.Warn("🎬 could not save the list of unconverted videos", "file", file, "err", err)
 		return
 	}
-	l.notes = string(data)
+	l.mu.Lock()
+	l.notes[shelf] = string(data)
+	l.mu.Unlock()
 }

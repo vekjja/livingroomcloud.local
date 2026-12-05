@@ -152,7 +152,7 @@ export function SettingsNote({ tone = "muted", children }) {
         py: 1.25,
         fontSize: "0.8125rem",
         lineHeight: 1.45,
-        color: tone === "error" ? "error.main" : MUTED,
+        color: tone === "error" ? "error.main" : tone === "warning" ? "warning.main" : MUTED,
         textAlign: "left",
       }}
     >
