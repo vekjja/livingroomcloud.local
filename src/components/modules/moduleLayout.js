@@ -54,14 +54,6 @@ function writeJson(key, value) {
 const DEFAULT_MODULES = [];
 
 const EMPTY_DASHBOARD_KEY = "livingroom.emptyDashboard";
-const TOOLBAR_HOME_KEY = "livingroom.toolbarHome";
-const TOOLBAR_TYPES = new Set([
-  "musicPlayer",
-  "moviePlayer",
-  "videoLibrary",
-  "torrentDownloads",
-  "videoConversions",
-]);
 
 // The first visit starts with a clear dashboard. Cards added after that stay.
 function withEmptyDashboard(modules) {
@@ -78,24 +70,6 @@ function withEmptyDashboard(modules) {
     // This session still opens with no cards.
   }
   return [];
-}
-
-// Music, the library, downloads, and conversions live on the toolbar. Move
-// those cards off an existing dashboard once so their buttons show.
-function withToolbarHome(modules) {
-  let done = false;
-  try {
-    done = localStorage.getItem(TOOLBAR_HOME_KEY) === "1";
-  } catch {
-    done = false;
-  }
-  if (done) return modules;
-  try {
-    localStorage.setItem(TOOLBAR_HOME_KEY, "1");
-  } catch {
-    // The filtered list is still returned for this session.
-  }
-  return modules.filter((module) => !TOOLBAR_TYPES.has(module.type));
 }
 
 function withVideoLibrary(modules) {
@@ -143,12 +117,12 @@ export function rememberBrowserModules(modules) {
   writeJson(MODULES_KEY, { modules: Array.isArray(modules) ? modules : [] });
 }
 
-// A browser with nothing saved starts with an empty dashboard. Toolbar
-// buttons open music, the library, downloads, and conversions.
+// A browser with nothing saved starts with an empty desktop. The toolbar
+// opens each app in a window, and the windows left open are kept.
 export function adoptBrowserModules() {
   const stored = readBrowserModules();
   const base = stored
-    ? withToolbarHome(withVideoLibrary(withSystem(stored)))
+    ? withVideoLibrary(withSystem(stored))
     : DEFAULT_MODULES.map((module) => ({ ...module }));
   const modules = withEmptyDashboard(base);
   if (!stored || modules !== stored) rememberBrowserModules(modules);

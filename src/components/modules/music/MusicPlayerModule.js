@@ -28,7 +28,6 @@ import { notify } from "../../../utils/notify";
 import { tvPlay, useTvHost, useTvStatus } from "../../../utils/tv";
 import { Scrubber } from "../movie/PlayerControls";
 import { ArtTile, Equalizer, formatFileSize, formatTime, parseTrack, trackHue } from "./musicUi";
-import { useOpenToolbarView } from "../../toolbar/toolbarView";
 import { TvNowPlaying } from "../../tv/TvRemote";
 
 const MUTED = "rgba(255, 255, 255, 0.62)";
@@ -72,7 +71,6 @@ export default function MusicPlayerModule({
   onDelete,
   deviceOnline = true,
   onMusicPlaybackChange,
-  panel = false,
 }) {
   const moduleKey = config?.key;
   const owner = useRef({}).current;
@@ -116,7 +114,6 @@ export default function MusicPlayerModule({
   const lastVolumeRef = useRef(0.7);
   // The screen plugged into the device, when it has one.
   const tv = useTvStatus();
-  const toolbarView = useOpenToolbarView();
   const [sendingToTv, setSendingToTv] = useState(false);
 
   const shared = musicRefs();
@@ -576,18 +573,8 @@ export default function MusicPlayerModule({
   };
   musicHandoff.stop = stopStream;
 
-  const Frame = panel ? Box : Module;
-  const frameProps = panel
-    ? {
-        sx: {
-          display: "flex",
-          flexDirection: "column",
-          minHeight: 0,
-          height: "100%",
-          overflow: "hidden",
-        },
-      }
-    : {
+  const Frame = Module;
+  const frameProps = {
         onResize: (size) => onUpdate?.(moduleKey, resizedModule(size)),
         onToggleWide: () => onUpdate?.(moduleKey, { maximized: !config?.maximized }),
         moduleConfig: config,
@@ -600,10 +587,9 @@ export default function MusicPlayerModule({
   const playing = isPlaying && !isPaused;
   const hasTracks = musicFiles.length > 0;
   const musicOnTv = Boolean(tv?.available && tv.kind === "music");
-  // In its own toolbar view the player is in sight while that view is open;
-  // as a card, while it is not minimized or under a toolbar view.
-  const inSight = panel ? toolbarView === "music" : !config?.minimized && !toolbarView;
-  useTvHost(musicOnTv && inSight, "music");
+  // A minimized player is out of sight, so the remote docked at the bottom
+  // has the controls then.
+  useTvHost(musicOnTv && !config?.minimized, "music");
   const nowInfo = currentTrack ? parseTrack(currentTrack, root) : null;
   const shownTime = isSeekingRef.current && seekPreviewTime !== null ? seekPreviewTime : currentTime;
   const quiet = volume === 0;
@@ -1001,7 +987,6 @@ export default function MusicPlayerModule({
           fluid
           title={SECTIONS.music.title}
           icon={SECTIONS.music.icon}
-          hideTitle={panel}
         >
           <Box
             sx={{

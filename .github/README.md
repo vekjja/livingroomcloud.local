@@ -26,8 +26,9 @@ Plug in the Pi and open **`http://livingroomcloud.local`** from a phone, a
 laptop, or a TV browser. Everything runs on the device: no account, no
 subscription, and nothing leaves your network.
 
-The dashboard is a board of cards. Open the ones you use, drag and resize them,
-and the layout is remembered.
+On a computer the dashboard works like a desktop: each app opens in a window
+you can move, resize, minimize, and close. On a phone each app fills the
+screen, with tabs along the bottom.
 
 | You want to | Start here |
 | --- | --- |
@@ -83,6 +84,7 @@ same dashboard opens from anywhere. Nothing is opened on your router.
 
 Everything else is in [`docs/`](docs/README.md):
 
+- [The dashboard](docs/dashboard.md)
 - [Install on a Raspberry Pi](docs/install.md)
 - [Passwords](docs/passwords.md)
 - [Videos](docs/videos.md)

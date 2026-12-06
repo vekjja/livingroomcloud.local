@@ -1,0 +1,98 @@
+// The apps: everything the toolbar opens. Each one is a window on a computer
+// and a page on a phone, and each is a module of one type on the dashboard.
+
+import AutorenewIcon from "@mui/icons-material/Autorenew";
+import DescriptionIcon from "@mui/icons-material/Description";
+import DownloadingIcon from "@mui/icons-material/Downloading";
+import FolderOpenIcon from "@mui/icons-material/FolderOpen";
+import LibraryMusicIcon from "@mui/icons-material/LibraryMusic";
+import MovieIcon from "@mui/icons-material/Movie";
+import QueryStatsIcon from "@mui/icons-material/QueryStats";
+import SearchIcon from "@mui/icons-material/Search";
+import SettingsIcon from "@mui/icons-material/Settings";
+import VideoLibraryIcon from "@mui/icons-material/VideoLibrary";
+
+// id is the toolbar button's name, which the saved button order uses.
+// module is the dashboard module that is the app's window. admin marks what
+// a viewer does not get. activity names whose state colors the button.
+export const APPS = [
+  {
+    id: "player",
+    title: "Video Player",
+    short: "Player",
+    icon: MovieIcon,
+    activity: "video",
+    module: { type: "moviePlayer", name: "Video Player", videoDir: "/Videos" },
+  },
+  {
+    id: "library",
+    title: "Video Library",
+    short: "Library",
+    icon: VideoLibraryIcon,
+    module: { type: "videoLibrary", name: "Video Library", videoDir: "/Videos" },
+  },
+  {
+    id: "music",
+    title: "Music",
+    short: "Music",
+    icon: LibraryMusicIcon,
+    activity: "music",
+    module: { type: "musicPlayer", name: "Music", musicDir: "/Music" },
+  },
+  { id: "files", title: "Files", short: "Files", icon: FolderOpenIcon, module: { type: "files", name: "Files" } },
+  {
+    id: "search",
+    title: "Torrent Search",
+    short: "Search",
+    icon: SearchIcon,
+    admin: true,
+    module: { type: "torrents", name: "Torrents" },
+  },
+  {
+    id: "downloads",
+    title: "Downloads",
+    short: "Downloads",
+    icon: DownloadingIcon,
+    admin: true,
+    activity: "downloads",
+    module: { type: "torrentDownloads", name: "Downloads" },
+  },
+  {
+    id: "conversions",
+    title: "Conversions",
+    short: "Conversions",
+    icon: AutorenewIcon,
+    admin: true,
+    activity: "conversions",
+    module: { type: "videoConversions", name: "Video Conversions" },
+  },
+  { id: "logs", title: "Logs", short: "Logs", icon: DescriptionIcon, admin: true, module: { type: "logs", name: "Logs" } },
+  {
+    id: "system",
+    title: "System",
+    short: "System",
+    icon: QueryStatsIcon,
+    module: { type: "systemInfo", info: "system", name: "System" },
+  },
+  {
+    id: "deviceSettings",
+    title: "Settings",
+    short: "Settings",
+    icon: SettingsIcon,
+    module: { type: "settings", name: "Settings" },
+  },
+];
+
+/** isApp says whether a dashboard module is this app's window. */
+export function isApp(app, module) {
+  return Boolean(module) && module.type === app.module.type && (app.module.info == null || module.info === app.module.info);
+}
+
+/** appFor finds the app a module type belongs to. */
+export function appFor(type, info) {
+  return APPS.find((app) => app.module.type === type && (app.module.info == null || info == null || app.module.info === info)) || null;
+}
+
+// Apps that keep going out of sight: a song or a film carries on while
+// another app is in front, so on a phone these are kept, not closed.
+export const KEEPS_PLAYING = new Set(["musicPlayer", "moviePlayer"]);

@@ -2,43 +2,42 @@ import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 
 import { createPortal } from "react-dom";
 import IButton from "../common/IButton";
 import { Box, Card, CardContent, Typography } from "@mui/material";
-import CloseIcon from "@mui/icons-material/Close";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import CropSquareRoundedIcon from "@mui/icons-material/CropSquareRounded";
+import FilterNoneRoundedIcon from "@mui/icons-material/FilterNoneRounded";
+import RemoveRoundedIcon from "@mui/icons-material/RemoveRounded";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import SettingsIcon from "@mui/icons-material/Settings";
-import PhotoSizeSelectSmallIcon from "@mui/icons-material/PhotoSizeSelectSmall";
 import { MODULE_GUTTER, MODULE_SIZES, chromeForModule, frameSxForModule, moduleScrollbarSx } from "./moduleConfig";
 import SectionTitle from "../common/SectionTitle";
-import { ModuleLayoutContext } from "./moduleLayoutContext";
+import { titleBarSx } from "../common/InfoCard";
+import { ModuleLayoutContext, WindowContext } from "./moduleLayoutContext";
 import { ModuleActionsSlot } from "./moduleActionsContext";
 
-const FOOTER_ICON_SX = {
+// A window button: a 28px target around a small icon, like the buttons at
+// the corner of a window on a computer.
+const WINDOW_BUTTON_SX = {
   p: 0,
-  width: 16,
-  height: 16,
+  width: 28,
+  height: 28,
+  borderRadius: "8px",
+  color: "rgba(255, 255, 255, 0.72)",
   cursor: "pointer",
   "& .MuiSvgIcon-root": { fontSize: 16 },
+  "&:hover": { backgroundColor: "rgba(255, 255, 255, 0.1)", color: "#fff" },
 };
 
-const WINDOW_ICON_SX = {
-  ...FOOTER_ICON_SX,
-  color: "primary.main",
-  "& .MuiSvgIcon-root": { fontSize: 16, color: "primary.main" },
+const CLOSE_BUTTON_SX = {
+  ...WINDOW_BUTTON_SX,
+  "&:hover": { backgroundColor: "error.main", color: "#fff" },
 };
 
-// The icons stay 16px. The area that takes the click is 24px so the corner
-// controls are not a precision target.
-const HIT_AREA = {
-  "&::after": {
-    content: '""',
-    position: "absolute",
-    inset: -4,
-  },
-};
-
-const MIN_MODULE_WIDTH = 120;
-const MIN_MODULE_HEIGHT = 88;
-const RESIZE_EDGE = 14;
-const RESIZE_CORNER = 20;
+const MIN_MODULE_WIDTH = 280;
+const MIN_MODULE_HEIGHT = 180;
+// The strips along the edges that resize the window. They are thin, as a
+// window's content now reaches its border.
+const RESIZE_EDGE = 6;
+const RESIZE_CORNER = 14;
 const RESIZE_SKIP =
   "button, a, input, textarea, select, label, [role='button'], .MuiIconButton-root, .MuiSlider-root, .MuiSwitch-root, .MuiCheckbox-root";
 
@@ -172,9 +171,11 @@ export default function Module({
   const cardRef = useRef(null);
   const resizeRef = useRef(null);
   const layout = useContext(ModuleLayoutContext);
+  const desk = useContext(WindowContext);
+  // On a phone the app fills the screen: no frame, no window buttons.
+  const phone = desk.phone;
+  const front = moduleConfig?.key != null && desk.frontKey === moduleConfig.key;
   const [liveSize, setLiveSize] = useState(null);
-  const [touched, setTouched] = useState(false);
-  const [touchTick, setTouchTick] = useState(0);
   // The element at the right end of the title row that holds the window
   // buttons. A card with no title row keeps them in its top right corner.
   const [actionsSlot, setActionsSlot] = useState(null);
@@ -203,10 +204,12 @@ export default function Module({
     playback,
   });
 
+  // A double click on the title bar maximizes the window and puts it back.
   const handleDoubleClick = (event) => {
-    if (!onToggleWide) return;
+    if (!onToggleWide || phone) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
+    if (!target.closest(".window-titlebar")) return;
     if (
       target.closest(
         "[data-no-dnd], input, textarea, select, button, a, label, [role='button'], .MuiSlider-root, .MuiIconButton-root, .MuiSwitch-root, .MuiCheckbox-root"
@@ -219,7 +222,7 @@ export default function Module({
   };
 
   const startResize = (event, edge) => {
-    if (moduleConfig?.maximized) return;
+    if (moduleConfig?.maximized || phone) return;
     event.stopPropagation();
     event.preventDefault();
     const rect = cardRef.current?.getBoundingClientRect();
@@ -266,9 +269,10 @@ export default function Module({
       width = Math.max(MIN_MODULE_WIDTH, width + left);
       left = 0;
     }
-    if (drag.vertical && top < 0) {
-      height = Math.max(MIN_MODULE_HEIGHT, height + top);
-      top = 0;
+    // The top edge stops where the window meets the toolbar.
+    if (drag.vertical && top < -MODULE_GUTTER) {
+      height = Math.max(MIN_MODULE_HEIGHT, height + top + MODULE_GUTTER);
+      top = -MODULE_GUTTER;
     }
     const board = layout.boardWidth?.() || 0;
     if (drag.horizontal && board > 0) {
@@ -435,25 +439,6 @@ export default function Module({
     }
   }, [liveSize, moduleConfig]);
 
-  useEffect(() => {
-    if (!touched) return undefined;
-    const hide = setTimeout(() => setTouched(false), 6000);
-    const close = (event) => {
-      if (!cardRef.current?.contains(event.target)) setTouched(false);
-    };
-    document.addEventListener("pointerdown", close);
-    return () => {
-      clearTimeout(hide);
-      document.removeEventListener("pointerdown", close);
-    };
-  }, [touched, touchTick]);
-
-  const revealOnTouch = () => {
-    if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
-    setTouched(true);
-    setTouchTick((tick) => tick + 1);
-  };
-
   const userSized =
     liveSize != null ||
     (moduleConfig?.size === "custom" && Number(moduleConfig?.height) > 0);
@@ -482,10 +467,11 @@ export default function Module({
       }
     : null;
 
-  // Reconnect and settings first, then maximize, with close at the far right.
-  // They fade in when the card is hovered, focused, or touched.
-  const windowActions = (
-    <div className="module-actions" style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+  // Reconnect and settings first, then the three window buttons: minimize,
+  // maximize, and close at the far right. A phone has none of them: there
+  // the tabs along the bottom switch between apps.
+  const windowActions = phone ? null : (
+    <div className="module-actions" data-no-dnd="true" style={{ display: "flex", alignItems: "center", gap: 2 }}>
       {onReconnect && (
         <IButton
           onClick={(e) => {
@@ -496,7 +482,7 @@ export default function Module({
           Icon={reconnectIcon}
           color={reconnectColor}
           tooltipPlacement="bottom"
-          sx={{ ...FOOTER_ICON_SX, ...HIT_AREA }}
+          sx={WINDOW_BUTTON_SX}
         />
       )}
       {onSettings && (
@@ -507,7 +493,20 @@ export default function Module({
           tooltipPlacement="bottom"
           Icon={SettingsIcon}
           disabled={settingsDisabled}
-          sx={{ ...WINDOW_ICON_SX, ...HIT_AREA }}
+          sx={WINDOW_BUTTON_SX}
+        />
+      )}
+      {moduleConfig?.key != null && (
+        <IButton
+          onClick={(event) => {
+            event.stopPropagation();
+            desk.minimize(moduleConfig.key);
+          }}
+          tooltip="Minimize"
+          tooltipPlacement="bottom"
+          Icon={RemoveRoundedIcon}
+          color="inherit"
+          sx={WINDOW_BUTTON_SX}
         />
       )}
       {onToggleWide && (
@@ -518,18 +517,19 @@ export default function Module({
           }}
           tooltip={maximized ? "Restore" : "Maximize"}
           tooltipPlacement="bottom"
-          Icon={PhotoSizeSelectSmallIcon}
+          Icon={maximized ? FilterNoneRoundedIcon : CropSquareRoundedIcon}
           color="inherit"
-          sx={{ ...WINDOW_ICON_SX, ...HIT_AREA }}
+          sx={{ ...WINDOW_BUTTON_SX, "& .MuiSvgIcon-root": { fontSize: maximized ? 13 : 15 } }}
         />
       )}
       {onDelete && (
         <IButton
           color="inherit"
           onClick={onDelete}
-          label={closeLabel}
-          Icon={CloseIcon}
-          sx={{ ...WINDOW_ICON_SX, ...HIT_AREA }}
+          tooltip={closeLabel}
+          tooltipPlacement="bottom"
+          Icon={CloseRoundedIcon}
+          sx={CLOSE_BUTTON_SX}
         />
       )}
     </div>
@@ -538,13 +538,11 @@ export default function Module({
   return (
     <Card
       ref={cardRef}
-      className={["module-card", touched ? "module-touched" : "", liveSize ? "module-actions-live" : ""]
-        .filter(Boolean)
-        .join(" ")}
-      onClick={revealOnTouch}
+      className="module-card"
+      data-front={front ? "true" : undefined}
       onDoubleClick={handleDoubleClick}
       onPointerDownCapture={(event) => {
-        if (!onResize || maximized || event.button !== 0) return;
+        if (!onResize || maximized || phone || event.button !== 0) return;
         const target = event.target;
         if (!(target instanceof Element) || target.closest(RESIZE_SKIP)) return;
         const rect = cardRef.current?.getBoundingClientRect();
@@ -558,7 +556,7 @@ export default function Module({
           return;
         }
         const rect = cardRef.current?.getBoundingClientRect();
-        const edge = rect && onResize && !maximized ? resizeEdge(event.clientX, event.clientY, rect) : "";
+        const edge = rect && onResize && !maximized && !phone ? resizeEdge(event.clientX, event.clientY, rect) : "";
         event.currentTarget.style.cursor = resizeCursor(edge);
       }}
       onPointerLeave={(event) => {
@@ -571,41 +569,34 @@ export default function Module({
         if (resizeRef.current) endResize(event);
       }}
       sx={{
-        padding: "10px",
+        padding: 0,
         margin: "10px",
         border: "1px solid",
-        borderColor: "primary.main",
-        borderRadius: "5px",
-        backgroundColor: "secondary.light",
+        // The window in front wears the accent color. What is playing,
+        // downloading, or converting keeps its own, set by chrome below.
+        borderColor: front ? "primary.main" : "rgba(255, 255, 255, 0.14)",
+        borderRadius: "12px",
+        backgroundColor: "background.paper",
+        backgroundImage: "linear-gradient(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.05))",
+        boxShadow: front ? "0 18px 50px rgba(0, 0, 0, 0.6)" : "0 8px 24px rgba(0, 0, 0, 0.4)",
+        transition: "box-shadow 160ms ease, border-color 160ms ease",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
         position: "relative",
-        cursor: "grab",
         maxWidth: "100%",
         boxSizing: "border-box",
         overflow: "hidden",
         ...moduleScrollbarSx,
         "--module-scale": String(grow),
-        "&:active": {
-          cursor: "grabbing",
-        },
+        // The title bar is what moves the window.
+        "& .window-titlebar": { cursor: maximized || phone ? "default" : "grab" },
+        "& .window-titlebar:active": { cursor: maximized || phone ? "default" : "grabbing" },
         ...frame,
         ...chrome,
         ...(errorOutline ? { borderColor: "error.main" } : null),
         ...sx,
         ...(maximized ? null : liveFrame),
-        "@media (max-width: 599.95px)": {
-          margin: "10px 0",
-          padding: "10px",
-          borderRadius: "12px",
-          boxShadow: "0 10px 28px rgba(0, 0, 0, 0.28)",
-          // A width set on a wider screen is kept up to the width of the phone.
-          ...(Number(liveSize?.width) > 0 ||
-          (moduleConfig?.size === "custom" && Number(moduleConfig?.width) > 0)
-            ? { maxWidth: "100%", minWidth: 0 }
-            : { width: "100%", maxWidth: "100%", minWidth: 0 }),
-        },
         ...(flooredHeight > 0 && !maximized
           ? {
               minHeight: contentFloor,
@@ -622,6 +613,9 @@ export default function Module({
               minHeight: 0,
               maxHeight: "100%",
               margin: 0,
+              borderRadius: 0,
+              borderWidth: phone ? 0 : "1px 0 0",
+              boxShadow: "none",
             }
           : {
               minHeight: 0,
@@ -656,7 +650,9 @@ export default function Module({
         }}
       >
         {icon ? (
-          <SectionTitle icon={icon} title={title} actionsSlot={setActionsSlot} sx={{ mb: 1 }} />
+          <Box className="window-titlebar" sx={titleBarSx}>
+            <SectionTitle icon={icon} title={title} actionsSlot={setActionsSlot} />
+          </Box>
         ) : title ? (
           <Typography variant="body1" align="center" component="div">
             {title}
@@ -664,8 +660,8 @@ export default function Module({
         ) : null}
         <ModuleActionsSlot.Provider value={icon ? null : setActionsSlot}>{children}</ModuleActionsSlot.Provider>
       </CardContent>
-      {actionsSlot ? createPortal(windowActions, actionsSlot) : (
-        <div style={{ position: "absolute", right: 10, top: 10, height: 16, display: "flex", alignItems: "center", zIndex: 8 }}>
+      {!windowActions ? null : actionsSlot ? createPortal(windowActions, actionsSlot) : (
+        <div style={{ position: "absolute", right: 6, top: 6, height: 28, display: "flex", alignItems: "center", zIndex: 8 }}>
           {windowActions}
         </div>
       )}
@@ -674,7 +670,7 @@ export default function Module({
           {bottomContent}
         </div>
       ) : null}
-      {onResize && !maximized
+      {onResize && !maximized && !phone
         ? [
             ["n", { top: 0, left: RESIZE_CORNER, right: RESIZE_CORNER, height: RESIZE_EDGE }, "ns-resize"],
             ["s", { bottom: 0, left: RESIZE_CORNER, right: RESIZE_CORNER, height: RESIZE_EDGE }, "ns-resize"],

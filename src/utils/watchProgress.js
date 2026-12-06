@@ -229,7 +229,7 @@ export function markWatched(path) {
 }
 
 // clearWatchPosition forgets where a video was left, without saying it was
-// watched: it was stopped, or taken out of "Continue watching".
+// watched: it was taken out of "Continue watching".
 export function clearWatchPosition(path) {
   if (!path) return Promise.resolve();
   return store(path, 0).catch((err) => {

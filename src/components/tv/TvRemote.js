@@ -105,14 +105,14 @@ export default function TvRemote() {
     <Box
       component="section"
       aria-label="TV remote"
-      data-app-chrome=""
       ref={sectionRef}
       sx={{
         position: "fixed",
         left: 0,
         right: 0,
-        bottom: 0,
-        // Above the cards and a window (1300), below a message (1400).
+        // On a phone the tabs are along the bottom, and this sits on them.
+        bottom: "var(--app-tabbar-height, 0px)",
+        // Above the windows and a dialog (1300), below a message (1400).
         zIndex: 1350,
         boxSizing: "border-box",
         // Only the remote itself takes clicks. Around it, what is under it does.
@@ -200,7 +200,6 @@ function RemoteCard({ status, shown, embedded = false, phone = false }) {
                 bgcolor: "rgba(28, 30, 32, 0.98)",
                 borderTop: "1px solid rgba(255,255,255,0.1)",
                 boxShadow: "0 -6px 30px rgba(0,0,0,0.5)",
-                pb: "env(safe-area-inset-bottom, 0px)",
               }
             : {
                 maxWidth: 760,
