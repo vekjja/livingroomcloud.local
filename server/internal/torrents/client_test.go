@@ -888,3 +888,63 @@ func TestNotConfigured(t *testing.T) {
 		t.Fatal("search worked without qBittorrent")
 	}
 }
+
+func TestMoveBeforePutsADownloadWhereItWasDropped(t *testing.T) {
+	var tops []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[
+				{"hash":"a","name":"A","progress":0.4,"state":"pausedDL","priority":0},
+				{"hash":"b","name":"B","progress":0,"state":"pausedDL","priority":1},
+				{"hash":"c","name":"C","progress":0,"state":"pausedDL","priority":2}
+			]`)
+		case "/api/v2/torrents/topPrio":
+			_ = r.ParseForm()
+			tops = append(tops, r.PostForm.Get("hashes"))
+			_, _ = io.WriteString(w, "Ok.")
+		default:
+			_, _ = io.WriteString(w, "Ok.")
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "admin", "secret")
+	ctx := context.Background()
+	queue := func() string {
+		items, err := c.Downloads(ctx, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := ""
+		for _, item := range items {
+			out += item.Hash
+		}
+		return out
+	}
+	// The last one, dropped between the first two.
+	if err := c.MoveBefore(ctx, "c", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if got := queue(); got != "acb" {
+		t.Fatalf("queue = %s, want acb", got)
+	}
+	// The first one, dropped at the end.
+	if err := c.MoveBefore(ctx, "a", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := queue(); got != "cba" {
+		t.Fatalf("queue = %s, want cba", got)
+	}
+	// Dropped where it already is: nothing is sent.
+	tops = nil
+	if err := c.MoveBefore(ctx, "c", "b"); err != nil || len(tops) != 0 {
+		t.Fatalf("a move to the same place: %v, sent %v", err, tops)
+	}
+	if err := c.MoveBefore(ctx, "nope", "a"); err == nil {
+		t.Fatal("a move of a download not in the queue was accepted")
+	}
+}

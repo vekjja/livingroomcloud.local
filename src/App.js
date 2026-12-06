@@ -66,10 +66,6 @@ function App() {
   const [networkEnabled, setNetworkEnabled] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const watchSystemInfoRef = useRef(false);
-  const [settingsWantInfo, setSettingsWantInfo] = useState(false);
-  const onSystemInfoWatch = useCallback((open) => {
-    setSettingsWantInfo(Boolean(open));
-  }, []);
   // Asks the server now instead of at the next beat.
   const pokeRef = useRef(null);
   // "connecting", "connected", "reconnecting", or "offline".
@@ -400,10 +396,11 @@ function App() {
     }
   }, [applyConfig]);
 
-  const modulesWantInfo = (config?.modules || []).some(
-    (mod) => mod.type === "systemInfo"
+  // The System and Settings windows show what the device reports about
+  // itself, so it is read while one of them is showing.
+  const wantInfo = (config?.modules || []).some(
+    (mod) => (mod.type === "systemInfo" || mod.type === "settings") && !mod.minimized
   );
-  const wantInfo = modulesWantInfo || settingsWantInfo;
   watchSystemInfoRef.current = wantInfo;
 
   // Something started showing system info. Fetch it now, not at the next beat.
@@ -444,7 +441,6 @@ function App() {
 
       <Container
         ref={headerRef}
-        data-app-chrome=""
         disableGutters
         maxWidth={false}
         sx={{
@@ -470,8 +466,7 @@ function App() {
           height: "auto",
           px: 2,
           pt: "env(safe-area-inset-top)",
-          // Above an open view on a wider screen, as the toolbar is.
-          zIndex: { xs: 1000, sm: 1305 },
+          zIndex: 1000,
           textAlign: "center",
           display: "flex",
           alignItems: "center",
@@ -518,11 +513,6 @@ function App() {
             config={config}
             deviceOnline={serverOnline}
             serverStatus={serverStatus}
-            saveConfig={updateLocalConfig}
-            saveConfigToDevice={saveConfigFromButton}
-            onRefreshConfig={refreshConfigFromDevice}
-            onSystemInfoWatch={onSystemInfoWatch}
-            deviceInfo={deviceInfo}
             musicPlayback={musicPlaybackState}
             videoPlayback={videoPlaybackState}
           />
@@ -533,6 +523,7 @@ function App() {
           maxWidth={false}
           disableGutters
           sx={{
+            position: "relative",
             width: "100%",
             flex: "1 1 auto",
             minHeight: 0,
@@ -552,6 +543,7 @@ function App() {
               deviceOnline={serverOnline}
               deviceInfo={deviceInfo}
               onVideoPlaybackChange={setVideoPlaybackState}
+              onRefreshConfig={refreshConfigFromDevice}
             />
           </Suspense>
         </Container>

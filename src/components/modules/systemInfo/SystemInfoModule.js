@@ -532,14 +532,13 @@ export default function SystemInfoModule({
   deviceOnline = true,
   onDelete,
   onUpdate,
-  panel = false,
 }) {
   const info = module?.info;
   const section = SECTIONS[info];
   const title = section?.title || "System Info";
   const customSize = module?.size === "custom" && Number(module.width) > 0;
   const customHeight = module?.size === "custom" && Number(module.height) > 0;
-  const grow = panel || customHeight || Boolean(module?.maximized);
+  const grow = customHeight || Boolean(module?.maximized);
 
   let body = <EmptyNote>Unknown system info</EmptyNote>;
   if (!deviceInfo && deviceOnline) {
@@ -553,36 +552,11 @@ export default function SystemInfoModule({
   } else if (info === "storage") {
     body = <StorageBody deviceInfo={deviceInfo} />;
   } else if (info === "system") {
-    body = <SystemBody deviceInfo={deviceInfo} config={config} fill={!panel} bound={panel} grow={grow} />;
+    body = <SystemBody deviceInfo={deviceInfo} config={config} grow={grow} />;
   }
 
-  const Frame = panel ? Box : Module;
-  const frameProps = panel
-    ? {
-        sx: {
-          display: "flex",
-          flexDirection: "column",
-          flex: "1 1 auto",
-          alignSelf: "stretch",
-          minHeight: 0,
-          height: "100%",
-          overflow: "hidden",
-          "& > .MuiCard-root": {
-            flex: "1 1 auto",
-            display: "flex",
-            flexDirection: "column",
-            minHeight: 0,
-            height: "100%",
-            overflow: "hidden",
-          },
-          "& .MuiCardContent-root > .MuiBox-root": {
-            overflow: "hidden",
-            minHeight: 0,
-            flex: "1 1 auto",
-          },
-        },
-      }
-    : {
+  const Frame = Module;
+  const frameProps = {
         moduleConfig: module,
         online: deviceOnline,
         onDelete: () => onDelete(module.key),
@@ -612,14 +586,13 @@ export default function SystemInfoModule({
       <InfoCard
         embedded
         fluid
-        scale={!panel}
-        fit={info === "system" && !panel && !grow}
+        scale
+        fit={info === "system" && !grow}
         center={info !== "system"}
         hug={info !== "storage" && info !== "system"}
         minHeight="auto"
         title={title}
         icon={section?.icon}
-        hideTitle={panel}
       >
         {body}
       </InfoCard>

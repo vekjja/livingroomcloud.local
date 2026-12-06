@@ -12,10 +12,10 @@ and the music player for music. After **Play on the TV**, that browser keeps
 sending the videos you pick to the TV, also once the TV has stopped, until
 **Play here** brings them back to the browser.
 
-When that player is not in view, because it is minimized, closed, or under a
-window, the same controls float at the bottom of the dashboard instead. The
-player and the floating remote are never shown together. On a phone the same
-controls are also on the lock screen.
+When that player is not in view, because it is minimized or closed, or on a
+phone because another app is open, the same controls float at the bottom of
+the dashboard instead. The player and the floating remote are never shown
+together. On a phone the same controls are also on the lock screen.
 
 ## Setup
 

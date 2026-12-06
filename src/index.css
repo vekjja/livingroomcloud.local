@@ -36,53 +36,34 @@ textarea,
   textarea {
     font-size: 16px !important;
   }
-
-  .module-board {
-    margin-top: 0 !important;
-    padding-left: 10px !important;
-    padding-right: 10px !important;
-  }
 }
 
-/* Window controls sit on the content corners and stay above the card surface. */
-.module-actions {
-  pointer-events: none;
-}
-
-/* A tooltip wraps its button in a span. As plain text it sits a pixel lower
-   than the button beside it. */
+/* A tooltip wraps a window button in a span. As plain text it sits a pixel
+   lower than the button beside it. */
 .module-actions span[role="presentation"] {
   display: flex;
 }
 
-.module-actions * {
-  opacity: 0;
-  pointer-events: none;
-  cursor: pointer;
-  transition: opacity 160ms ease;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .module-card:hover .module-actions *,
-  .module-card:focus-within .module-actions *,
-  [data-module-key]:focus > .module-card .module-actions * {
+/* A window opens with a short rise, and comes back from the toolbar the same way. */
+@keyframes windowOpen {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
     opacity: 1;
-    pointer-events: auto;
+    transform: none;
   }
 }
 
-@media (hover: none), (pointer: coarse) {
-  .module-touched .module-actions *,
-  .module-card:focus-within .module-actions *,
-  [data-module-key]:focus > .module-card .module-actions * {
-    opacity: 1;
-    pointer-events: auto;
-  }
+.module-card {
+  animation: windowOpen 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.module-actions-live .module-actions * {
-  opacity: 1;
-  pointer-events: auto;
+@media (prefers-reduced-motion: reduce) {
+  .module-card {
+    animation: none;
+  }
 }
 
 /* Drag and Drop Styles for @dnd-kit/core */

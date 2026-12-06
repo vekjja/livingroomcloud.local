@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -1575,5 +1576,55 @@ func TestMarkWatchedClearsTheResumePoint(t *testing.T) {
 	}
 	if seen, _ := lib.WatchedAll(ctx); seen["/Videos/Film.mp4"].IsZero() {
 		t.Fatal("starting a watched video again forgot that it was watched")
+	}
+}
+
+func TestMoveBeforePutsAVideoWhereItWasDropped(t *testing.T) {
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	paths := []string{"/Videos/a.mkv", "/Videos/b.mkv", "/Videos/c.mkv", "/Videos/d.mkv"}
+	lib.entries = map[string]*entry{}
+	for i, path := range paths {
+		lib.entries[path] = &entry{Item: Item{Path: path, Status: Queued, Order: i + 1}}
+	}
+	order := func() string {
+		line := lib.priorityLineLocked()
+		sort.Slice(line, func(i, j int) bool { return line[i].Order < line[j].Order })
+		var names []string
+		for _, e := range line {
+			names = append(names, strings.TrimSuffix(strings.TrimPrefix(e.Path, "/Videos/"), ".mkv"))
+		}
+		return strings.Join(names, "")
+	}
+	for _, move := range []struct{ path, before, want string }{
+		{paths[3], paths[1], "adbc"}, // up, ahead of b
+		{paths[0], paths[2], "dbac"}, // down, ahead of c
+		{paths[3], "", "bacd"},       // to the end
+		{paths[2], paths[1], "cbad"}, // to the top
+	} {
+		if !lib.MoveBefore(move.path, move.before) {
+			t.Fatalf("MoveBefore(%s, %s) was refused", move.path, move.before)
+		}
+		if got := order(); got != move.want {
+			t.Fatalf("after moving %s before %q: %s, want %s", move.path, move.before, got, move.want)
+		}
+	}
+	if lib.MoveBefore("/Videos/nope.mkv", paths[0]) || lib.MoveBefore(paths[0], "/Videos/nope.mkv") || lib.MoveBefore(paths[0], paths[0]) {
+		t.Fatal("a move that names a video not in the queue was accepted")
+	}
+}
+
+func TestAVideoOnlyBeingFiledIsNotAConversion(t *testing.T) {
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.OnDemand = true
+	lib.entries = map[string]*entry{
+		"/Videos/filed.mkv":     {Item: Item{Path: "/Videos/filed.mkv", Status: Queued}, moveOnly: true},
+		"/Videos/stuck.mkv":     {Item: Item{Path: "/Videos/stuck.mkv", Status: Failed}, moveOnly: true},
+		"/Videos/unread.mkv":    {Item: Item{Path: "/Videos/unread.mkv", Status: Failed}},
+		"/Videos/converted.mkv": {Item: Item{Path: "/Videos/converted.mkv", Status: Queued}},
+	}
+	for _, item := range lib.Items() {
+		if want := item.Path != "/Videos/converted.mkv"; item.Filing != want {
+			t.Errorf("%s: filing = %v, want %v", item.Path, item.Filing, want)
+		}
 	}
 }

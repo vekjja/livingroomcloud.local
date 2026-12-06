@@ -21,13 +21,12 @@ export function MusicPlayerProvider({
   );
 }
 
-export function MusicPlayerSlot({ panel = false, config, onUpdate, onDelete }) {
+export function MusicPlayerSlot({ config, onUpdate, onDelete }) {
   const services = useContext(MusicServicesContext);
   if (!services) return null;
   return (
     <Suspense fallback={null}>
       <MusicPlayerModule
-        panel={panel}
         config={config}
         globalConfig={services.globalConfig}
         onUpdate={onUpdate}

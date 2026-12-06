@@ -6,11 +6,11 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  IconButton,
+  Skeleton,
+  Tooltip,
   Typography,
 } from "@mui/material";
-import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
-import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
-import VerticalAlignTopIcon from "@mui/icons-material/VerticalAlignTop";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
@@ -20,12 +20,12 @@ import ScheduleRoundedIcon from "@mui/icons-material/ScheduleRounded";
 import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
 import CloudDownloadOutlinedIcon from "@mui/icons-material/CloudDownloadOutlined";
 import SpeedRoundedIcon from "@mui/icons-material/SpeedRounded";
-import QueueRoundedIcon from "@mui/icons-material/QueueRounded";
 import {
   QueueAction,
   QueueEmpty,
-  QueueMenu,
   QueueRow,
+  SortableQueue,
+  SortableQueueItem,
   StatusPill,
   SummaryBar,
   SummaryStat,
@@ -37,6 +37,7 @@ import { SECTIONS } from "../../common/SectionTitle";
 import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { controlTorrent, fetchTorrents, prioritizeTorrent } from "../../../utils/torrents";
+import { downloadPaused } from "../../toolbar/activity";
 
 function resultName(name) {
   return String(name || "").replace(/\.[^./]+$/, "");
@@ -50,7 +51,8 @@ function speedLabel(bytes) {
 function downloadState(item) {
   if ((item.progress || 0) >= 1) return { tone: "done", label: "Done", icon: <CheckCircleRoundedIcon /> };
   if (item.stopped) return { tone: "waiting", label: "Stopped", icon: <StopRoundedIcon /> };
-  if (item.paused) return { tone: "paused", label: "Paused", icon: <PauseRoundedIcon /> };
+  // One that got part of the way and is not downloading now is paused too.
+  if (downloadPaused(item)) return { tone: "paused", label: "Paused", icon: <PauseRoundedIcon /> };
   if (!item.active) return { tone: "waiting", label: "Queued", icon: <ScheduleRoundedIcon /> };
   if (!(item.speed > 0)) return { tone: "active", label: "Connecting", icon: <DownloadRoundedIcon /> };
   return { tone: "active", label: "Downloading", icon: <DownloadRoundedIcon /> };
@@ -87,17 +89,22 @@ export default function TorrentDownloadsModule({
   deviceOnline = true,
   onDelete,
   onUpdate,
-  panel = false,
 }) {
   const [downloads, setDownloads] = useState([]);
+  // False until the list has been read once, so "No downloads" is only
+  // said when that is known.
+  const [loaded, setLoaded] = useState(false);
   const [configured, setConfigured] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [pendingRemove, setPendingRemove] = useState(null);
+  // The order a row was just dragged to, shown until the device confirms it.
+  const [dragOrder, setDragOrder] = useState(null);
 
   const load = async () => {
     const next = await fetchTorrents();
     setDownloads(next.items);
+    setLoaded(true);
     setConfigured(next.configured);
     if (!next.configured) setError(next.error || "qBittorrent is not configured");
     else setError("");
@@ -114,6 +121,7 @@ export default function TorrentDownloadsModule({
         if (!cancelled) {
           console.warn("🧲 Could not list downloads:", err?.message || err);
           setError(err?.message || "Could not list downloads");
+          setLoaded(true);
         }
       }
     };
@@ -125,14 +133,17 @@ export default function TorrentDownloadsModule({
     };
   }, [deviceOnline, downloads.length]);
 
-  const prioritize = async (hash, direction) => {
+  const moveBefore = async (hash, before, order) => {
     setError("");
+    setDragOrder(order);
     try {
-      await prioritizeTorrent(hash, direction);
+      await prioritizeTorrent(hash, "before", before);
       await load();
     } catch (err) {
       console.error("🧲 could not change download order:", err);
       setError(err?.message || "Could not change the download order");
+    } finally {
+      setDragOrder(null);
     }
   };
 
@@ -157,18 +168,30 @@ export default function TorrentDownloadsModule({
     await control(item.hash, "remove");
   };
 
+  const listed = dragOrder
+    ? [...downloads].sort((a, b) => {
+        const ai = dragOrder.indexOf(a.hash);
+        const bi = dragOrder.indexOf(b.hash);
+        return (ai < 0 ? dragOrder.length : ai) - (bi < 0 ? dragOrder.length : bi);
+      })
+    : downloads;
+
+  // One download runs at a time, so one control at the top starts and
+  // pauses it: the one that is running, or the paused one that holds the line.
+  const isRunning = (item) => item.active && !item.paused && !item.stopped;
+  const current = listed.find(isRunning) || listed.find(downloadPaused) || null;
+  const currentRunning = Boolean(current) && isRunning(current);
+  const currentName = current ? releaseName(current.name).title || resultName(current.name) : "";
+
   const totalSpeed = downloads.reduce(
     (sum, item) => sum + (item.active && !item.paused && !item.stopped ? Number(item.speed) || 0 : 0),
     0
   );
   const activeCount = downloads.filter((item) => item.active && !item.paused && !item.stopped).length;
-  const waitingCount = downloads.filter((item) => !item.active && !item.paused && !item.stopped && (item.progress || 0) < 1).length;
 
   const customSize = module?.size === "custom" && Number(module.width) > 0;
-  const Frame = panel ? Box : Module;
-  const frameProps = panel
-    ? { sx: { display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" } }
-    : {
+  const Frame = Module;
+  const frameProps = {
         moduleConfig: module,
         online: deviceOnline,
         onDelete: () => onDelete?.(module.key),
@@ -176,7 +199,7 @@ export default function TorrentDownloadsModule({
         onToggleWide: () => onUpdate?.(module.key, { maximized: !module.maximized }),
         playback: downloads.some((item) => item.active && !item.paused)
           ? "playing"
-          : downloads.some((item) => item.paused)
+          : downloads.some(downloadPaused)
           ? "paused"
           : undefined,
         sx: {
@@ -192,15 +215,14 @@ export default function TorrentDownloadsModule({
       <InfoCard
         embedded
         fluid
-        fit={!panel}
+        fit
         minHeight="auto"
         title={SECTIONS.downloads.title}
         icon={SECTIONS.downloads.icon}
-        hideTitle={panel}
       >
         <Box
           data-dnd-scroll="true"
-          data-fit-scroll={panel ? undefined : ""}
+          data-fit-scroll=""
           sx={{
             flex: "1 1 auto",
             height: 0,
@@ -216,7 +238,14 @@ export default function TorrentDownloadsModule({
             {error}
           </Typography>
         ) : null}
-        {!configured ? null : downloads.length === 0 ? (
+        {!loaded ? (
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }} aria-label="Loading downloads">
+            <Skeleton variant="rounded" height={68} sx={{ borderRadius: 2, mb: 1 }} />
+            {[0, 1, 2].map((key) => (
+              <Skeleton key={key} variant="rounded" height={104} sx={{ borderRadius: 2 }} />
+            ))}
+          </Box>
+        ) : !configured ? null : downloads.length === 0 ? (
           <QueueEmpty
             icon={<CloudDownloadOutlinedIcon />}
             title="No downloads"
@@ -224,27 +253,52 @@ export default function TorrentDownloadsModule({
           />
         ) : (
           <>
-            <SummaryBar>
-              <SummaryStat icon={<SpeedRoundedIcon />} label="Download speed" value={speedLabel(totalSpeed)} />
+            <SummaryBar
+              sticky
+              action={
+                current ? (
+                  <Tooltip title={`${currentRunning ? "Pause" : "Resume"} ${currentName}`}>
+                    <span>
+                      <IconButton
+                        aria-label={`${currentRunning ? "Pause" : "Resume"} ${currentName}`}
+                        disabled={busy.startsWith(current.hash)}
+                        onClick={() => control(current.hash, currentRunning ? "pause" : "resume")}
+                        sx={{
+                          width: 44,
+                          height: 44,
+                          color: "#000",
+                          bgcolor: "primary.main",
+                          "&:hover": { bgcolor: "primary.light" },
+                          "&.Mui-disabled": { bgcolor: "rgba(255,255,255,0.2)", color: "rgba(0,0,0,0.4)" },
+                          "& svg": { fontSize: 28 },
+                        }}
+                      >
+                        {currentRunning ? <PauseRoundedIcon /> : <PlayArrowRoundedIcon />}
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                ) : null
+              }
+            >
               <SummaryStat
                 icon={<DownloadRoundedIcon />}
                 label="Downloading"
                 value={`${activeCount} of ${downloads.length}`}
               />
-              {waitingCount ? (
-                <SummaryStat icon={<QueueRoundedIcon />} label="Waiting" value={String(waitingCount)} />
-              ) : null}
+              <SummaryStat icon={<SpeedRoundedIcon />} label="Download speed" value={speedLabel(totalSpeed)} />
             </SummaryBar>
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-              {downloads.map((item, index) => {
+              <SortableQueue ids={listed.map((item) => item.hash)} onMove={moveBefore}>
+              {listed.map((item) => {
                 const state = downloadState(item);
                 const name = releaseName(item.name);
                 const pending = busy.startsWith(item.hash);
-                const canResume = item.paused || item.stopped;
-                const running = item.active && !item.paused && !item.stopped;
+                const running = isRunning(item);
                 return (
+                  <SortableQueueItem key={item.hash || item.name} id={item.hash} label={name.title}>
+                    {(grip) => (
                   <QueueRow
-                    key={item.hash || item.name}
+                    grip={listed.length > 1 ? grip : null}
                     tone={state.tone}
                     icon={state.icon}
                     title={name.title}
@@ -258,54 +312,53 @@ export default function TorrentDownloadsModule({
                         : [item.size ? bytesToHumanReadable(item.size) : ""]
                     }
                     action={
-                      canResume ? (
+                      <>
+                        {item.stopped ? (
+                          <QueueAction
+                            label="Start again"
+                            icon={<PlayArrowRoundedIcon fontSize="small" />}
+                            disabled={pending}
+                            onClick={() => control(item.hash, "resume")}
+                          />
+                        ) : item.active || downloadPaused(item) ? (
+                          <QueueAction
+                            label="Stop and delete what has downloaded"
+                            icon={<StopRoundedIcon fontSize="small" />}
+                            disabled={pending}
+                            onClick={() => control(item.hash, "stop")}
+                          />
+                        ) : null}
                         <QueueAction
-                          label="Resume"
-                          icon={<PlayArrowRoundedIcon fontSize="small" />}
+                          danger
+                          label="Delete"
+                          icon={<DeleteOutlineIcon fontSize="small" />}
                           disabled={pending}
-                          onClick={() => control(item.hash, "resume")}
+                          onClick={() => setPendingRemove(item)}
                         />
-                      ) : running ? (
-                        <QueueAction
-                          label="Pause"
-                          icon={<PauseRoundedIcon fontSize="small" />}
-                          disabled={pending}
-                          onClick={() => control(item.hash, "pause")}
-                        />
-                      ) : null
-                    }
-                    menu={
-                      <QueueMenu
-                        label={`${name.title} actions`}
-                        items={[
-                          { label: "Move to top", icon: <VerticalAlignTopIcon fontSize="small" />, disabled: index === 0, onClick: () => prioritize(item.hash, "top") },
-                          { label: "Download sooner", icon: <ArrowUpwardIcon fontSize="small" />, disabled: index === 0, onClick: () => prioritize(item.hash, "up") },
-                          { label: "Download later", icon: <ArrowDownwardIcon fontSize="small" />, disabled: index === downloads.length - 1, onClick: () => prioritize(item.hash, "down") },
-                          item.active || item.paused
-                            ? { label: "Stop and delete files", icon: <StopRoundedIcon fontSize="small" />, disabled: pending || item.stopped, onClick: () => control(item.hash, "stop") }
-                            : null,
-                          { label: "Remove", icon: <DeleteOutlineIcon fontSize="small" />, danger: true, disabled: pending, onClick: () => setPendingRemove(item) },
-                        ]}
-                      />
+                      </>
                     }
                   />
+                    )}
+                  </SortableQueueItem>
                 );
               })}
+              </SortableQueue>
             </Box>
           </>
         )}
         </Box>
         <Dialog open={Boolean(pendingRemove)} onClose={() => setPendingRemove(null)}>
-          <DialogTitle>Remove download</DialogTitle>
+          <DialogTitle>Delete this download?</DialogTitle>
           <DialogContent>
             <Typography variant="body2">
-              Remove {releaseName(pendingRemove?.name).title || resultName(pendingRemove?.name)} and delete its files?
+              {releaseName(pendingRemove?.name).title || resultName(pendingRemove?.name)} leaves the list, and what
+              has downloaded so far is deleted too.
             </Typography>
           </DialogContent>
           <DialogActions>
-            <Button onClick={() => setPendingRemove(null)}>Cancel</Button>
+            <Button onClick={() => setPendingRemove(null)}>Keep it</Button>
             <Button color="error" onClick={confirmRemove}>
-              Remove
+              Delete
             </Button>
           </DialogActions>
         </Dialog>

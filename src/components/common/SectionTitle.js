@@ -13,6 +13,7 @@ import DownloadIcon from "@mui/icons-material/Download";
 import DownloadingIcon from "@mui/icons-material/Downloading";
 import QueryStatsIcon from "@mui/icons-material/QueryStats";
 import WifiIcon from "@mui/icons-material/Wifi";
+import SearchIcon from "@mui/icons-material/Search";
 
 /** Names and icons shared by settings sections and dashboard modules. */
 export const SECTIONS = {
@@ -26,8 +27,8 @@ export const SECTIONS = {
   music: { title: "Music", icon: LibraryMusicIcon },
   movie: { title: "Video Player", icon: MovieIcon },
   library: { title: "Video Library", icon: VideoLibraryIcon },
-  conversions: { title: "Video Conversions", icon: AutorenewIcon },
-  torrents: { title: "Torrents", icon: DownloadIcon },
+  conversions: { title: "Conversions", icon: AutorenewIcon },
+  torrents: { title: "Torrent Search", icon: SearchIcon },
   downloadOptions: { title: "Download", icon: DownloadIcon },
   downloads: { title: "Downloads", icon: DownloadingIcon },
 };

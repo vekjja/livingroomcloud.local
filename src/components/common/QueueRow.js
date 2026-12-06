@@ -2,10 +2,96 @@ import React, { useState } from "react";
 import { Box, Chip, IconButton, LinearProgress, ListItemIcon, Menu, MenuItem, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
+import DragIndicatorRoundedIcon from "@mui/icons-material/DragIndicatorRounded";
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
+import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 
 // Shared building blocks for the download and conversion queues: one card
-// per item with a status tile, a readable name, a progress bar, one main
-// action, and the rest of the actions in a menu.
+// per item with a grip to drag it to a new place in line, a status tile, a
+// readable name, a progress bar, one main action, and the rest of the
+// actions in a menu.
+
+/**
+ * SortableQueue makes the rows inside it draggable by their grips. ids is
+ * the rows in order. onMove(id, before, order) is told the row that moved,
+ * the row it now sits ahead of ("" when it is last), and the new order.
+ */
+export function SortableQueue({ ids, onMove, children }) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      onDragEnd={({ active, over }) => {
+        if (!over || active.id === over.id) return;
+        const from = ids.indexOf(active.id);
+        const to = ids.indexOf(over.id);
+        if (from < 0 || to < 0) return;
+        const order = arrayMove(ids, from, to);
+        onMove(active.id, order[order.indexOf(active.id) + 1] || "", order);
+      }}
+    >
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+        {children}
+      </SortableContext>
+    </DndContext>
+  );
+}
+
+/**
+ * SortableQueueItem is one draggable row. children is called with the grip
+ * to put at the row's left edge.
+ */
+export function SortableQueueItem({ id, label, children }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const grip = (
+    <Tooltip title="Drag to reorder" disableTouchListener enterDelay={600}>
+      <Box
+        ref={setActivatorNodeRef}
+        {...attributes}
+        {...listeners}
+        aria-label={label ? `Move ${label}` : "Move"}
+        data-no-dnd="true"
+        sx={{
+          flex: "0 0 auto",
+          alignSelf: "stretch",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: 22,
+          ml: -0.75,
+          mr: -0.5,
+          borderRadius: 1,
+          color: "rgba(255, 255, 255, 0.32)",
+          cursor: isDragging ? "grabbing" : "grab",
+          touchAction: "none",
+          "&:hover": { color: "rgba(255, 255, 255, 0.8)", bgcolor: "rgba(255, 255, 255, 0.06)" },
+          "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main" },
+          "& svg": { fontSize: 18 },
+        }}
+      >
+        <DragIndicatorRoundedIcon />
+      </Box>
+    </Tooltip>
+  );
+  return (
+    <Box
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      sx={{
+        position: "relative",
+        zIndex: isDragging ? 2 : "auto",
+        ...(isDragging ? { "& > *": { boxShadow: "0 12px 30px rgba(0, 0, 0, 0.55)", bgcolor: "rgba(60, 62, 66, 0.98)" } } : null),
+      }}
+    >
+      {children(grip)}
+    </Box>
+  );
+}
 
 export const TONES = {
   active: "primary",
@@ -116,7 +202,7 @@ export function QueueMenu({ label, items }) {
   );
 }
 
-export function QueueAction({ label, icon, onClick, disabled }) {
+export function QueueAction({ label, icon, onClick, disabled, danger = false }) {
   return (
     <Tooltip title={label}>
       <span>
@@ -127,7 +213,9 @@ export function QueueAction({ label, icon, onClick, disabled }) {
           onClick={onClick}
           sx={{
             bgcolor: "rgba(255,255,255,0.06)",
-            "&:hover": { bgcolor: "rgba(255,255,255,0.12)" },
+            "&:hover": danger
+              ? { bgcolor: "error.main", color: "#fff" }
+              : { bgcolor: "rgba(255,255,255,0.12)" },
           }}
         >
           {icon}
@@ -139,7 +227,7 @@ export function QueueAction({ label, icon, onClick, disabled }) {
 
 // QueueLine is the compact row for items that are only waiting their turn:
 // one line for the name, one for where it stands.
-export function QueueLine({ icon, tone = "waiting", title, detail, caption, menu }) {
+export function QueueLine({ icon, tone = "waiting", title, detail, caption, menu, grip = null }) {
   return (
     <Box
       sx={{
@@ -154,6 +242,7 @@ export function QueueLine({ icon, tone = "waiting", title, detail, caption, menu
         "&:hover": { bgcolor: "rgba(255,255,255,0.05)" },
       }}
     >
+      {grip}
       <Box
         sx={(theme) => ({
           flex: "0 0 auto",
@@ -194,7 +283,7 @@ export function QueueLine({ icon, tone = "waiting", title, detail, caption, menu
 }
 
 // QueueRow lays out one item. `progress` is 0..1 or null for no bar.
-export function QueueRow({ icon, tone = "neutral", title, detail, tags, status, stats, progress, indeterminate, note, action, menu }) {
+export function QueueRow({ icon, tone = "neutral", title, detail, tags, status, stats, progress, indeterminate, note, action, menu, grip = null }) {
   return (
     <Box
       sx={(theme) => ({
@@ -210,6 +299,7 @@ export function QueueRow({ icon, tone = "neutral", title, detail, tags, status, 
       })}
     >
       <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5 }}>
+        {grip}
         <Box
           sx={(theme) => ({
             flex: "0 0 auto",
@@ -345,22 +435,56 @@ export function SummaryStat({ icon, label, value }) {
   );
 }
 
-export function SummaryBar({ children }) {
+// SummaryBar is the figures along the top of a queue. `action` is the one
+// control that goes with them, at the right end. With `sticky` the bar
+// stays at the top while the rows scroll under it.
+export function SummaryBar({ children, action = null, sticky = false }) {
   return (
     <Box
       sx={{
         display: "flex",
-        flexWrap: "wrap",
-        gap: 2.5,
-        rowGap: 1,
+        alignItems: "center",
+        gap: 1.5,
         p: 1.5,
         mb: 2,
         borderRadius: 2,
         bgcolor: "rgba(255,255,255,0.035)",
         flex: "0 0 auto",
+        ...(sticky
+          ? {
+              position: "sticky",
+              top: 0,
+              zIndex: 3,
+              // Solid, so the rows do not show through as they pass under.
+              bgcolor: "background.paper",
+              backgroundImage: "linear-gradient(rgba(255,255,255,0.1), rgba(255,255,255,0.1))",
+              boxShadow: "0 8px 16px -8px rgba(0,0,0,0.7)",
+              // The window's own color behind the rounded top corners, so a
+              // row passing under does not peek out around them.
+              isolation: "isolate",
+              "&::before": {
+                content: '""',
+                position: "absolute",
+                inset: "-1px 0 50% 0",
+                zIndex: -1,
+                bgcolor: "background.paper",
+                backgroundImage: "linear-gradient(rgba(255,255,255,0.05), rgba(255,255,255,0.05))",
+              },
+              "&::after": {
+                content: '""',
+                position: "absolute",
+                inset: 0,
+                zIndex: -1,
+                borderRadius: "inherit",
+                bgcolor: "background.paper",
+                backgroundImage: "linear-gradient(rgba(255,255,255,0.1), rgba(255,255,255,0.1))",
+              },
+            }
+          : null),
       }}
     >
-      {children}
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2.5, rowGap: 1, flex: "1 1 auto", minWidth: 0 }}>{children}</Box>
+      {action ? <Box sx={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>{action}</Box> : null}
     </Box>
   );
 }

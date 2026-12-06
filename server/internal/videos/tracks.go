@@ -30,6 +30,11 @@ type mediaTracks struct {
 	// Video is the picture's codec, so a player that fails on a kept HEVC
 	// file can say that the browser is the reason.
 	Video *VideoTrack `json:"video,omitempty"`
+	// Duration is the video's length in seconds.
+	Duration float64 `json:"duration,omitempty"`
+	// Repackage says the device can send this video repackaged for a
+	// browser as it is watched, so it does not have to be converted first.
+	Repackage bool `json:"repackage,omitempty"`
 }
 
 // VideoTrack describes the picture.
@@ -107,7 +112,8 @@ func (l *Library) Tracks(ctx context.Context, virtual string) (mediaTracks, erro
 	if err != nil {
 		return mediaTracks{}, err
 	}
-	out := mediaTracks{Audios: []MediaTrack{}, Subs: []MediaTrack{}}
+	out := mediaTracks{Audios: []MediaTrack{}, Subs: []MediaTrack{}, Duration: p.Duration}
+	out.Repackage = HasFFmpeg() && playableVideo(p.Video)
 	if v := p.Video; v != nil {
 		out.Video = &VideoTrack{Codec: v.Codec, Width: v.Width, Height: v.Height, TenBit: strings.Contains(v.PixFmt, "10")}
 	}

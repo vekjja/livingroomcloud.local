@@ -5,14 +5,30 @@ arrived, and posters and descriptions come from
 [OMDb](https://www.omdbapi.com/) by that name when an API key is set (see
 [Configuration](configuration.md)). The file itself is left as it arrived.
 
+Names are ones every drive accepts. A title such as "Lion 2: The Movie" is
+filed as "Lion 2 - The Movie", because exFAT and NTFS, which most USB drives
+use, refuse a colon and a few other characters in a file name.
+
 ## What plays where
 
-A browser plays MP4 with H.264 or HEVC video and AAC or MP3 sound. Anything
-else plays on a [TV plugged into the Pi](tv.md), with the sound it came with.
+A browser plays MP4 with H.264 or HEVC video and AAC or MP3 sound. A
+[TV plugged into the Pi](tv.md) plays everything, with the sound it came with.
 
-Chrome and Edge also play many unconverted videos as they are, without
-asking: those with an H.264, HEVC, VP9 or AV1 picture. Dolby sound the browser
-cannot play is decoded in the page.
+Most videos that are something else play in a browser too, without being
+converted and without asking:
+
+- **Repackaged as you watch.** When the picture is H.264 or HEVC, which is
+  what most MKV files hold, the device sends the video as MP4 while you
+  watch it: the picture untouched and the sound as stereo AAC. This is how
+  Safari on an iPhone plays an MKV, and how any browser gets the sound of a
+  video whose sound is Dolby or DTS. Nothing is written to disk, the picture
+  is not re-encoded, and the audio menu still picks the language. It needs
+  ffmpeg on the device, and on an iPhone, iOS 17.1 or later.
+- **As the file is.** Chrome and Edge open an MKV or WebM themselves when
+  they play its picture (H.264, HEVC, VP9 or AV1) and its sound, so those are
+  played straight from the file.
+
+A video whose picture no browser plays is offered for converting.
 
 ## Converting
 
@@ -27,12 +43,17 @@ you play such a video in a browser, and a video's settings in the library have
   back to software when it does not.
 - `LIVINGROOM_CONVERT=always` in the server's environment converts every such
   file as it arrives instead.
+- Only a video that was asked for is in the **Conversions** queue. Drag a row
+  there by its grip to change the order. See [The dashboard](dashboard.md#downloads-and-conversions).
+- A video that could not be moved into the library, because the disk is full
+  for example, is listed there apart from the conversions, with what went
+  wrong and a button to try again.
 
 ## Watching
 
-The player remembers where you stopped. A film watched past 96% is marked as
-watched and leaves **Continue watching**, where any card can also be removed by
-hand. The shuffle button in the library plays something at random.
+The player remembers where you stopped, also when you press Stop, which
+closes the player. A film watched past 96% is marked as watched and leaves
+**Continue watching**, where any card can also be removed by hand. The shuffle button in the library plays something at random.
 
 Downloads and saved videos can live on a USB drive; see
 [USB drives](usb-drives.md).

@@ -215,15 +215,24 @@ func (s *Server) prioritizeTorrent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})
 		return
 	}
+	// direction is "up", "down", or "top", or "before" to put the download
+	// right ahead of the one named by before (last when that is empty).
 	var body struct {
 		Hash      string `json:"hash"`
 		Direction string `json:"direction"`
+		Before    string `json:"before"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing torrent"})
 		return
 	}
-	if err := s.Torrents.Prioritize(r.Context(), body.Hash, body.Direction); err != nil {
+	var err error
+	if body.Direction == "before" {
+		err = s.Torrents.MoveBefore(r.Context(), body.Hash, body.Before)
+	} else {
+		err = s.Torrents.Prioritize(r.Context(), body.Hash, body.Direction)
+	}
+	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}

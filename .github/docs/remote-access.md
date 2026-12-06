@@ -43,10 +43,10 @@ takes.
 - **The password still applies.** With one required under Security, the
   dashboard asks for it remotely too, and a guest gets the lesser of what
   the password and the couch allow.
-- **Videos that are not converted play there too,** in Chrome and Edge, when
-  their picture is H.264, HEVC, VP9 or AV1. Dolby sound that the browser
-  cannot play is decoded in the page. Anything else is offered for
-  converting.
+- **Videos that are not converted play there too.** The device repackages
+  them as they are watched, the same as at home; see
+  [Videos](videos.md#what-plays-where). Only a video whose picture no browser
+  plays is offered for converting.
 - **Films use your upload speed.** Everything watched remotely leaves your home
   connection first.
 - **An update may be asked for.** If the dashboard says the device needs an

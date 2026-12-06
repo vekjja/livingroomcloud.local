@@ -145,6 +145,9 @@ type Item struct {
 	// browser cannot play. A TV plays it. Changes says what converting it
 	// would do.
 	Convert bool `json:"convert,omitempty"`
+	// Filing marks a video that is not a conversion: one that is only being
+	// put on the shelf under its name, or that could not be put there.
+	Filing bool `json:"filing,omitempty"`
 	// Original marks a video that is in the library twice: the MP4 a
 	// browser plays, and beside it the file as it arrived, which a TV plays.
 	Original bool `json:"original,omitempty"`
@@ -295,7 +298,12 @@ func (l *Library) Items() []Item {
 	l.mu.Lock()
 	items := make([]Item, 0, len(l.entries))
 	for _, e := range l.entries {
-		items = append(items, e.Item)
+		item := e.Item
+		// With OnDemand nothing is converted unless it is asked for, and a
+		// conversion that was asked for and failed leaves its video ready.
+		// So a failed video there is one that could not be filed.
+		item.Filing = e.moveOnly || (l.OnDemand && e.Status == Failed)
+		items = append(items, item)
 	}
 	l.mu.Unlock()
 	for i := range items {
@@ -1103,6 +1111,51 @@ func (l *Library) Prioritize(virtual, direction string) bool {
 	// the copy finishes, so only a ready video yields the running encode.
 	l.yieldIfBehindLocked(l.lineLocked())
 	slog.Info("🎬 conversion order changed", "path", virtual, "direction", direction)
+	l.poke()
+	return true
+}
+
+// MoveBefore puts one video in the conversion queue right ahead of another,
+// or last when before is empty. It is what dragging a row to a new place
+// does. It reports false when either video is not in the queue.
+func (l *Library) MoveBefore(virtual, before string) bool {
+	virtual, before = strings.TrimSpace(virtual), strings.TrimSpace(before)
+	if virtual == "" || virtual == before {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	line := l.priorityLineLocked()
+	l.numberQueue(line)
+	sort.Slice(line, func(i, j int) bool { return line[i].Order < line[j].Order })
+	from, to := -1, len(line)
+	for i, e := range line {
+		if e.Path == virtual {
+			from = i
+		}
+		if before != "" && e.Path == before {
+			to = i
+		}
+	}
+	if from < 0 || (before != "" && to == len(line)) {
+		return false
+	}
+	// The same order numbers, handed out again in the new sequence.
+	orders := make([]int, len(line))
+	for i, e := range line {
+		orders[i] = e.Order
+	}
+	moved := line[from]
+	rest := append(append([]*entry{}, line[:from]...), line[from+1:]...)
+	if to > from {
+		to--
+	}
+	next := append(append(append([]*entry{}, rest[:to]...), moved), rest[to:]...)
+	for i, e := range next {
+		e.Order = orders[i]
+	}
+	l.yieldIfBehindLocked(l.lineLocked())
+	slog.Info("🎬 conversion order changed", "path", virtual, "before", before)
 	l.poke()
 	return true
 }

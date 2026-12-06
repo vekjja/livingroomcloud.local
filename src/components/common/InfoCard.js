@@ -30,6 +30,25 @@ export const infoCardSurfaceSx = {
   boxShadow: 1,
 };
 
+/**
+ * The strip along the top of a window: its icon and name on the left, and
+ * the window buttons on the right. The window is dragged by it.
+ */
+export const titleBarSx = {
+  flex: "0 0 auto",
+  display: "flex",
+  alignItems: "center",
+  gap: 1,
+  minWidth: 0,
+  minHeight: 40,
+  boxSizing: "border-box",
+  pl: 1.5,
+  pr: 0.75,
+  borderBottom: "1px solid rgba(255, 255, 255, 0.07)",
+  backgroundColor: "rgba(255, 255, 255, 0.035)",
+  userSelect: "none",
+};
+
 /** Type, icons, and bars follow --module-scale from the module shell. */
 const scaleSx = {
   "&& .MuiTypography-caption": {
@@ -110,6 +129,10 @@ export default function InfoCard({
           display: fluid ? "flex" : undefined,
           flexDirection: fluid ? "column" : undefined,
           ...infoCardSurfaceSx,
+          // Inside a window the window is the surface.
+          ...(embedded
+            ? { backgroundColor: "transparent", backgroundImage: "none", boxShadow: "none", borderRadius: 0 }
+            : null),
           ...(scale ? scaleSx : null),
         }}
       >
@@ -123,14 +146,11 @@ export default function InfoCard({
                   minHeight: 0,
                   width: "100%",
                   boxSizing: "border-box",
-                  // A dashboard card keeps its title tight in the top left corner.
+                  // A window's title bar runs edge to edge, so the padding
+                  // is on the body under it.
                   ...(embedded
-                    ? {
-                        padding: "8px 12px 12px",
-                        "&:last-child": { paddingBottom: "12px" },
-                      }
-                    : null),
-                  ...(scale || fit
+                    ? { padding: 0, "&:last-child": { paddingBottom: 0 } }
+                    : scale || fit
                     ? {
                         padding:
                           "calc(8px * var(--module-scale, 1)) calc(12px * var(--module-scale, 1)) calc(12px * var(--module-scale, 1))",
@@ -154,6 +174,7 @@ export default function InfoCard({
                   mb: fluid ? 1.5 : 2,
                   minHeight: 36,
                   minWidth: 0,
+                  ...(embedded ? { px: 1.5, pt: 1, mb: 0 } : null),
                 }}
               >
                 {headerActions}
@@ -161,14 +182,19 @@ export default function InfoCard({
             ) : null
           ) : (
           <Box
-            sx={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              mb: fluid ? 1 : 2,
-              gap: 1,
-              minWidth: 0,
-            }}
+            className={embedded ? "window-titlebar" : undefined}
+            sx={
+              embedded
+                ? titleBarSx
+                : {
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    mb: fluid ? 1 : 2,
+                    gap: 1,
+                    minWidth: 0,
+                  }
+            }
           >
             <SectionTitle icon={Icon} title={title} actionsSlot={actionsSlot} sx={{ width: "auto", flex: 1 }}>
               {headerActions}
@@ -186,6 +212,24 @@ export default function InfoCard({
           {/* View Mode */}
           {fluid ? (
             <Box
+              sx={{
+                display: "flex",
+                flexDirection: "column",
+                flex: "1 1 auto",
+                minHeight: 0,
+                minWidth: 0,
+                boxSizing: "border-box",
+                ...(embedded
+                  ? {
+                      padding:
+                        scale || fit
+                          ? "calc(12px * var(--module-scale, 1))"
+                          : "12px",
+                    }
+                  : null),
+              }}
+            >
+            <Box
               data-module-fit={fit ? "" : undefined}
               data-scale-content={fit ? "" : undefined}
               data-fit-min={fit && fitMin > 0 ? String(fitMin) : undefined}
@@ -202,6 +246,7 @@ export default function InfoCard({
               }}
             >
               {children}
+            </Box>
             </Box>
           ) : (
           <Collapse in={!isEditing}>
