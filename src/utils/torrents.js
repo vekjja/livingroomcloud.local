@@ -69,13 +69,15 @@ export async function controlTorrent(hash, action) {
   }
 }
 
-export async function prioritizeTorrent(hash, direction) {
+// direction is "up", "down", or "top", or "before" to put the download
+// right ahead of the one with the hash `before` (last when that is empty).
+export async function prioritizeTorrent(hash, direction, before = "") {
   const res = await fetch(
     `${getApiUrl()}/api/torrents/priority`,
     getFetchOptions({
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ hash, direction }),
+      body: JSON.stringify({ hash, direction, before }),
     })
   );
   const body = await res.json().catch(() => ({}));

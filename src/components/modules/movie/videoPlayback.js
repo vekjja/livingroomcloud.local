@@ -44,10 +44,15 @@ function mediaError(video) {
   return video.error?.message || "Playback failed";
 }
 
+// A video fed to the element piece by piece has a blob: address. Whoever
+// feeds it does the downloading, so it takes no start time here and is not
+// opened again when its download breaks.
+const fed = (url) => String(url || "").startsWith("blob:");
+
 function withStart(url, at) {
   const base = String(url || "").split("#")[0];
   const start = Math.floor(Number(at) || 0);
-  if (start > 0) return `${base}#t=${start}`;
+  if (start > 0 && !fed(base)) return `${base}#t=${start}`;
   return base;
 }
 
@@ -144,7 +149,7 @@ export function createVideoPlayback(video, hooks = {}) {
     if (!video.getAttribute("src") || !video.error) return;
     // Only a file that had been playing is tried again. One that never
     // opened is missing or not playable, and asking again will not help.
-    const broken = loaded && video.error?.code === NETWORK_ERROR;
+    const broken = loaded && video.error?.code === NETWORK_ERROR && !fed(applied);
     if ((broken || recovering) && retries < RETRY_MS.length) {
       recovering = true;
       clearTimeout(stallTimer);

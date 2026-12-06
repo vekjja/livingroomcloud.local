@@ -1294,6 +1294,58 @@ func (c *Client) Prioritize(ctx context.Context, hash, direction string) error {
 	return nil
 }
 
+// MoveBefore puts one download right ahead of another in the queue, or last
+// when before is empty. It is what dragging a row to a new place does.
+func (c *Client) MoveBefore(ctx context.Context, hash, before string) error {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	before = strings.ToLower(strings.TrimSpace(before))
+	if hash == "" || hash == before {
+		return fmt.Errorf("missing torrent")
+	}
+	qb, err := c.session(ctx)
+	if err != nil {
+		return err
+	}
+	list, err := c.listTorrents(ctx, qb)
+	if err != nil {
+		slog.Warn("🧲 could not change download order", "hash", hash, "err", err)
+		return fmt.Errorf("could not change the download order")
+	}
+	line := c.queueLine(list)
+	from, to := -1, len(line)
+	for i, item := range line {
+		if item.Hash == hash {
+			from = i
+		}
+		if before != "" && item.Hash == before {
+			to = i
+		}
+	}
+	if from < 0 || (before != "" && to == len(line)) {
+		return fmt.Errorf("could not change the download order")
+	}
+	moved := line[from]
+	rest := append(append([]Download{}, line[:from]...), line[from+1:]...)
+	if to > from {
+		to--
+	}
+	if to == from {
+		return nil
+	}
+	next := append(append(append([]Download{}, rest[:to]...), moved), rest[to:]...)
+	if err := c.applyQueueOrder(ctx, qb, next); err != nil {
+		slog.Warn("🧲 could not change download order", "hash", hash, "before", before, "err", err)
+		return fmt.Errorf("could not change the download order")
+	}
+	if next[0].Hash == hash {
+		if err := c.startMovedToTop(ctx, qb, list, hash); err != nil {
+			slog.Warn("🧲 could not start the download moved to the top", "hash", hash, "err", err)
+			return fmt.Errorf("could not start the download")
+		}
+	}
+	return nil
+}
+
 // startMovedToTop runs the download the user just placed first. Other queued
 // or running torrents are stopped so they cannot take the single slot. A
 // download the user paused stays paused.

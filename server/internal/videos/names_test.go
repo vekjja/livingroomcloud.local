@@ -1,6 +1,9 @@
 package videos
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseRelease(t *testing.T) {
 	got := parseRelease("SpongeBob.SquarePants.S01E01.1080p.AMZN.WEB-DL.x265-RCVR.mkv")
@@ -85,5 +88,33 @@ func TestParseRelease(t *testing.T) {
 	channels := parseRelease("Movie.2009.DDP5.1.1080p.mkv")
 	if channels.Title != "Movie" || channels.Year != 2009 || channels.Season != 0 {
 		t.Fatalf("channels = %+v", channels)
+	}
+}
+
+func TestLibraryNamesAreOnesAnyDriveTakes(t *testing.T) {
+	cases := []struct {
+		rel  release
+		want string
+	}{
+		{release{Title: "Steven Universe", Year: 2013, Season: 1, Episode: 17, EpisodeTitle: "Lion 2: The Movie"}, "Steven Universe (2013) - Lion 2 - The Movie"},
+		{release{Title: "Rick and Morty", Year: 2013, Season: 4, Episode: 4, EpisodeTitle: "Claw and Hoarder: Special Ricktim's Morty"}, "Rick and Morty (2013) - Claw and Hoarder - Special Ricktim's Morty"},
+		{release{Title: "What If...?", Year: 2021}, "What If... (2021)"},
+		{release{Title: "Face/Off", Year: 1997}, "Face-Off (1997)"},
+		{release{Title: "Who Framed Roger Rabbit?"}, "Who Framed Roger Rabbit"},
+		{release{Title: "Mission: Impossible", Season: 1, Episode: 2}, "Mission - Impossible S01E02"},
+		{release{Title: "Ponyo", Year: 2008}, "Ponyo (2008)"},
+		{release{Title: "?"}, "video"},
+	}
+	for _, c := range cases {
+		got := libraryName(c.rel)
+		if got != c.want {
+			t.Errorf("libraryName(%+v) = %q, want %q", c.rel, got, c.want)
+		}
+		if strings.ContainsAny(got, `\/:*?"<>|`) || strings.HasSuffix(got, ".") || strings.HasSuffix(got, " ") {
+			t.Errorf("libraryName(%+v) = %q, which an exFAT drive refuses", c.rel, got)
+		}
+	}
+	if got := folderName("Mission: Impossible S01"); strings.Contains(got, ":") {
+		t.Errorf("folderName kept a colon: %q", got)
 	}
 }

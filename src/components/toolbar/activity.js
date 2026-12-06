@@ -9,15 +9,38 @@ export function mediaActivity(state) {
   return state.isPaused ? "paused" : "processing";
 }
 
+/**
+ * downloadPaused says whether a download counts as paused: one that was
+ * paused, and also one that has made some progress and is not downloading
+ * now. One that was stopped, or has not started, is not.
+ */
+export function downloadPaused(item) {
+  if (!item || item.stopped) return false;
+  if (item.paused) return true;
+  const progress = Number(item.progress) || 0;
+  return !item.active && progress > 0 && progress < 1;
+}
+
 export function downloadActivity(items) {
   const list = Array.isArray(items) ? items : [];
-  if (list.some((item) => item.active && !item.paused)) return "processing";
-  if (list.some((item) => item.paused)) return "paused";
+  if (list.some((item) => item.active && !item.paused && !item.stopped)) return "processing";
+  if (list.some(downloadPaused)) return "paused";
   return "";
 }
 
+/**
+ * isConversion says whether a video is in the conversion queue: asked to be
+ * converted, and waiting, converting, paused, or failed. A download still
+ * arriving ("copying") is not one, and neither is a video that is only being
+ * filed in the library under its name, or could not be ("filing").
+ */
+export function isConversion(item) {
+  if (!item || item.filing) return false;
+  return item.status === "queued" || item.status === "converting" || item.status === "paused" || item.status === "failed";
+}
+
 export function conversionActivity(items) {
-  const list = Array.isArray(items) ? items : [];
+  const list = (Array.isArray(items) ? items : []).filter(isConversion);
   if (list.some((item) => item.status === "converting")) return "processing";
   if (list.some((item) => item.status === "paused")) return "paused";
   return "";

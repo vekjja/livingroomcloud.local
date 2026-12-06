@@ -106,7 +106,6 @@ export default function TorrentModule({
   deviceOnline = true,
   onDelete,
   onUpdate,
-  panel = false,
 }) {
   const [query, setQuery] = useSessionState("torrents", "query", "");
   const [filter, setFilter] = useSessionState("torrents", "filter", "");
@@ -271,7 +270,7 @@ export default function TorrentModule({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search movies, shows, music"
-            autoFocus={panel && finePointer()}
+            autoFocus={finePointer()}
             data-no-dnd="true"
             inputProps={{ "aria-label": "Search torrents", enterKeyHint: "search" }}
             sx={{ flex: "1 1 auto", minWidth: 0, fontSize: "0.9375rem" }}
@@ -509,14 +508,6 @@ export default function TorrentModule({
   ) : (
     searchView
   );
-
-  if (panel) {
-    return (
-      <Box sx={{ position: "relative", display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" }}>
-        {content}
-      </Box>
-    );
-  }
 
   const customSize = module?.size === "custom" && Number(module.width) > 0;
 

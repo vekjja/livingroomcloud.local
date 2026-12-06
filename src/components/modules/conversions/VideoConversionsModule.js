@@ -18,6 +18,8 @@ import {
   QueueMenu,
   QueueRow,
   QueueSection,
+  SortableQueue,
+  SortableQueueItem,
   StatusPill,
 } from "../../common/QueueRow";
 import { releaseName } from "../../../utils/releaseName";
@@ -26,7 +28,7 @@ import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
 import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 import { fetchVideos, friendlyChanges, pauseVideo, prioritizeVideo, resumeVideo, retryVideo } from "../../../utils/videoLibrary";
-import { conversionActivity } from "../../toolbar/activity";
+import { conversionActivity, isConversion } from "../../toolbar/activity";
 import { bytesToHumanReadable } from "../../../utils/format";
 
 const BUSY_MS = 2000;
@@ -37,12 +39,7 @@ function label(item) {
 }
 
 function queueRank(status) {
-  if (
-    status === "converting" ||
-    status === "paused" ||
-    status === "queued" ||
-    status === "copying"
-  ) {
+  if (status === "converting" || status === "paused" || status === "queued") {
     return 0;
   }
   if (status === "failed") return 1;
@@ -74,18 +71,21 @@ function conversionState(item) {
     };
   }
   if (item.status === "paused") return { tone: "paused", label: "Paused", icon: <PauseRoundedIcon /> };
-  if (item.status === "failed") return { tone: "failed", label: "Failed", icon: <ErrorOutlineRoundedIcon /> };
+  if (item.status === "failed") {
+    return { tone: "failed", label: item.filing ? "Not added" : "Failed", icon: <ErrorOutlineRoundedIcon /> };
+  }
   if (item.status === "copying") return { tone: "waiting", label: "Waiting for download", icon: <DownloadingRoundedIcon /> };
   return { tone: "waiting", label: "In line", icon: <ScheduleRoundedIcon /> };
 }
 
-function ConversionRow({ item, place, last, onRetry, onPause, onResume, onPriority }) {
+function ConversionRow({ item, place, last, onRetry, onPause, onResume, onPriority, grip = null }) {
   const state = conversionState(item);
   const name = releaseName(item.path || item.name);
   const working = item.status === "converting" || item.status === "paused";
   const inLine = place != null;
   const percent = Math.round((item.progress || 0) * 100);
-  const changes = friendlyChanges(item.changes);
+  // A video that could not be filed was never going to be changed.
+  const changes = item.filing ? [] : friendlyChanges(item.changes);
   const menu = inLine ? (
     <QueueMenu
       label={`${name.title} actions`}
@@ -104,7 +104,7 @@ function ConversionRow({ item, place, last, onRetry, onPause, onResume, onPriori
     ]
       .filter(Boolean)
       .join(" · ");
-    return <QueueLine icon={state.icon} tone={state.tone} title={name.title} detail={name.detail} caption={caption} menu={menu} />;
+    return <QueueLine grip={grip} icon={state.icon} tone={state.tone} title={name.title} detail={name.detail} caption={caption} menu={menu} />;
   }
   const stats = working
     ? [`${percent}%`, ...changes]
@@ -123,7 +123,11 @@ function ConversionRow({ item, place, last, onRetry, onPause, onResume, onPriori
       status={<StatusPill tone={state.tone} label={state.label} />}
       progress={working ? item.progress || 0 : null}
       stats={stats}
-      note={item.status === "failed" ? item.error || "This one wouldn't convert" : ""}
+      note={
+        item.status !== "failed"
+          ? ""
+          : item.error || (item.filing ? "This one couldn't be moved into the library" : "This one wouldn't convert")
+      }
       action={
         item.status === "failed" ? (
           <QueueAction label="Retry" icon={<ReplayRoundedIcon fontSize="small" />} onClick={onRetry} />
@@ -143,21 +147,24 @@ export default function VideoConversionsModule({
   deviceOnline = true,
   onDelete,
   onUpdate,
-  panel = false,
 }) {
   const [items, setItems] = useState(null);
   const [ffmpeg, setFfmpeg] = useState(true);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
+  // The order a row was just dragged to, shown until the device confirms it.
+  const [dragOrder, setDragOrder] = useState(null);
 
-  const pending = (items || []).filter((item) => item.status !== "ready").sort(byQueue);
-  const line = pending.filter((item) =>
-    ["queued", "converting", "paused", "copying"].includes(item.status)
-  );
+  // Only what was asked to be converted is a conversion. A download that is
+  // still arriving, and a video that is only being filed in the library,
+  // are the library's business.
+  const pending = (items || []).filter(isConversion).sort(byQueue);
+  const line = pending.filter((item) => ["queued", "converting", "paused"].includes(item.status));
   const linePlace = new Map(line.map((item, index) => [item.path, index]));
-  const busy = pending.some((item) =>
-    ["converting", "paused", "queued", "copying"].includes(item.status)
-  );
+  const busy = pending.some((item) => ["converting", "paused", "queued"].includes(item.status));
+  // A video that could not be put in the library is not a conversion, but
+  // this is where it can be seen and tried again.
+  const stuck = (items || []).filter((item) => item.filing && item.status === "failed").sort(byQueue);
 
   useEffect(() => {
     if (!deviceOnline) return undefined;
@@ -216,14 +223,36 @@ export default function VideoConversionsModule({
     setTick((n) => n + 1);
   };
 
+  const handleMove = async (path, before, order) => {
+    setDragOrder(order);
+    try {
+      await prioritizeVideo(path, "before", before);
+      const next = await fetchVideos();
+      setItems(next.items);
+    } catch (err) {
+      console.error("🎬 Could not change conversion order:", path, err);
+      setError(err?.message || "Could not change the conversion order");
+    } finally {
+      setDragOrder(null);
+    }
+  };
+
   const customSize = module?.size === "custom" && Number(module.width) > 0;
 
   const working = pending.filter((item) => item.status === "converting" || item.status === "paused");
-  const waiting = pending.filter((item) => item.status === "queued" || item.status === "copying");
+  const queued = pending.filter((item) => item.status === "queued");
+  const waiting = dragOrder
+    ? [...queued].sort((a, b) => {
+        const ai = dragOrder.indexOf(a.path);
+        const bi = dragOrder.indexOf(b.path);
+        return (ai < 0 ? dragOrder.length : ai) - (bi < 0 ? dragOrder.length : bi);
+      })
+    : queued;
   const failed = pending.filter((item) => item.status === "failed");
-  const row = (item) => (
+  const row = (item, grip = null) => (
     <ConversionRow
       key={item.path}
+      grip={grip}
       item={item}
       place={linePlace.get(item.path)}
       last={linePlace.get(item.path) === line.length - 1}
@@ -234,7 +263,7 @@ export default function VideoConversionsModule({
     />
   );
 
-  const queue = pending.length > 0 ? (
+  const queue = pending.length + stuck.length > 0 ? (
     <Box
       data-dnd-scroll="true"
       sx={{
@@ -247,20 +276,29 @@ export default function VideoConversionsModule({
         ...moduleScrollbarSx,
       }}
     >
-      {working.length ? <QueueSection label="Converting">{working.map(row)}</QueueSection> : null}
+      {working.length ? <QueueSection label="Converting">{working.map((item) => row(item))}</QueueSection> : null}
       {waiting.length ? (
         <QueueSection label="Up next" count={waiting.length} gap={0.5}>
-          {waiting.map(row)}
+          <SortableQueue ids={waiting.map((item) => item.path)} onMove={handleMove}>
+            {waiting.map((item) => (
+              <SortableQueueItem key={item.path} id={item.path} label={releaseName(item.path || item.name).title}>
+                {(grip) => row(item, waiting.length > 1 ? grip : null)}
+              </SortableQueueItem>
+            ))}
+          </SortableQueue>
         </QueueSection>
       ) : null}
-      {failed.length ? <QueueSection label="Failed" count={failed.length}>{failed.map(row)}</QueueSection> : null}
+      {failed.length ? <QueueSection label="Failed" count={failed.length}>{failed.map((item) => row(item))}</QueueSection> : null}
+      {stuck.length ? (
+        <QueueSection label="Couldn't be added to the library" count={stuck.length}>
+          {stuck.map((item) => row(item))}
+        </QueueSection>
+      ) : null}
     </Box>
   ) : null;
 
-  const Frame = panel ? Box : Module;
-  const frameProps = panel
-    ? { sx: { display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" } }
-    : {
+  const Frame = Module;
+  const frameProps = {
         moduleConfig: module,
         online: deviceOnline,
         onDelete: () => onDelete(module.key),
@@ -296,9 +334,8 @@ export default function VideoConversionsModule({
         minHeight="auto"
         title={SECTIONS.conversions.title}
         icon={SECTIONS.conversions.icon}
-        hideTitle={panel}
         headerActions={
-          pending.length && !panel ? (
+          pending.length ? (
             <Typography component="span" sx={{ fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}>
               {pending.length} left
             </Typography>
@@ -335,11 +372,11 @@ export default function VideoConversionsModule({
                   ffmpeg isn't installed on the device yet, so these videos are stuck as they are.
                 </Typography>
               ) : null}
-              {pending.length === 0 ? (
+              {pending.length + stuck.length === 0 ? (
                 <QueueEmpty
                   icon={<TaskAltRoundedIcon />}
                   title="All caught up"
-                  detail="Videos that need a touch-up for browsers show up here while they convert."
+                  detail="Nothing waiting. Ask for a video to be converted, from the player or the library, and it lines up here."
                 />
               ) : null}
               {queue}

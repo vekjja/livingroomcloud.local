@@ -1,0 +1,26 @@
+# Living Room Cloud documentation
+
+How Living Room Cloud works, how to set it up, and how to work on it. The
+[project README](../README.md) is the short version.
+
+## Using it
+
+| Page | What it covers |
+| --- | --- |
+| [The dashboard](dashboard.md) | Windows on a computer, tabs on a phone, and the download and conversion queues. |
+| [Install on a Raspberry Pi](install.md) | Provisioning a Pi, deploying a build, and how Wi-Fi is handled at startup. |
+| [Passwords](passwords.md) | The admin and viewer passwords, sign-in tokens, and lockouts. |
+| [Videos](videos.md) | How the library names, plays, and converts videos. |
+| [Playing on the TV](tv.md) | The HDMI player, the TV remote, wallpaper, and TV settings. |
+| [USB drives](usb-drives.md) | Mounting, choosing drives for downloads and videos, power, and Wi-Fi interference. |
+| [Remote access](remote-access.md) | Reaching the dashboard through livingroom.cloud, and sharing it. |
+| [Updates](updates.md) | How a device finds, verifies, and installs releases, and system packages. |
+
+## Working on it
+
+| Page | What it covers |
+| --- | --- |
+| [Architecture](architecture.md) | The parts, how they talk, and where the code lives. |
+| [Development](development.md) | Running the server and the dashboard on your computer. |
+| [Configuration](configuration.md) | Every server setting. |
+| [Releasing](../RELEASING.md) | Branches, release pull requests, versions, and hotfixes. |

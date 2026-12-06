@@ -32,6 +32,7 @@ import {
   keepsOriginal,
   rememberKeepOriginal,
   underRoot,
+  videoRepackageUrl,
   videoStreamUrl,
   videoSubtitleUrl,
 } from "../../../utils/videoLibrary";
@@ -40,11 +41,12 @@ import { bindMediaSession, describeMedia, setMediaPosition, setMediaState } from
 import { posterSrc, stillArt } from "./libraryModel";
 import { ControlButton, PlayerPortal, Scrubber, VolumeControl, formatClock } from "./PlayerControls";
 import { subscribeVideoPlay, subscribeVideoPrime, takeVideoPlay } from "./videoPlayRequest";
-import { clearWatchPosition, markWatched, peekResume, resumeAt, resumeIsFresh, saveWatchPosition } from "../../../utils/watchProgress";
+import { markWatched, peekResume, resumeAt, resumeIsFresh, saveWatchPosition } from "../../../utils/watchProgress";
 import { notify } from "../../../utils/notify";
 import { setVideoOutput, tvControl, tvPlay, tvPress, useTvHost, useTvStatus, useVideoOutput } from "../../../utils/tv";
 import TvStage from "../../tv/TvStage";
-import { attachDecodedSound, directFailed, planDirect } from "./directPlay";
+import { directFailed, planDirect } from "./directPlay";
+import { openRemux } from "./remuxStream";
 import { useIsAdmin } from "../../../utils/access";
 
 const REFRESH_MS = 15000;
@@ -188,10 +190,6 @@ export default function MoviePlayerModule({
   const [buffered, setBuffered] = useState([]);
   const [volume, setVolume] = useState(0.7);
   const [muted, setMuted] = useState(false);
-  const volumeRef = useRef(volume);
-  volumeRef.current = volume;
-  const mutedRef = useRef(muted);
-  mutedRef.current = muted;
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
   const [audios, setAudios] = useState([]);
@@ -246,9 +244,9 @@ export default function MoviePlayerModule({
   }
   // "Play here" was pressed: when the TV lets go, the video plays in the card.
   const playHereRef = useRef(false);
-  // A card that is minimized shows nothing, so the remote under the
-  // dashboard has the controls then.
-  useTvHost(tvMode && !config?.minimized);
+  // A minimized player is out of sight, so the remote docked at the bottom
+  // has the controls then.
+  useTvHost(tvMode && !config?.minimized, "video");
 
   const videoRef = useRef(null);
   const stageRef = useRef(null);
@@ -289,14 +287,13 @@ export default function MoviePlayerModule({
   const directRef = useRef(null);
   const planningRef = useRef("");
   const openCountRef = useRef(0);
-  // Sound decoded here for a video played as it is, when the browser cannot
-  // play the sound itself. soundSeq drops one that arrives too late.
-  const soundRef = useRef(null);
-  const soundSeqRef = useRef(0);
-  const dropSound = () => {
-    soundSeqRef.current += 1;
-    soundRef.current?.dispose();
-    soundRef.current = null;
+  // The stream of a video the device repackages as it is watched, and the
+  // sound track that stream carries.
+  const remuxRef = useRef(null);
+  const remuxAudioRef = useRef(-1);
+  const dropRemux = () => {
+    remuxRef.current?.dispose();
+    remuxRef.current = null;
   };
   const primeTimerRef = useRef(0);
   const dropPrime = () => {
@@ -488,7 +485,7 @@ export default function MoviePlayerModule({
     return () => {
       clearTimeout(tracksTimerRef.current);
       dropPrime();
-      dropSound();
+      dropRemux();
       player.dispose();
       playerRef.current = null;
     };
@@ -539,11 +536,14 @@ export default function MoviePlayerModule({
     try {
       const tracks = await fetchVideoTracks(path);
       if (watchPathRef.current !== path) return;
-      // A video played as it is has the sound it came with. Another
-      // language needs the converted file.
-      setAudios(directRef.current?.path === path ? [] : tracks.audios);
+      // A file played as it is has the sound it came with. A repackaged
+      // one has whichever sound the device is asked for.
+      const direct = directRef.current?.path === path ? directRef.current.plan : null;
+      const audioAt = direct?.mode === "remux" ? Math.max(0, remuxAudioRef.current) : 0;
+      setAudios(direct?.mode === "file" ? [] : tracks.audios);
+      setAudioIndex(audioAt);
       setSubs(tracks.subs);
-      tracksRef.current = { audios: tracks.audios, subs: tracks.subs, audioIndex: 0, subIndex: -1 };
+      tracksRef.current = { audios: tracks.audios, subs: tracks.subs, audioIndex: audioAt, subIndex: -1 };
     } catch (err) {
       console.warn("🎬 Could not read tracks:", err?.message || err);
     }
@@ -585,7 +585,7 @@ export default function MoviePlayerModule({
         return;
       }
     }
-    dropSound();
+    dropRemux();
     directRef.current = direct ? { path: file.path, plan: direct } : null;
     if (convertJobRef.current) {
       setConvertJob(null);
@@ -626,9 +626,20 @@ export default function MoviePlayerModule({
       if (autoplay) console.log("🎬 Playing:", file.path);
       openedAtRef.current = at;
       placePlayhead(at);
-      const url = direct ? direct.url : videoStreamUrl(file.path, 0, file.size);
+      let url = direct ? direct.url : videoStreamUrl(file.path, 0, file.size);
+      if (direct?.mode === "remux") {
+        remuxAudioRef.current = direct.audio;
+        const stream = openRemux(videoRef.current, {
+          urlAt: (seconds) => videoRepackageUrl(file.path, seconds, remuxAudioRef.current),
+          duration: direct.duration,
+          mime: direct.mime,
+          at,
+          onError: (err) => remuxFailedRef.current(file, stream, err),
+        });
+        remuxRef.current = stream;
+        url = stream.url;
+      }
       const pending = autoplay ? player.playFrom(url, at) : player.load(url, at);
-      if (direct?.sound === "decoded") attachSound(file.path, direct.url);
       if (!autoplay) {
         // A phone loads nothing until play is tapped, so waiting here for
         // the first frame would hold a spinner, and block Play, for good.
@@ -709,38 +720,39 @@ export default function MoviePlayerModule({
   const playMovie = (file) => openMovie(file, true);
   const restoreMovie = (file) => openMovie(file, false);
 
-  // attachSound decodes the sound of a video played as it is, when the
-  // browser cannot play that sound itself. A browser that cannot decode it
-  // either is offered the video for converting.
-  const attachSound = (path, url) => {
-    const video = videoRef.current;
-    if (!video) return;
-    const token = soundSeqRef.current;
-    attachDecodedSound(video, url, { volume: volumeRef.current, muted: mutedRef.current })
-      .then((sound) => {
-        if (token !== soundSeqRef.current || directRef.current?.path !== path) {
-          sound.dispose();
-          return;
-        }
-        soundRef.current = sound;
-      })
-      .catch((err) => {
-        if (token !== soundSeqRef.current) return;
-        console.warn("🎬 This browser cannot play the video's sound:", err?.message || err);
-        const shown = currentRef.current;
-        if (shown?.path === path) failDirect(shown, true);
-      });
-  };
-
-  // failDirect gives up on playing a video as it is in this browser, and
-  // offers it for converting.
+  // failDirect gives up on the way this browser was playing a video that
+  // has not been converted. The next way is tried; when none is left the
+  // video is offered for converting.
   const failDirect = (file, picked) => {
     directFailed(file.path);
     directRef.current = null;
-    holdForConvert(file, picked);
+    dropRemux();
+    openMovieRef.current(file, picked);
   };
   const failDirectRef = useRef(failDirect);
   failDirectRef.current = failDirect;
+
+  // remuxFailed is told when a repackaged video could not be read. One the
+  // device cannot repackage is offered for converting. One that only
+  // stopped arriving keeps its place, and Play opens it again.
+  const remuxFailed = (file, stream, err) => {
+    if (remuxRef.current !== stream) return;
+    console.warn("🎬 The repackaged video stopped:", err?.message || err);
+    if (err?.needsConvert) {
+      failDirect(file, true);
+      return;
+    }
+    rememberWatch(false);
+    dropRemux();
+    seqRef.current += 1;
+    setError(err?.message || "The video stopped downloading.");
+    setOpening(false);
+    setBuffering(false);
+    setIsPlaying(false);
+    setIsPaused(false);
+  };
+  const remuxFailedRef = useRef(remuxFailed);
+  remuxFailedRef.current = remuxFailed;
 
   // askConvert has the device convert the video the card holds. It is
   // called when "Convert" is pressed, and never by itself.
@@ -808,6 +820,8 @@ export default function MoviePlayerModule({
 
   const playMovieRef = useRef(playMovie);
   playMovieRef.current = playMovie;
+  const openMovieRef = useRef(openMovie);
+  openMovieRef.current = openMovie;
   const restoreMovieRef = useRef(restoreMovie);
   restoreMovieRef.current = restoreMovie;
 
@@ -861,7 +875,7 @@ export default function MoviePlayerModule({
   // The TV took a video, from this card or from another device. Whatever
   // was playing here stops, and the element lets go of its file.
   const releaseToTv = () => {
-    dropSound();
+    dropRemux();
     directRef.current = null;
     if (watchPathRef.current && !primedRef.current && playerRef.current?.isPlaying()) rememberWatch(false);
     dropPrime();
@@ -997,6 +1011,14 @@ export default function MoviePlayerModule({
     if (index === tracksRef.current.audioIndex) return;
     const player = playerRef.current;
     if (!player || !current?.path || primedRef.current) return;
+    // A repackaged video is asked for again, from here, with the other sound.
+    if (remuxRef.current && directRef.current?.path === current.path) {
+      remuxAudioRef.current = index;
+      tracksRef.current.audioIndex = index;
+      setAudioIndex(index);
+      remuxRef.current.reload();
+      return;
+    }
     const track = tracksRef.current.audios.find((item) => item.index === index);
     const playsNatively = track?.codec === "aac" || track?.codec === "mp3";
     if (playsNatively && player.selectAudio(index)) {
@@ -1078,13 +1100,14 @@ export default function MoviePlayerModule({
   };
 
   const handleStop = () => {
-    dropSound();
+    dropRemux();
     directRef.current = null;
-    const path = watchPathRef.current || (primedRef.current ? current?.path : "");
+    // Stop closes the player. Where the video was left is kept, so it is
+    // still under "Continue watching".
+    if (!primedRef.current) rememberWatch(false);
     dropPrime();
     watchPathRef.current = "";
     watchTimeRef.current = 0;
-    clearWatchPosition(path);
     onUpdate?.(moduleKey, { lastVideo: null });
     seqRef.current += 1;
     playerRef.current?.stop();
@@ -1148,24 +1171,20 @@ export default function MoviePlayerModule({
     setFlash({ id: flashSeqRef.current, back: delta < 0 });
   };
 
-  // Sound decoded here follows the same volume and mute as the element.
   const applyVolume = (value) => {
     const next = Math.max(0, Math.min(1, Number(value) || 0));
     setVolume(next);
     playerRef.current?.setVolume(next);
-    soundRef.current?.setVolume(next);
     if (next > 0 && muted) {
       setMuted(false);
-      if (soundRef.current) soundRef.current.setMuted(false);
-      else playerRef.current?.setMuted(false);
+      playerRef.current?.setMuted(false);
     }
   };
 
   const toggleMute = () => {
     const next = !muted;
     setMuted(next);
-    if (soundRef.current) soundRef.current.setMuted(next);
-    else playerRef.current?.setMuted(next);
+    playerRef.current?.setMuted(next);
   };
 
   // sendToTv plays this video on the screen plugged into the device, from

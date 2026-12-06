@@ -170,10 +170,38 @@ func libraryName(rel release) string {
 		name = fmt.Sprintf("%s (%d)", name, rel.Year)
 	}
 	if rel.EpisodeTitle != "" {
-		return name + " - " + rel.EpisodeTitle
+		return portableName(name + " - " + rel.EpisodeTitle)
 	}
 	if rel.Season > 0 {
-		return name + " " + episodeLabel(rel)
+		return portableName(name + " " + episodeLabel(rel))
+	}
+	return portableName(name)
+}
+
+// portableName is name as every drive will take it. A USB drive is usually
+// exFAT or NTFS, and those refuse a file whose name holds any of
+// \ / : * ? " < > | or ends in a dot or a space. Titles do: "Lion 2: The
+// Movie", "What If...?". A colon becomes a dash, the way it is read aloud,
+// and the rest are dropped.
+func portableName(name string) string {
+	name = strings.ReplaceAll(name, ": ", " - ")
+	var b strings.Builder
+	b.Grow(len(name))
+	for _, r := range name {
+		switch {
+		case r == ':' || r == '/' || r == '\\' || r == '|':
+			b.WriteByte('-')
+		case r == '"':
+			b.WriteByte('\'')
+		case r == '*' || r == '?' || r == '<' || r == '>' || r < 0x20 || r == 0x7f:
+		default:
+			b.WriteRune(r)
+		}
+	}
+	name = strings.Join(strings.Fields(b.String()), " ")
+	name = strings.TrimRight(name, ". ")
+	if name == "" {
+		return "video"
 	}
 	return name
 }
@@ -188,15 +216,15 @@ func episodeLabel(rel release) string {
 func folderName(component string) string {
 	rel := parseRelease(component)
 	if rel.Title == "" {
-		return strings.TrimSpace(strings.NewReplacer(".", " ", "_", " ").Replace(component))
+		return portableName(strings.NewReplacer(".", " ", "_", " ").Replace(component))
 	}
 	if rel.Year > 0 && rel.Season == 0 {
-		return fmt.Sprintf("%s (%d)", rel.Title, rel.Year)
+		return portableName(fmt.Sprintf("%s (%d)", rel.Title, rel.Year))
 	}
 	if rel.EpisodeTitle != "" {
-		return rel.Title + " - " + rel.EpisodeTitle
+		return portableName(rel.Title + " - " + rel.EpisodeTitle)
 	}
-	return rel.Title
+	return portableName(rel.Title)
 }
 
 func isSample(name string) bool {

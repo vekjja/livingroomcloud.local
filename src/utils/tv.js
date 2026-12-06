@@ -155,35 +155,44 @@ export function useTvStatus() {
   return value;
 }
 
-// A video player card that is open shows the controls for a video on the TV
-// itself, where the video would be. The remote under the dashboard stays out
-// of the way while one does.
-let hosts = 0;
+// A player that is on screen shows the controls for what the TV plays
+// itself: the video player card for a video, the music player for music.
+// The player and the remote docked at the bottom are one, so the remote
+// stays away while such a player is in view, and shows when it is not.
+const hosts = { video: 0, music: 0 };
 const hostListeners = new Set();
 
-function emitHosts() {
-  hostListeners.forEach((listener) => listener(hosts > 0));
+function hostedNow() {
+  return { video: hosts.video > 0, music: hosts.music > 0 };
 }
 
-/** useTvHost says that this component shows the TV's controls while `active`. */
-export function useTvHost(active) {
+function emitHosts() {
+  const now = hostedNow();
+  hostListeners.forEach((listener) => listener(now));
+}
+
+/**
+ * useTvHost says that this component shows the TV's controls for `kind`
+ * ("video" or "music") while `active`.
+ */
+export function useTvHost(active, kind = "video") {
   useEffect(() => {
     if (!active) return undefined;
-    hosts += 1;
+    hosts[kind] += 1;
     emitHosts();
     return () => {
-      hosts -= 1;
+      hosts[kind] -= 1;
       emitHosts();
     };
-  }, [active]);
+  }, [active, kind]);
 }
 
-/** useTvHosted is whether some card on this page shows the TV's controls. */
+/** useTvHosted is, for video and for music, whether a player in view shows the TV's controls. */
 export function useTvHosted() {
-  const [hosted, setHosted] = useState(hosts > 0);
+  const [hosted, setHosted] = useState(hostedNow);
   useEffect(() => {
     hostListeners.add(setHosted);
-    setHosted(hosts > 0);
+    setHosted(hostedNow());
     return () => {
       hostListeners.delete(setHosted);
     };

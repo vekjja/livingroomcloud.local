@@ -1,0 +1,52 @@
+# USB drives
+
+A USB drive is mounted at `/media/<its label>` as soon as it is plugged in,
+and unmounted when it is pulled out. FAT, exFAT, NTFS, ext4, btrfs, and XFS
+drives work. On FAT, exFAT, and NTFS the server's account owns everything; a
+new, empty Linux-formatted drive is handed to that account. The EFI partition
+a Mac or a PC puts on a drive is not mounted.
+
+## Downloads and videos on a drive
+
+**Settings › Storage** lists the drives and picks one for downloads and one
+for saved videos. On a drive everything goes in a `Living Room Cloud` folder,
+with `Downloads` and `Videos` in it, and the rest of the drive is left alone.
+
+- The video library lists those folders on every drive that has them while
+  the drive is plugged in.
+- With the chosen drive unplugged, new downloads and videos go to the SD card
+  until it is back.
+- Videos already saved are not moved.
+
+## Power
+
+A Pi 5 on anything less than the official 27 W (5 V, 5 A) supply limits all
+its USB ports together to 600 mA. That is enough for a flash drive or most
+SSDs, and too little for most bus-powered hard drives: the Pi switches the
+ports off, and the drive never appears. Use the 27 W supply, a powered USB hub,
+or a drive with its own power adapter. Settings › Storage says when this has
+happened.
+
+## Wi-Fi
+
+A drive running at USB 3 speed, in one of the blue ports, gives off radio
+noise in the 2.4 GHz band right beside the Pi's Wi-Fi antenna. The Pi can
+still hear its network but can no longer send, so it drops off it, and the
+access point it falls back to is on 2.4 GHz too. This happens with SSDs as
+well as hard drives: the noise comes from the USB 3 connection, not the drive.
+Use a black USB 2.0 port, which is fast enough to stream from, or join a 5 GHz
+network, or use Ethernet.
+
+## How it is set up
+
+Provisioning installs a udev rule, a systemd unit, `livingroom-usb@.service`,
+and its helper, `/usr/local/sbin/livingroom-usb`. The rule starts the unit for
+each partition with a filesystem on a drive behind a USB port, and systemd
+stops it, unmounting the drive, when the drive is pulled out or the machine
+shuts down. These tasks are tagged `usb`:
+
+```sh
+cd ansible && ansible-playbook playbooks/provision.yml --tags usb
+```
+
+A device updated from the dashboard needs this once; a new install has it.

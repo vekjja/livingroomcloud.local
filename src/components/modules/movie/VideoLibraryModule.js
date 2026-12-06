@@ -57,6 +57,9 @@ import { notify } from "../../../utils/notify";
 import { useTvStatus, useVideoOutput } from "../../../utils/tv";
 import { clearWatchPosition } from "../../../utils/watchProgress";
 import { useIsAdmin } from "../../../utils/access";
+import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
+import { isConversion } from "../../toolbar/activity";
+import { requestModuleOpen } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
 import {
   continueWatching,
@@ -819,11 +822,11 @@ export default function VideoLibraryModule({
   onDelete,
   onPlay,
   deviceOnline = true,
-  panel = false,
 }) {
   const moduleKey = config?.key;
   const [movies, setMovies] = useState([]);
-  const [pendingCount, setPendingCount] = useState(0);
+  // Videos in the conversion queue: waiting, converting, or paused.
+  const [convertingCount, setConvertingCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useSessionState("videoLibrary", "searchQuery", "");
   const [filter, setFilter] = useSessionState("videoLibrary", "filter", "all");
@@ -924,7 +927,7 @@ export default function VideoLibraryModule({
           listedRef.current = listed;
           setMovies(ready);
         }
-        setPendingCount(mine.length - ready.length);
+        setConvertingCount(mine.filter((item) => isConversion(item) && item.status !== "failed").length);
       } catch (err) {
         if (!cancelled) console.warn("🎬 Error loading the video library:", err.message || err);
       } finally {
@@ -1189,18 +1192,8 @@ export default function VideoLibraryModule({
     }
   };
 
-  const Frame = panel ? Box : Module;
-  const frameProps = panel
-    ? {
-        sx: {
-          display: "flex",
-          flexDirection: "column",
-          minHeight: 0,
-          height: "100%",
-          overflow: "hidden",
-        },
-      }
-    : {
+  const Frame = Module;
+  const frameProps = {
         onResize: (size) => onUpdate?.(moduleKey, resizedModule(size)),
         onToggleWide: () => onUpdate?.(moduleKey, { maximized: !config?.maximized }),
         moduleConfig: config,
@@ -1216,11 +1209,8 @@ export default function VideoLibraryModule({
     body = <GridSkeleton columns={gridColumns} />;
   } else if (movies.length === 0) {
     body =
-      pendingCount > 0 ? (
-        <EmptyState
-          title="Getting your videos ready"
-          detail={`${pendingCount} ${pendingCount === 1 ? "video is" : "videos are"} being prepared for streaming`}
-        />
+      convertingCount > 0 ? (
+        <EmptyState title="Getting your videos ready" detail={`${convertingCount} converting`} />
       ) : (
         <EmptyState title="No videos yet" detail={`Add videos to ${root} and they will show up here.`} />
       );
@@ -1321,9 +1311,8 @@ export default function VideoLibraryModule({
           fluid
           title={SECTIONS.library.title}
           icon={SECTIONS.library.icon}
-          hideTitle={panel}
           headerActions={
-            total > 0 && !panel ? (
+            total > 0 ? (
               <Typography component="span" sx={{ fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}>
                 {metaLine([
                   library.series.length ? `${library.series.length} ${library.series.length === 1 ? "show" : "shows"}` : "",
@@ -1368,12 +1357,22 @@ export default function VideoLibraryModule({
                   })}
                 </Box>
               ) : null}
-              {pendingCount > 0 ? (
-                <Chip
-                  size="small"
-                  label={`${pendingCount} preparing`}
-                  sx={{ ml: "auto", bgcolor: (theme) => alpha(theme.palette.primary.main, 0.12), color: "primary.main" }}
-                />
+              {convertingCount > 0 ? (
+                <Box sx={{ ml: "auto", display: "flex", gap: 0.75 }}>
+                  <Tooltip title={isAdmin ? "Open Conversions" : ""}>
+                    <Chip
+                      size="small"
+                      icon={<AutorenewRoundedIcon />}
+                      label={`${convertingCount} converting`}
+                      onClick={isAdmin ? () => requestModuleOpen({ type: "videoConversions" }) : undefined}
+                      sx={{
+                        bgcolor: (theme) => alpha(theme.palette.activity?.main || theme.palette.primary.main, 0.16),
+                        color: "text.primary",
+                        "& .MuiChip-icon": { fontSize: 16, color: "inherit" },
+                      }}
+                    />
+                  </Tooltip>
+                </Box>
               ) : null}
             </Box>
           ) : null}

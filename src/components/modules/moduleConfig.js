@@ -52,6 +52,22 @@ export const moduleScrollbarSx = {
   },
 };
 
+// The size each app's window opens at, until it is resized: wide enough for
+// what the app shows, and no taller than the dashboard. The System window
+// is left out: it sizes itself to what it shows.
+export const WINDOW_SIZES = {
+  moviePlayer: { width: 760, height: 520 },
+  videoLibrary: { width: 900, height: 660 },
+  musicPlayer: { width: 460, height: 640 },
+  files: { width: 820, height: 580 },
+  torrents: { width: 560, height: 620 },
+  downloadOptions: { width: 500, height: 580 },
+  torrentDownloads: { width: 500, height: 580 },
+  videoConversions: { width: 500, height: 580 },
+  logs: { width: 860, height: 540 },
+  settings: { width: 760, height: 680 },
+};
+
 // Card border-box width. Wide cards fill the board. A custom size is the
 // pixels from the resize handle and is not stretched to a column.
 export function moduleCardWidth(module) {
@@ -59,13 +75,15 @@ export function moduleCardWidth(module) {
   const width = Number(module.width);
   if (module.size === "custom" && width > 0) return Math.round(width);
   if (module.size && MODULE_SIZES[module.size]) return MODULE_SIZES[module.size].width;
-  if (module.type === "musicPlayer") return 440;
-  if (module.type === "moviePlayer" || module.type === "videoLibrary") return 520;
+  if (WINDOW_SIZES[module.type]) return WINDOW_SIZES[module.type].width;
   if (module.type === "systemInfo") return module.info === "system" ? 560 : 360;
-  if (module.type === "logs") return 720;
-  if (module.type === "videoConversions") return 440;
-  if (module.type === "torrents" || module.type === "torrentDownloads" || module.type === "downloadOptions") return 480;
   return 320;
+}
+
+/** windowHeight is the height an app's window opens at, or 0 for one that sizes itself. */
+export function windowHeight(type) {
+  const size = WINDOW_SIZES[type];
+  return size ? Math.min(size.height, viewableCardHeight()) : 0;
 }
 
 // Outer slot, including the card's horizontal margin, capped to the board.
@@ -174,8 +192,8 @@ export function frameSxForModule(moduleConfig) {
       ? Number(moduleConfig.height)
       : null;
 
-  if (moduleConfig.type === "musicPlayer" && !customHeight) {
-    const height = viewableCardHeight();
+  if (WINDOW_SIZES[moduleConfig.type] && !customHeight) {
+    const height = windowHeight(moduleConfig.type);
     if (moduleConfig.wide) {
       return {
         ...fluidFrame(),
@@ -184,59 +202,7 @@ export function frameSxForModule(moduleConfig) {
         maxHeight: height,
       };
     }
-    return fixedFrame(moduleCardWidth(moduleConfig) || 440, height);
-  }
-
-  if (moduleConfig.type === "videoConversions" && !customHeight) {
-    const height = viewableCardHeight();
-    if (moduleConfig.wide) {
-      return {
-        ...fluidFrame(),
-        height,
-        minHeight: height,
-        maxHeight: height,
-      };
-    }
-    return fixedFrame(moduleCardWidth(moduleConfig) || 440, height);
-  }
-
-  if (moduleConfig.type === "videoLibrary" && !customHeight) {
-    const height = viewableCardHeight();
-    if (moduleConfig.wide) {
-      return {
-        ...fluidFrame(),
-        height,
-        minHeight: height,
-        maxHeight: height,
-      };
-    }
-    return fixedFrame(moduleCardWidth(moduleConfig) || 520, height);
-  }
-
-  if (moduleConfig.type === "downloadOptions" && !customHeight) {
-    const height = 560;
-    if (moduleConfig.wide) {
-      return {
-        ...fluidFrame(),
-        height,
-        minHeight: height,
-        maxHeight: height,
-      };
-    }
-    return fixedFrame(moduleCardWidth(moduleConfig) || 480, height);
-  }
-
-  if (moduleConfig.type === "moviePlayer" && !customHeight) {
-    const height = 480;
-    if (moduleConfig.wide) {
-      return {
-        ...fluidFrame(),
-        height,
-        minHeight: height,
-        maxHeight: height,
-      };
-    }
-    return fixedFrame(moduleCardWidth(moduleConfig) || 520, height);
+    return fixedFrame(moduleCardWidth(moduleConfig), height);
   }
 
   if (moduleConfig.wide) {
@@ -261,19 +227,6 @@ export function frameSxForModule(moduleConfig) {
   if (moduleConfig.size && MODULE_SIZES[moduleConfig.size]) {
     const preset = MODULE_SIZES[moduleConfig.size];
     return fixedFrame(preset.width, preset.height);
-  }
-
-  if (moduleConfig.type === "logs") {
-    const height = 480;
-    if (moduleConfig.wide) {
-      return {
-        ...fluidFrame(),
-        height,
-        minHeight: height,
-        maxHeight: height,
-      };
-    }
-    return fixedFrame(moduleCardWidth(moduleConfig) || 720, height);
   }
 
   return fluidFrame();

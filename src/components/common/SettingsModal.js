@@ -10,7 +10,6 @@ import {
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import IButton from "./IButton";
-import AddToDashboardButton from "./AddToDashboardButton";
 
 export default function SettingsModal({
   open,
@@ -28,7 +27,6 @@ export default function SettingsModal({
   zIndex,
   keepMounted = false,
   closeButton = false,
-  onAddToDashboard,
 }) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
@@ -64,17 +62,21 @@ export default function SettingsModal({
               }),
           ...paperSx,
           // On a wider screen the header and the toolbar stay above an
-          // open dialog, so it fits in the space below them.
+          // open dialog, and the TV remote floats below it, so it fits in
+          // the space between them.
           ...(isMobile
             ? null
-            : { maxHeight: "calc(100dvh - var(--app-chrome-bottom, 116px) - 24px)", minHeight: "unset" }),
+            : {
+                maxHeight: "calc(100dvh - var(--app-chrome-bottom, 116px) - 24px - var(--tv-remote-height, 0px))",
+                minHeight: "unset",
+              }),
           ...(sheet
             ? {
                 position: "fixed",
                 top: "var(--app-chrome-bottom, 116px)",
                 right: 0,
                 // The TV's remote, when it is showing, keeps its place under this.
-                bottom: "var(--tv-remote-height, 0px)",
+                bottom: "calc(var(--tv-remote-height, 0px) + var(--app-tabbar-height, 0px))",
                 left: 0,
                 width: "100%",
                 minWidth: 0,
@@ -93,8 +95,8 @@ export default function SettingsModal({
                 width: "100%",
                 minWidth: "100%",
                 maxWidth: "100%",
-                height: "calc(100% - var(--tv-remote-height, 0px))",
-                maxHeight: "calc(100% - var(--tv-remote-height, 0px))",
+                height: "calc(100% - var(--tv-remote-height, 0px) - var(--app-tabbar-height, 0px))",
+                maxHeight: "calc(100% - var(--tv-remote-height, 0px) - var(--app-tabbar-height, 0px))",
                 margin: 0,
                 borderRadius: 0,
               }
@@ -125,7 +127,7 @@ export default function SettingsModal({
                     "& .MuiDialog-container": {
                       boxSizing: "border-box",
                       pt: "calc(var(--app-chrome-bottom, 116px) + 12px)",
-                      pb: "12px",
+                      pb: "calc(12px + var(--tv-remote-height, 0px))",
                     },
                   }),
               "& .MuiDialog-paper": {
@@ -151,10 +153,9 @@ export default function SettingsModal({
           position: "relative",
         }}
       >
-        {/* Same corner as a dashboard card: close at the far right. A docked sheet closes from its toolbar button. */}
-        {(closeButton && !sheet) || onAddToDashboard ? (
+        {/* Same corner as a window: close at the far right. */}
+        {closeButton && !sheet ? (
           <Box className="window-actions" sx={{ position: "absolute", top: 3, right: 8, display: "flex" }}>
-            {onAddToDashboard ? <AddToDashboardButton onClick={onAddToDashboard} /> : null}
             {closeButton && !sheet ? (
               <IButton
                 Icon={CloseIcon}
@@ -171,7 +172,7 @@ export default function SettingsModal({
           sx={{
             textAlign: "left",
             // Room for the buttons in the top right corner.
-            pr: (closeButton && !sheet) || onAddToDashboard ? 8 : 0,
+            pr: closeButton && !sheet ? 8 : 0,
             "& .MuiSvgIcon-root": { fontSize: 18 },
             // Callers center their title row. A window title sits top left, like a card's.
             "& > *": { justifyContent: "flex-start !important" },

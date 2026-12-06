@@ -237,8 +237,8 @@ SHA256SUMS
 
 Each bundle holds the server as `livingroom` and the dashboard as `dashboard/`.
 A device downloads the bundle for its processor, checks it against
-`SHA256SUMS`, and test-runs the new server before replacing anything. The
-README describes [how a device updates](README.md#how-a-device-updates).
+`SHA256SUMS`, and test-runs the new server before replacing anything.
+[Updates](docs/updates.md#how-a-device-updates) describes the whole process.
 
 Each bundle also has a signed record on GitHub that says which workflow run
 and which commit built it. To check a downloaded bundle against that record:

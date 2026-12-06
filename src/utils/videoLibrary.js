@@ -193,8 +193,11 @@ export async function resumeVideo(path) {
   return controlConversion(path, "resume");
 }
 
-export async function prioritizeVideo(path, direction) {
+// direction is "up", "down", or "top", or "before" to put the video right
+// ahead of the one at the path `before` (last when that is empty).
+export async function prioritizeVideo(path, direction, before = "") {
   const query = new URLSearchParams({ path, direction });
+  if (direction === "before") query.set("before", before);
   const res = await fetch(
     `${getApiUrl()}/api/videos/priority?${query}`,
     getFetchOptions({ method: "POST" })
@@ -244,6 +247,18 @@ export function videoOriginalUrl(path, size = 0) {
   return `${getApiUrl()}/api/videos/stream?${query}`;
 }
 
+// videoRepackageUrl is a video that has not been converted, repackaged by
+// the device as it is read, from `seconds` in and with the audio track at
+// `audio` in the track list. It is read with fetch, which sends the token
+// in a header.
+export function videoRepackageUrl(path, seconds = 0, audio = -1) {
+  const query = new URLSearchParams({ path });
+  const start = Math.max(0, Number(seconds) || 0);
+  if (start > 0) query.set("t", start.toFixed(3));
+  if (Number(audio) >= 0) query.set("audio", String(audio));
+  return `${getApiUrl()}/api/videos/repackage?${query}`;
+}
+
 export async function switchVideoAudio(path, audio) {
   const query = new URLSearchParams({ path, audio: String(audio) });
   const res = await fetch(
@@ -264,6 +279,10 @@ export async function fetchVideoTracks(path) {
     subs: Array.isArray(body?.subs) ? body.subs : [],
     // The picture's codec: { codec, width, height, tenBit }, or null.
     video: body?.video && typeof body.video === "object" ? body.video : null,
+    // The video's length in seconds, and whether the device can repackage
+    // it for a browser as it is watched.
+    duration: Number(body?.duration) || 0,
+    repackage: Boolean(body?.repackage),
   };
 }
 

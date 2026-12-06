@@ -5,11 +5,13 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"livingroom.cloud/server/internal/videos"
 )
@@ -330,8 +332,20 @@ func (s *Server) resumeVideo(w http.ResponseWriter, r *http.Request) {
 	s.videoAction(w, r, "resume", http.StatusConflict, s.Videos.Resume)
 }
 
+// prioritizeVideo moves a video in the conversion queue: one place up or
+// down, to the top, or, with direction=before, right ahead of the video
+// named by "before" (last when that is empty).
 func (s *Server) prioritizeVideo(w http.ResponseWriter, r *http.Request) {
-	if s.Videos == nil || !s.Videos.Prioritize(r.URL.Query().Get("path"), r.URL.Query().Get("direction")) {
+	query := r.URL.Query()
+	moved := false
+	if s.Videos != nil {
+		if query.Get("direction") == "before" {
+			moved = s.Videos.MoveBefore(query.Get("path"), query.Get("before"))
+		} else {
+			moved = s.Videos.Prioritize(query.Get("path"), query.Get("direction"))
+		}
+	}
+	if !moved {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "Could not change that conversion's order"})
 		return
 	}
@@ -364,4 +378,59 @@ func videoType(file string) string {
 		return "video/mp2t"
 	}
 	return "video/mp4"
+}
+
+// repackageVideo sends a video that has not been converted as fragmented
+// MP4, from ?t= seconds in: its picture as it is and its sound as AAC. It
+// is one answer that lasts as long as the browser keeps reading, and ends
+// when the browser seeks elsewhere or closes.
+func (s *Server) repackageVideo(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	virtual := query.Get("path")
+	start, _ := strconv.ParseFloat(query.Get("t"), 64)
+	if start < 0 || math.IsNaN(start) || math.IsInf(start, 0) {
+		start = 0
+	}
+	audio := -1
+	if raw := query.Get("audio"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			audio = n
+		}
+	}
+	// Over the relay a browser that is not reading leaves a write waiting,
+	// and one that then goes away would leave it waiting for minutes. The
+	// deadline ends that write when the request is over.
+	control := http.NewResponseController(w)
+	release := context.AfterFunc(r.Context(), func() { _ = control.SetWriteDeadline(time.Now()) })
+	defer release()
+	started := false
+	err := s.Videos.Repackage(r.Context(), virtual, start, audio, flushing{w}, func() {
+		started = true
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+	})
+	if err == nil || started {
+		if err != nil {
+			slog.Warn("🎬 repackaging stopped", "path", virtual, "err", err)
+		}
+		return
+	}
+	switch {
+	case errors.Is(err, videos.ErrNoRepackage), errors.Is(err, videos.ErrNoFFmpeg):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "needs_convert"})
+	default:
+		slog.Warn("🎬 repackaging failed", "path", virtual, "err", err)
+		http.NotFound(w, r)
+	}
+}
+
+// flushing sends each piece on as it is written, so the browser has the
+// start of the video while the rest is still being read.
+type flushing struct{ w http.ResponseWriter }
+
+func (f flushing) Write(b []byte) (int, error) {
+	n, err := f.w.Write(b)
+	_ = http.NewResponseController(f.w).Flush()
+	return n, err
 }

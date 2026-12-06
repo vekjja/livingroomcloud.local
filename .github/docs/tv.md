@@ -1,0 +1,64 @@
+# Playing on the TV
+
+Plug the Pi into a TV with an HDMI cable. The TV shows the Living Room Cloud
+logo, and the video and music players in the dashboard get a **Play on the
+TV** button.
+
+## The remote
+
+While something plays on the TV, the player for it becomes the TV's remote, on
+every device that has the dashboard open: the video player card for a video,
+and the music player for music. After **Play on the TV**, that browser keeps
+sending the videos you pick to the TV, also once the TV has stopped, until
+**Play here** brings them back to the browser.
+
+When that player is not in view, because it is minimized or closed, or on a
+phone because another app is open, the same controls float at the bottom of
+the dashboard instead. The player and the floating remote are never shown
+together. On a phone the same controls are also on the lock screen.
+
+## Setup
+
+`pnpm provision` sets this up. It installs [mpv](https://mpv.io), which plays
+straight on the HDMI output, and starts it in place of the desktop and its
+login screen. The server tells mpv what to play. While the Pi starts, the
+screen shows the logo in place of the Raspberry Pi OS welcome picture.
+
+**Settings › Appearance** has a **TV wallpaper**: what the TV shows in place
+of the logo while nothing plays. It is one picture of your own, or a folder of
+pictures on the device, which can follow each other every so often, in order
+or at random.
+
+## What to know
+
+- **Files play as they are.** A video that has not been converted for a
+  browser plays on the TV as it arrived. A film carries on from where you
+  stopped it in the browser, and where you stop on the TV is remembered the
+  same way.
+- **With no screen plugged in, Play on the TV is switched off.** Unplugging
+  the screen stops what is playing and keeps its place.
+- **A keyboard or mouse plugged into the Pi does nothing.** Use SSH to work on
+  the device. `sudo systemctl stop livingroom-tv` gives the keyboard back, and
+  `sudo systemctl start getty@tty1` brings back the login prompt.
+- **Sound goes to the TV** over the same HDMI cable.
+- **The screen is driven at the resolution it asks for.** The TV's controls
+  in the dashboard have a resolution menu to pick a lower one, which is
+  easier on a small Pi with a 4K screen. Changing it takes a few seconds, and
+  what was playing carries on.
+- **The Pi's decoder chips are used where the board has them:** HEVC on a
+  Pi 5 and a Pi 4, H.264 on a Pi 4 and a Zero 2 W. Everything else is decoded
+  by the processor, which on a Zero 2 W may be too slow for 1080p.
+- **A phone's volume buttons change the phone's volume, not the TV's.** Web
+  pages cannot see the hardware volume buttons, so the TV's volume is set with
+  the slider in its controls.
+
+## Settings
+
+Two settings under `livingroomcloud` in
+[`host_vars/livingroomcloud.yml`](../../ansible/playbooks/host_vars/livingroomcloud.yml)
+change this. `tv: false` leaves the screen and the desktop alone.
+`tv_options` lists extra [mpv options](https://mpv.io/manual/stable/#options),
+such as `sub-font-size=60` for larger subtitles. Run `pnpm provision` after
+changing either.
+
+To try playing on the TV without a Pi, see [Development](development.md#playing-on-the-tv).

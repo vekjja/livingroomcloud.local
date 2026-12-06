@@ -1,223 +1,205 @@
-import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
-import { Stack, Paper, Box, useMediaQuery } from "@mui/material";
-import {
-  DndContext,
-  DragOverlay,
-  PointerSensor,
-  useSensor,
-  useSensors,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-  rectSortingStrategy,
-  useSortable,
-  arrayMove,
-} from "@dnd-kit/sortable";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Box, Drawer, Paper, Stack, Typography, useMediaQuery } from "@mui/material";
+import { alpha } from "@mui/material/styles";
+import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
+import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import DeviceSettingsButton from "../deviceSettings/DeviceSettingsButton";
-import LogsButton from "./logs/LogsButton";
-import FileBrowserButton from "./files/FileBrowserButton";
-import {
-  ConversionsButton,
-  DownloadsButton,
-  LibraryButton,
-  MusicButton,
-  PlayerButton,
-  SearchButton,
-  SystemButton,
-} from "./DashboardViews";
-import { CHROME, ToolbarViewContext, emptyChromeClick } from "./toolbarView";
+import { APPS, isApp } from "../apps";
+import { requestModuleToggle, subscribeWindows, windowState } from "../modules/moduleFocus";
+import ToolbarButton from "./ToolbarButton";
+import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
 import { useIsAdmin } from "../../utils/access";
+import { useTvStatus } from "../../utils/tv";
 
-// Buttons for what only an admin may use: finding and downloading
-// torrents, the conversion queue, and the log. A viewer does not see them.
-const ADMIN_BUTTONS = new Set(["search", "downloads", "conversions", "logs"]);
+// The toolbar is how apps are opened. On a computer it is a row of round
+// buttons under the header that works as a taskbar does: a press opens an
+// app's window, brings it to the front, or minimizes it when it is already
+// in front. On a phone it is a bar of tabs along the bottom, where a thumb
+// reaches, with the apps used less behind "More".
+//
+// Both can be rearranged, and each keeps its own order. On a computer a
+// button is held and dragged along the bar. On a phone the "More" sheet
+// shows every app in one grid to drag around: the top row is the tab bar.
 
-// Storage keys for persisting button configuration. A phone and a wide
-// window each keep their own order. The keys are new with the two starting
-// orders below, so every browser begins from them once.
-const STORAGE_KEY = "settingsButtonOrder.v2";
-const MOBILE_STORAGE_KEY = "settingsButtonOrder.mobile.v2";
-const ENABLED_KEY = "settingsButtonEnabled.v1";
+const ORDER_KEY = "settingsButtonOrder.v2";
+const PHONE_ORDER_KEY = "settingsButtonOrder.phone.v1";
 
-// Button IDs that cannot be removed from the bar
-const NON_REMOVABLE_IDS = new Set(["deviceSettings"]);
+// How many apps the phone's bar holds, beside "More".
+const PHONE_TABS = 4;
+// The tabs a phone starts with. The rest follow in the order of APPS.
+const PHONE_START = ["library", "player", "music", "files"];
 
-// The order a new browser starts with. A wide window leads with what is
-// watched and listened to.
-const DEFAULT_ORDER_PRIORITY = [
-  "player",
-  "library",
-  "music",
-  "files",
-  "search",
-  "downloads",
-  "conversions",
-  "logs",
-  "system",
-  "deviceSettings",
-];
-
-// A phone shows six buttons to a row: the tools on the first row, the
-// players on the second.
-const MOBILE_ORDER_PRIORITY = [
-  "files",
-  "downloads",
-  "conversions",
-  "logs",
-  "system",
-  "deviceSettings",
-  "player",
-  "library",
-  "music",
-  "search",
-];
-
-/**
- * Compute default button order based on priority list
- * @param {string[]} ids - Available button IDs
- * @returns {string[]} Ordered button IDs
- */
-function computeDefaultOrder(ids, priority = DEFAULT_ORDER_PRIORITY) {
-  const remaining = new Set(ids);
-  const out = [];
-  for (const id of priority) {
-    if (remaining.has(id)) {
-      out.push(id);
-      remaining.delete(id);
-    }
+// The order a new browser starts with is the order of APPS.
+function loadOrder(key, start = []) {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(key) || "null");
+    return Array.isArray(saved) ? saved : start;
+  } catch {
+    return start;
   }
-  // Append any other buttons in their existing/available order
-  for (const id of ids) {
-    if (remaining.has(id)) {
-      out.push(id);
-      remaining.delete(id);
-    }
+}
+
+function saveOrder(key, order) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(order));
+  } catch {
+    // The order still holds for this visit.
   }
+}
+
+// Every app once: the saved ones in their saved order, then any new ones.
+function ordered(apps, order) {
+  const byId = new Map(apps.map((app) => [app.id, app]));
+  const out = order.map((id) => byId.get(id)).filter(Boolean);
+  for (const app of apps) if (!out.includes(app)) out.push(app);
   return out;
 }
 
-function readSavedOrder(key) {
-  try {
-    const raw = window.localStorage.getItem(key);
-    const parsed = raw ? JSON.parse(raw) : null;
-    return Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+function useWindows() {
+  const [state, setState] = useState(windowState);
+  useEffect(() => subscribeWindows(setState), []);
+  return state;
 }
 
-/**
- * The order a window starts with: the one the user arranged, else the default
- * for its size.
- * @param {boolean} mobile - A phone-width window
- * @param {string[]} ids - Available button IDs
- * @returns {string[]} Ordered button IDs
- */
-function loadOrder(mobile, ids) {
-  const saved = readSavedOrder(mobile ? MOBILE_STORAGE_KEY : STORAGE_KEY);
-  return saved || computeDefaultOrder(ids, mobile ? MOBILE_ORDER_PRIORITY : DEFAULT_ORDER_PRIORITY);
+// What plays on the TV counts for a player's button as much as what plays
+// in this browser. `kind` is "video" or "music".
+function shownPlayback(tv, kind, playback) {
+  if (tv?.available && tv.kind === kind) return { isPlaying: true, isPaused: Boolean(tv.paused) };
+  return playback;
 }
 
-/**
- * Ensure non-removable buttons are in preferred positions
- * @param {string[]} list - Current button list
- * @returns {string[]} List with non-removables positioned correctly
- */
-function ensureNonRemovablesInPreferredPositions(list) {
-  let next = Array.isArray(list) ? [...list] : [];
-
-  if (!next.includes("deviceSettings")) {
-    next = [...next, "deviceSettings"];
-  }
-
-  return next;
-}
-
-/**
- * Sortable wrapper for button bar items
- * Provides drag-and-drop functionality
- * @param {Object} props - Component props
- * @param {string} props.id - Button ID
- * @param {React.ReactNode} props.children - Button component
- */
 function SortableBarItem({ id, children }) {
   // The sortable attributes would make this wrapper a second, unnamed button
   // in the tab order ahead of the real one. Reordering is pointer-only, so
   // only the pointer listeners are used.
-  const {
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id });
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.6 : 1,
-  };
-
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
   return (
     <Box
       ref={setNodeRef}
-      style={style}
+      style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.6 : 1 }}
       {...listeners}
-      sx={{
-        // Allow vertical scrolling while still supporting long-press drag
-        touchAction: "pan-y",
-        cursor: "grab",
-        "@media (max-width: 599.95px)": {
-          // The buttons wrap to two rows here, and the bar itself never
-          // scrolls. Without this a drag to the other row is taken as a scroll.
-          touchAction: "none",
-          flex: "1 1 calc((100% - 40px) / 6)",
-          width: "auto",
-          minWidth: 0,
-          maxWidth: "100%",
-        },
-      }}
+      sx={{ touchAction: "pan-y", cursor: "grab" }}
     >
       {children}
     </Box>
   );
 }
 
-/**
- * Settings button bar component with drag-and-drop reordering
- * Features:
- * - Drag-and-drop button reordering
- * - Persistent storage of button order
- * - Conditional button rendering based on device capabilities
- *
- * @param {Object} props - Component props
- * @param {Object} props.config - Global configuration object
- * @param {boolean} props.deviceOnline - Device connectivity status
- * @param {Function} props.saveConfig - Function to update local config
- * @param {Function} props.saveConfigToDevice - Function to save config to device
- */
+function tabTone(theme, { active, activity }) {
+  if (activity === "processing") return theme.palette.activity?.main || theme.palette.primary.main;
+  if (activity === "paused") return theme.palette.activity?.paused || theme.palette.warning.main;
+  return active ? theme.palette.primary.main : "rgba(255, 255, 255, 0.6)";
+}
+
+function PhoneTab({ label, icon: Icon, active, activity, disabled, onClick }) {
+  return (
+    <Box
+      component="button"
+      type="button"
+      aria-label={label}
+      aria-current={active ? "page" : undefined}
+      disabled={disabled}
+      onClick={onClick}
+      sx={(theme) => ({
+        appearance: "none",
+        flex: "1 1 0",
+        minWidth: 0,
+        border: 0,
+        margin: 0,
+        padding: "6px 2px 4px",
+        background: "none",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: "2px",
+        cursor: disabled ? "default" : "pointer",
+        color: disabled ? theme.palette.text.disabled : tabTone(theme, { active, activity }),
+        WebkitTapHighlightColor: "transparent",
+        transition: "color 160ms ease",
+        "& .tab-pill": {
+          width: 52,
+          height: 28,
+          borderRadius: 14,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          transition: "background-color 160ms ease",
+          backgroundColor: active ? alpha(tabTone(theme, { active, activity }), 0.16) : "transparent",
+        },
+        "&:active .tab-pill": { backgroundColor: "rgba(255, 255, 255, 0.1)" },
+        "& svg": { fontSize: 22 },
+      })}
+    >
+      <span className="tab-pill">
+        <Icon />
+      </span>
+      <Typography component="span" noWrap sx={{ fontSize: "0.6875rem", fontWeight: active ? 700 : 500, lineHeight: 1.2, maxWidth: "100%" }}>
+        {label}
+      </Typography>
+    </Box>
+  );
+}
+
+// One app in the phone's grid. It opens with a tap, and is held and dragged
+// to another place. onBar marks the ones in the top row, which are the tabs.
+function AppTile({ app, state, onBar, disabled, onClick }) {
+  const Icon = app.icon;
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: app.id });
+  return (
+    <Box
+      ref={setNodeRef}
+      component="button"
+      type="button"
+      aria-label={app.title}
+      disabled={disabled}
+      onClick={onClick}
+      {...listeners}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      sx={(theme) => ({
+        appearance: "none",
+        margin: 0,
+        minWidth: 0,
+        padding: "12px 2px 10px",
+        borderRadius: "14px",
+        border: "1px solid",
+        borderColor: onBar ? alpha(theme.palette.primary.main, 0.35) : "transparent",
+        background: state.active ? alpha(theme.palette.primary.main, 0.14) : "rgba(255, 255, 255, 0.05)",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: "6px",
+        cursor: disabled ? "default" : "pointer",
+        color: disabled ? theme.palette.text.disabled : tabTone(theme, { active: true, activity: state.activity }),
+        WebkitTapHighlightColor: "transparent",
+        // A held tile is being moved, so the page under it must not scroll
+        // or bring up the text menu.
+        touchAction: "none",
+        userSelect: "none",
+        WebkitTouchCallout: "none",
+        position: "relative",
+        zIndex: isDragging ? 2 : "auto",
+        boxShadow: isDragging ? "0 12px 28px rgba(0, 0, 0, 0.6)" : "none",
+        opacity: isDragging ? 0.92 : 1,
+        "&:active": { background: "rgba(255, 255, 255, 0.1)" },
+        "& svg": { fontSize: 24 },
+      })}
+    >
+      <Icon />
+      <Typography component="span" noWrap sx={{ fontSize: "0.75rem", fontWeight: 600, color: disabled ? "text.disabled" : "text.primary", maxWidth: "100%" }}>
+        {app.short}
+      </Typography>
+    </Box>
+  );
+}
+
 export default function SettingsButtonBar({
   config,
   deviceOnline,
   serverStatus = "connecting",
-  saveConfig,
-  saveConfigToDevice,
-  onRefreshConfig,
-  onSystemInfoWatch,
-  deviceInfo = null,
   musicPlayback = null,
   videoPlayback = null,
 }) {
-  // Track previous visible IDs to detect newly available buttons
-  const prevVisibleIdsRef = useRef(new Set());
-  /**
-   * Build list of available buttons based on device capabilities
-   * Some buttons (camera) only appear if the device has that module.
-   *
-   * While the server is not answering (deviceOnline=false), buttons that
-   * need it are disabled until it is back.
-   */
   const offlineTitle =
     serverStatus === "connecting"
       ? "Connecting…"
@@ -225,369 +207,215 @@ export default function SettingsButtonBar({
       ? "This device is offline"
       : "Reconnecting…";
 
-  const availableButtons = useMemo(() => {
-    const items = [];
-    const logsCapable = deviceOnline;
-
-    items.push({
-      id: "deviceSettings",
-      render: () => (
-        <DeviceSettingsButton
-          config={config}
-          deviceOnline={deviceOnline}
-          offlineTitle={offlineTitle}
-          saveConfigToDevice={saveConfigToDevice}
-          onRefreshConfig={onRefreshConfig}
-          onSystemInfoWatch={onSystemInfoWatch}
-          deviceInfo={deviceInfo}
-        />
-      ),
-    });
-
-    items.push({
-        id: "search",
-        render: () => (
-          <SearchButton
-            config={config}
-            deviceOnline={deviceOnline}
-            offlineTitle={offlineTitle}
-            saveConfig={saveConfig}
-            saveConfigToDevice={saveConfigToDevice}
-          />
-        ),
-      });
-
-    items.push({
-        id: "library",
-        render: () => (
-          <LibraryButton
-            config={config}
-            deviceOnline={deviceOnline}
-            offlineTitle={offlineTitle}
-            saveConfig={saveConfig}
-            saveConfigToDevice={saveConfigToDevice}
-          />
-        ),
-      });
-
-    items.push({
-      id: "player",
-      render: () => (
-        <PlayerButton
-          config={config}
-          deviceOnline={deviceOnline}
-          offlineTitle={offlineTitle}
-          playback={videoPlayback}
-        />
-      ),
-    });
-
-    items.push({
-        id: "music",
-        render: () => (
-          <MusicButton
-            config={config}
-            deviceOnline={deviceOnline}
-            offlineTitle={offlineTitle}
-            saveConfig={saveConfig}
-            saveConfigToDevice={saveConfigToDevice}
-            playback={musicPlayback}
-          />
-        ),
-      });
-
-    items.push({
-        id: "downloads",
-        render: () => (
-          <DownloadsButton
-            config={config}
-            deviceOnline={deviceOnline}
-            offlineTitle={offlineTitle}
-            saveConfig={saveConfig}
-            saveConfigToDevice={saveConfigToDevice}
-          />
-        ),
-      });
-
-    items.push({
-        id: "conversions",
-        render: () => (
-          <ConversionsButton
-            config={config}
-            deviceOnline={deviceOnline}
-            offlineTitle={offlineTitle}
-            saveConfig={saveConfig}
-            saveConfigToDevice={saveConfigToDevice}
-          />
-        ),
-      });
-
-    items.push({
-        id: "system",
-        render: () => (
-          <SystemButton
-            config={config}
-            deviceOnline={deviceOnline}
-            offlineTitle={offlineTitle}
-            saveConfig={saveConfig}
-            saveConfigToDevice={saveConfigToDevice}
-            deviceInfo={deviceInfo}
-            onSystemInfoWatch={onSystemInfoWatch}
-          />
-        ),
-      });
-
-    items.push({
-      id: "logs",
-      render: () => (
-        <LogsButton
-          config={config}
-          deviceOnline={logsCapable}
-          offlineTitle={offlineTitle}
-          saveConfig={saveConfig}
-          saveConfigToDevice={saveConfigToDevice}
-        />
-      ),
-    });
-
-    items.push({
-      id: "files",
-      render: () => (
-        <FileBrowserButton
-          config={config}
-          deviceInfo={deviceInfo}
-          deviceOnline={deviceOnline}
-          offlineTitle={offlineTitle}
-        />
-      ),
-    });
-
-    return items;
-  }, [
-    config,
-    deviceOnline,
-    saveConfig,
-    saveConfigToDevice,
-    onRefreshConfig,
-    onSystemInfoWatch,
-    offlineTitle,
-    deviceInfo,
-    musicPlayback,
-    videoPlayback,
-  ]);
-
-  const visibleIds = useMemo(
-    () => availableButtons.map((b) => b.id),
-    [availableButtons]
-  );
-
-  /**
-   * Load enabled button IDs from localStorage
-   * Defaults to all visible buttons
-   */
-  const [enabledIds, setEnabledIds] = useState(() => {
-    try {
-      const raw = window.localStorage.getItem(ENABLED_KEY);
-      const parsed = raw ? JSON.parse(raw) : null;
-      return Array.isArray(parsed) ? parsed : visibleIds;
-    } catch {
-      return visibleIds;
-    }
-  });
-
-  /**
-   * Load button order from localStorage
-   * Defaults to computed default order
-   */
-  const isMobile = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
-  const mode = isMobile ? "mobile" : "desktop";
-  const [orders, setOrders] = useState(() => ({
-    desktop: loadOrder(false, visibleIds),
-    mobile: loadOrder(true, visibleIds),
-  }));
-  const order = orders[mode];
-  const setOrder = useCallback(
-    (update) =>
-      setOrders((prev) => {
-        const next = typeof update === "function" ? update(prev[mode]) : update;
-        const same = next.length === prev[mode].length && next.every((id, index) => id === prev[mode][index]);
-        return same ? prev : { ...prev, [mode]: next };
-      }),
-    [mode]
-  );
-
-  /**
-   * Reconcile enabled buttons when available buttons change
-   * (e.g., camera/bluetooth appears/disappears based on device capabilities)
-   */
-  useEffect(() => {
-    setEnabledIds((prev) => {
-      const prevList = Array.isArray(prev) ? prev : [];
-      const prevVisibleIds = prevVisibleIdsRef.current;
-      const currentVisibleIds = new Set(visibleIds);
-
-      // Filter out buttons that are no longer available
-      const next = prevList.filter((id) => currentVisibleIds.has(id));
-
-      // Auto-enable newly available buttons (like camera when module is added)
-      for (const id of visibleIds) {
-        if (!prevVisibleIds.has(id) && !next.includes(id)) {
-          // This is a newly available button, auto-enable it
-          next.push(id);
-        }
-      }
-
-      // Always ensure non-removable buttons are enabled
-      for (const id of NON_REMOVABLE_IDS) {
-        if (currentVisibleIds.has(id) && !next.includes(id)) {
-          next.push(id);
-        }
-      }
-
-      // Update the ref for next comparison
-      prevVisibleIdsRef.current = currentVisibleIds;
-
-      // First run: if nothing loaded, default to all available.
-      if (next.length === 0) return visibleIds;
-      return next;
-    });
-  }, [visibleIds]);
-
-  /**
-   * Keep button order in sync with enabled and available buttons
-   */
-  useEffect(() => {
-    setOrder((prev) => {
-      const prevList = Array.isArray(prev) ? prev : [];
-      const enabledSet = new Set(
-        enabledIds.filter((id) => visibleIds.includes(id))
-      );
-      const next = prevList.filter((id) => enabledSet.has(id));
-      for (const id of enabledIds) {
-        if (enabledSet.has(id) && !next.includes(id)) next.push(id);
-      }
-      // Ensure required ids are present without forcing them to the front.
-      return ensureNonRemovablesInPreferredPositions(next);
-    });
-  }, [enabledIds, visibleIds, setOrder]);
-
-  /**
-   * Persist button order to localStorage
-   */
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(orders.desktop));
-      window.localStorage.setItem(MOBILE_STORAGE_KEY, JSON.stringify(orders.mobile));
-    } catch {
-      // ignore
-    }
-  }, [orders]);
-
-  /**
-   * Persist enabled button list to localStorage
-   */
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(ENABLED_KEY, JSON.stringify(enabledIds));
-    } catch {
-      // ignore
-    }
-  }, [enabledIds]);
-
-  /**
-   * Configure drag sensors
-   * Long-press prevents accidental drags while allowing button clicks
-   */
-  const sensors = useSensors(
-    useSensor(PointerSensor, {
-      // 250ms delay prevents accidental drags, 6px tolerance allows small movements
-      activationConstraint: { delay: 250, tolerance: 6 },
-    })
-  );
-
-  /**
-   * Get buttons in current order
-   */
   const isAdmin = useIsAdmin();
-  const orderedButtons = useMemo(() => {
-    const map = new Map(availableButtons.map((b) => [b.id, b]));
-    return order
-      .map((id) => map.get(id))
-      .filter((button) => button && (isAdmin || !ADMIN_BUTTONS.has(button.id)));
-  }, [availableButtons, order, isAdmin]);
+  const phone = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
+  const windows = useWindows();
+  const tv = useTvStatus();
+  const downloads = useDownloadActivity(deviceOnline && isAdmin);
+  const conversions = useConversionActivity(deviceOnline && isAdmin);
+  const activities = {
+    video: deviceOnline ? mediaActivity(shownPlayback(tv, "video", videoPlayback)) : "",
+    music: deviceOnline ? mediaActivity(shownPlayback(tv, "music", musicPlayback)) : "",
+    downloads,
+    conversions,
+  };
 
-  const barRef = useRef(null);
-  const [activeView, setActiveView] = useState(null);
-  const toggleView = useCallback((id) => {
-    setActiveView((current) => (current === id ? null : id));
-  }, []);
-  const openView = useCallback((id) => setActiveView(id), []);
-  const closeView = useCallback((id) => {
-    setActiveView((current) => (current === id ? null : current));
-  }, []);
-  const toolbarViews = useMemo(
-    () => ({
-      active: activeView,
-      isMobile,
-      toggle: toggleView,
-      open: openView,
-      close: closeView,
-    }),
-    [activeView, isMobile, toggleView, openView, closeView]
+  const apps = useMemo(() => APPS.filter((app) => isAdmin || !app.admin), [isAdmin]);
+  const [order, setOrder] = useState(() => loadOrder(ORDER_KEY));
+  const bar = useMemo(() => ordered(apps, order), [apps, order]);
+  const [phoneOrder, setPhoneOrder] = useState(() => loadOrder(PHONE_ORDER_KEY, PHONE_START));
+  const phoneBar = useMemo(() => ordered(apps, phoneOrder), [apps, phoneOrder]);
+
+  useEffect(() => saveOrder(ORDER_KEY, order), [order]);
+  useEffect(() => saveOrder(PHONE_ORDER_KEY, phoneOrder), [phoneOrder]);
+
+  // What the button shows about its app's window.
+  const stateOf = useCallback(
+    (app) => {
+      const module = (config?.modules || []).find((item) => isApp(app, item));
+      const shown = Boolean(module) && !module.minimized;
+      return {
+        open: Boolean(module),
+        shown,
+        front: shown && windows.frontType === app.module.type && (app.module.info == null || windows.frontInfo === app.module.info),
+        activity: app.activity ? activities[app.activity] : "",
+      };
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [config?.modules, windows, activities.video, activities.music, downloads, conversions]
   );
 
-  // A click on an empty part of the header, the toolbar, or the TV remote
-  // closes the open view. A button there keeps its own job: the same one
-  // closes its view and another one swaps it.
-  useEffect(() => {
-    if (!activeView) return undefined;
-    const onClick = (event) => {
-      if (emptyChromeClick(event.target)) setActiveView(null);
-    };
-    document.addEventListener("click", onClick);
-    return () => document.removeEventListener("click", onClick);
-  }, [activeView]);
+  const press = (app) => requestModuleToggle(app.module);
 
+  // A long press picks a button up to move it. A plain press still clicks.
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { delay: 250, tolerance: 6 } }));
 
+  // Windows and the TV's remote keep clear of the header and the bar. This
+  // tells them where the bar ends.
+  const barRef = useRef(null);
   useEffect(() => {
     const el = barRef.current;
+    const root = document.documentElement;
     if (!el) return undefined;
     const set = () => {
-      const bottom = Math.round(el.getBoundingClientRect().bottom);
-      document.documentElement.style.setProperty("--app-chrome-bottom", `${bottom}px`);
+      const rect = el.getBoundingClientRect();
+      if (phone) {
+        const header = parseFloat(getComputedStyle(root).getPropertyValue("--app-header-height")) || 0;
+        root.style.setProperty("--app-chrome-bottom", `${Math.round(header)}px`);
+        root.style.setProperty("--app-tabbar-height", `${Math.round(rect.height)}px`);
+      } else {
+        root.style.setProperty("--app-chrome-bottom", `${Math.round(rect.bottom)}px`);
+        root.style.setProperty("--app-tabbar-height", "0px");
+      }
     };
     set();
     const ro = new ResizeObserver(set);
     ro.observe(el);
     window.addEventListener("resize", set);
-    window.addEventListener("scroll", set, { passive: true });
     return () => {
       ro.disconnect();
       window.removeEventListener("resize", set);
-      window.removeEventListener("scroll", set);
     };
-  }, []);
+  }, [phone]);
 
-  /**
-   * Phones get a five-across grid so every control stays on screen in two
-   * short rows. Wider windows keep the centered row of round buttons.
-   */
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => {
+    if (!phone) setMoreOpen(false);
+  }, [phone]);
+
+  if (phone) {
+    const tabs = phoneBar.slice(0, PHONE_TABS);
+    const moreStates = phoneBar.slice(PHONE_TABS).map((app) => ({ app, state: stateOf(app) }));
+    const moreActive = moreStates.some(({ state }) => state.front);
+    const moreActivity = moreStates.some(({ state }) => state.activity === "processing")
+      ? "processing"
+      : moreStates.some(({ state }) => state.activity === "paused")
+      ? "paused"
+      : "";
+    return (
+      <>
+        <Paper
+          ref={barRef}
+          component="nav"
+          aria-label="Apps"
+          elevation={0}
+          sx={{
+            // After the dashboard: the tabs are along the bottom.
+            order: 1,
+            flexShrink: 0,
+            position: "relative",
+            // Under a dialog or a menu, which may reach the bottom edge.
+            zIndex: 1200,
+            display: "flex",
+            alignItems: "stretch",
+            backgroundColor: "background.paper",
+            backgroundImage: "linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06))",
+            borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+            borderRadius: 0,
+            px: "max(4px, env(safe-area-inset-left))",
+            pb: "env(safe-area-inset-bottom)",
+          }}
+        >
+          {tabs.map((app) => {
+            const state = stateOf(app);
+            return (
+              <PhoneTab
+                key={app.id}
+                label={app.short}
+                icon={app.icon}
+                active={state.front}
+                activity={state.activity}
+                disabled={!deviceOnline && !state.open}
+                onClick={() => press(app)}
+              />
+            );
+          })}
+          <PhoneTab
+            label="More"
+            icon={MoreHorizRoundedIcon}
+            active={moreActive || moreOpen}
+            activity={moreActivity}
+            onClick={() => setMoreOpen((on) => !on)}
+          />
+        </Paper>
+        <Drawer
+          anchor="bottom"
+          open={moreOpen}
+          onClose={() => setMoreOpen(false)}
+          // Under the tabs, so the bar stays where it is while this is up.
+          sx={{ zIndex: 1199 }}
+          PaperProps={{
+            sx: {
+              borderRadius: "18px 18px 0 0",
+              backgroundImage: "none",
+              bgcolor: "background.paper",
+              px: 2,
+              pt: 1.25,
+              pb: "calc(var(--app-tabbar-height, 56px) + 16px)",
+            },
+          }}
+        >
+          <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: "rgba(255,255,255,0.2)", mx: "auto", mb: 1.75 }} />
+          <DndContext
+            sensors={sensors}
+            onDragEnd={({ active, over }) => {
+              if (!over || active.id === over.id) return;
+              const ids = phoneBar.map((app) => app.id);
+              const from = ids.indexOf(active.id);
+              const to = ids.indexOf(over.id);
+              if (from < 0 || to < 0) return;
+              setPhoneOrder(arrayMove(ids, from, to));
+            }}
+          >
+            <SortableContext items={phoneBar.map((app) => app.id)} strategy={rectSortingStrategy}>
+              <Box sx={{ display: "grid", gridTemplateColumns: `repeat(${PHONE_TABS}, minmax(0, 1fr))`, gap: 1 }}>
+                {phoneBar.map((app, index) => {
+                  const state = stateOf(app);
+                  return (
+                    <AppTile
+                      key={app.id}
+                      app={app}
+                      onBar={index < PHONE_TABS}
+                      state={{ ...state, active: state.front }}
+                      disabled={!deviceOnline && !state.open}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        press(app);
+                      }}
+                    />
+                  );
+                })}
+              </Box>
+            </SortableContext>
+          </DndContext>
+          <Typography sx={{ mt: 1.5, fontSize: "0.75rem", textAlign: "center", color: "text.secondary" }}>
+            Hold and drag to rearrange. The top row is your tab bar.
+          </Typography>
+          {!deviceOnline ? (
+            <Typography variant="body2" sx={{ mt: 1.5, textAlign: "center", color: "text.secondary" }}>
+              {offlineTitle}
+            </Typography>
+          ) : null}
+        </Drawer>
+      </>
+    );
+  }
+
   return (
-    <ToolbarViewContext.Provider value={toolbarViews}>
     <Paper
       ref={barRef}
       elevation={0}
-      {...{ [CHROME]: "" }}
       sx={{
         position: "sticky",
         top: "var(--app-header-height, 52px)",
         flexShrink: 0,
-        // On a wider screen the toolbar stays above an open view, so another
-        // button can be pressed without closing it first. Dialogs are 1300.
-        zIndex: { xs: 1000, sm: 1305 },
+        zIndex: 1000,
         backgroundColor: "background.paper",
         borderRadius: 0,
-        p: 1,
+        // Snug under the buttons: a window pushed to the top of the desktop
+        // comes to rest against them.
+        pt: "6px",
+        pb: "4px",
         pl: "max(8px, env(safe-area-inset-left))",
         pr: "max(8px, env(safe-area-inset-right))",
       }}
@@ -596,44 +424,38 @@ export default function SettingsButtonBar({
         sensors={sensors}
         onDragEnd={({ active, over }) => {
           if (!over || active.id === over.id) return;
-
-          setOrder((items) => {
-            const oldIndex = items.indexOf(active.id);
-            const newIndex = items.indexOf(over.id);
-            if (oldIndex === -1 || newIndex === -1) return items;
-            return arrayMove(items, oldIndex, newIndex);
-          });
+          const ids = bar.map((app) => app.id);
+          const from = ids.indexOf(active.id);
+          const to = ids.indexOf(over.id);
+          if (from < 0 || to < 0) return;
+          setOrder(arrayMove(ids, from, to));
         }}
       >
-        <Stack
-          direction="row"
-          spacing={0}
-          justifyContent="center"
-          alignItems="center"
-          sx={{
-            flexWrap: "wrap",
-            gap: "6px",
-            minHeight: 48,
-            "@media (max-width: 599.95px)": {
-              display: "flex",
-              gap: "8px",
-              minHeight: 46,
-              justifyContent: "stretch",
-            },
-          }}
-        >
-          <SortableContext items={order} strategy={rectSortingStrategy}>
-            {orderedButtons.map((btn) => (
-              <SortableBarItem key={btn.id} id={btn.id}>
-                {btn.render()}
-              </SortableBarItem>
-            ))}
+        <Stack direction="row" spacing={0} justifyContent="center" alignItems="center" sx={{ flexWrap: "wrap", gap: "6px", minHeight: 40 }}>
+          <SortableContext items={bar.map((app) => app.id)} strategy={rectSortingStrategy}>
+            {bar.map((app) => {
+              const state = stateOf(app);
+              const Icon = app.icon;
+              return (
+                <SortableBarItem key={app.id} id={app.id}>
+                  <ToolbarButton
+                    title={!deviceOnline && !state.open ? offlineTitle : app.title}
+                    disabled={!deviceOnline && !state.open}
+                    shown={state.shown}
+                    open={state.open}
+                    front={state.front}
+                    activity={state.activity}
+                    onClick={() => press(app)}
+                  >
+                    <Icon />
+                  </ToolbarButton>
+                </SortableBarItem>
+              );
+            })}
           </SortableContext>
-
           <DragOverlay />
         </Stack>
       </DndContext>
     </Paper>
-    </ToolbarViewContext.Provider>
   );
 }
