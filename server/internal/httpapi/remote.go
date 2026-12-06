@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"livingroom.cloud/server/internal/remote"
 )
@@ -16,10 +17,10 @@ func (s *Server) deviceName() string {
 	return name
 }
 
-// localOnly keeps a handler for people on the device's own network. Turning
-// remote access on or off, and handing the device to an account, are things
-// to do from the couch: someone who reaches the dashboard from outside
-// should not be able to lock the owner out or take the device with them.
+// localOnly keeps a handler for people on the device's own network. It is
+// on the code that links the device to an account: the code is the proof
+// that whoever claims the device is in the room with it. Everything else
+// about remote access an admin may change from anywhere.
 func (s *Server) localOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if remote.Via(r) {
@@ -31,8 +32,12 @@ func (s *Server) localOnly(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) remoteStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.remoteView(r))
+}
+
+func (s *Server) remoteView(r *http.Request) map[string]any {
 	status := s.Remote.Status(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"enabled": status.Enabled,
 		"state":   status.State,
 		"error":   status.Error,
@@ -40,11 +45,17 @@ func (s *Server) remoteStatus(w http.ResponseWriter, r *http.Request) {
 		"linked":  status.Linked,
 		"owner":   status.Owner,
 		"relay":   status.Relay,
-		// The dashboard hides the switches when it is itself being viewed
-		// from outside.
+		// The dashboard asks before turning remote access off or unlinking
+		// when it is itself opened through livingroom.cloud: either ends
+		// that visit.
 		"viaRelay": remote.Via(r),
-	})
+	}
 }
+
+// offDelay is how long remote access stays on after an admin outside
+// turns it off, so the answer gets back to them through the connection
+// that is about to close.
+var offDelay = time.Second
 
 func (s *Server) setRemote(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -52,6 +63,21 @@ func (s *Server) setRemote(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&body); err != nil || body.Enabled == nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Say whether remote access is on or off"})
+		return
+	}
+	if !*body.Enabled && remote.Via(r) {
+		// This request came through the connection that turning it off
+		// closes. Answer first, then hang up.
+		view := s.remoteView(r)
+		view["enabled"], view["state"], view["url"] = false, remote.StateOff, ""
+		writeJSON(w, http.StatusOK, view)
+		slog.Info("🌍 remote access turned off from outside", "client", clientIP(r))
+		go func() {
+			time.Sleep(offDelay)
+			if err := s.Remote.SetEnabled(false); err != nil {
+				slog.Error("🌍 could not save remote access", "err", err)
+			}
+		}()
 		return
 	}
 	if err := s.Remote.SetEnabled(*body.Enabled); err != nil {
@@ -80,9 +106,9 @@ func (s *Server) remoteUnlink(w http.ResponseWriter, r *http.Request) {
 }
 
 // The couch is the people the owner lets open this device from outside. It
-// names them by their email addresses, so it is read and changed on the
-// device's own network only: a guest looking at the dashboard from outside
-// is not shown who else is on it.
+// names them by their email addresses, so only an admin reads or changes
+// it, at home or through livingroom.cloud: a viewer is not shown who else
+// is on it.
 
 func (s *Server) remoteCouch(w http.ResponseWriter, r *http.Request) {
 	couch, err := s.Remote.GetCouch(r.Context())

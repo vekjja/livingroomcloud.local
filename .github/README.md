@@ -339,9 +339,12 @@ takes.
   with you**. Each one is a **Viewer**, who can watch and listen, or an
   **Admin**, who can do what you can from outside; switch it beside their
   address. **Remove** ends their access at once.
-- **It can only be changed from home.** The switch, the code, **Unlink**, and
-  the couch are refused when the dashboard is opened from outside, so somebody who gets
-  in remotely cannot lock you out or move the device to their account.
+- **Admins change it from anywhere.** The switch, **Unlink**, and the couch
+  work at home and through livingroom.cloud, for an admin: you, or a guest
+  you made an admin. From outside, turning remote access off or unlinking
+  ends that visit, so the dashboard asks first; turning it back on takes
+  being at home. The code that links the device is only given out at home,
+  so claiming a device still takes being on its network.
 - **The password still applies.** With one required under Security, the
   dashboard asks for it remotely too, and a guest gets the lesser of what
   the password and the couch allow.

@@ -4,8 +4,10 @@
  * Turning it on connects the device to livingroom.cloud. A code then links
  * it to an account there, and that account's owner can open the dashboard
  * from anywhere. The owner can let other people onto the couch: they open
- * the same dashboard by signing in with their own Google account. The
- * switch, the code, and the couch only work from the device's own network.
+ * the same dashboard by signing in with their own Google account. An admin
+ * changes all of it at home or through livingroom.cloud. The code to link
+ * the device is only given out at home. Through livingroom.cloud, turning
+ * remote access off or unlinking ends that visit, so the card asks first.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -13,6 +15,10 @@ import {
   Box,
   Button,
   Collapse,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   IconButton,
   InputBase,
   Link,
@@ -168,8 +174,9 @@ function RoleSwitch({ value, onChange, disabled, label }) {
 }
 
 // Couch lists the people the owner lets open this dashboard from outside,
-// and adds and removes them. It is shown on the device's own network, to a
-// device that is linked: only then is there an owner to share for.
+// and adds and removes them. It is shown to an admin, at home or through
+// livingroom.cloud, for a device that is linked: only then is there an
+// owner to share for.
 function Couch() {
   const [couch, setCouch] = useState(null);
   const [email, setEmail] = useState("");
@@ -290,6 +297,8 @@ export default function RemoteAccessCard() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [pairing, setPairing] = useState(null);
+  // "off" or "unlink" while asking an admin outside to confirm.
+  const [confirm, setConfirm] = useState(null);
   const live = useRef(true);
 
   const refresh = useCallback(async () => {
@@ -331,9 +340,9 @@ export default function RemoteAccessCard() {
     }
   };
 
-  const toggle = () =>
+  const setEnabled = (on) =>
     run(async () => {
-      const next = await setRemoteEnabled(!status?.enabled);
+      const next = await setRemoteEnabled(on);
       if (live.current) setStatus(next);
     });
 
@@ -343,7 +352,7 @@ export default function RemoteAccessCard() {
       if (live.current) setPairing({ ...next, until: Date.now() + (Number(next.expiresIn) || 600) * 1000 });
     });
 
-  const unlink = () =>
+  const doUnlink = () =>
     run(async () => {
       const next = await unlinkRemote();
       if (live.current) setStatus(next);
@@ -353,9 +362,24 @@ export default function RemoteAccessCard() {
 
   const enabled = Boolean(status?.enabled);
   const online = enabled && status?.state === "online";
-  // Someone looking at this from outside cannot change it: they could lock
-  // the owner out, or hand the device to another account.
+  // Opened through livingroom.cloud. Turning remote access off, or
+  // unlinking, ends this visit, so those ask first.
   const outside = Boolean(status?.viaRelay);
+
+  const toggle = () => {
+    if (enabled && outside) setConfirm("off");
+    else setEnabled(!enabled);
+  };
+  const unlink = () => {
+    if (outside) setConfirm("unlink");
+    else doUnlink();
+  };
+  const confirmed = () => {
+    const what = confirm;
+    setConfirm(null);
+    if (what === "off") setEnabled(false);
+    if (what === "unlink") doUnlink();
+  };
 
   return (
     <SettingsSection
@@ -366,11 +390,11 @@ export default function RemoteAccessCard() {
         icon={<PublicRoundedIcon />}
         label="Reach this device from outside your network"
         detail={remoteSummary(status)}
-        onClick={status && !outside && !busy ? toggle : undefined}
+        onClick={status && !busy ? toggle : undefined}
       >
         <Switch
           checked={enabled}
-          disabled={!status || outside || busy}
+          disabled={!status || busy}
           onClick={(event) => event.stopPropagation()}
           onChange={toggle}
           inputProps={{ "aria-label": "Reach this device from outside your network" }}
@@ -383,11 +407,9 @@ export default function RemoteAccessCard() {
           label={status?.owner ? `Linked to ${status.owner}` : "Linked to an account"}
           detail="That account can open this dashboard from anywhere."
         >
-          {outside ? null : (
-            <Button size="small" onClick={unlink} disabled={busy} sx={{ ...pillButton, color: "error.main" }}>
-              Unlink
-            </Button>
-          )}
+          <Button size="small" onClick={unlink} disabled={busy} sx={{ ...pillButton, color: "error.main" }}>
+            Unlink
+          </Button>
         </SettingsRow>
         {status?.url ? (
           <SettingsRow icon={<LinkRoundedIcon />} label="Address from outside" detail={plainAddress(status.url)} mono>
@@ -396,7 +418,7 @@ export default function RemoteAccessCard() {
         ) : null}
       </Collapse>
 
-      <Collapse in={online && Boolean(status?.linked) && !outside} unmountOnExit>
+      <Collapse in={online && Boolean(status?.linked)} unmountOnExit>
         <Couch />
       </Collapse>
 
@@ -422,13 +444,26 @@ export default function RemoteAccessCard() {
         )}
       </Collapse>
 
-      {outside ? (
-        <SettingsNote>
-          You are viewing this from outside your network. Remote access can only be changed from the device's own
-          network.
-        </SettingsNote>
-      ) : null}
       {error ? <SettingsNote tone="error">{error}</SettingsNote> : null}
+
+      <Dialog open={Boolean(confirm)} onClose={() => setConfirm(null)}>
+        <DialogTitle>{confirm === "unlink" ? "Unlink this device?" : "Turn off remote access?"}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">
+            {confirm === "unlink"
+              ? "You're visiting through livingroom.cloud, so unlinking signs you out of this device, and everyone on the couch loses access too. Linking it again takes a code from its Settings, at home."
+              : "You're visiting through livingroom.cloud, so this ends your visit, and everyone on the couch's too. To turn it back on, you'll need to be home, on the same Wi-Fi as the device."}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirm(null)} sx={{ textTransform: "none" }}>
+            {confirm === "unlink" ? "Keep it linked" : "Keep it on"}
+          </Button>
+          <Button color="error" onClick={confirmed} sx={{ textTransform: "none" }}>
+            {confirm === "unlink" ? "Unlink" : "Turn it off"}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </SettingsSection>
   );
 }
