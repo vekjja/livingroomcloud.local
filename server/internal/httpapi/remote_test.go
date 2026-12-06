@@ -6,12 +6,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"livingroom.cloud/server/internal/remote"
 )
 
-func TestRemoteAccessIsSwitchedFromTheLocalNetworkOnly(t *testing.T) {
+func TestAdminsChangeRemoteAccessFromAnywhere(t *testing.T) {
 	s, base := testServer(t)
+	offDelay = 50 * time.Millisecond
+	t.Cleanup(func() { offDelay = time.Second })
 
 	// On the local network the status is there, and remote access is off.
 	var status struct {
@@ -34,35 +37,69 @@ func TestRemoteAccessIsSwitchedFromTheLocalNetworkOnly(t *testing.T) {
 		t.Fatalf("pairing while off: %d, want 409", res.StatusCode)
 	}
 
-	// Through the relay the status can be read, but nothing can be changed.
+	// Through the relay, as the relay marks an admin and a viewer.
 	tunneled := remote.Tunneled(s.Handler())
-	call := func(method, path, body string) *httptest.ResponseRecorder {
+	call := func(role, method, path, body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		tunneled.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if role != "" {
+			req.Header.Set("X-Livingroom-Remote-Role", role)
+		}
+		tunneled.ServeHTTP(rec, req)
 		return rec
 	}
-	rec := call(http.MethodGet, "/api/remote", "")
+	rec := call("admin", http.MethodGet, "/api/remote", "")
 	if err := json.NewDecoder(rec.Body).Decode(&status); err != nil || !status.ViaRelay {
 		t.Fatalf("status through the relay = %+v (%v)", status, err)
 	}
-	for _, change := range []struct{ path, body string }{
-		{"/api/remote", `{"enabled":true}`},
-		{"/api/remote/pairing", ""},
-		{"/api/remote/unlink", ""},
-		{"/api/remote/guests", `{"email":"mallory@example.com"}`},
-		{"/api/remote/guests/remove", `{"email":"ann@example.com"}`},
+
+	// A viewer changes nothing, and does not see who is on the couch.
+	for _, change := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/remote", `{"enabled":true}`},
+		{http.MethodPost, "/api/remote/unlink", ""},
+		{http.MethodGet, "/api/remote/guests", ""},
+		{http.MethodPost, "/api/remote/guests", `{"email":"mallory@example.com"}`},
+		{http.MethodPost, "/api/remote/guests/remove", `{"email":"ann@example.com"}`},
 	} {
-		if rec := call(http.MethodPost, change.path, change.body); rec.Code != http.StatusForbidden {
-			t.Errorf("POST %s through the relay: %d, want 403", change.path, rec.Code)
+		if rec := call("viewer", change.method, change.path, change.body); rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s as a viewer through the relay: %d, want 403", change.method, change.path, rec.Code)
 		}
 	}
-	if s.Remote.Status(t.Context()).Enabled {
-		t.Fatal("remote access was turned on through the relay")
+
+	// A code is only given out at home, even to an admin: it is the proof
+	// that whoever claims the device is in the room with it.
+	if rec := call("admin", http.MethodPost, "/api/remote/pairing", ""); rec.Code != http.StatusForbidden {
+		t.Errorf("pairing through the relay: %d, want 403", rec.Code)
 	}
-	// Who is on the couch is not shown to somebody looking in from outside.
-	if rec := call(http.MethodGet, "/api/remote/guests", ""); rec.Code != http.StatusForbidden {
-		t.Errorf("GET /api/remote/guests through the relay: %d, want 403", rec.Code)
+
+	// An admin reaches the couch, which says to turn remote access on.
+	if rec := call("admin", http.MethodGet, "/api/remote/guests", ""); rec.Code != http.StatusConflict {
+		t.Errorf("the couch for an admin through the relay: %d, want 409", rec.Code)
 	}
+
+	// An admin turns it on and off. Off is answered before the connection
+	// it came through is closed.
+	if rec := call("admin", http.MethodPost, "/api/remote", `{"enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("turning it on through the relay: %d %s", rec.Code, rec.Body)
+	}
+	if !s.Remote.Status(t.Context()).Enabled {
+		t.Fatal("remote access is not on")
+	}
+	rec = call("admin", http.MethodPost, "/api/remote", `{"enabled":false}`)
+	if err := json.NewDecoder(rec.Body).Decode(&status); err != nil || rec.Code != http.StatusOK || status.Enabled || status.State != remote.StateOff {
+		t.Fatalf("turning it off through the relay: %d %+v (%v)", rec.Code, status, err)
+	}
+	if !s.Remote.Status(t.Context()).Enabled {
+		t.Fatal("the connection was closed before the answer could go back through it")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for s.Remote.Status(t.Context()).Enabled {
+		if time.Now().After(deadline) {
+			t.Fatal("remote access did not turn off")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
 	// At home, with remote access off, the couch says to turn it on.
 	res, err = http.Get(base + "/api/remote/guests")
 	if err != nil {

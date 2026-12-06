@@ -320,12 +320,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tv/wallpaper/reset", s.admin(s.resetTVWallpaper))
 	mux.HandleFunc("POST /api/tv/wallpaper/folder", s.admin(s.setTVPictures))
 	mux.HandleFunc("GET /api/remote", s.authed(s.remoteStatus))
-	mux.HandleFunc("POST /api/remote", s.admin(s.localOnly(s.setRemote)))
+	// An admin changes remote access at home or through livingroom.cloud.
+	// A code to link the device is only given out at home.
+	mux.HandleFunc("POST /api/remote", s.admin(s.setRemote))
 	mux.HandleFunc("POST /api/remote/pairing", s.admin(s.localOnly(s.remotePairing)))
-	mux.HandleFunc("POST /api/remote/unlink", s.admin(s.localOnly(s.remoteUnlink)))
-	mux.HandleFunc("GET /api/remote/guests", s.admin(s.localOnly(s.remoteCouch)))
-	mux.HandleFunc("POST /api/remote/guests", s.admin(s.localOnly(s.remoteSeat)))
-	mux.HandleFunc("POST /api/remote/guests/remove", s.admin(s.localOnly(s.remoteUnseat)))
+	mux.HandleFunc("POST /api/remote/unlink", s.admin(s.remoteUnlink))
+	mux.HandleFunc("GET /api/remote/guests", s.admin(s.remoteCouch))
+	mux.HandleFunc("POST /api/remote/guests", s.admin(s.remoteSeat))
+	mux.HandleFunc("POST /api/remote/guests/remove", s.admin(s.remoteUnseat))
 	if s.Dashboard != "" {
 		mux.Handle("GET /", s.dashboard())
 	}

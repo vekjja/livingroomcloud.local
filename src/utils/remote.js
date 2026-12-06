@@ -17,7 +17,8 @@ export const unlinkRemote = () => apiJson("/api/remote/unlink", { method: "POST"
 // The couch: the people the owner lets open this dashboard from
 // livingroom.cloud, by the address of their Google account. It answers
 // { guests, roles, max }, where roles is "admin" or "viewer" for each
-// address, and is read and changed on the device's own network only.
+// address. An admin reads and changes it, at home or through
+// livingroom.cloud.
 export const fetchCouch = () => apiJson("/api/remote/guests", { timeoutMs: 20000 });
 
 // seatGuest adds somebody as an admin or a viewer, or changes the role of
