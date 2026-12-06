@@ -1,8 +1,9 @@
 import React, { useState } from "react";
-import { Box, Chip, IconButton, LinearProgress, ListItemIcon, Menu, MenuItem, Tooltip, Typography } from "@mui/material";
+import { Box, Chip, Collapse, IconButton, LinearProgress, ListItemIcon, Menu, MenuItem, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import DragIndicatorRoundedIcon from "@mui/icons-material/DragIndicatorRounded";
+import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -56,6 +57,7 @@ export function SortableQueueItem({ id, label, children }) {
         {...listeners}
         aria-label={label ? `Move ${label}` : "Move"}
         data-no-dnd="true"
+        onClick={(event) => event.stopPropagation()}
         sx={{
           flex: "0 0 auto",
           alignSelf: "stretch",
@@ -283,10 +285,37 @@ export function QueueLine({ icon, tone = "waiting", title, detail, caption, menu
 }
 
 // QueueRow lays out one item. `progress` is 0..1 or null for no bar.
-export function QueueRow({ icon, tone = "neutral", title, detail, tags, status, stats, progress, indeterminate, note, action, menu, grip = null }) {
+/**
+ * QueueRow is one card in a queue. With onToggle the card opens and closes
+ * when it is pressed, to show `children` under it: `expanded` says which,
+ * and `expandLabel` names what is shown, such as "files". A press on one of
+ * the card's buttons is that button's alone.
+ */
+export function QueueRow({
+  icon,
+  tone = "neutral",
+  title,
+  detail,
+  tags,
+  status,
+  stats,
+  progress,
+  indeterminate,
+  note,
+  action,
+  menu,
+  grip = null,
+  expanded = false,
+  onToggle = null,
+  expandLabel = "details",
+  children = null,
+}) {
+  const own = (event) => event.stopPropagation();
   return (
     <Box
+      onClick={onToggle || undefined}
       sx={(theme) => ({
+        cursor: onToggle ? "pointer" : "default",
         position: "relative",
         p: 1.5,
         borderRadius: 2,
@@ -332,9 +361,24 @@ export function QueueRow({ icon, tone = "neutral", title, detail, tags, status, 
             <QualityTags tags={tags} />
           </Box>
         </Box>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, flex: "0 0 auto", mr: -0.5 }}>
+        <Box onClick={own} sx={{ display: "flex", alignItems: "center", gap: 0.5, flex: "0 0 auto", mr: -0.5 }}>
           {action}
           {menu}
+          {onToggle ? (
+            <Tooltip title={expanded ? `Hide ${expandLabel}` : `Show ${expandLabel}`}>
+              <IconButton
+                size="small"
+                aria-label={`${expanded ? "Hide" : "Show"} ${expandLabel} of ${title}`}
+                aria-expanded={expanded}
+                onClick={onToggle}
+              >
+                <ExpandMoreRoundedIcon
+                  fontSize="small"
+                  sx={{ transition: "transform 200ms ease", transform: expanded ? "rotate(180deg)" : "none" }}
+                />
+              </IconButton>
+            </Tooltip>
+          ) : null}
         </Box>
       </Box>
       {progress != null || indeterminate ? (
@@ -374,6 +418,13 @@ export function QueueRow({ icon, tone = "neutral", title, detail, tags, status, 
       ) : null}
       {note ? (
         <Typography sx={{ mt: 0.75, fontSize: "0.75rem", color: "error.main", overflowWrap: "anywhere" }}>{note}</Typography>
+      ) : null}
+      {onToggle ? (
+        <Collapse in={expanded} unmountOnExit timeout={200}>
+          <Box onClick={own} sx={{ cursor: "default" }}>
+            {children}
+          </Box>
+        </Collapse>
       ) : null}
     </Box>
   );
