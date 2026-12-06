@@ -45,10 +45,16 @@ Drag it to move the row to another place in line.
 
 One download runs at a time, so **Downloads** has one button at the top that
 pauses and resumes it, beside the count and the speed, which stay in view
-while the list scrolls. A download that got part of the way and is not
-downloading now counts as paused. Each download has its own **Stop**, which
-also deletes what has downloaded so far, and **Delete**, which asks first. A
-stopped download has **Start again** in place of Stop.
+while the list scrolls. With nothing running or paused, the button starts the
+first download in line. Starting a download holds the others back until it
+is paused, stopped, or done, and it is still the one that runs after the
+device restarts. A download that got part of the way and is not downloading
+now counts as paused. Each download has its own **Stop**, which also deletes
+what has downloaded so far, and **Delete**, which asks first. A stopped
+download has **Start again** in place of Stop.
+
+Press a download to see its files, each with its size and how far along it
+is. Press it again to fold it away.
 
 **Conversions** lists only videos that were asked to be converted. A video
 that is still downloading, or is only being filed in the library under its

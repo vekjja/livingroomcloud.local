@@ -14,6 +14,7 @@ import (
 	"html"
 	"io"
 	"log/slog"
+	"math"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -834,6 +835,10 @@ const stagingTag = "staged"
 const stoppedTag = "stopped"
 const parkedTag = "parked"
 
+// chosenTag marks the download the user started by hand, in qBittorrent, so
+// it is still the one to run after this server restarts.
+const chosenTag = "chosen"
+
 func (c *Client) markStopped(hash string, on bool) {
 	hash = strings.ToLower(strings.TrimSpace(hash))
 	if hash == "" {
@@ -905,9 +910,24 @@ func (c *Client) chosenHash() string {
 }
 
 // noteChosen drops the remembered download once it is gone, stopped, or
-// finished, so the queue can move on to the next one.
+// finished, so the queue can move on to the next one. After a restart the
+// download is known again by its tag.
 func (c *Client) noteChosen(list []remoteTorrent) string {
 	chosen := c.chosenHash()
+	if chosen == "" {
+		for _, t := range list {
+			if !hasTag(t.Tags, chosenTag) || finished(string(t.State), t.Progress) || c.isStopped(t.Hash, t.Tags) || c.isStaged(t.Hash, t.Tags) {
+				continue
+			}
+			// One that was paused afterwards is not running any more.
+			if pausedState(string(t.State)) && !c.isParked(t.Hash, t.Tags) {
+				continue
+			}
+			chosen = strings.ToLower(strings.TrimSpace(t.Hash))
+			c.setChosen(chosen)
+			break
+		}
+	}
 	if chosen == "" {
 		return ""
 	}
@@ -924,6 +944,25 @@ func (c *Client) noteChosen(list []remoteTorrent) string {
 	}
 	c.clearChosen(chosen)
 	return ""
+}
+
+func hasTag(tags, want string) bool {
+	for _, tag := range strings.Split(tags, ",") {
+		if strings.EqualFold(strings.TrimSpace(tag), want) {
+			return true
+		}
+	}
+	return false
+}
+
+// tagChosen moves the chosen mark in qBittorrent to hash.
+func (c *Client) tagChosen(ctx context.Context, qb *qbit, hash string) {
+	_, _ = c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
+		"hashes": {"all"}, "tags": {chosenTag},
+	})
+	_, _ = c.form(ctx, qb, http.MethodPost, "torrents/addTags", url.Values{
+		"hashes": {hash}, "tags": {chosenTag},
+	})
 }
 
 func (c *Client) isParked(hash, tags string) bool {
@@ -1208,6 +1247,50 @@ func (c *Client) torrentFiles(ctx context.Context, qb *qbit, hash string) ([]Fil
 	return files, nil
 }
 
+// DownloadFile is one file of a download and how much of it has arrived.
+type DownloadFile struct {
+	Name     string  `json:"name"`
+	Size     int64   `json:"size"`
+	Progress float64 `json:"progress"`
+	// Skipped marks a file that was left out when the download was started.
+	Skipped bool `json:"skipped,omitempty"`
+}
+
+// Files lists the files of one download in the order they are in it, each
+// with its progress.
+func (c *Client) Files(ctx context.Context, hash string) ([]DownloadFile, error) {
+	qb, hash, err := c.ready(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	body, err := c.form(ctx, qb, http.MethodGet, "torrents/files", url.Values{"hash": {hash}})
+	if err != nil {
+		slog.Warn("🧲 could not list a download's files", "hash", hash, "err", err)
+		return nil, fmt.Errorf("could not list the files")
+	}
+	var parsed []struct {
+		Name     string  `json:"name"`
+		Size     int64   `json:"size"`
+		Progress float64 `json:"progress"`
+		Priority int     `json:"priority"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("could not list the files")
+	}
+	files := make([]DownloadFile, 0, len(parsed))
+	for _, file := range parsed {
+		if file.Name == "" {
+			continue
+		}
+		files = append(files, DownloadFile{
+			Name: file.Name, Size: file.Size,
+			Progress: math.Max(0, math.Min(1, file.Progress)),
+			Skipped:  file.Priority == 0,
+		})
+	}
+	return files, nil
+}
+
 func hexHash(raw string) string {
 	sum := infoHash(raw)
 	if len(sum) == 40 && isHex(sum) {
@@ -1351,6 +1434,7 @@ func (c *Client) MoveBefore(ctx context.Context, hash, before string) error {
 // download the user paused stays paused.
 func (c *Client) startMovedToTop(ctx context.Context, qb *qbit, list []remoteTorrent, hash string) error {
 	c.setChosen(hash)
+	c.tagChosen(ctx, qb, hash)
 	for _, t := range list {
 		other := strings.ToLower(strings.TrimSpace(t.Hash))
 		if other == "" || other == hash || c.isStaged(t.Hash, t.Tags) || c.isStopped(t.Hash, t.Tags) || finished(string(t.State), t.Progress) {
@@ -1403,9 +1487,18 @@ func (c *Client) Pause(ctx context.Context, hash string) error {
 	// Stop the others first. Pausing this one opens the only slot, and
 	// qBittorrent would fill it with the next paused or queued download.
 	c.clearChosen(hash)
+	_, _ = c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
+		"hashes": {hash}, "tags": {chosenTag},
+	})
 	if _, err := c.holdPaused(ctx, qb, hash, ""); err != nil {
 		slog.Warn("🧲 could not hold the queue for a paused download", "err", err)
 	}
+	// A download that was held back for another one is the user's to pause
+	// now, and is shown as paused.
+	c.markParked(hash, false)
+	_, _ = c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
+		"hashes": {hash}, "tags": {parkedTag},
+	})
 	if err := c.postAny(ctx, qb, []string{"torrents/stop", "torrents/pause"}, url.Values{"hashes": {hash}}); err != nil {
 		slog.Warn("🧲 could not pause torrent", "hash", hash, "err", err)
 		return fmt.Errorf("could not pause the download")
@@ -1413,22 +1506,22 @@ func (c *Client) Pause(ctx context.Context, hash string) error {
 	return nil
 }
 
-// Resume continues a paused download.
+// Resume starts a download now: one that was paused or stopped, or one that
+// is waiting its turn. Only one download runs at a time, so the others that
+// are running or waiting are held back until this one is paused, stopped, or
+// finished. It is no longer held back itself, so the list shows it running.
 func (c *Client) Resume(ctx context.Context, hash string) error {
 	qb, hash, err := c.ready(ctx, hash)
 	if err != nil {
 		return err
 	}
-	c.markStopped(hash, false)
-	c.setChosen(hash)
-	_, _ = c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
-		"hashes": {hash}, "tags": {stoppedTag},
-	})
-	if err := c.setDownloadSlots(ctx, qb, 1); err != nil {
-		slog.Warn("🧲 could not open the download queue", "err", err)
-		return fmt.Errorf("could not resume the download")
+	list, err := c.listTorrents(ctx, qb)
+	if err != nil {
+		// Start it all the same. The queue is put right on the next read.
+		slog.Warn("🧲 could not list torrents before resuming", "err", err)
+		list = nil
 	}
-	if err := c.postAny(ctx, qb, []string{"torrents/start", "torrents/resume"}, url.Values{"hashes": {hash}}); err != nil {
+	if err := c.startMovedToTop(ctx, qb, list, hash); err != nil {
 		slog.Warn("🧲 could not resume torrent", "hash", hash, "err", err)
 		return fmt.Errorf("could not resume the download")
 	}
@@ -1478,6 +1571,9 @@ func (c *Client) Stop(ctx context.Context, hash string) error {
 		slog.Warn("🧲 could not recheck the stopped download", "hash", hash, "err", err)
 	}
 	c.clearChosen(hash)
+	_, _ = c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
+		"hashes": {hash}, "tags": {chosenTag},
+	})
 	if _, err := c.holdPaused(ctx, qb, "", ""); err != nil {
 		slog.Warn("🧲 could not release the download queue", "err", err)
 	}

@@ -299,6 +299,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/videos/group/rename", s.admin(s.renameVideoGroup))
 	mux.HandleFunc("POST /api/videos/group/metadata", s.admin(s.refreshVideoGroup))
 	mux.HandleFunc("GET /api/torrents", s.admin(s.listTorrents))
+	mux.HandleFunc("GET /api/torrents/files", s.admin(s.torrentFiles))
 	mux.HandleFunc("POST /api/torrents/search", s.admin(s.startTorrentSearch))
 	mux.HandleFunc("GET /api/torrents/search", s.admin(s.torrentSearchResults))
 	mux.HandleFunc("POST /api/torrents/stage", s.admin(s.stageTorrent))

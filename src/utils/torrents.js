@@ -30,6 +30,16 @@ export async function fetchTorrents(dir) {
   };
 }
 
+// fetchTorrentFiles lists the files of one download in the order they are
+// in it: { name, size, progress, skipped }.
+export async function fetchTorrentFiles(hash) {
+  const query = new URLSearchParams({ hash });
+  const res = await fetch(`${getApiUrl()}/api/torrents/files?${query}`, getFetchOptions());
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not list the files");
+  return Array.isArray(body.files) ? body.files : [];
+}
+
 export async function searchTorrents(query) {
   const res = await fetch(
     `${getApiUrl()}/api/torrents/search`,

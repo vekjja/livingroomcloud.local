@@ -41,6 +41,20 @@ func (s *Server) listTorrents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "items": items})
 }
 
+// torrentFiles lists the files of one download with their progress.
+func (s *Server) torrentFiles(w http.ResponseWriter, r *http.Request) {
+	if s.Torrents == nil || !s.Torrents.Configured() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})
+		return
+	}
+	files, err := s.Torrents.Files(r.Context(), r.URL.Query().Get("hash"))
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"files": files})
+}
+
 func (s *Server) startTorrentSearch(w http.ResponseWriter, r *http.Request) {
 	if s.Torrents == nil || !s.Torrents.Configured() {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})

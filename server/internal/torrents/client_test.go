@@ -778,8 +778,97 @@ func TestPausedDownloadHoldsTheQueue(t *testing.T) {
 	if err := c.Resume(context.Background(), "active"); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(actions, ",") != "/api/v2/torrents/start:active" {
-		t.Fatalf("resume actions = %v", actions)
+	if got := strings.Join(actions, ","); got != "/api/v2/torrents/addTags:activechosen,/api/v2/torrents/start:active" {
+		t.Fatalf("resume actions = %s", got)
+	}
+}
+
+// A download that was held back while another was paused carries a mark.
+// Starting it by hand has to take that mark off, or the list goes on
+// showing it as waiting while it downloads.
+func TestStartingAHeldBackDownloadShowsItRunning(t *testing.T) {
+	tags := map[string]string{"held": "parked"}
+	state := map[string]string{"paused": "stoppedDL", "held": "stoppedDL"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		hash, tag := r.PostForm.Get("hashes"), r.PostForm.Get("tags")
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+		case "/api/v2/app/setPreferences":
+		case "/api/v2/torrents/info":
+			_, _ = fmt.Fprintf(w, `[
+				{"hash":"paused","name":"Paused","progress":0.2,"state":%q,"priority":1,"tags":%q},
+				{"hash":"held","name":"Held","progress":0.3,"state":%q,"priority":2,"tags":%q}
+			]`, state["paused"], tags["paused"], state["held"], tags["held"])
+			return
+		case "/api/v2/torrents/addTags":
+			tags[hash] = strings.Trim(tags[hash]+","+tag, ",")
+		case "/api/v2/torrents/removeTags":
+			for key := range tags {
+				if hash != "all" && hash != key {
+					continue
+				}
+				var kept []string
+				for _, have := range strings.Split(tags[key], ",") {
+					if have != "" && have != tag {
+						kept = append(kept, have)
+					}
+				}
+				tags[key] = strings.Join(kept, ",")
+			}
+		case "/api/v2/torrents/start":
+			state[hash] = "downloading"
+		case "/api/v2/torrents/stop":
+			state[hash] = "stoppedDL"
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, "Ok.")
+	}))
+	defer srv.Close()
+
+	running := func(c *Client) map[string]bool {
+		t.Helper()
+		list, err := c.Downloads(context.Background(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, item := range list {
+			out[item.Hash] = item.Active
+		}
+		return out
+	}
+
+	c := New(srv.URL, "admin", "secret")
+	if err := c.Resume(context.Background(), "held"); err != nil {
+		t.Fatal(err)
+	}
+	if got := running(c); !got["held"] || got["paused"] {
+		t.Fatalf("after starting it: running = %v, tags = %v, state = %v", got, tags, state)
+	}
+
+	// The server restarts and remembers nothing. The download the user
+	// started is still the one that runs, though another is paused.
+	again := New(srv.URL, "admin", "secret")
+	if got := running(again); !got["held"] || state["held"] != "downloading" {
+		t.Fatalf("after a restart: running = %v, tags = %v, state = %v", got, tags, state)
+	}
+
+	// Pausing it is the user's pause: it is not started again by itself.
+	if err := again.Pause(context.Background(), "held"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := again.Downloads(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range list {
+		if item.Active || !item.Paused {
+			t.Fatalf("after pausing: %+v, tags = %v", item, tags)
+		}
 	}
 }
 
@@ -946,5 +1035,44 @@ func TestMoveBeforePutsADownloadWhereItWasDropped(t *testing.T) {
 	}
 	if err := c.MoveBefore(ctx, "nope", "a"); err == nil {
 		t.Fatal("a move of a download not in the queue was accepted")
+	}
+}
+
+func TestFilesListsEachFileWithItsProgress(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/setPreferences":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/files":
+			if r.URL.Query().Get("hash") != "abc" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = io.WriteString(w, `[
+				{"index":0,"name":"Show S01/Show.S01E01.mkv","size":1000,"progress":1,"priority":1},
+				{"index":1,"name":"Show S01/Show.S01E02.mkv","size":2000,"progress":0.25,"priority":1},
+				{"index":2,"name":"Show S01/notes.txt","size":10,"progress":0,"priority":0}
+			]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	files, err := New(srv.URL, "admin", "secret").Files(context.Background(), "ABC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 3 {
+		t.Fatalf("files = %+v", files)
+	}
+	if files[0].Progress != 1 || files[1].Progress != 0.25 || files[1].Size != 2000 || files[1].Skipped {
+		t.Fatalf("files = %+v", files)
+	}
+	if !files[2].Skipped {
+		t.Fatalf("a file left out of the download is not marked: %+v", files[2])
 	}
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   Box,
   Button,
+  LinearProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -36,7 +37,7 @@ import InfoCard from "../../common/InfoCard";
 import { SECTIONS } from "../../common/SectionTitle";
 import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
 import { bytesToHumanReadable } from "../../../utils/format";
-import { controlTorrent, fetchTorrents, prioritizeTorrent } from "../../../utils/torrents";
+import { controlTorrent, fetchTorrentFiles, fetchTorrents, prioritizeTorrent } from "../../../utils/torrents";
 import { downloadPaused } from "../../toolbar/activity";
 
 function resultName(name) {
@@ -84,6 +85,136 @@ function downloadStats(item) {
   return parts;
 }
 
+const VIDEO_FILE = /\.(mkv|mp4|m4v|avi|mov|webm|ts|wmv|mpg|mpeg)$/i;
+
+// The name a file is shown by. An episode reads as "S1 · E3 · Its Title";
+// anything else keeps its own name, without the folders it sits in.
+function fileLabel(path) {
+  const base = String(path || "").split("/").pop() || "";
+  if (VIDEO_FILE.test(base)) {
+    const name = releaseName(base);
+    if (name.detail) return name.detail;
+  }
+  return base;
+}
+
+function FileLine({ file }) {
+  const done = file.progress >= 1;
+  const percent = Math.floor(Math.max(0, Math.min(1, file.progress || 0)) * 100);
+  const state = file.skipped && !done ? "Left out" : done ? "Done" : `${percent}%`;
+  return (
+    <Box sx={{ py: 0.75, opacity: file.skipped && !done ? 0.5 : 1 }}>
+      <Box sx={{ display: "flex", alignItems: "baseline", gap: 1 }}>
+        <Typography
+          title={String(file.name || "").split("/").pop()}
+          sx={{ flex: "1 1 auto", minWidth: 0, fontSize: "0.8125rem", lineHeight: 1.3, overflowWrap: "anywhere" }}
+        >
+          {fileLabel(file.name)}
+        </Typography>
+        <Typography
+          sx={{
+            flex: "0 0 auto",
+            fontSize: "0.75rem",
+            fontVariantNumeric: "tabular-nums",
+            color: done ? "success.main" : "text.secondary",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {bytesToHumanReadable(file.size || 0)} · {state}
+        </Typography>
+      </Box>
+      {file.skipped && !done ? null : (
+        <LinearProgress
+          variant="determinate"
+          value={done ? 100 : percent}
+          sx={{
+            mt: 0.5,
+            height: 3,
+            borderRadius: 2,
+            bgcolor: "rgba(255,255,255,0.08)",
+            "& .MuiLinearProgress-bar": { borderRadius: 2, bgcolor: done ? "success.main" : "primary.main" },
+          }}
+        />
+      )}
+    </Box>
+  );
+}
+
+// DownloadFiles is what an opened download shows: each of its files and how
+// far along it is. It is read again every few seconds while it is open.
+function DownloadFiles({ hash, running }) {
+  const [files, setFiles] = useState(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    const read = async () => {
+      try {
+        const next = await fetchTorrentFiles(hash);
+        if (cancelled) return;
+        setFiles(next);
+        setError("");
+      } catch (err) {
+        if (!cancelled) setError(err?.message || "Could not list the files");
+      }
+    };
+    read();
+    const timer = setInterval(read, running ? 3000 : 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [hash, running]);
+
+  const frameSx = { mt: 1.25, pt: 1, borderTop: "1px solid rgba(255,255,255,0.08)" };
+  if (!files) {
+    return (
+      <Box sx={frameSx}>
+        {error ? (
+          <Typography sx={{ fontSize: "0.75rem", color: "error.main" }}>{error}</Typography>
+        ) : (
+          [0, 1, 2].map((key) => <Skeleton key={key} variant="text" height={28} />)
+        )}
+      </Box>
+    );
+  }
+  if (files.length === 0) {
+    return (
+      <Box sx={frameSx}>
+        <Typography sx={{ fontSize: "0.8125rem", color: "text.secondary" }}>
+          Still finding out what's inside. The files show up once the download gets going.
+        </Typography>
+      </Box>
+    );
+  }
+  const wanted = files.filter((file) => !file.skipped || file.progress >= 1);
+  const done = wanted.filter((file) => file.progress >= 1).length;
+  return (
+    <Box sx={frameSx}>
+      <Typography
+        sx={{ fontSize: "0.6875rem", fontWeight: 700, letterSpacing: 0.8, textTransform: "uppercase", color: "text.secondary" }}
+      >
+        {wanted.length === 1 ? "1 file" : `${done} of ${wanted.length} files done`}
+      </Typography>
+      <Box
+        sx={{
+          mt: 0.25,
+          maxHeight: 280,
+          overflowY: "auto",
+          overscrollBehavior: "contain",
+          pr: 0.5,
+          ...moduleScrollbarSx,
+          "& > * + *": { borderTop: "1px solid rgba(255,255,255,0.05)" },
+        }}
+      >
+        {files.map((file, index) => (
+          <FileLine key={`${index}:${file.name}`} file={file} />
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
 export default function TorrentDownloadsModule({
   module,
   deviceOnline = true,
@@ -100,6 +231,8 @@ export default function TorrentDownloadsModule({
   const [pendingRemove, setPendingRemove] = useState(null);
   // The order a row was just dragged to, shown until the device confirms it.
   const [dragOrder, setDragOrder] = useState(null);
+  // The download whose files are showing. One is open at a time.
+  const [openHash, setOpenHash] = useState("");
 
   const load = async () => {
     const next = await fetchTorrents();
@@ -178,9 +311,12 @@ export default function TorrentDownloadsModule({
 
   // One download runs at a time, so one control at the top starts and
   // pauses it: the one that is running, or the paused one that holds the line.
+  // With nothing running or paused it starts the first one in line.
   const isRunning = (item) => item.active && !item.paused && !item.stopped;
-  const current = listed.find(isRunning) || listed.find(downloadPaused) || null;
+  const current =
+    listed.find(isRunning) || listed.find(downloadPaused) || listed.find((item) => !item.stopped) || null;
   const currentRunning = Boolean(current) && isRunning(current);
+  const currentVerb = currentRunning ? "Pause" : current && downloadPaused(current) ? "Resume" : "Start";
   const currentName = current ? releaseName(current.name).title || resultName(current.name) : "";
 
   const totalSpeed = downloads.reduce(
@@ -257,10 +393,10 @@ export default function TorrentDownloadsModule({
               sticky
               action={
                 current ? (
-                  <Tooltip title={`${currentRunning ? "Pause" : "Resume"} ${currentName}`}>
+                  <Tooltip title={`${currentVerb} ${currentName}`}>
                     <span>
                       <IconButton
-                        aria-label={`${currentRunning ? "Pause" : "Resume"} ${currentName}`}
+                        aria-label={`${currentVerb} ${currentName}`}
                         disabled={busy.startsWith(current.hash)}
                         onClick={() => control(current.hash, currentRunning ? "pause" : "resume")}
                         sx={{
@@ -299,6 +435,9 @@ export default function TorrentDownloadsModule({
                     {(grip) => (
                   <QueueRow
                     grip={listed.length > 1 ? grip : null}
+                    expanded={openHash === item.hash}
+                    onToggle={() => setOpenHash((open) => (open === item.hash ? "" : item.hash))}
+                    expandLabel="files"
                     tone={state.tone}
                     icon={state.icon}
                     title={name.title}
@@ -337,7 +476,9 @@ export default function TorrentDownloadsModule({
                         />
                       </>
                     }
-                  />
+                  >
+                    <DownloadFiles hash={item.hash} running={running} />
+                  </QueueRow>
                     )}
                   </SortableQueueItem>
                 );
