@@ -1,15 +1,13 @@
 /**
  * The remote for the TV: the screen plugged into the device. While a video
- * or music plays there, this bar sits under the dashboard on every phone
- * and computer that has it open, so anyone in the room can pause, skip, or
- * stop. With nothing on the TV it takes no space. A video player card that
- * is open shows the controls for a video itself, and this bar leaves them
- * to it.
+ * or music plays there, it floats at the bottom of every phone and computer
+ * that has the dashboard open, above the cards and windows, so anyone in
+ * the room can pause, skip, or stop. With nothing on the TV it is not there.
  *
- * A phone is different. There a window, such as the library, covers the
- * whole dashboard and the player card with it. So on a phone the bar is
- * always there while the TV plays, and it stays above those windows, which
- * end where it begins.
+ * The players and this remote are one. A player in view shows the same
+ * controls itself: the video player card for a video, and the music player,
+ * through TvNowPlaying, for music. The remote stays away while one does, and
+ * comes back when that player is minimized, closed, or under a window.
  */
 
 import React, { useEffect, useRef, useState } from "react";
@@ -77,25 +75,20 @@ function RemoteButton({ label, onClick, disabled, active, large, children }) {
 
 export default function TvRemote() {
   const status = useTvStatus();
-  const [open, setOpen] = useState(false);
-  const [audioMenu, setAudioMenu] = useState(null);
-  const [subMenu, setSubMenu] = useState(null);
-  const [modeMenu, setModeMenu] = useState(null);
-  const controls = useTvControls(status);
-  const hosted = useTvHosted();
   const shown = useTvMedia(status);
+  const hosted = useTvHosted();
   const theme = useTheme();
   const phone = useMediaQuery(theme.breakpoints.down("sm"));
   const sectionRef = useRef(null);
 
-  const visible = Boolean(shown) && (phone || !(hosted && status.kind === "video"));
-  const pinned = visible && phone;
+  const visible = Boolean(shown) && !hosted[status.kind === "music" ? "music" : "video"];
 
-  // The windows on a phone stop above the bar. This tells them how tall it is.
+  // The dashboard and the windows leave room at the bottom for the remote,
+  // so what is under it can be scrolled clear. This tells them how tall it is.
   useEffect(() => {
     const root = document.documentElement;
     const node = sectionRef.current;
-    if (!pinned || !node) return undefined;
+    if (!visible || !node) return undefined;
     const measure = () => root.style.setProperty("--tv-remote-height", `${Math.ceil(node.getBoundingClientRect().height)}px`);
     measure();
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
@@ -104,9 +97,58 @@ export default function TvRemote() {
       observer?.disconnect();
       root.style.removeProperty("--tv-remote-height");
     };
-  }, [pinned]);
+  }, [visible]);
 
   if (!visible) return null;
+
+  return (
+    <Box
+      component="section"
+      aria-label="TV remote"
+      data-app-chrome=""
+      ref={sectionRef}
+      sx={{
+        position: "fixed",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        // Above the cards and a window (1300), below a message (1400).
+        zIndex: 1350,
+        boxSizing: "border-box",
+        // Only the remote itself takes clicks. Around it, what is under it does.
+        pointerEvents: "none",
+        px: phone ? 0 : 2,
+        pb: phone ? 0 : "calc(12px + env(safe-area-inset-bottom, 0px))",
+        containerType: "inline-size",
+      }}
+    >
+      <RemoteCard status={status} shown={shown} phone={phone} />
+    </Box>
+  );
+}
+
+/**
+ * TvNowPlaying is the TV's controls inside a player, in place of its own
+ * while the TV plays what that player plays. It always shows everything.
+ */
+export function TvNowPlaying() {
+  const status = useTvStatus();
+  const shown = useTvMedia(status);
+  if (!shown) return null;
+  return (
+    <Box sx={{ containerType: "inline-size", flex: "0 0 auto" }}>
+      <RemoteCard status={status} shown={shown} embedded />
+    </Box>
+  );
+}
+
+function RemoteCard({ status, shown, embedded = false, phone = false }) {
+  const [expanded, setExpanded] = useState(false);
+  const open = embedded || expanded;
+  const [audioMenu, setAudioMenu] = useState(null);
+  const [subMenu, setSubMenu] = useState(null);
+  const [modeMenu, setModeMenu] = useState(null);
+  const controls = useTvControls(status);
 
   const { duration, position, seekable, volume, seekTo, changeVolume } = controls;
   const quiet = status.muted || volume === 0;
@@ -137,34 +179,37 @@ export default function TvRemote() {
   };
 
   return (
-    <Box
-      component="section"
-      aria-label="TV remote"
-      data-app-chrome=""
-      ref={sectionRef}
-      sx={{
-        flex: "0 0 auto",
-        width: "100%",
-        boxSizing: "border-box",
-        // Above a window (1300), below a message (1400).
-        ...(pinned ? { position: "relative", zIndex: 1350, bgcolor: "background.default" } : null),
-        px: { xs: 1, sm: 2 },
-        pt: 1,
-        pb: "calc(8px + env(safe-area-inset-bottom, 0px))",
-        containerType: "inline-size",
-      }}
-    >
+    <>
       <Box
         sx={{
           position: "relative",
           overflow: "hidden",
-          maxWidth: 760,
-          mx: "auto",
-          borderRadius: 3,
-          bgcolor: "rgba(28, 30, 32, 0.96)",
-          border: "1px solid rgba(255,255,255,0.1)",
-          boxShadow: "0 -6px 30px rgba(0,0,0,0.45)",
           textAlign: "left",
+          pointerEvents: "auto",
+          ...(embedded
+            ? {
+                flex: "0 0 auto",
+                borderRadius: 2,
+                bgcolor: "rgba(255,255,255,0.035)",
+                border: "1px solid rgba(255,255,255,0.06)",
+              }
+            : phone
+            ? {
+                // Edge to edge along the bottom of a phone.
+                borderRadius: "16px 16px 0 0",
+                bgcolor: "rgba(28, 30, 32, 0.98)",
+                borderTop: "1px solid rgba(255,255,255,0.1)",
+                boxShadow: "0 -6px 30px rgba(0,0,0,0.5)",
+                pb: "env(safe-area-inset-bottom, 0px)",
+              }
+            : {
+                maxWidth: 760,
+                mx: "auto",
+                borderRadius: 3,
+                bgcolor: "rgba(28, 30, 32, 0.96)",
+                border: "1px solid rgba(255,255,255,0.1)",
+                boxShadow: "0 8px 40px rgba(0,0,0,0.6)",
+              }),
         }}
       >
         {/* A line along the top edge shows how far in the TV is. */}
@@ -314,9 +359,11 @@ export default function TvRemote() {
           <RemoteButton label="Stop the TV" onClick={() => tvPress("stop")}>
             <StopRoundedIcon />
           </RemoteButton>
-          <RemoteButton label={open ? "Fewer controls" : "More controls"} onClick={() => setOpen((on) => !on)}>
-            {open ? <ExpandMoreRoundedIcon /> : <ExpandLessRoundedIcon />}
-          </RemoteButton>
+          {embedded ? null : (
+            <RemoteButton label={open ? "Fewer controls" : "More controls"} onClick={() => setExpanded((on) => !on)}>
+              {open ? <ExpandMoreRoundedIcon /> : <ExpandLessRoundedIcon />}
+            </RemoteButton>
+          )}
         </Box>
       </Box>
 
@@ -361,6 +408,6 @@ export default function TvRemote() {
           </MenuItem>
         ))}
       </Menu>
-    </Box>
+    </>
   );
 }

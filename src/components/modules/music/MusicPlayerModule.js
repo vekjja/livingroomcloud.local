@@ -25,9 +25,11 @@ import VolumeUpRoundedIcon from "@mui/icons-material/VolumeUpRounded";
 import { fetchAudioInfo, fileUrl, libraryLabel, listLibraryFiles } from "../../../utils/files";
 import { useSessionState } from "../moduleSession";
 import { notify } from "../../../utils/notify";
-import { tvPlay, useTvStatus } from "../../../utils/tv";
+import { tvPlay, useTvHost, useTvStatus } from "../../../utils/tv";
 import { Scrubber } from "../movie/PlayerControls";
 import { ArtTile, Equalizer, formatFileSize, formatTime, parseTrack, trackHue } from "./musicUi";
+import { useOpenToolbarView } from "../../toolbar/toolbarView";
+import { TvNowPlaying } from "../../tv/TvRemote";
 
 const MUTED = "rgba(255, 255, 255, 0.62)";
 const REPEAT_MODES = ["all", "one", "off"];
@@ -114,6 +116,7 @@ export default function MusicPlayerModule({
   const lastVolumeRef = useRef(0.7);
   // The screen plugged into the device, when it has one.
   const tv = useTvStatus();
+  const toolbarView = useOpenToolbarView();
   const [sendingToTv, setSendingToTv] = useState(false);
 
   const shared = musicRefs();
@@ -597,6 +600,10 @@ export default function MusicPlayerModule({
   const playing = isPlaying && !isPaused;
   const hasTracks = musicFiles.length > 0;
   const musicOnTv = Boolean(tv?.available && tv.kind === "music");
+  // In its own toolbar view the player is in sight while that view is open;
+  // as a card, while it is not minimized or under a toolbar view.
+  const inSight = panel ? toolbarView === "music" : !config?.minimized && !toolbarView;
+  useTvHost(musicOnTv && inSight, "music");
   const nowInfo = currentTrack ? parseTrack(currentTrack, root) : null;
   const shownTime = isSeekingRef.current && seekPreviewTime !== null ? seekPreviewTime : currentTime;
   const quiet = volume === 0;
@@ -1021,7 +1028,7 @@ export default function MusicPlayerModule({
                 [WIDE]: { flexDirection: "row", gap: 2 },
               }}
             >
-              {nowPlaying}
+              {musicOnTv ? <TvNowPlaying /> : nowPlaying}
               {trackList}
             </Box>
           </Box>

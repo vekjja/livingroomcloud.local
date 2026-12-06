@@ -26,7 +26,7 @@ import {
   SearchButton,
   SystemButton,
 } from "./DashboardViews";
-import { CHROME, ToolbarViewContext, emptyChromeClick } from "./toolbarView";
+import { CHROME, ToolbarViewContext, announceToolbarView, emptyChromeClick } from "./toolbarView";
 import { useIsAdmin } from "../../utils/access";
 
 // Buttons for what only an admin may use: finding and downloading
@@ -535,6 +535,10 @@ export default function SettingsButtonBar({
     }),
     [activeView, isMobile, toggleView, openView, closeView]
   );
+
+  useEffect(() => {
+    announceToolbarView(activeView);
+  }, [activeView]);
 
   // A click on an empty part of the header, the toolbar, or the TV remote
   // closes the open view. A button there keeps its own job: the same one

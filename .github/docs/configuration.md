@@ -1,0 +1,37 @@
+# Configuration
+
+The server reads `livingroomcloud.config` from the folder it starts in, then
+`~/.livingroomcloud.config`. Pass `-config <file>` or set `LIVINGROOM_CONFIG` to
+use another file. Every setting is optional.
+
+```json
+{
+  "listen": ":8080",
+  "music": "~/Music",
+  "videos": "~/Videos",
+  "omdbKey": ""
+}
+```
+
+| Setting | Default | What it is |
+| --- | --- | --- |
+| `listen` | `:80` on the Pi, `:8080` elsewhere | Address the server listens on. |
+| `music` | `~/Music` | Music library folder. |
+| `videos` | `~/Videos` | Video library folder. |
+| `data` | `~/.livingroom` | Settings, converted videos, and download state. |
+| `dashboard` | `~/Dashboard`, or `build/` in a checkout | Folder holding the built dashboard. |
+| `log` | `livingroom.log` in the data folder | Log file. |
+| `database` | the local `livingroomcloud` database | PostgreSQL connection string for the library catalog. |
+| `omdbKey` | none | OMDb API key for posters and descriptions. |
+| `qbitUrl`, `qbitUser`, `qbitPassword` | none | Where qBittorrent's WebUI is and how to sign in. |
+| `updateRepo` | `vekjja/livingroomcloud.local` | GitHub repository releases come from, as `owner/name`. |
+| `updateToken` | none | GitHub token with read access. Needed only for a private repository. |
+| `tvSocket` | `/run/livingroom-tv/mpv.sock` | Where the mpv that plays on the TV listens for the server. `LIVINGROOM_TV_SOCKET` in the environment sets it too. |
+| `relayUrl` | `https://cloud.livingroom.cloud` | The relay used for remote access. `LIVINGROOM_RELAY` in the environment sets it too. |
+
+## Environment
+
+| Variable | What it does |
+| --- | --- |
+| `LIVINGROOM_CONVERT=always` | Converts every video a browser cannot play as it arrives, instead of when asked. |
+| `LIVINGROOM_WIFI=manual` | Leaves Wi-Fi to you: the server does not start the access point. |

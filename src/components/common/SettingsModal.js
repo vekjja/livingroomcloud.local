@@ -64,10 +64,14 @@ export default function SettingsModal({
               }),
           ...paperSx,
           // On a wider screen the header and the toolbar stay above an
-          // open dialog, so it fits in the space below them.
+          // open dialog, and the TV remote floats below it, so it fits in
+          // the space between them.
           ...(isMobile
             ? null
-            : { maxHeight: "calc(100dvh - var(--app-chrome-bottom, 116px) - 24px)", minHeight: "unset" }),
+            : {
+                maxHeight: "calc(100dvh - var(--app-chrome-bottom, 116px) - 24px - var(--tv-remote-height, 0px))",
+                minHeight: "unset",
+              }),
           ...(sheet
             ? {
                 position: "fixed",
@@ -125,7 +129,7 @@ export default function SettingsModal({
                     "& .MuiDialog-container": {
                       boxSizing: "border-box",
                       pt: "calc(var(--app-chrome-bottom, 116px) + 12px)",
-                      pb: "12px",
+                      pb: "calc(12px + var(--tv-remote-height, 0px))",
                     },
                   }),
               "& .MuiDialog-paper": {

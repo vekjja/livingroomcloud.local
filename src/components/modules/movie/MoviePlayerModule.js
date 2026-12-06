@@ -46,6 +46,7 @@ import { setVideoOutput, tvControl, tvPlay, tvPress, useTvHost, useTvStatus, use
 import TvStage from "../../tv/TvStage";
 import { attachDecodedSound, directFailed, planDirect } from "./directPlay";
 import { useIsAdmin } from "../../../utils/access";
+import { useOpenToolbarView } from "../../toolbar/toolbarView";
 
 const REFRESH_MS = 15000;
 // While a video is being converted for this card, its progress is read
@@ -246,9 +247,10 @@ export default function MoviePlayerModule({
   }
   // "Play here" was pressed: when the TV lets go, the video plays in the card.
   const playHereRef = useRef(false);
-  // A card that is minimized shows nothing, so the remote under the
-  // dashboard has the controls then.
-  useTvHost(tvMode && !config?.minimized);
+  // A card that is minimized, or under an open toolbar view, is out of
+  // sight, so the remote docked at the bottom has the controls then.
+  const toolbarView = useOpenToolbarView();
+  useTvHost(tvMode && !config?.minimized && !toolbarView, "video");
 
   const videoRef = useRef(null);
   const stageRef = useRef(null);

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 
 // One toolbar view is open at a time. The same button closes it, and
 // another button replaces it. On a phone a view is a sheet docked under the
@@ -52,4 +52,31 @@ export function useToolbarPanel(id) {
     show,
     close,
   };
+}
+
+// Which toolbar view is open, for the rest of the page: a card under an open
+// view is out of sight, and the music player in its own view is in sight
+// only while that view is open.
+let openView = null;
+const viewListeners = new Set();
+
+/** announceToolbarView is told by the toolbar which view is open, or null. */
+export function announceToolbarView(id) {
+  const next = id || null;
+  if (next === openView) return;
+  openView = next;
+  viewListeners.forEach((listener) => listener(openView));
+}
+
+/** useOpenToolbarView is the id of the open toolbar view, or null. */
+export function useOpenToolbarView() {
+  const [view, setView] = useState(openView);
+  useEffect(() => {
+    viewListeners.add(setView);
+    setView(openView);
+    return () => {
+      viewListeners.delete(setView);
+    };
+  }, []);
+  return view;
 }
