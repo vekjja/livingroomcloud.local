@@ -128,7 +128,7 @@ export function EditVideoDialog({ target, onClose, onDelete, onMoved }) {
     run("convert", async () => {
       rememberKeepOriginal(keep);
       await convertVideo(target.path, keep);
-      notify(`${libraryTitle(target)} is in line. It stays in the library while it waits.`, { title: "Converting", action: showConversions });
+      notify(`${dotted(libraryTitle(target), shortCode(target))} is in line. It stays in the library while it waits.`, { title: "Converting", action: showConversions });
     });
 
   const about = group

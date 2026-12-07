@@ -13,11 +13,12 @@ import { dotted, nextUp, shortCode } from "./libraryModel";
  * @param {Object} props.show - From groupLibrary.
  * @param {number} props.season - The season to list.
  * @param {string} props.backLabel
+ * @param {(file: Object) => void} props.onOpen - Opens an episode's page.
  * @param {(file: Object) => void} [props.onEdit] - For an admin, as is the next.
  * @param {(event: Object, target: Object) => void} [props.onMenu] - Opens the
  *   menu for the show, or for one season of it.
  */
-export default function ShowPage({ show, season, onSeason, backLabel, onBack, onPlay, onEdit, onMenu }) {
+export default function ShowPage({ show, season, onSeason, backLabel, onBack, onOpen, onPlay, onEdit, onMenu }) {
   const { title, year } = show;
   const chosen = show.seasons.find((entry) => entry.season === season) || show.seasons[0];
   const up = nextUp(show);
@@ -59,7 +60,7 @@ export default function ShowPage({ show, season, onSeason, backLabel, onBack, on
 
       <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
         {chosen.episodes.map((file) => (
-          <EpisodeRow key={file.path} file={file} onPlay={onPlay} onEdit={onEdit} />
+          <EpisodeRow key={file.path} file={file} onOpen={onOpen} onPlay={onPlay} onEdit={onEdit} />
         ))}
       </Box>
     </>

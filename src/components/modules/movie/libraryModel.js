@@ -38,13 +38,22 @@ export function titleParts(file) {
   };
 }
 
-export function episodeName(file) {
+// "3", or "3–4" for a file that holds two episodes.
+function episodeDigits(file) {
   const episode = Number(file?.episode) || 0;
   const end = Number(file?.episodeTo) || 0;
-  const number = end > episode ? `${episode}–${end}` : String(episode || "");
+  return end > episode ? `${episode}–${end}` : String(episode || "");
+}
+
+/** "Episode 3" */
+export const episodeNumber = (file) => `Episode ${episodeDigits(file)}`.trim();
+
+/** "3. The Name of It", or its number alone when it has no name. */
+export function episodeName(file) {
+  const number = episodeDigits(file);
   const title = String(file?.episodeTitle || "").trim();
   if (title) return number ? `${number}. ${title}` : title;
-  return number ? `Episode ${number}` : "Episode";
+  return episodeNumber(file);
 }
 
 // Pictures. Each is the address of one, or "" when there is none. The stamp

@@ -1,11 +1,11 @@
 import React from "react";
-import { Box, Typography } from "@mui/material";
+import { Box, ButtonBase, Typography } from "@mui/material";
 import { bytesToHumanReadable } from "../../../utils/format";
-import { inLine } from "../../../utils/videoLibrary";
+import { inLine, shownRating } from "../../../utils/videoLibrary";
 import { CopyButton, labelSx } from "../../common/controls";
 import { MUTED } from "../../../theme/colors";
 import { BackButton, TitleHero } from "./TitlePage";
-import { dotted, lineLabel, remainingLabel, runtimeLabel, watchedShare } from "./libraryModel";
+import { dotted, episodeNumber, isEpisode, libraryTitle, lineLabel, posterArt, remainingLabel, runtimeLabel, stillArt, watchedShare } from "./libraryModel";
 import { useVideoTracks } from "./useVideoTracks";
 
 // By its width, as a film in a wide shape has fewer lines than its name says.
@@ -39,17 +39,41 @@ function playsOn(file, canConvert) {
 
 const day = (at) => (at ? new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "");
 
+// The top of an episode's page has a still from it, and says which show it is
+// of. A movie's has its poster.
+function heading(file, onShow) {
+  const length = runtimeLabel(file);
+  const about = { rating: shownRating(file), genre: String(file.genre || "").trim(), imdbId: file.imdbId };
+  const title = libraryTitle(file);
+  if (!isEpisode(file)) return { about: { ...about, title, art: posterArt(file) }, facts: dotted(file.year, length) };
+  const number = episodeNumber(file);
+  return {
+    about: { ...about, title: file.episodeTitle || number, art: stillArt(file) },
+    facts: dotted(`Season ${Number(file.season)}`, file.episodeTitle && number, length),
+    wide: true,
+    over: (
+      <ButtonBase
+        onClick={() => onShow(file)}
+        sx={{ mb: 0.5, borderRadius: "6px", textAlign: "left", fontSize: "0.875rem", fontWeight: 700, color: "primary.main", "&:hover": { textDecoration: "underline" } }}
+      >
+        {title}
+      </ButtonBase>
+    ),
+  };
+}
+
 /**
- * One movie: what it is about, and what there is to know about the file.
+ * The page of one movie or one episode: what it is about, and what there is
+ * to know about the file.
  * @param {Object} props
- * @param {Object} props.movie - From groupLibrary.
+ * @param {Object} props.file
  * @param {string} props.backLabel
  * @param {() => void} props.onBack
  * @param {(file: Object) => void} props.onPlay
+ * @param {(file: Object) => void} props.onShow - Opens the show an episode is of.
  * @param {(file: Object) => void} [props.onEdit] - For an admin.
  */
-export default function MoviePage({ movie, backLabel, onBack, onPlay, onEdit }) {
-  const { file, title } = movie;
+export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, onEdit }) {
   const tracks = useVideoTracks(file.path);
   const share = watchedShare(file);
   const left = remainingLabel(file);
@@ -68,8 +92,7 @@ export default function MoviePage({ movie, backLabel, onBack, onPlay, onEdit }) 
     <>
       <BackButton label={backLabel} onClick={onBack} />
       <TitleHero
-        about={{ title, art: movie.art, rating: movie.rating, genre: String(file.genre || "").trim(), imdbId: file.imdbId }}
-        facts={dotted(movie.year, runtimeLabel(file))}
+        {...heading(file, onShow)}
         watched={file.watched && !share}
         file={file}
         playLabel={left ? "Resume" : "Play"}

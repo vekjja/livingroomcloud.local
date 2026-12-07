@@ -22,7 +22,7 @@ const WIDE = "@container (min-width: 1100px)";
 
 const cover = { position: "absolute", inset: 0 };
 const middle = { display: "flex", alignItems: "center", justifyContent: "center" };
-const twoLines = { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" };
+const lines = (most) => ({ display: "-webkit-box", WebkitLineClamp: most, WebkitBoxOrient: "vertical", overflow: "hidden" });
 const oneLine = { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
 const posters = (width) => ({ "& .lib-grid": { gridTemplateColumns: `repeat(auto-fill, minmax(${width}px, 1fr))` } });
 
@@ -61,23 +61,6 @@ export const librarySx = {
     "& > img": { ...cover, width: "100%", height: "100%", objectFit: "cover", transition: "transform 240ms ease" },
     "& > .lib-none": { ...cover, m: "auto", fontSize: 32 },
   },
-  "& .lib-play": {
-    ...cover,
-    ...middle,
-    opacity: 0,
-    transition: "opacity 160ms ease",
-    bgcolor: "rgba(0, 0, 0, 0.35)",
-    "& > svg": {
-      boxSizing: "border-box",
-      width: 42,
-      height: 42,
-      p: "6px",
-      borderRadius: "50%",
-      bgcolor: "primary.main",
-      color: "#000",
-      boxShadow: "0 4px 16px rgba(0, 0, 0, 0.5)",
-    },
-  },
   // Where the play button of a card is: over the picture, which the rest of
   // the card lies beside. Only the button itself takes a press. On a touch
   // screen a poster has it in the corner, where it leaves the picture free.
@@ -114,8 +97,8 @@ export const librarySx = {
     // A little around it counts as well.
     "&::after": { content: '""', position: "absolute", inset: -6, borderRadius: "50%" },
   },
-  // There is one on every movie, so they keep quiet.
-  "& .poster > .lib-go": { width: 36, height: 36, bgcolor: "rgba(0, 0, 0, 0.6)", color: "primary.main", boxShadow: "none", "& > svg": { fontSize: 24 } },
+  // There is one on every movie and every episode, so those keep quiet.
+  "& .quiet > .lib-go": { width: 36, height: 36, bgcolor: "rgba(0, 0, 0, 0.6)", color: "primary.main", boxShadow: "none", "& > svg": { fontSize: 24 } },
   "& .lib-watched": {
     ...middle,
     position: "absolute",
@@ -150,7 +133,7 @@ export const librarySx = {
     color: "#000",
     "&.quiet": { bgcolor: "rgba(0, 0, 0, 0.72)", color: "#fff" },
   },
-  "& .lib-title": { ...twoLines, mt: 1, px: 0.25, fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.3 },
+  "& .lib-title": { ...lines(2), mt: 1, px: 0.25, fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.3 },
   "& .lib-detail": { display: "flex", gap: 0.75, mt: 0.25, px: 0.25, fontSize: "0.75rem", lineHeight: 1.5, color: "text.secondary", whiteSpace: "nowrap" },
   "& .lib-rating": { display: "inline-flex", alignItems: "center", gap: 0.25, "& > svg": { fontSize: "1.05em", color: "#f5c518" } },
 
@@ -189,10 +172,12 @@ export const librarySx = {
   },
 
   "& .lib-episode": {
+    // The plot is under the name, beside the picture.
     "& > .lib-press": {
-      display: "flex",
-      alignItems: "flex-start",
-      gap: 2,
+      display: "grid",
+      gridTemplate: '"art text" auto "art plot" 1fr / auto minmax(0, 1fr)',
+      alignItems: "start",
+      columnGap: 2,
       p: 1,
       pr: 6,
       boxSizing: "border-box",
@@ -200,39 +185,34 @@ export const librarySx = {
       "&:hover": { bgcolor: "rgba(255, 255, 255, 0.05)" },
       "&:focus-visible": { outlineOffset: -2 },
     },
-    "& .lib-art": { flex: "0 0 auto", width: 176, borderRadius: 1, boxShadow: "none" },
-    "& .lib-play > svg": { width: 34, height: 34, p: "5px" },
+    "& .lib-art": { gridArea: "art", width: 176, borderRadius: 1, boxShadow: "none" },
+    // The picture is inside the row's padding.
+    "& .lib-spot": { top: 8, left: 8, right: "auto", width: 176, borderRadius: 1 },
     "& .lib-menu": { top: 8, right: 4, bgcolor: "transparent", "&:hover": { bgcolor: "rgba(255, 255, 255, 0.08)" } },
-    "& .lib-text": { minWidth: 0, flex: "1 1 auto", pt: 0.25 },
+    "& .lib-text": { gridArea: "text", pt: 0.25 },
     "& .lib-name": { display: "block", fontSize: "0.9375rem", fontWeight: 600, lineHeight: 1.3 },
     "& .lib-left": { display: "block", mt: 0.25, fontSize: "0.75rem", lineHeight: 1.5, color: "text.secondary" },
-    "& .lib-plot": { ...twoLines, mt: 0.5, fontSize: "0.8125rem", lineHeight: 1.45, color: "text.secondary" },
+    "& .lib-plot": { ...lines(3), gridArea: "plot", mt: 0.5, fontSize: "0.8125rem", lineHeight: 1.45, color: "text.secondary" },
   },
 
   [WIDE]: posters(168),
   [NARROW]: {
     ...posters(104),
     "& .lib-row > .lib-card": { width: "clamp(200px, 72cqw, 320px)" },
-    "& .lib-episode > .lib-press": { gap: 1.25 },
-    "& .lib-episode .lib-art": { width: 128 },
-    "& .lib-episode .lib-plot": { display: "none" },
+    // There it is under both, as wide as the row. Only the menu's button is
+    // in the way above it.
+    "& .lib-episode > .lib-press": { gridTemplate: '"art text" auto "plot plot" auto / auto minmax(0, 1fr)', columnGap: 1.25 },
+    "& .lib-episode .lib-art, & .lib-episode .lib-spot": { width: 128 },
+    "& .lib-episode .lib-plot": { mt: 1, mr: -5 },
   },
   // The art lifts and the overlay buttons show while the pointer is on a card.
   [HOVER]: {
     "& .lib-card:hover .lib-art > img": { transform: "scale(1.05)" },
-    "& .lib-card:hover .lib-play, & .lib-press:focus-visible .lib-play": { opacity: 1 },
-    // With a mouse a poster's play button is in the middle, once it is needed.
+    // With a mouse they show once they are needed, a poster's in the middle.
     "& .lib-spot.poster": { alignItems: "center", justifyContent: "center" },
-    "& .poster > .lib-go": {
-      width: 48,
-      height: 48,
-      bgcolor: "primary.main",
-      color: "#000",
-      boxShadow: "0 4px 16px rgba(0, 0, 0, 0.5)",
-      opacity: 0,
-      "& > svg": { fontSize: 32 },
-    },
-    "& .lib-card:hover .lib-spot.poster": { bgcolor: "rgba(0, 0, 0, 0.3)" },
+    "& .quiet > .lib-go": { bgcolor: "primary.main", color: "#000", boxShadow: "0 4px 16px rgba(0, 0, 0, 0.5)", opacity: 0 },
+    "& .poster > .lib-go": { width: 48, height: 48, "& > svg": { fontSize: 32 } },
+    "& .lib-card:hover .lib-spot.quiet": { bgcolor: "rgba(0, 0, 0, 0.3)" },
     "& .lib-card:hover .lib-go, & .lib-card:focus-within .lib-go": { opacity: 1 },
     "& .lib-go:hover": { transform: "scale(1.1)" },
     "& .lib-grid .lib-menu": { opacity: 0, transition: "opacity 160ms ease" },
@@ -284,9 +264,9 @@ function Overlay({ file }) {
 // The button that plays the video of a card. The rest of the card says more
 // about it. It is beside the card's own button and not in it, as a button
 // cannot hold a button.
-function PlayButton({ file, label, onPlay, poster }) {
+function PlayButton({ file, label, onPlay, look = "" }) {
   return (
-    <span className={poster ? "lib-spot poster" : "lib-spot"}>
+    <span className={`lib-spot ${look}`}>
       <button type="button" className="lib-go" aria-label={label} {...primesOnPress(file)} onClick={() => onPlay(file)}>
         <PlayArrowRoundedIcon />
       </button>
@@ -331,7 +311,7 @@ export const PosterCard = memo(function PosterCard({ item, onOpen, onPlay, onMen
           <Rating value={item.rating} />
         </span>
       </button>
-      {file ? <PlayButton poster file={file} label={`Play ${title}`} onPlay={onPlay} /> : null}
+      {file ? <PlayButton look="poster quiet" file={file} label={`Play ${title}`} onPlay={onPlay} /> : null}
       {onMenu ? <MenuButton label={`${title} actions`} onClick={(event) => onMenu(event, item)} /> : null}
     </div>
   );
@@ -346,7 +326,7 @@ export const ContinueCard = memo(function ContinueCard({ show, file, onOpen, onP
   const title = show ? show.title : libraryTitle(file);
   return (
     <div className="lib-card">
-      <button type="button" className="lib-press" aria-label={`About ${title}`} onClick={() => onOpen({ title, file: show ? null : file })}>
+      <button type="button" className="lib-press" aria-label={`About ${title}`} onClick={() => onOpen(show || { file })}>
         <Art src={stillArt(file)}>
           <span className="lib-caption">
             <span>{title}</span>
@@ -379,25 +359,27 @@ export const ContinueCard = memo(function ContinueCard({ show, file, onOpen, onP
   );
 });
 
-/** An episode on its show's page, or in the results of a search, where it says which show it is of. */
-export const EpisodeRow = memo(function EpisodeRow({ file, withShow, onPlay, onEdit }) {
+/**
+ * An episode on its show's page, or in the results of a search, where it says
+ * which show it is of. Pressing it opens its page, and the button on its
+ * picture plays it.
+ */
+export const EpisodeRow = memo(function EpisodeRow({ file, withShow, onOpen, onPlay, onEdit }) {
   const name = withShow ? dotted(libraryTitle(file), shortCode(file), file.episodeTitle) : episodeName(file);
   const left = dotted(remainingLabel(file) || runtimeLabel(file), lineLabel(file));
   return (
     <div className="lib-card lib-episode">
-      <button type="button" className="lib-press" aria-label={`Play ${name}`} {...primesOnPress(file)} onClick={() => onPlay(file)}>
+      <button type="button" className="lib-press" aria-label={`About ${name}`} onClick={() => onOpen(file)}>
         <Art src={stillArt(file)}>
-          <span className="lib-play">
-            <PlayArrowRoundedIcon />
-          </span>
           <Overlay file={file} />
         </Art>
         <span className="lib-text">
           <span className="lib-name">{name}</span>
           {left ? <span className="lib-left">{left}</span> : null}
-          {file.plot ? <span className="lib-plot">{file.plot}</span> : null}
         </span>
+        {file.plot ? <span className="lib-plot">{file.plot}</span> : null}
       </button>
+      <PlayButton look="quiet" file={file} label={`Play ${name}`} onPlay={onPlay} />
       {onEdit ? <MenuButton label={`${name} actions`} onClick={() => onEdit(file)} /> : null}
     </div>
   );

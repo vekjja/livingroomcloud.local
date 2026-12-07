@@ -16,10 +16,12 @@ follow the same order.
 A movie's picture opens its page: the plot, the rating, a link to IMDb, how
 sharp the picture is, which languages and subtitles it has, its size, and
 where it plays. The play button on the picture starts it right away. A show's
-picture opens its seasons and episodes. The cards under **Continue watching**
-work the same way: the play button carries on, and the rest of the card opens
-the movie or the show. The way back leads to where you were on the shelves,
-or to what you searched for.
+picture opens its seasons and episodes, and an episode there, or in what a
+search found, opens a page of its own with the same things about that episode.
+The cards under **Continue watching** work the same way: the play button
+carries on, and the rest of the card opens the movie or the show. The way back
+leads to where you were: on the shelves, in the show, or in what you searched
+for.
 
 For an admin, the button with three dots changes the name, looks up the
 poster, plot and rating again, switches the sound a video starts with,

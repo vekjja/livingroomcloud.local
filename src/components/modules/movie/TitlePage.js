@@ -20,16 +20,18 @@ export const chipLook = (on) => ({
   sx: { fontWeight: 600, flex: "0 0 auto", ...(on ? { color: "#000" } : { borderColor: "rgba(255,255,255,0.2)" }) },
 });
 
-/** BackButton returns to where the page was opened from: the shelves, or what a search found. */
+/** BackButton returns to where the page was opened from: the shelves, what a search found, or a show. */
 export function BackButton({ label, onClick }) {
   return (
     <Button
       startIcon={<ArrowBackIcon />}
       onClick={onClick}
       size="small"
-      sx={{ fontWeight: 600, color: "text.secondary", mb: 1, px: 1.25, "&:hover": { color: "primary.main" } }}
+      sx={{ maxWidth: "100%", fontWeight: 600, color: "text.secondary", mb: 1, px: 1.25, "&:hover": { color: "primary.main" } }}
     >
-      {label}
+      <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        {label}
+      </Box>
     </Button>
   );
 }
@@ -40,6 +42,9 @@ export function BackButton({ label, onClick }) {
  * @param {Object} props
  * @param {Object} props.about - { title, art, rating, genre, imdbId }
  * @param {string} props.facts - The line under the title.
+ * @param {boolean} [props.wide] - The picture is a still and not a poster. On
+ *   a phone it is above the words, as wide as they are.
+ * @param {React.ReactNode} [props.over] - Above the title.
  * @param {boolean} [props.watched] - It was watched to its end.
  * @param {Object} props.file - What the play button plays.
  * @param {string} props.playLabel
@@ -47,7 +52,7 @@ export function BackButton({ label, onClick }) {
  * @param {(event: Object) => void} [props.onMenu] - For an admin.
  * @param {React.ReactNode} [props.children] - Under the buttons.
  */
-export function TitleHero({ about, facts, watched, file, playLabel, onPlay, onMenu, children }) {
+export function TitleHero({ about, facts, wide, over, watched, file, playLabel, onPlay, onMenu, children }) {
   const { title, art, rating, genre } = about;
   const link = imdbUrl(about.imdbId);
   return (
@@ -77,13 +82,24 @@ export function TitleHero({ about, facts, watched, file, playLabel, onPlay, onMe
           alignItems: "flex-end",
           gap: 2.5,
           p: 2.5,
-          "& .lib-art": { flex: "0 0 auto", width: 132 },
+          "& .lib-art": { flex: "0 0 auto", width: wide ? "min(264px, 42%)" : 132 },
           "& .title-name": { fontSize: "1.75rem", fontWeight: 700, lineHeight: 1.15, overflowWrap: "anywhere" },
-          [NARROW]: { gap: 1.5, p: 1.5, "& .lib-art": { width: 88 }, "& .title-name": { fontSize: "1.25rem" }, "& .title-imdb": { px: 1.5, "& .MuiButton-endIcon": { display: "none" } } },
+          [NARROW]: {
+            gap: 1.5,
+            p: 1.5,
+            ...(wide ? { flexDirection: "column", alignItems: "stretch" } : null),
+            "& .lib-art": { width: wide ? "100%" : 80 },
+            "& .title-name": { fontSize: "1.25rem" },
+            // So that the three of them fit beside a poster.
+            "& .title-buttons": { gap: 0.75 },
+            "& .title-play": { px: 1.5, "& .MuiButton-startIcon": { mr: 0.25 } },
+            "& .title-imdb": { minWidth: 0, px: 1, "& .MuiButton-endIcon": { display: "none" } },
+          },
         }}
       >
-        <Art poster src={art} />
+        <Art poster={!wide} src={art} />
         <Box sx={{ minWidth: 0, flex: "1 1 auto" }}>
+          {over}
           <Typography component="h2" className="title-name">
             {title}
           </Typography>
@@ -121,9 +137,10 @@ export function TitleHero({ about, facts, watched, file, playLabel, onPlay, onMe
               ))}
             </Box>
           ) : null}
-          <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mt: 1.75 }}>
+          <Box className="title-buttons" sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mt: 1.75 }}>
             <Button
               variant="contained"
+              className="title-play"
               startIcon={<PlayArrowRoundedIcon />}
               {...primesOnPress(file)}
               onClick={() => onPlay(file)}
