@@ -5,8 +5,7 @@ import { apiJson } from "./api";
 
 export const fetchRemote = (options) => apiJson("/api/remote", options);
 
-export const setRemoteEnabled = (enabled) =>
-  apiJson("/api/remote", { method: "POST", body: JSON.stringify({ enabled }) });
+export const setRemoteEnabled = (enabled) => apiJson("/api/remote", { json: { enabled } });
 
 // Asks for a code to type in at livingroom.cloud. It links the device to
 // the account of whoever enters it.
@@ -24,10 +23,10 @@ export const fetchCouch = () => apiJson("/api/remote/guests", { timeoutMs: 20000
 // seatGuest adds somebody as an admin or a viewer, or changes the role of
 // somebody already there.
 export const seatGuest = (email, role = "viewer") =>
-  apiJson("/api/remote/guests", { method: "POST", body: JSON.stringify({ email, role }), timeoutMs: 20000 });
+  apiJson("/api/remote/guests", { json: { email, role }, timeoutMs: 20000 });
 
 export const unseatGuest = (email) =>
-  apiJson("/api/remote/guests/remove", { method: "POST", body: JSON.stringify({ email }), timeoutMs: 20000 });
+  apiJson("/api/remote/guests/remove", { json: { email }, timeoutMs: 20000 });
 
 // What the switch row says under its label.
 export function remoteSummary(status) {

@@ -10,10 +10,10 @@ import { Box, Button, CircularProgress, MenuItem, Select, Switch, Typography } f
 import FolderOpenOutlinedIcon from "@mui/icons-material/FolderOpenOutlined";
 import ImageRoundedIcon from "@mui/icons-material/ImageRounded";
 import RestartAltRoundedIcon from "@mui/icons-material/RestartAltRounded";
-import SectionTitle from "../common/SectionTitle";
-import SettingsModal from "../common/SettingsModal";
-import FileBrowser from "../toolbar/files/FileBrowser";
-import { MUTED, SettingsSection } from "../deviceSettings/settingsUi";
+import FolderPicker from "../modules/files/FolderPicker";
+import { MUTED } from "../../theme/colors";
+import { pillSx } from "../common/controls";
+import { SettingsRow, SettingsSection } from "../deviceSettings/settingsUi";
 import { notify } from "../../utils/notify";
 import { resetTvWallpaper, setTvPictures, setTvWallpaper, tvWallpaperUrl, useTvStatus } from "../../utils/tv";
 
@@ -32,9 +32,7 @@ const TIMES = [
   [3600, "1 hour"],
 ];
 
-const PICKER_CONFIG = {};
-
-const buttonSx = { textTransform: "none", borderRadius: 5, borderColor: "rgba(255,255,255,0.25)", color: "text.primary" };
+const buttonSx = { ...pillSx, borderColor: "rgba(255,255,255,0.25)", color: "text.primary" };
 
 function open(file) {
   return new Promise((resolve, reject) => {
@@ -77,18 +75,6 @@ async function fitForTv(file) {
 
 function folderName(path) {
   return String(path || "").split("/").filter(Boolean).pop() || path || "";
-}
-
-function OptionRow({ label, detail, children }) {
-  return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 1.5, py: 1, borderTop: "1px solid rgba(255,255,255,0.06)" }}>
-      <Box sx={{ minWidth: 0, flex: "1 1 auto", textAlign: "left" }}>
-        <Typography sx={{ fontSize: "0.875rem", fontWeight: 600 }}>{label}</Typography>
-        {detail ? <Typography sx={{ fontSize: "0.75rem", color: MUTED }}>{detail}</Typography> : null}
-      </Box>
-      {children}
-    </Box>
-  );
 }
 
 export default function TvWallpaperSetting() {
@@ -171,7 +157,7 @@ export default function TvWallpaperSetting() {
             </Box>
           ) : null}
         </Box>
-        <Box sx={{ minWidth: 0, flex: "1 1 200px", textAlign: "left" }}>
+        <Box sx={{ minWidth: 0, flex: "1 1 200px" }}>
           <Typography sx={{ fontSize: "0.9375rem", fontWeight: 600 }}>{what}</Typography>
           <Typography sx={{ fontSize: "0.8125rem", color: MUTED, mt: 0.25 }}>{detail}</Typography>
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mt: 1.25 }}>
@@ -201,15 +187,15 @@ export default function TvWallpaperSetting() {
 
       {folder ? (
         <>
-          <OptionRow label="Shuffle the pictures" detail="Switch to a new picture every so often. Turn it off to keep the first one up.">
+          <SettingsRow label="Shuffle the pictures" detail="Switch to a new picture every so often. Turn it off to keep the first one up.">
             <Switch
               checked={Boolean(show.shuffle)}
               disabled={busy}
               onChange={(event) => change({ shuffle: event.target.checked })}
               inputProps={{ "aria-label": "Shuffle the pictures" }}
             />
-          </OptionRow>
-          <OptionRow label="Change every" detail="How long each picture gets its moment on screen.">
+          </SettingsRow>
+          <SettingsRow label="Change every" detail="How long each picture gets its moment on screen.">
             <Select
               size="small"
               value={TIMES.some(([seconds]) => seconds === show.every) ? show.every : 60}
@@ -224,50 +210,29 @@ export default function TvWallpaperSetting() {
                 </MenuItem>
               ))}
             </Select>
-          </OptionRow>
-          <OptionRow label="Random order" detail="Keep it a surprise. Off, they go in order by name.">
+          </SettingsRow>
+          <SettingsRow label="Random order" detail="Keep it a surprise. Off, they go in order by name.">
             <Switch
               checked={Boolean(show.random)}
               disabled={busy || !show.shuffle}
               onChange={(event) => change({ random: event.target.checked })}
               inputProps={{ "aria-label": "Random order" }}
             />
-          </OptionRow>
+          </SettingsRow>
         </>
       ) : null}
 
       {picking ? (
-        <SettingsModal
-          open
-          zIndex={1500}
+        <FolderPicker
+          title="Pictures for the TV"
+          startPath={folder}
           onClose={() => setPicking(false)}
-          maxWidth={false}
-          fullWidth={false}
-          title={<SectionTitle icon={FolderOpenOutlinedIcon} title="Pictures for the TV" />}
-          paperSx={{
-            width: { xs: "100%", sm: 620 },
-            maxWidth: { xs: "100%", sm: "95vw" },
-            height: { xs: "100%", sm: "78vh" },
-            textAlign: "left",
-            "& .MuiDialogTitle-root": { textAlign: "left" },
+          onPick={(picked) => {
+            setPicking(false);
+            // The first folder starts with its pictures following each other.
+            change({ folder: picked.path, ...(folder ? null : { shuffle: true, every: show.every || 60 }) });
           }}
-          contentSx={{ overflowY: "hidden", p: 1.5, pt: 1.25 }}
-        >
-          <Box data-no-dnd="true" sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, height: "100%" }}>
-            <FileBrowser
-              config={PICKER_CONFIG}
-              deviceOnline
-              startPath={folder}
-              onCancelPick={() => setPicking(false)}
-              onPickFolder={(picked) => {
-                setPicking(false);
-                // A new folder starts with its pictures following each other.
-                const first = !folder;
-                change({ folder: picked.path, ...(first ? { shuffle: true, every: show.every || 60 } : null) });
-              }}
-            />
-          </Box>
-        </SettingsModal>
+        />
       ) : null}
     </SettingsSection>
   );

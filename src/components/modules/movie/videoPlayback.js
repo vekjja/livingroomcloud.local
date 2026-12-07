@@ -49,8 +49,11 @@ function mediaError(video) {
 // opened again when its download breaks.
 const fed = (url) => String(url || "").startsWith("blob:");
 
+// The address without its start time, which is what names the file.
+const fileOf = (url) => String(url || "").split("#")[0];
+
 function withStart(url, at) {
-  const base = String(url || "").split("#")[0];
+  const base = fileOf(url);
   const start = Math.floor(Number(at) || 0);
   if (start > 0 && !fed(base)) return `${base}#t=${start}`;
   return base;
@@ -137,7 +140,7 @@ export function createVideoPlayback(video, hooks = {}) {
   const retryNow = () => {
     clearTimeout(retryTimer);
     retryTimer = 0;
-    const base = applied.split("#")[0];
+    const base = fileOf(applied);
     if (!base) return;
     recoveredAt = lastTime;
     applied = "";
@@ -228,8 +231,7 @@ export function createVideoPlayback(video, hooks = {}) {
     // The same file keeps its download. A new start time is a seek. Changing
     // only the #t= fragment does not make the browser open the file again.
     // A file that failed is opened again.
-    const base = next.split("#")[0];
-    if (applied.split("#")[0] === base && video.getAttribute("src") && !video.error) {
+    if (fileOf(applied) === fileOf(next) && video.getAttribute("src") && !video.error) {
       applied = next;
       if (preload === "auto") video.preload = "auto";
       if (video.readyState < 1) {
@@ -253,6 +255,18 @@ export function createVideoPlayback(video, hooks = {}) {
     const pending = video.play();
     return pending && typeof pending.then === "function" ? pending : Promise.resolve();
   };
+  // opened waits for the file's index. Giving the element a file makes it
+  // report the one it had as aborted, and that is not this one's failure.
+  // This one is replaced when the element holds another by then.
+  const opened = async (file) => {
+    while (video.readyState < 1) {
+      try {
+        await waitFor(video, "loadedmetadata", "error", "abort").promise;
+      } catch (err) {
+        if (!err.superseded || fileOf(applied) !== file) throw err;
+      }
+    }
+  };
   const land = async (target) => {
     if (video.seeking) await waitFor(video, "seeked", "error").promise;
     if (!(target > 0.5) || Math.abs((video.currentTime || 0) - target) <= 0.75) return;
@@ -267,7 +281,7 @@ export function createVideoPlayback(video, hooks = {}) {
       wantPlay = false;
       forgetRecovery();
       assign(url, at, "metadata");
-      if (video.readyState < 1) await waitFor(video, "loadedmetadata", "error", "abort").promise;
+      await opened(fileOf(url));
       await land(startAt);
     },
     // prime starts the download when the row is pressed. playFrom then uses
@@ -276,8 +290,7 @@ export function createVideoPlayback(video, hooks = {}) {
     // now holds this file instead of the one it had.
     prime(url, at = 0) {
       if (!url || wantPlay) return false;
-      const base = String(url).split("#")[0];
-      if (applied && applied.split("#")[0] === base) return false;
+      if (fileOf(applied) === fileOf(url)) return false;
       forgetRecovery();
       return assign(url, at, "auto");
     },

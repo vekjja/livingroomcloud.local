@@ -2,31 +2,21 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, ButtonBase, Checkbox, Chip, IconButton, Skeleton, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
-import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
 import FolderOpenOutlinedIcon from "@mui/icons-material/FolderOpenOutlined";
-import ImageOutlinedIcon from "@mui/icons-material/ImageOutlined";
-import InsertDriveFileOutlinedIcon from "@mui/icons-material/InsertDriveFileOutlined";
 import LibraryMusicOutlinedIcon from "@mui/icons-material/LibraryMusicOutlined";
-import MovieOutlinedIcon from "@mui/icons-material/MovieOutlined";
-import MusicNoteRoundedIcon from "@mui/icons-material/MusicNoteRounded";
-import SubtitlesOutlinedIcon from "@mui/icons-material/SubtitlesOutlined";
 import VideoLibraryOutlinedIcon from "@mui/icons-material/VideoLibraryOutlined";
-import Module from "../Module";
-import InfoCard, { infoCardSurfaceSx } from "../../common/InfoCard";
-import SettingsModal from "../../common/SettingsModal";
-import SectionTitle, { SECTIONS } from "../../common/SectionTitle";
 import { QualityTags } from "../../common/QueueRow";
-import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
-import { bytesToHumanReadable } from "../../../utils/format";
+import { labelSx, primaryPillSx, scrollbarSx } from "../../common/controls";
+import { MUTED } from "../../../theme/colors";
+import { bytesToHumanReadable, compareNames, plural } from "../../../utils/format";
 import { notify } from "../../../utils/notify";
 import { releaseName } from "../../../utils/releaseName";
 import { safeGetItem, safeSetItem } from "../../../utils/storage";
-import FileBrowserComponent from "../../toolbar/files/FileBrowser";
+import { fileKind } from "../files/fileKinds";
+import FolderPicker from "../files/FolderPicker";
 import { beginTorrent, discardTorrent, stageTorrent } from "../../../utils/torrents";
-
-const MUTED = "rgba(255, 255, 255, 0.62)";
 
 const places = [
   { id: "/Videos", label: "Videos", detail: "Movies and shows", Icon: VideoLibraryOutlinedIcon },
@@ -37,7 +27,6 @@ const places = [
 // chosen is kept so it is one tap away next time.
 const OTHER = "other";
 const OTHER_KEY = "livingroom.downloadFolder";
-const PICKER_CONFIG = {};
 
 function readOtherFolder() {
   try {
@@ -48,43 +37,16 @@ function readOtherFolder() {
   }
 }
 
-const downloadPaperSx = {
-  ...infoCardSurfaceSx,
-  border: "1px solid",
-  borderColor: "primary.main",
-  borderRadius: "5px",
-  color: "text.primary",
-  textAlign: "left",
-  boxShadow: "none",
-  "& .MuiDialogTitle-root": { textAlign: "left" },
-};
-
-const KINDS = [
-  ["video", /\.(mp4|mkv|mov|avi|webm|m4v|wmv|ts|mpg|mpeg)$/i, MovieOutlinedIcon, "#b388ff"],
-  ["audio", /\.(mp3|flac|wav|ogg|m4a|aac|opus)$/i, MusicNoteRoundedIcon, "#4dd0e1"],
-  ["subtitle", /\.(srt|vtt|ass|sub|idx)$/i, SubtitlesOutlinedIcon, "#f48fb1"],
-  ["image", /\.(jpe?g|png|gif|webp|bmp)$/i, ImageOutlinedIcon, "#81c784"],
-  ["text", /\.(txt|nfo|md|log|url|html?)$/i, DescriptionOutlinedIcon, "#b0bec5"],
-];
-
 function fileLabel(name) {
   const parts = String(name || "").split("/");
   return parts[parts.length - 1] || name;
 }
 
-function fileKind(name) {
-  const label = fileLabel(name);
-  for (const [kind, pattern, Icon, color] of KINDS) {
-    if (pattern.test(label)) return { kind, Icon, color };
-  }
-  return { kind: "other", Icon: InsertDriveFileOutlinedIcon, color: "#9e9e9e" };
-}
-
 // What a file is called in the list: "S1 · E5 · Title" for an episode, a
 // tidy title for a movie or a song, and the plain name for anything else.
-function fileTitle(file, kind) {
+function fileTitle(file) {
   const label = fileLabel(file.name);
-  if (kind !== "video" && kind !== "audio") return label;
+  if (file.kind !== "video" && file.kind !== "audio") return label;
   if (/\bsample\b/i.test(file.name)) return label;
   const parsed = releaseName(label);
   if (parsed.season && parsed.episode) return parsed.detail;
@@ -99,13 +61,14 @@ function wanted(file) {
 }
 
 /**
- * DownloadOptions reads a torrent's file list and lets the user pick the
- * files and where they go. It is shown as a step inside the search, in a
- * dashboard card, or in a window.
+ * DownloadOptions is the second step of the search. It reads a torrent's file
+ * list and lets the user pick the files and where they go. onClose is told
+ * whether a download was started.
  */
-export function DownloadOptions({ url, name, onClose, inline = false }) {
+export function DownloadOptions({ url, name, onClose }) {
   const [staged, setStaged] = useState(null);
-  const [selected, setSelected] = useState([]);
+  // The indexes of the files to download.
+  const [selected, setSelected] = useState(() => new Set());
   const [place, setPlace] = useState("/Videos");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -116,6 +79,8 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
   const placeChosen = useRef(false);
   const [other, setOther] = useState(readOtherFolder);
   const [picking, setPicking] = useState(false);
+
+  const select = (list) => setSelected(new Set(list.map((file) => file.index)));
 
   useEffect(() => {
     let cancelled = false;
@@ -135,12 +100,12 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
           .sort(
             (a, b) =>
               Number(wanted(b)) - Number(wanted(a)) ||
-              fileLabel(a.name).localeCompare(fileLabel(b.name), undefined, { numeric: true, sensitivity: "base" })
+              compareNames(fileLabel(a.name), fileLabel(b.name))
           );
         hashRef.current = next.hash || "";
         setStaged({ ...next, files });
         const media = files.filter(wanted);
-        setSelected((media.length ? media : files).map((file) => file.index));
+        select(media.length ? media : files);
         // Mostly songs: offer the music library, unless a place was already picked.
         if (!placeChosen.current) {
           const sizeOf = (kind) =>
@@ -164,23 +129,22 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
 
   const parsed = useMemo(() => releaseName(name || staged?.name || ""), [name, staged?.name]);
   const files = staged?.files || [];
-  const chosen = useMemo(() => new Set(selected), [selected]);
-  const chosenSize = files.reduce((sum, file) => (chosen.has(file.index) ? sum + (file.size || 0) : sum), 0);
+  const chosenSize = files.reduce((sum, file) => (selected.has(file.index) ? sum + (file.size || 0) : sum), 0);
   const videos = files.filter((file) => file.kind === "video" && wanted(file));
   const mixed = videos.length > 0 && videos.length < files.length;
 
   const toggle = (index) => {
-    setSelected((current) =>
-      current.includes(index) ? current.filter((item) => item !== index) : [...current, index]
-    );
+    const next = new Set(selected);
+    if (!next.delete(index)) next.add(index);
+    setSelected(next);
   };
 
   const start = async () => {
-    if (!staged?.hash || selected.length === 0) return;
+    if (!staged?.hash || !selected.size) return;
     setSaving(true);
     setError("");
     try {
-      await beginTorrent(staged.hash, place === OTHER ? other.path : place, selected);
+      await beginTorrent(staged.hash, place === OTHER ? other.path : place, [...selected]);
       kept.current = true;
       hashRef.current = "";
       console.log("🧲 download started:", name || url);
@@ -188,7 +152,7 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
         severity: "success",
         title: "Download started",
       });
-      onClose?.(true);
+      onClose(true);
     } catch (err) {
       setError(err?.message || "Could not start the download");
       setSaving(false);
@@ -201,21 +165,21 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
       label={label}
       size="small"
       variant="outlined"
-      onClick={() => setSelected(list.map((file) => file.index))}
+      onClick={() => select(list)}
       sx={{ height: 24, fontSize: "0.75rem", fontWeight: 600, borderColor: "rgba(255,255,255,0.2)" }}
     />
   );
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0, minWidth: 0, textAlign: "left" }}>
+    <Box sx={{ display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0, minWidth: 0 }}>
       <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, mb: 1.5, flex: "0 0 auto" }}>
-        {inline ? (
-          <Tooltip title="Back to results">
-            <IconButton aria-label="Back to results" size="small" onClick={() => onClose?.(false)} disabled={saving} sx={{ mt: -0.25, ml: -0.5 }}>
+        <Tooltip title="Back to results">
+          <span>
+            <IconButton aria-label="Back to results" size="small" onClick={() => onClose(false)} disabled={saving} sx={{ mt: -0.25, ml: -0.5 }}>
               <ArrowBackRoundedIcon fontSize="small" />
             </IconButton>
-          </Tooltip>
-        ) : null}
+          </span>
+        </Tooltip>
         <Box sx={{ minWidth: 0, flex: "1 1 auto" }} title={name || staged?.name || ""}>
           <Typography sx={{ fontSize: "1rem", fontWeight: 700, lineHeight: 1.3, overflowWrap: "anywhere" }}>
             {parsed.title || "Download"}
@@ -231,7 +195,7 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
         </Box>
       </Box>
 
-      <Typography sx={{ fontSize: "0.6875rem", fontWeight: 700, letterSpacing: 0.8, textTransform: "uppercase", color: MUTED, mb: 0.75 }}>
+      <Typography sx={{ ...labelSx, mb: 0.75 }}>
         Save to
       </Typography>
       <Box
@@ -303,42 +267,22 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
         </Typography>
       ) : null}
       {picking ? (
-        <SettingsModal
-          open
-          zIndex={1500}
+        <FolderPicker
+          title="Save to another folder"
+          startPath={other?.path}
           onClose={() => setPicking(false)}
-          maxWidth={false}
-          fullWidth={false}
-          title={<SectionTitle icon={FolderOpenOutlinedIcon} title="Save to another folder" />}
-          paperSx={{
-            width: { xs: "100%", sm: 620 },
-            maxWidth: { xs: "100%", sm: "95vw" },
-            height: { xs: "100%", sm: "78vh" },
-            textAlign: "left",
-            "& .MuiDialogTitle-root": { textAlign: "left" },
+          onPick={(folder) => {
+            setOther(folder);
+            safeSetItem(OTHER_KEY, JSON.stringify(folder));
+            placeChosen.current = true;
+            setPlace(OTHER);
+            setPicking(false);
           }}
-          contentSx={{ overflowY: "hidden", p: 1.5, pt: 1.25 }}
-        >
-          <Box data-no-dnd="true" sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, height: "100%" }}>
-            <FileBrowserComponent
-              config={PICKER_CONFIG}
-              deviceOnline
-              startPath={other?.path || ""}
-              onCancelPick={() => setPicking(false)}
-              onPickFolder={(folder) => {
-                setOther(folder);
-                safeSetItem(OTHER_KEY, JSON.stringify(folder));
-                placeChosen.current = true;
-                setPlace(OTHER);
-                setPicking(false);
-              }}
-            />
-          </Box>
-        </SettingsModal>
+        />
       ) : null}
 
       <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.75, mb: 0.75, flex: "0 0 auto", minHeight: 24 }}>
-        <Typography sx={{ fontSize: "0.6875rem", fontWeight: 700, letterSpacing: 0.8, textTransform: "uppercase", color: MUTED, mr: "auto" }}>
+        <Typography sx={{ ...labelSx, mr: "auto" }}>
           Files
         </Typography>
         {files.length > 1 ? (
@@ -351,18 +295,16 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
       </Box>
 
       <Box
-        data-dnd-scroll="true"
         sx={{
           flex: "1 1 auto",
-          minHeight: inline ? 0 : 96,
-          maxHeight: inline ? "none" : 340,
+          minHeight: 0,
           overflowY: "auto",
           overflowX: "hidden",
           borderRadius: 2,
           bgcolor: "rgba(255,255,255,0.03)",
           border: "1px solid rgba(255,255,255,0.06)",
           p: 0.5,
-          ...moduleScrollbarSx,
+          ...scrollbarSx,
         }}
       >
         {loading ? (
@@ -382,7 +324,7 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
             <ErrorOutlineRoundedIcon sx={{ fontSize: 36, color: "error.main", mb: 0.5 }} />
             <Typography sx={{ fontWeight: 600 }}>Could not read this torrent</Typography>
             <Typography sx={{ fontSize: "0.8125rem", color: MUTED, mt: 0.25, overflowWrap: "anywhere" }}>{error}</Typography>
-            <Button size="small" onClick={() => setAttempt((n) => n + 1)} sx={{ mt: 1, textTransform: "none" }}>
+            <Button size="small" onClick={() => setAttempt((n) => n + 1)} sx={{ mt: 1 }}>
               Try again
             </Button>
           </Box>
@@ -390,7 +332,7 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
           <Typography sx={{ py: 3, textAlign: "center", fontSize: "0.875rem", color: MUTED }}>This torrent has no files.</Typography>
         ) : (
           files.map((file) => {
-            const on = chosen.has(file.index);
+            const on = selected.has(file.index);
             return (
               <Box
                 key={file.index}
@@ -419,7 +361,7 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
                 />
                 <file.Icon sx={{ fontSize: 18, color: file.color, flex: "0 0 auto" }} />
                 <Typography noWrap sx={{ fontSize: "0.875rem", flex: "1 1 auto", minWidth: 0 }}>
-                  {fileTitle(file, file.kind)}
+                  {fileTitle(file)}
                 </Typography>
                 <Typography sx={{ fontSize: "0.75rem", color: MUTED, flex: "0 0 auto", fontVariantNumeric: "tabular-nums" }}>
                   {bytesToHumanReadable(file.size || 0)}
@@ -437,63 +379,22 @@ export function DownloadOptions({ url, name, onClose, inline = false }) {
       <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, pt: 1.5, flex: "0 0 auto" }}>
         <Typography sx={{ fontSize: "0.8125rem", color: MUTED, mr: "auto", fontVariantNumeric: "tabular-nums" }}>
           {files.length
-            ? `${selected.length} of ${files.length} ${files.length === 1 ? "file" : "files"} · ${bytesToHumanReadable(chosenSize)}`
+            ? `${selected.size} of ${plural(files.length, "file")} · ${bytesToHumanReadable(chosenSize)}`
             : ""}
         </Typography>
-        <Button onClick={() => onClose?.(false)} disabled={saving} sx={{ textTransform: "none" }}>
+        <Button onClick={() => onClose(false)} disabled={saving}>
           Cancel
         </Button>
         <Button
           variant="contained"
           startIcon={<DownloadRoundedIcon />}
           onClick={start}
-          disabled={loading || saving || selected.length === 0 || !staged}
-          sx={{ textTransform: "none", fontWeight: 700, borderRadius: 5, px: 2.25, color: "#000", boxShadow: "none" }}
+          disabled={loading || saving || selected.size === 0 || !staged}
+          sx={primaryPillSx}
         >
           {saving ? "Starting" : "Download"}
         </Button>
       </Box>
     </Box>
-  );
-}
-
-export default function DownloadOptionsModule({ module, onDelete, onUpdate, overlay = false }) {
-  const close = () => onDelete?.(module.key);
-  const form = <DownloadOptions url={module.url} name={module.torrentName || ""} onClose={close} />;
-
-  if (overlay) {
-    return (
-      <SettingsModal
-        open
-        docked
-        zIndex={1400}
-        onClose={close}
-        paperSx={downloadPaperSx}
-        title={<SectionTitle icon={SECTIONS.downloadOptions.icon} title={SECTIONS.downloadOptions.title} />}
-      >
-        <Box sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>{form}</Box>
-      </SettingsModal>
-    );
-  }
-
-  const customSize = module?.size === "custom" && Number(module.width) > 0;
-  return (
-    <Module
-      moduleConfig={module}
-      onDelete={close}
-      closeLabel="Cancel"
-      onResize={(size) => onUpdate?.(module.key, resizedModule(size))}
-      onToggleWide={() => onUpdate?.(module.key, { maximized: !module.maximized })}
-      sx={{
-        ...(customSize
-          ? null
-          : { width: "calc(100% - 20px)", maxWidth: "calc(100% - 20px)", minWidth: 0 }),
-        boxSizing: "border-box",
-      }}
-    >
-      <InfoCard embedded fluid minHeight="auto" title={SECTIONS.downloadOptions.title} icon={SECTIONS.downloadOptions.icon}>
-        {form}
-      </InfoCard>
-    </Module>
   );
 }

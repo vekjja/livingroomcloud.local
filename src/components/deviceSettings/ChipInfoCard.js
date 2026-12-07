@@ -10,8 +10,8 @@ import MemoryRoundedIcon from "@mui/icons-material/MemoryRounded";
 import ScheduleRoundedIcon from "@mui/icons-material/ScheduleRounded";
 import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
 import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
-import { bytesToHumanReadable } from "../../utils/format";
-import { SettingsSection, ValueRow, formatUptime } from "./settingsUi";
+import { bytesToHumanReadable, formatUptime } from "../../utils/format";
+import { SettingsSection, ValueRow } from "./settingsUi";
 
 export default function ChipInfoCard({ deviceInfo }) {
   const disks = Array.isArray(deviceInfo?.disks) ? deviceInfo.disks : [];

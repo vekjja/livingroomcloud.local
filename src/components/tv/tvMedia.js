@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { posterSrc, shortCode, stripExtension } from "../modules/movie/libraryModel";
+import { posterArt, stripExtension, titleParts } from "../modules/movie/libraryModel";
 import { parseTrack } from "../modules/music/musicUi";
-import { fetchVideos } from "../../utils/videoLibrary";
+import { liveVideos } from "../../utils/videoLibrary";
 
 function baseName(path) {
   return String(path || "").split("/").filter(Boolean).pop() || "";
@@ -15,11 +15,8 @@ function describe(status, video) {
     return { title: info.title || baseName(status.path), detail: info.artist, info };
   }
   if (!video) return { title: stripExtension(baseName(status.path)), detail: "" };
-  const code = shortCode(video);
-  const title = video.title || stripExtension(video.name || baseName(status.path));
-  const detail = code ? [code, video.episodeTitle].filter(Boolean).join(" · ") : video.year ? String(video.year) : "";
-  const art = code && video.showPoster ? posterSrc(video.showPoster, video.showPosterStamp) : posterSrc(video.poster, video.posterStamp);
-  return { title, detail, art };
+  const { title, subtitle } = titleParts(video);
+  return { title, detail: subtitle, art: posterArt(video) };
 }
 
 /**
@@ -40,7 +37,8 @@ export function useTvMedia(status) {
       return undefined;
     }
     let cancelled = false;
-    fetchVideos()
+    liveVideos
+      .get()
       .then(({ items }) => {
         if (!cancelled) setVideo(items.find((item) => item.path === videoPath) || null);
       })

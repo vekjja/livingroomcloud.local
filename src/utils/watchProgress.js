@@ -1,4 +1,5 @@
-import { getApiUrl, getFetchOptions } from "./api";
+import { apiJson } from "./api";
+import { safeGetItem, safeRemoveItem } from "./storage";
 
 const WATCH_KEY = "livingroom.watchProgress";
 
@@ -72,7 +73,7 @@ export function resumeIsFresh(path) {
 
 function readAll() {
   try {
-    const parsed = JSON.parse(localStorage.getItem(WATCH_KEY) || "{}");
+    const parsed = JSON.parse(safeGetItem(WATCH_KEY) || "{}");
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
@@ -115,11 +116,14 @@ function postWatch(path, seconds, watched = false) {
       return;
     }
     lane.running = true;
-    const query = new URLSearchParams({ path, seconds: String(job.seconds) });
-    if (job.watched) query.set("watched", "1");
-    fetch(`${getApiUrl()}/api/videos/progress?${query}`, getFetchOptions({ method: "POST", keepalive: true }))
-      .then((res) => {
-        if (!res.ok) throw new Error(`Could not save the watch position (${res.status})`);
+    // keepalive lets the save outlive the page, when leaving it is the reason.
+    apiJson("/api/videos/progress", {
+      method: "POST",
+      query: { path, seconds: job.seconds, watched: job.watched ? 1 : "" },
+      keepalive: true,
+      timeoutMs: 30000,
+    })
+      .then(() => {
         lane.sent = job.mark;
         job.resolve(true);
       })
@@ -164,7 +168,7 @@ function migrateWatchProgress() {
       const paths = Object.keys(data);
       if (!paths.length) return;
       await Promise.all(paths.map((path) => postWatch(path, Math.floor(Number(data[path]) || 0))));
-      localStorage.removeItem(WATCH_KEY);
+      safeRemoveItem(WATCH_KEY);
     })().catch((err) => {
       migration = null;
       console.warn("🎬 Could not move watch history to the library:", err?.message || err);
@@ -180,10 +184,7 @@ export async function resumeAt(path) {
   try {
     await migrateWatchProgress();
     const askedAt = performance.now();
-    const query = new URLSearchParams({ path });
-    const res = await fetch(`${getApiUrl()}/api/videos/progress?${query}`, getFetchOptions());
-    if (!res.ok) throw new Error(`Could not read the watch position (${res.status})`);
-    const body = await res.json().catch(() => ({}));
+    const body = await apiJson("/api/videos/progress", { query: { path } });
     const seconds = Number(body?.seconds);
     if (!Number.isFinite(seconds)) throw new Error("Could not read the watch position");
     // A save from this tab that started after the question is newer.
@@ -201,7 +202,7 @@ export async function resumeAt(path) {
 // inside its last ten seconds, which is more than that of a short clip.
 // What is left then is the credits. The server uses the same rule for what
 // plays on the TV.
-export function watchedToTheEnd(seconds, duration) {
+function watchedToTheEnd(seconds, duration) {
   const time = Number(seconds);
   const total = Number(duration);
   if (!(total > 0) || !(time > 0)) return false;

@@ -4,9 +4,9 @@
   "private": true,
   "homepage": "/",
   "scripts": {
-    "build": "node scripts/react-scripts.js build",
+    "build": "react-scripts build",
     "server": "cd server && exec go run ./cmd/livingroom",
-    "start": "BROWSER=none node scripts/react-scripts.js start",
+    "start": "BROWSER=none react-scripts start",
     "dev": "concurrently --kill-others \"pnpm start\" \"pnpm server\"",
     "provision": "cd ./ansible && ANSIBLE_CALLBACKS_ENABLED=ansible.posix.timer ansible-playbook playbooks/provision.yml --tags config",
     "deploy": "cd ./ansible && ANSIBLE_CALLBACKS_ENABLED=ansible.posix.timer ansible-playbook playbooks/provision.yml --tags deploy"
@@ -20,15 +20,10 @@
     "@emotion/styled": "^11.14.1",
     "@mui/icons-material": "^6.5.0",
     "@mui/material": "^6.5.0",
-    "@mui/x-charts": "^8.29.3",
-    "@testing-library/jest-dom": "^6.9.1",
-    "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.13",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-scripts": "^5.0.1",
-    "web-vitals": "^4.2.4"
+    "react-scripts": "^5.0.1"
   },
   "eslintConfig": {
     "rules": {

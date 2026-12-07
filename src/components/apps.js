@@ -22,14 +22,14 @@ export const APPS = [
     short: "Player",
     icon: MovieIcon,
     activity: "video",
-    module: { type: "moviePlayer", name: "Video Player", videoDir: "/Videos" },
+    module: { type: "moviePlayer", name: "Video Player" },
   },
   {
     id: "library",
     title: "Video Library",
     short: "Library",
     icon: VideoLibraryIcon,
-    module: { type: "videoLibrary", name: "Video Library", videoDir: "/Videos" },
+    module: { type: "videoLibrary", name: "Video Library" },
   },
   {
     id: "music",
@@ -37,7 +37,7 @@ export const APPS = [
     short: "Music",
     icon: LibraryMusicIcon,
     activity: "music",
-    module: { type: "musicPlayer", name: "Music", musicDir: "/Music" },
+    module: { type: "musicPlayer", name: "Music" },
   },
   { id: "files", title: "Files", short: "Files", icon: FolderOpenIcon, module: { type: "files", name: "Files" } },
   {

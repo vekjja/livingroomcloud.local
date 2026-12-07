@@ -1,604 +1,231 @@
-import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
-import { MusicPlayerSlot } from "./music/MusicPlayerHost";
-import MoviePlayerModule from "./movie/MoviePlayerModule";
-import VideoLibraryModule from "./movie/VideoLibraryModule";
-import SystemInfoModule from "./systemInfo/SystemInfoModule";
-import LogsModule from "./logs/LogsModule";
-import VideoConversionsModule from "./conversions/VideoConversionsModule";
-import TorrentModule from "./torrents/TorrentModule";
-import TorrentDownloadsModule from "./torrents/TorrentDownloadsModule";
-import DownloadOptionsModule from "./torrents/DownloadOptionsModule";
-import FilesModule from "./files/FilesModule";
-import SettingsModule from "./settings/SettingsModule";
+import React, { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, Typography, useMediaQuery } from "@mui/material";
 import WidgetsOutlinedIcon from "@mui/icons-material/WidgetsOutlined";
-import { ModuleLayoutContext, WindowContext } from "./moduleLayoutContext";
-import { rememberModuleLayout, withRememberedLayout } from "./moduleLayout";
-import { announceWindows, subscribeModuleToggle } from "./moduleFocus";
-import { useIsAdmin } from "../../utils/access";
-import { subscribeLibrary, subscribePlayer } from "./movie/videoPlayRequest";
 import { KEEPS_PLAYING, appFor } from "../apps";
+import { useIsAdmin } from "../../utils/access";
+import { announceWindows, subscribeModuleToggle } from "./moduleFocus";
+import { TITLE_BAR_CONTROLS, WindowContext } from "./windowContext";
 import {
-  MODULE_GUTTER,
-  MODULE_SIZES,
-  moduleSlotWidth,
-  windowHeight,
-} from "./moduleConfig";
+  GAP,
+  keepOnDesk,
+  openingPlace,
+  rememberPlace,
+  resizedBox,
+  savedSize,
+  windowBox,
+  withRememberedPlace,
+} from "./windowLayout";
 
-// Cards for what only an admin may use. A viewer's dashboard leaves them out.
-const ADMIN_MODULES = new Set(["torrents", "downloadOptions", "torrentDownloads", "videoConversions", "logs"]);
+// view loads an app the first time it is needed. Once it has been loaded it
+// draws at once, without the pause a lazy component takes even then: a phone
+// only lets the player start in the same moment as the tap that opened it.
+function view(load) {
+  let loaded = null;
+  const fetchApp = () =>
+    load().then((code) => {
+      loaded = code.default;
+      return code;
+    });
+  const Waiting = lazy(fetchApp);
+  function View(props) {
+    const [App] = useState(() => loaded || Waiting);
+    return <App {...props} />;
+  }
+  View.preload = fetchApp;
+  return View;
+}
 
-// A window is moved by its title bar. Buttons in the bar keep their own
-// gestures.
-const CONTROL_SELECTOR =
-  "[data-no-dnd], input, textarea, select, button, a, label, .MuiSlider-root, .MuiIconButton-root, .MuiSwitch-root, .MuiCheckbox-root";
+// The names put apps that share a lot in one file.
+const VIEWS = {
+  musicPlayer: view(() => import(/* webpackChunkName: "media" */ "./music/MusicPlayerModule")),
+  moviePlayer: view(() => import(/* webpackChunkName: "media" */ "./movie/MoviePlayerModule")),
+  videoLibrary: view(() => import(/* webpackChunkName: "media" */ "./movie/VideoLibraryModule")),
+  files: view(() => import(/* webpackChunkName: "files" */ "./files/FilesModule")),
+  torrents: view(() => import(/* webpackChunkName: "files" */ "./torrents/TorrentModule")),
+  torrentDownloads: view(() => import(/* webpackChunkName: "files" */ "./torrents/TorrentDownloadsModule")),
+  videoConversions: view(() => import(/* webpackChunkName: "files" */ "./conversions/VideoConversionsModule")),
+  logs: view(() => import(/* webpackChunkName: "device" */ "./logs/LogsModule")),
+  systemInfo: view(() => import(/* webpackChunkName: "device" */ "./systemInfo/SystemInfoModule")),
+  settings: view(() => import(/* webpackChunkName: "device" */ "./settings/SettingsModule")),
+};
+
 const MOVE_THRESHOLD = 4;
 
-function estimateHeight(module) {
-  let height = windowHeight(module.type) || 280;
-  if (module.type === "systemInfo") {
-    height = module.info === "system" ? 720 : module.info === "storage" ? 760 : 460;
-  }
-  return height + 20;
+const minimized = (module) =>
+  module.minimized ? module : { ...module, minimized: true, restoreMaximized: Boolean(module.maximized), maximized: false };
+
+const restored = (module) =>
+  module.minimized
+    ? { ...module, minimized: false, maximized: Boolean(module.restoreMaximized), restoreMaximized: false }
+    : module;
+
+// topWindow is the key of the window in front: of those that show, the one
+// used last, else the newest. `used` is the keys in the order they were last
+// used, most recent last.
+function topWindow(modules, used) {
+  const showing = modules.filter((module) => !module.minimized);
+  if (!showing.length) return null;
+  return showing.reduce((top, module) => (used.indexOf(module.key) >= used.indexOf(top.key) ? module : top)).key;
 }
 
-function moduleHeight(item, heights, viewHeight) {
-  const measured = heights[String(item.key)];
-  const customHeight =
-    item.size === "custom" && Number(item.height) > 0
-      ? Math.round(Number(item.height) + MODULE_GUTTER * 2)
-      : 0;
-  // The queue can be taller than the screen. Keep the opening card at the
-  // visible dashboard instead of measuring every file into the slot.
-  let natural;
-  if (windowHeight(item.type) > 0 && !customHeight && !item.maximized) {
-    natural = windowHeight(item.type) + MODULE_GUTTER * 2;
-  } else if (customHeight) {
-    natural = customHeight;
-  } else {
-    const presetHeight =
-      item.size && MODULE_SIZES[item.size] && !item.wide
-        ? MODULE_SIZES[item.size].height + MODULE_GUTTER * 2
-        : 0;
-    natural = Math.max(presetHeight, measured || 0) || estimateHeight(item);
-  }
-  // A card taller than the area under the toolbar would make the page scroll
-  // and slide the card's top under the toolbar. Keep the slot on screen.
-  if (viewHeight > 0) return Math.min(natural, Math.round(viewHeight));
-  return natural;
-}
+// A viewer's desktop leaves out what only an admin may use.
+const allowed = (modules, isAdmin) => (isAdmin ? modules : modules.filter((module) => !appFor(module.type, module.info)?.admin));
 
-function hasAnchor(item) {
-  return Number.isFinite(item?.x) && Number.isFinite(item?.y);
-}
-
-// How much of a window always stays on the desktop at its bottom edge: its
-// title bar, so it can be grabbed and brought back.
-const KEEP_IN_VIEW = 58;
-
-// clampSlot keeps a window on the desktop: inside its width, not above its
-// top, which is the toolbar's bottom edge, and with its title bar above the
-// bottom when the height of the desktop is given. A slot is the window and
-// the gap around it, so a slot that starts one gap above the desktop puts
-// the window itself right against the toolbar.
-function clampSlot(x, y, w, h, board, viewHeight) {
-  const width = Math.max(1, Math.min(w, Math.max(1, board || w)));
-  const maxX = Math.max(0, (board || width) - width);
-  const maxY = viewHeight > 0 ? Math.max(0, Math.round(viewHeight) - KEEP_IN_VIEW) : Infinity;
-  return {
-    x: Math.min(maxX, Math.max(0, Math.round(x))),
-    y: Math.min(maxY, Math.max(-MODULE_GUTTER, Math.round(y))),
-    w: width,
-    h: Math.max(1, h),
-  };
-}
-
-function hideModule(module) {
-  return {
-    ...module,
-    minimized: true,
-    restoreMaximized: !!module.maximized,
-    maximized: false,
-  };
-}
-
-function showModule(module) {
-  if (!module.minimized) return module;
-  return {
-    ...module,
-    minimized: false,
-    maximized: !!module.restoreMaximized,
-    restoreMaximized: false,
-  };
-}
-
-function slotSize(item, heights, board, size, viewHeight) {
-  const base = {
-    w: Math.max(1, moduleSlotWidth(item, board) || board || 1),
-    h: moduleHeight(item, heights, viewHeight),
-  };
-  if (!size) return base;
-  const w = item?.wide
-    ? board
-    : Number(size.width) > 0
-      ? Math.min(board, Math.max(1, Math.round(size.width)) + MODULE_GUTTER * 2)
-      : base.w;
-  let h =
-    Number(size.height) > 0
-      ? Math.max(1, Math.round(size.height) + MODULE_GUTTER * 2)
-      : base.h;
-  if (viewHeight > 0) h = Math.min(h, Math.round(viewHeight));
-  return { w: Math.max(1, w), h };
-}
-
-// A new module opens in the middle of the visible dashboard. Later ones sit
-// a little aside so they can be grabbed. Nothing is packed into a column.
-function centerSlot(item, heights, board, boardTop, viewTop, viewHeight, stagger) {
-  const { w, h } = slotSize(item, heights, board, null, viewHeight);
-  const shift = (stagger || 0) * 36;
-  const origin = Number.isFinite(viewTop) ? viewTop : 0;
-  const top = Number.isFinite(boardTop) ? boardTop : origin;
-  const view =
-    viewHeight > 0 ? viewHeight : typeof window === "undefined" ? 800 : window.innerHeight;
-  const x = (board - w) / 2 + shift;
-  // A window opens whole: the step aside never pushes it off the bottom of
-  // what is on screen.
-  const lowest = origin + view - top - h;
-  const y = Math.min(origin + view / 2 - top - h / 2 + shift, Math.max(origin - top, lowest));
-  // A new window opens with a gap above it, not against the toolbar.
-  return clampSlot(x, Math.max(0, y), w, h, board);
-}
-
-// A maximized card fills the dashboard below the toolbar and stays there
-// while that area scrolls. Its saved x/y/size are left alone for minimize.
-function visibleDashboardBox(board, boardTop, viewTop, viewHeight) {
-  const origin = Number.isFinite(viewTop) ? viewTop : 0;
-  const top = Number.isFinite(boardTop) ? boardTop : origin;
-  const y = Math.max(0, Math.round(origin - top));
-  const view = viewHeight > 0 ? viewHeight : 800;
-  return {
-    x: 0,
-    y,
-    w: Math.max(1, board),
-    h: Math.max(160, Math.round(view)),
-  };
-}
-
-function layoutModules(items, heights, boardWidth, preview, boardTop, viewTop, viewHeight, pageKey) {
-  const board = Math.max(0, Math.round(boardWidth || 0));
-  const boxes = new Map();
-  if (!board) return { boxes, height: 0 };
-  // On a phone one app is a page that fills the dashboard.
-  if (pageKey != null) {
-    const box = visibleDashboardBox(board, boardTop, viewTop, viewHeight);
-    boxes.set(pageKey, box);
-    return { boxes, height: box.y + box.h };
-  }
-  const cover = (item) =>
-    item?.maximized ? visibleDashboardBox(board, boardTop, viewTop, viewHeight) : null;
-  let stagger = 0;
-  items.forEach((item) => {
-    if (cover(item)) return;
-    if (preview && item.key === preview.key) return;
-    if (hasAnchor(item)) return;
-    boxes.set(item.key, centerSlot(item, heights, board, boardTop, viewTop, viewHeight, stagger));
-    stagger += 1;
-  });
-  items.forEach((item) => {
-    const full = cover(item);
-    if (full) {
-      boxes.set(item.key, full);
-      return;
-    }
-    if (preview && item.key === preview.key) return;
-    if (!hasAnchor(item)) return;
-    const { w, h } = slotSize(item, heights, board, null, viewHeight);
-    boxes.set(item.key, clampSlot(item.x, item.y, w, h, board, viewHeight));
-  });
-  if (preview && !items.some((entry) => entry.key === preview.key && entry.maximized)) {
-    const item = items.find((entry) => entry.key === preview.key) || {};
-    const { w, h } = slotSize(
-      item,
-      heights,
-      board,
-      {
-        width: preview.width,
-        height: preview.height,
-      },
-      viewHeight
-    );
-    boxes.set(preview.key, clampSlot(preview.x, preview.y, w, h, board, viewHeight));
-  }
-  // The desktop is what is on screen under the toolbar. It does not grow
-  // with its windows and does not scroll: a window that hangs over the
-  // bottom edge is cut off there, as on a computer's screen.
-  return { boxes, height: Math.max(0, Math.round(viewHeight)) };
-}
-
-// topWindow is the key of the window in front: the one last brought there
-// when it is showing, else the one used most recently, else any that shows.
-function topWindow(items, frontKey, recent) {
-  const visible = items.filter((item) => !item.minimized);
-  if (!visible.length) return null;
-  if (visible.some((item) => item.key === frontKey)) return frontKey;
-  for (let i = recent.length - 1; i >= 0; i -= 1) {
-    if (visible.some((item) => item.key === recent[i])) return recent[i];
-  }
-  return visible[visible.length - 1].key;
-}
-
-// On a phone, opening an app puts the others away: a player is minimized
-// and plays on, and anything else is closed.
-function putAway(items, keepKey) {
-  return items.flatMap((item) => {
-    if (item.key === keepKey) return [item];
-    if (KEEPS_PLAYING.has(item.type)) return [item.minimized ? item : hideModule(item)];
-    rememberModuleLayout(item);
+// On a phone, opening an app puts the others away: a player is minimized and
+// plays on, and anything else is closed.
+function putAway(modules, keepKey) {
+  return modules.flatMap((module) => {
+    if (module.key === keepKey) return [module];
+    if (KEEPS_PLAYING.has(module.type)) return [minimized(module)];
+    rememberPlace(module);
     return [];
   });
 }
 
-// The card in use is on top, then a maximized card, then the rest in the
-// order they were last used. All of it stays under the toolbar and its sheets.
-const FRONT_Z = 600;
-const MAXIMIZED_Z = 500;
-
-function PlacedModule({ module, box, front, rank = 0, onSelect, onMoveStart, children }) {
-  const nodeRef = useRef(null);
-  // A flat translate keeps the card's own composited contents (a playing
-  // video, a download progress bar) inside this layer so a higher z-index
-  // sibling can cover them. Drag replaces it with the move offset.
-  useLayoutEffect(() => {
-    const node = nodeRef.current;
-    if (!node) return;
-    if (node.dataset.dragging === "true") {
-      node.style.transform = `translate3d(${node.dataset.dragX || 0}px, ${node.dataset.dragY || 0}px, 0)`;
-      return;
-    }
-    node.style.transform = "translate3d(0, 0, 0)";
-  });
-
-  const lockHeight =
-    module.maximized ||
-    (windowHeight(module.type) > 0 &&
-      !(module.size === "custom" && Number(module.height) > 0));
-  const style = {
-    position: "absolute",
-    left: box.x,
-    top: box.y,
-    width: box.w,
-    ...(lockHeight ? { height: box.h, overflow: "hidden" } : null),
-    zIndex: front ? FRONT_Z : module.maximized ? MAXIMIZED_Z : 1 + rank,
-    isolation: "isolate",
-    boxSizing: "border-box",
-    display: module.minimized ? "none" : "flow-root",
-    outline: "none",
+// Moving and resizing follow the pointer until it is let go, wherever it goes.
+function followPointer(onMove, onEnd) {
+  const stop = (event) => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", stop);
+    window.removeEventListener("pointercancel", stop);
+    onEnd(event);
   };
-
-  return (
-    <div
-      ref={nodeRef}
-      style={style}
-      data-module-key={module.key}
-      data-minimized={module.minimized ? "true" : "false"}
-      tabIndex={-1}
-      onPointerDownCapture={() => {
-        onSelect?.(module.key);
-      }}
-      onPointerDown={(event) => {
-        onMoveStart?.(module.key, box, event);
-      }}
-    >
-      {children}
-    </div>
-  );
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", stop);
+  window.addEventListener("pointercancel", stop);
 }
 
-export default function Modules({
-  config,
-  saveConfig,
-  saveConfigToDevice,
-  deviceOnline = true,
-  deviceInfo = null,
-  onVideoPlaybackChange,
-  onRefreshConfig,
-}) {
-  const [modules, setModules] = useState([]);
-  const phone = useMediaQuery("(max-width:599.95px)", { noSsr: true });
-  const boardRef = useRef(null);
-  const [boardWidth, setBoardWidth] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(() =>
-    typeof window === "undefined" ? 0 : window.innerHeight
-  );
-  const [viewTop, setViewTop] = useState(0);
-  const [boardTop, setBoardTop] = useState(0);
-  const [heights, setHeights] = useState({});
-  const [resizePreview, setResizePreview] = useState(null);
-  const [frontKey, setFrontKey] = useState(null);
-  // Keys in the order the cards were last used, most recent last. A card that
-  // loses the front stays above the ones used before it.
-  const [recent, setRecent] = useState([]);
-  const bringToFront = useCallback((key) => {
-    setFrontKey(key);
-    if (key == null) return;
-    setRecent((prev) =>
-      prev[prev.length - 1] === key ? prev : [...prev.filter((item) => item !== key), key]
-    );
-  }, []);
-  const pendingFocusRef = useRef(null);
-  const modulesRef = useRef(modules);
-  modulesRef.current = modules;
-  const frontRef = useRef({ key: frontKey, recent, phone });
-  frontRef.current = { key: frontKey, recent, phone };
+// Letting go of a window that was moved is not a click on what is under it.
+function swallowClick() {
+  const swallow = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const events = ["click", "dblclick"];
+  events.forEach((name) => window.addEventListener(name, swallow, true));
+  setTimeout(() => events.forEach((name) => window.removeEventListener(name, swallow, true)), 400);
+}
 
-  // Every change to the windows goes through here. Two changes can land in
-  // the same moment, such as the library bringing the player forward and
-  // the player noting which video it holds. The list in hand is updated at
-  // once, so the second is made from the first's result and not from the
-  // list as it was last drawn.
+// The app inside a window. It draws again when its own window or what it is
+// given changes, and not when another window moves.
+const Content = memo(function Content({ module, ...props }) {
+  const View = VIEWS[module.type];
+  return (
+    <Suspense fallback={null}>
+      <View module={module} {...props} />
+    </Suspense>
+  );
+});
+
+// The size of the desktop: what the toolbar, and the TV's remote when it
+// shows, leave of the page.
+function useDesk(boardRef) {
+  const [desk, setDesk] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const board = boardRef.current;
+    const page = board.closest(".dashboard-scroll");
+    const measure = () => {
+      const pad = parseFloat(getComputedStyle(page).paddingBottom) || 0;
+      const width = board.clientWidth;
+      const height = Math.max(160, Math.round(page.clientHeight - pad));
+      setDesk((known) => (known.width === width && known.height === height ? known : { width, height }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(board);
+    observer.observe(page);
+    return () => observer.disconnect();
+  }, [boardRef]);
+  return desk;
+}
+
+/**
+ * The desktop: the open apps, each in a window on a computer and one at a
+ * time filling the screen on a phone.
+ * @param {Object} props
+ * @param {Object[]} props.modules - The open windows.
+ * @param {(modules: Object[]) => void} props.onChange - Told of every change to them. Must not change itself.
+ * @param {boolean} props.ready - False until the settings have been read.
+ */
+export default function Modules({
+  modules,
+  onChange,
+  ready,
+  config,
+  deviceInfo,
+  deviceOnline,
+  saveConfigToDevice,
+  onRefreshConfig,
+  onMusicPlaybackChange,
+  onVideoPlaybackChange,
+}) {
+  const phone = useMediaQuery("(max-width:599.95px)", { noSsr: true });
+  const isAdmin = useIsAdmin();
+  const boardRef = useRef(null);
+  const desk = useDesk(boardRef);
+  // The window being resized, and where its edges are now.
+  const [draft, setDraft] = useState(null);
+  // Keys in the order the windows were last used, most recent last. One that
+  // loses the front stays above the ones used before it.
+  const [used, setUsed] = useState([]);
+  const focusRef = useRef(null);
+
+  // What is true now, for the handlers below, which are made once. Two
+  // changes can land in the same moment, such as the library bringing the
+  // player forward and the player noting which video it holds. The list here
+  // is updated at once, so the second is made from the first's result.
+  const nowRef = useRef(null);
+  nowRef.current = { modules, used, phone, desk, isAdmin };
+
   const commit = useCallback(
     (next) => {
-      modulesRef.current = next;
-      setModules(next);
-      saveConfig({ modules: next });
+      nowRef.current.modules = next;
+      onChange(next);
     },
-    [saveConfig]
+    [onChange]
   );
 
-  const moveRef = useRef(null);
-  const seenModuleKeysRef = useRef(null);
-  const previewRef = useRef(null);
-  const layoutRef = useRef({ boxes: new Map() });
-  const metricsRef = useRef({ items: [], heights: {}, boardWidth: 0 });
+  const bringToFront = useCallback((key) => {
+    setUsed((order) => (order[order.length - 1] === key ? order : [...order.filter((item) => item !== key), key]));
+  }, []);
 
-  // Update modules from config when it changes
-  useEffect(() => {
-    if (config) {
-      let modulesArray = [];
-
-      // Handle new unified modules format
-      if (config.modules && Array.isArray(config.modules)) {
-        modulesArray = config.modules
-          .filter(
-            (mod) =>
-              mod.type !== "pin" &&
-              mod.type !== "webSocket" &&
-              mod.type !== "camera"
-          )
-          .map((mod, idx) => ({
-            ...mod,
-            key: typeof mod.key === "number" ? mod.key : idx,
-          }));
-      }
-
-      // The cards saved in this browser are not new. Anything after the first
-      // load is, including the first card on an empty dashboard. A key that
-      // left the config is forgotten so a later card can reuse it.
-      const configKeys = new Set(modulesArray.map((mod) => mod.key));
-      const seen = seenModuleKeysRef.current;
-      if (seen == null) {
-        seenModuleKeysRef.current = configKeys;
-      } else {
-        seen.forEach((key) => {
-          if (!configKeys.has(key)) seen.delete(key);
-        });
-      }
-      setModules(modulesArray);
-    }
-  }, [config]);
-
-  // A module that was just added opens in the center. Its position is saved
-  // so a later layout leaves it where it was put, including after a drag.
-  // It also comes to the front and scrolls into view, so a card that returns
-  // to a remembered spot below the fold is not added out of sight.
-  useEffect(() => {
-    const seen = seenModuleKeysRef.current;
-    if (seen == null) return;
-    // This can run on a module list older than the config that set `seen`,
-    // so keys are only added here. Removal is handled where a card leaves.
-    const markSeen = () => modules.forEach((module) => seen.add(module.key));
-    const added = modules.filter((module) => !seen.has(module.key) && !module.minimized);
-    if (added.length) {
-      const latest = added[added.length - 1].key;
-      pendingFocusRef.current = latest;
-      bringToFront(latest);
-    }
-    const newcomers = modules.filter(
-      (module) => !seen.has(module.key) && !hasAnchor(module)
-    );
-    if (!newcomers.length || !boardWidth || moveRef.current != null) {
-      if (!newcomers.length) markSeen();
-      return;
-    }
-    const boardTop = boardRef.current?.getBoundingClientRect().top ?? 0;
-    // Each new window opens a step down and to the right of the last, so
-    // the ones under it can still be seen and grabbed.
-    const showing = modules.filter((module) => !module.minimized && hasAnchor(module)).length;
-    const next = modules.map((module) => {
-      const index = newcomers.findIndex((item) => item.key === module.key);
-      if (index < 0) return module;
-      const step = ((showing + index) % 5) - 1;
-      const box = centerSlot(module, heights, boardWidth, boardTop, viewTop, viewportHeight, step);
-      return { ...module, x: box.x, y: box.y };
-    });
-    markSeen();
-    commit(next);
-  }, [modules, boardWidth, heights, boardTop, viewTop, viewportHeight, commit, bringToFront]);
-
-  // Use useMemo to ensure stable references
-  const isAdmin = useIsAdmin();
-  const moduleItems = useMemo(
-    () => (isAdmin ? modules : modules.filter((module) => !ADMIN_MODULES.has(module.type))),
-    [modules, isAdmin]
-  );
-  metricsRef.current = { items: moduleItems, heights, boardWidth, viewHeight: viewportHeight };
-  previewRef.current = resizePreview;
-
-  const layoutApi = useMemo(
-    () => ({
-      maxCardWidth(key) {
-        const board = metricsRef.current.boardWidth;
-        if (!board) return 0;
-        const preview = previewRef.current;
-        const x =
-          preview && preview.key === key
-            ? preview.x
-            : layoutRef.current.boxes.get(key)?.x || 0;
-        return Math.max(1, board - x - MODULE_GUTTER * 2);
-      },
-      boardWidth() {
-        return metricsRef.current.boardWidth || 0;
-      },
-      origin(key) {
-        const preview = previewRef.current;
-        if (preview && preview.key === key) return { x: preview.x, y: preview.y };
-        const box = layoutRef.current.boxes.get(key);
-        return { x: box?.x || 0, y: box?.y || 0 };
-      },
-      previewResize(key, size) {
-        setResizePreview((prev) => {
-          if (!size) return null;
-          const box = layoutRef.current.boxes.get(key) || { x: 0, y: 0 };
-          const next = {
-            key,
-            x: Number.isFinite(size.x) ? size.x : prev?.key === key ? prev.x : box.x,
-            y: Number.isFinite(size.y) ? size.y : prev?.key === key ? prev.y : box.y,
-            width: size.width,
-            height: size.height,
-          };
-          if (
-            prev &&
-            prev.key === next.key &&
-            prev.x === next.x &&
-            prev.y === next.y &&
-            prev.width === next.width &&
-            prev.height === next.height
-          ) {
-            return prev;
-          }
-          return next;
-        });
-      },
-    }),
-    []
+  const update = useCallback(
+    (key, change) =>
+      commit(nowRef.current.modules.map((module) => (module.key === key ? { ...module, ...change } : module))),
+    [commit]
   );
 
-  const startMove = (key, box, event) => {
-    if (phone) return;
-    if (metricsRef.current.items.some((item) => item.key === key && item.maximized)) return;
-    if (!event.isPrimary || event.button !== 0) return;
-    const target = event.target;
-    if (!(target instanceof Element)) return;
-    if (!target.closest(".window-titlebar") || target.closest(CONTROL_SELECTOR)) return;
-    const drag = {
-      key,
-      x: box.x,
-      y: box.y,
-      px: event.clientX,
-      py: event.clientY,
-      w: box.w,
-      h: box.h,
-      active: false,
-      slot: null,
-    };
-    moveRef.current = drag;
-
-    const onMove = (ev) => {
-      const current = moveRef.current;
-      if (!current || current.key !== key) return;
-      const dx = ev.clientX - current.px;
-      const dy = ev.clientY - current.py;
-      if (!current.active) {
-        if (Math.hypot(dx, dy) < MOVE_THRESHOLD) return;
-        current.active = true;
-        const node = boardRef.current?.querySelector(
-          `[data-module-key="${key}"]`
-        );
-        current.node = node;
-        if (node) {
-          node.dataset.dragging = "true";
-          node.style.willChange = "transform";
-        }
-        bringToFront(key);
-      }
-      const slot = clampSlot(
-        current.x + dx,
-        current.y + dy,
-        current.w,
-        current.h,
-        metricsRef.current.boardWidth,
-        metricsRef.current.viewHeight
-      );
-      current.slot = slot;
-      if (current.node) {
-        const dragX = slot.x - current.x;
-        const dragY = slot.y - current.y;
-        current.node.dataset.dragX = String(dragX);
-        current.node.dataset.dragY = String(dragY);
-        current.node.style.transform = `translate3d(${dragX}px, ${dragY}px, 0)`;
-      }
-    };
-
-    const finish = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
-      const current = moveRef.current;
-      moveRef.current = null;
-      if (current?.node) {
-        delete current.node.dataset.dragging;
-        delete current.node.dataset.dragX;
-        delete current.node.dataset.dragY;
-        current.node.style.willChange = "";
-        current.node.style.transform = "translate3d(0, 0, 0)";
-        if (current.slot) {
-          current.node.style.left = `${current.slot.x}px`;
-          current.node.style.top = `${current.slot.y}px`;
-        }
-      }
-      if (!current?.active || !current.slot) return;
-      const suppressClick = (click) => {
-        click.preventDefault();
-        click.stopPropagation();
-      };
-      window.addEventListener("click", suppressClick, true);
-      window.addEventListener("dblclick", suppressClick, true);
-      setTimeout(() => {
-        window.removeEventListener("click", suppressClick, true);
-        window.removeEventListener("dblclick", suppressClick, true);
-      }, 400);
-      const items = modulesRef.current;
-      const active = items.find((item) => item.key === key);
-      if (!active) return;
-      if (active.x === current.slot.x && active.y === current.slot.y) return;
-      commit(items.map((item) => (item.key === key ? { ...item, x: current.slot.x, y: current.slot.y } : item)));
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", finish);
-  };
-
-  useEffect(() => {
-    const key = pendingFocusRef.current;
-    if (key == null) return undefined;
-    const node = boardRef.current?.querySelector(`[data-module-key="${key}"]`);
-    if (!node || node.dataset.minimized === "true") return undefined;
-    pendingFocusRef.current = null;
-    node.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    node.focus({ preventScroll: true });
-    return undefined;
-  }, [modules, frontKey]);
+  const close = useCallback(
+    (key) => {
+      const closed = nowRef.current.modules.find((module) => module.key === key);
+      if (!closed) return;
+      rememberPlace(closed);
+      // A later window can be given this key. It does not inherit this
+      // one's place in the stack.
+      setUsed((order) => order.filter((item) => item !== key));
+      commit(nowRef.current.modules.filter((module) => module.key !== key));
+    },
+    [commit]
+  );
 
   // Minimizing a window hands the front to the one used before it.
   const minimize = useCallback(
-    (key) => {
-      const next = modulesRef.current.map((module) => (module.key === key ? hideModule(module) : module));
-      pendingFocusRef.current = null;
-      setFrontKey(topWindow(next, null, frontRef.current.recent.filter((item) => item !== key)));
-      commit(next);
-    },
+    (key) => commit(nowRef.current.modules.map((module) => (module.key === key ? minimized(module) : module))),
     [commit]
+  );
+
+  // One window at a time fills the desktop.
+  const toggleMaximized = useCallback(
+    (key) => {
+      commit(
+        nowRef.current.modules.map((module) => {
+          if (module.key === key) return { ...module, maximized: !module.maximized };
+          return module.maximized ? { ...module, maximized: false } : module;
+        })
+      );
+      bringToFront(key);
+    },
+    [commit, bringToFront]
   );
 
   // A press on an app's toolbar button, or an app asking for another one.
@@ -606,335 +233,146 @@ export default function Modules({
   // minimize it when it is already in front. "open" never minimizes.
   const activate = useCallback(
     (target, mode) => {
-      const current = modulesRef.current;
-      const onPhone = frontRef.current.phone;
-      const existing = current.find(
+      const now = nowRef.current;
+      const existing = now.modules.find(
         (module) => module.type === target.type && (target.info == null || module.info === target.info)
       );
-      if (!existing) {
-        const app = appFor(target.type, target.info);
-        const key =
-          current.reduce((max, module) => Math.max(max, typeof module.key === "number" ? module.key : -1), -1) + 1;
-        const fresh = withRememberedLayout({ ...(app ? app.module : null), ...target, key });
-        // The effect that greets a new window brings it to the front.
-        commit([...(onPhone ? putAway(current, null) : current), { ...fresh, minimized: false }]);
-        return;
-      }
-      const top = topWindow(current, frontRef.current.key, frontRef.current.recent);
-      if (mode === "toggle" && !onPhone && !existing.minimized && top === existing.key) {
+      if (existing && mode === "toggle" && !now.phone && topWindow(allowed(now.modules, now.isAdmin), now.used) === existing.key) {
         minimize(existing.key);
         return;
       }
-      let next = current.map((module) => (module.key === existing.key ? showModule(module) : module));
-      if (onPhone) next = putAway(next, existing.key);
-      if (next.length !== current.length || next.some((module, index) => module !== current[index])) commit(next);
-      pendingFocusRef.current = existing.key;
-      bringToFront(existing.key);
+      let key = existing?.key;
+      let next = now.modules;
+      if (existing) {
+        if (existing.minimized) next = next.map((module) => (module === existing ? restored(module) : module));
+      } else {
+        key = Math.max(-1, ...next.map((module) => module.key)) + 1;
+        const fresh = withRememberedPlace({ ...appFor(target.type, target.info)?.module, ...target, key });
+        next = [...next, now.phone ? fresh : openingPlace(fresh, next, now.desk)];
+      }
+      if (now.phone) next = putAway(next, key);
+      focusRef.current = key;
+      bringToFront(key);
+      commit(next);
     },
     [commit, minimize, bringToFront]
   );
-
   useEffect(() => subscribeModuleToggle(activate), [activate]);
-  useEffect(() => subscribePlayer(() => activate({ type: "moviePlayer" }, "open")), [activate]);
-  useEffect(() => subscribeLibrary(() => activate({ type: "videoLibrary" }, "open")), [activate]);
 
-  const openVideoLibrary = () => activate({ type: "videoLibrary" }, "open");
-  const playFromLibrary = (_file, videoDir) =>
-    activate({ type: "moviePlayer", ...(videoDir ? { videoDir } : null) }, "open");
+  // A window that was just opened has the keyboard.
+  useEffect(() => {
+    const key = focusRef.current;
+    if (key == null) return;
+    focusRef.current = null;
+    boardRef.current.querySelector(`[data-module-key="${key}"]`)?.focus({ preventScroll: true });
+  }, [modules, used]);
 
   // A phone shows one app. Windows left open side by side on a wider screen
   // are put away behind the one in front.
+  const open = useMemo(() => allowed(modules, isAdmin), [modules, isAdmin]);
+  const topKey = topWindow(open, used);
+  const showing = open.filter((module) => !module.minimized).length;
   useEffect(() => {
-    if (!phone) return;
-    if (modules.filter((module) => !module.minimized).length < 2) return;
-    const keep = topWindow(modules, frontKey, recent);
-    commit(modules.map((module) => (module.minimized || module.key === keep ? module : hideModule(module))));
-  }, [phone, modules, frontKey, recent, commit]);
+    if (!phone || showing < 2) return;
+    commit(nowRef.current.modules.map((module) => (module.key === topKey ? module : minimized(module))));
+  }, [phone, showing, topKey, commit]);
 
   // The toolbar shows which app is in front.
-  const topKey = topWindow(modules, frontKey, recent);
   useEffect(() => {
-    const top = modules.find((module) => module.key === topKey);
+    const top = open.find((module) => module.key === topKey);
     announceWindows({ frontType: top?.type || "", frontInfo: top?.info || "", phone });
-  }, [modules, topKey, phone]);
+  }, [open, topKey, phone]);
 
-  const desk = useMemo(() => ({ phone, frontKey: topKey, minimize }), [phone, topKey, minimize]);
-
-  const updateModule = (moduleKey, moduleState) => {
-    const updatedModules = modulesRef.current.map((module) => {
-      if (module.key === moduleKey) {
-        return { ...module, ...moduleState };
-      }
-      if (moduleState.maximized && module.maximized) {
-        return { ...module, maximized: false };
-      }
-      return module;
-    });
-
-    commit(updatedModules);
-    if (moduleState.maximized) bringToFront(moduleKey);
-  };
-
-  const deleteModule = (moduleKey) => {
-    const removed = modulesRef.current.find((module) => module.key === moduleKey);
-    if (removed) rememberModuleLayout(removed);
-    const updatedModules = modulesRef.current.filter((module) => module.key !== moduleKey);
-    // A later card can reuse this key. It must open as a new card and must
-    // not inherit this one's place in the stack.
-    seenModuleKeysRef.current?.delete(moduleKey);
-    setRecent((prev) => prev.filter((key) => key !== moduleKey));
-    if (frontKey === moduleKey) setFrontKey(null);
-    commit(updatedModules);
-  };
-
-  useLayoutEffect(() => {
-    const board = boardRef.current;
-    if (!board) return undefined;
-    const updateWidth = () => setBoardWidth(board.clientWidth);
-    updateWidth();
-    const ro = new ResizeObserver(updateWidth);
-    ro.observe(board);
-    return () => ro.disconnect();
-  }, []);
-
+  // The apps that are not open yet are fetched once the page has nothing
+  // better to do, so that opening one is instant.
   useEffect(() => {
-    const scroller = boardRef.current?.closest(".dashboard-scroll") || null;
-    const update = () => {
-      const view = scroller ? scroller.getBoundingClientRect() : null;
-      // The room the scroller leaves at its bottom for the TV's remote is
-      // not part of what a page or a maximized window may cover.
-      const pad = scroller ? parseFloat(getComputedStyle(scroller).paddingBottom) || 0 : 0;
-      setViewportHeight(view && view.height > 0 ? Math.max(160, view.height - pad) : window.innerHeight);
-      setViewTop((prev) => {
-        const next = view ? view.top : 0;
-        return Math.abs(prev - next) < 1 ? prev : next;
-      });
-      const top = boardRef.current?.getBoundingClientRect().top;
-      if (Number.isFinite(top)) {
-        setBoardTop((prev) => (Math.abs(prev - top) < 1 ? prev : top));
-      }
-    };
-    update();
-    const sized = scroller && typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
-    sized?.observe(scroller);
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, { passive: true });
-    scroller?.addEventListener("scroll", update, { passive: true });
-    return () => {
-      sized?.disconnect();
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update);
-      scroller?.removeEventListener("scroll", update);
-    };
-  }, []);
-
-  useEffect(() => {
-    const board = boardRef.current;
-    if (!board) return undefined;
-    const ro = new ResizeObserver((entries) => {
-      setHeights((prev) => {
-        let changed = false;
-        const next = { ...prev };
-        entries.forEach((entry) => {
-          if (entry.target.hasAttribute("data-resizing")) return;
-          const key = entry.target.getAttribute("data-module-key");
-          if (key == null) return;
-          if (
-            moveRef.current?.active &&
-            String(key) === String(moveRef.current.key)
-          ) {
-            return;
-          }
-          if (entry.target.dataset.minimized === "true") return;
-          const height = Math.round(entry.target.offsetHeight);
-          if (height < 1) return;
-          if (Math.abs((next[key] || 0) - height) > 4) {
-            next[key] = height;
-            changed = true;
-          }
-        });
-        return changed ? next : prev;
-      });
-    });
-    const watch = () => {
-      board.querySelectorAll("[data-module-key]").forEach((node) => ro.observe(node));
-    };
-    watch();
-    const mo = new MutationObserver(watch);
-    mo.observe(board, { childList: true, subtree: true });
-    return () => {
-      ro.disconnect();
-      mo.disconnect();
-    };
-  }, [moduleItems]);
-
-  const placedItems = useMemo(
-    () => moduleItems.filter((item) => !item.minimized),
-    [moduleItems]
-  );
-  const pageKey = phone ? topWindow(moduleItems, frontKey, recent) : null;
-  const layout = useMemo(
-    () =>
-      layoutModules(
-        placedItems,
-        heights,
-        boardWidth,
-        resizePreview,
-        boardTop,
-        viewTop,
-        viewportHeight,
-        pageKey
-      ),
-    [placedItems, heights, boardWidth, resizePreview, boardTop, viewTop, viewportHeight, pageKey]
-  );
-  layoutRef.current = layout;
-
-  const renderModule = (saved) => {
-    // On a phone the app in front is a page: it fills the dashboard as a
-    // maximized window does. What is saved for a wider screen is left alone.
-    const module = phone && !saved.minimized ? { ...saved, maximized: true } : saved;
-    let child = null;
-    if (module.type === "musicPlayer") {
-      child = (
-        <MusicPlayerSlot
-          config={module}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-        />
-      );
-    } else if (module.type === "moviePlayer") {
-      child = (
-        <MoviePlayerModule
-          config={module}
-          front={module.key === topKey}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-          onOpenLibrary={openVideoLibrary}
-          deviceOnline={deviceOnline}
-          onVideoPlaybackChange={onVideoPlaybackChange}
-        />
-      );
-    } else if (module.type === "videoLibrary") {
-      child = (
-        <VideoLibraryModule
-          config={module}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-          onPlay={playFromLibrary}
-          deviceOnline={deviceOnline}
-        />
-      );
-    } else if (module.type === "videoConversions") {
-      child = (
-        <VideoConversionsModule
-          module={module}
-          deviceOnline={deviceOnline}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-        />
-      );
-    } else if (module.type === "torrents") {
-      child = (
-        <TorrentModule
-          module={module}
-          deviceOnline={deviceOnline}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-        />
-      );
-    } else if (module.type === "downloadOptions") {
-      child = (
-        <DownloadOptionsModule
-          module={module}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-        />
-      );
-    } else if (module.type === "torrentDownloads") {
-      child = (
-        <TorrentDownloadsModule
-          module={module}
-          deviceOnline={deviceOnline}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-        />
-      );
-    } else if (module.type === "systemInfo") {
-      child = (
-        <SystemInfoModule
-          module={module}
-          config={config}
-          deviceInfo={deviceInfo}
-          deviceOnline={deviceOnline}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-        />
-      );
-    } else if (module.type === "files") {
-      child = (
-        <FilesModule
-          module={module}
-          config={config}
-          deviceOnline={deviceOnline}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-        />
-      );
-    } else if (module.type === "settings") {
-      child = (
-        <SettingsModule
-          module={module}
-          config={config}
-          deviceInfo={deviceInfo}
-          deviceOnline={deviceOnline}
-          saveConfigToDevice={saveConfigToDevice}
-          onRefreshConfig={onRefreshConfig}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-        />
-      );
-    } else if (module.type === "logs") {
-      child = (
-        <LogsModule
-          module={module}
-          config={config}
-          deviceOnline={deviceOnline}
-          saveConfig={saveConfig}
-          saveConfigToDevice={saveConfigToDevice}
-          onUpdate={updateModule}
-          onDelete={deleteModule}
-        />
-      );
+    if (!deviceOnline) return undefined;
+    const preload = () => Object.values(VIEWS).forEach((View) => View.preload().catch(() => {}));
+    if (!window.requestIdleCallback) {
+      const timer = setTimeout(preload, 2000);
+      return () => clearTimeout(timer);
     }
-    if (!child) return null;
-    const box = layout.boxes.get(module.key) || {
-      x: 0,
-      y: 0,
-      w: moduleSlotWidth(module, boardWidth) || boardWidth,
-    };
-    return (
-      <PlacedModule
-        key={`${module.type}-${module.key}`}
-        module={module}
-        box={box}
-        front={module.key === topKey}
-        rank={recent.indexOf(module.key) + 1}
-        onSelect={bringToFront}
-        onMoveStart={startMove}
-      >
-        {child}
-      </PlacedModule>
+    const idle = window.requestIdleCallback(preload, { timeout: 5000 });
+    return () => window.cancelIdleCallback(idle);
+  }, [deviceOnline]);
+
+  const startResize = useCallback(
+    (key, edge, event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const module = nowRef.current.modules.find((item) => item.key === key);
+      const node = event.currentTarget.closest("[data-module-key]");
+      if (!module || !node) return;
+      const { clientX, clientY } = event;
+      const box = windowBox(module, nowRef.current.desk);
+      // A window as tall as what it shows takes a height once that is pulled.
+      if (/[ns]/.test(edge)) box.h = node.offsetHeight;
+      let latest = null;
+      followPointer(
+        (move) => {
+          latest = resizedBox(box, edge, move.clientX - clientX, move.clientY - clientY, nowRef.current.desk);
+          setDraft({ key, box: latest });
+        },
+        () => {
+          setDraft(null);
+          if (latest) update(key, savedSize(latest, edge));
+        }
+      );
+    },
+    [update]
+  );
+
+  // A window is moved by its title bar. While it moves only its transform
+  // changes, so nothing is drawn again until it is let go.
+  const startMove = (module, box, event) => {
+    if (phone || module.maximized || !event.isPrimary || event.button !== 0) return;
+    if (!event.target.closest(".window-titlebar") || event.target.closest(TITLE_BAR_CONTROLS)) return;
+    const node = event.currentTarget;
+    const { clientX, clientY } = event;
+    let spot = null;
+    followPointer(
+      (move) => {
+        const dx = move.clientX - clientX;
+        const dy = move.clientY - clientY;
+        if (!spot) {
+          if (Math.hypot(dx, dy) < MOVE_THRESHOLD) return;
+          node.style.willChange = "transform";
+        }
+        spot = keepOnDesk({ ...box, x: box.x + dx, y: box.y + dy }, nowRef.current.desk);
+        node.style.transform = `translate3d(${spot.x - box.x}px, ${spot.y - box.y}px, 0)`;
+      },
+      () => {
+        if (!spot) return;
+        node.style.willChange = "";
+        node.style.transform = "translate3d(0, 0, 0)";
+        node.style.left = `${spot.x}px`;
+        node.style.top = `${spot.y}px`;
+        swallowClick();
+        update(module.key, { x: spot.x, y: spot.y });
+      }
     );
   };
 
-  const boardHeight = layout.height;
+  const openLibrary = useCallback(() => activate({ type: "videoLibrary" }, "open"), [activate]);
+  const openPlayer = useCallback(() => activate({ type: "moviePlayer" }, "open"), [activate]);
 
-  const nothingShown = config && !moduleItems.some((module) => !module.minimized);
+  // What each app is given besides its own window.
+  const given = {
+    musicPlayer: { onClose: close, onPlaybackChange: onMusicPlaybackChange },
+    moviePlayer: { onClose: close, onUpdate: update, onOpenLibrary: openLibrary, onPlaybackChange: onVideoPlaybackChange },
+    videoLibrary: { onPlay: openPlayer },
+    systemInfo: { deviceInfo, deviceName: config?.deviceName },
+    settings: { config, deviceInfo, saveConfigToDevice, onRefreshConfig },
+  };
+
+  const windowApi = useMemo(
+    () => ({ phone, frontKey: topKey, minimize, toggleMaximized, close, startResize }),
+    [phone, topKey, minimize, toggleMaximized, close, startResize]
+  );
 
   return (
-    <ModuleLayoutContext.Provider value={layoutApi}>
-      <WindowContext.Provider value={desk}>
-      {nothingShown ? (
+    <WindowContext.Provider value={windowApi}>
+      {ready && !open.some((module) => !module.minimized) ? (
         <Box
           sx={{
             position: "absolute",
@@ -952,39 +390,54 @@ export default function Modules({
         >
           <WidgetsOutlinedIcon sx={{ fontSize: 44, opacity: 0.7 }} />
           <Typography sx={{ fontWeight: 600, color: "rgba(255, 255, 255, 0.6)" }}>
-            {moduleItems.length ? "Everything's tucked away" : "Nothing open yet"}
+            {open.length ? "Everything's tucked away" : "Nothing open yet"}
           </Typography>
           <Typography variant="body2">
             {phone ? "Pick something from the bar below." : "Pick something from the toolbar to open it in a window."}
           </Typography>
         </Box>
       ) : null}
-      <div
-        className="module-board"
-        style={{
-          width: "100%",
-          marginTop: 0,
-          boxSizing: "border-box",
-          paddingLeft: phone ? 0 : MODULE_GUTTER,
-          paddingRight: phone ? 0 : MODULE_GUTTER,
-        }}
-      >
-        <div
-          ref={boardRef}
-          style={{
-            position: "relative",
-            width: "100%",
-            height: boardHeight,
-            minHeight: "100px",
-            // What hangs over the bottom edge is cut off, so the desktop
-            // never scrolls its windows up under the toolbar.
-            overflow: "hidden",
-          }}
-        >
-          {moduleItems.map((module) => renderModule(module))}
+      <div style={{ padding: phone ? 0 : `0 ${GAP}px` }}>
+        {/* What hangs over the bottom edge is cut off there. */}
+        <div ref={boardRef} style={{ position: "relative", height: desk.height, overflow: "hidden" }}>
+          {open.map((module) => {
+            const shown = !module.minimized && desk.width > 0 && (!phone || module.key === topKey);
+            const box = draft?.key === module.key ? draft.box : windowBox(module, desk, phone);
+            return (
+              <div
+                key={`${module.type}-${module.key}`}
+                data-module-key={module.key}
+                tabIndex={-1}
+                onPointerDownCapture={() => bringToFront(module.key)}
+                onPointerDown={(event) => startMove(module, box, event)}
+                style={{
+                  // One that is put away stays mounted, so that a song or a
+                  // film carries on.
+                  display: shown ? "flex" : "none",
+                  flexDirection: "column",
+                  position: "absolute",
+                  left: box.x,
+                  top: box.y,
+                  width: box.w,
+                  height: box.h || "auto",
+                  maxHeight: desk.height,
+                  // The one in use is on top, then the maximized one, then the
+                  // rest in the order they were last used. All of it stays
+                  // under the toolbar.
+                  zIndex: module.key === topKey ? 600 : module.maximized ? 500 : 1 + used.indexOf(module.key) + 1,
+                  isolation: "isolate",
+                  // A layer of its own keeps a playing video or a moving
+                  // progress bar inside it, so that another window can cover it.
+                  transform: "translate3d(0, 0, 0)",
+                  outline: "none",
+                }}
+              >
+                <Content module={module} deviceOnline={deviceOnline} {...given[module.type]} />
+              </div>
+            );
+          })}
         </div>
       </div>
-      </WindowContext.Provider>
-    </ModuleLayoutContext.Provider>
+    </WindowContext.Provider>
   );
 }

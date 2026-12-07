@@ -18,14 +18,6 @@ const isPrivateIp = (hostname) => {
   return false;
 };
 
-// Callers pass the device's name as a host. That name is what the user typed
-// in settings, such as "Living Room Cloud", so it is only used as a host when
-// it could be one. Anything else falls back to the usual API address.
-const hostOrNull = (name) => {
-  const host = String(name || "").trim();
-  return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(host) ? host : null;
-};
-
 // The dashboard dev server also listens on 3000. Opening it by this
 // computer's LAN address is not the device, so the API stays pointed at the
 // device host.
@@ -90,38 +82,8 @@ export const getApiUrl = () => {
   // Default production behavior: use relative URLs (same-origin)
   if (process.env.NODE_ENV === "production") return "";
 
-  // Local development talks to the Go server. Production uses the page origin.
-  const hostname = process.env.REACT_APP_API_HOST || "localhost";
-  const port = apiPort();
-  return `http://${hostname}:${port}`;
-};
-
-/**
- * Build a full API URL
- * @param {string} path - The API endpoint path (e.g., "/api/info")
- * @param {string} mdnsHostname - Optional mDNS hostname to use instead of default hostname
- * @returns {string} The full API URL
- */
-export const buildApiUrl = (path, mdnsHostname = null) => {
-  // If an API host is explicitly forced, always use it (even if a caller passes
-  // an mDNS hostname). This keeps behavior consistent across the app.
-  if (process.env.REACT_APP_API_HOST) {
-    return `${getApiUrl()}${path}`;
-  }
-
-  // A page served by the device talks to the device it came from.
-  const host = isDeviceHostedOrigin() ? null : hostOrNull(mdnsHostname);
-
-  // If mDNS hostname is provided, use it with port 80
-  if (host) {
-    const protocol = normalizeProtocol(
-      process.env.REACT_APP_API_PROTOCOL || "http:"
-    );
-    return `${protocol}//${host}:80${path}`;
-  }
-
-  // Always use getApiUrl() - it handles both development and production correctly
-  return `${getApiUrl()}${path}`;
+  // Local development talks to the Go server.
+  return `http://localhost:${apiPort()}`;
 };
 
 /**
@@ -179,23 +141,28 @@ function reportUnauthorized() {
 }
 
 /**
- * Call the API and read the JSON it answers with.
- * Throws an Error that carries the server's message and the HTTP status.
+ * Call the API. Answers with the Response, whatever its status. Throws an
+ * Error with status 0 when there is no answer.
  * @param {string} path - The endpoint, such as "/api/info"
- * @param {Object} options - fetch options, plus timeoutMs (default 10000)
+ * @param {Object} options - fetch options, plus:
+ *   query - values for the address. Empty ones are left out.
+ *   json - an object to send. The method is then POST unless another is given.
+ *   timeoutMs - how long to wait for an answer (default 10000). 0 is as long
+ *     as it takes, for work the device cannot hurry.
  */
-export async function apiJson(path, options = {}) {
-  const { timeoutMs = 10000, signal, ...rest } = options;
+export async function apiRequest(path, options = {}) {
+  const { query, json, timeoutMs = 10000, signal, ...rest } = options;
+  if (json !== undefined) {
+    rest.method = rest.method || "POST";
+    rest.body = JSON.stringify(json);
+  }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onAbort = () => controller.abort();
-  if (signal) signal.addEventListener("abort", onAbort, { once: true });
+  const timer = timeoutMs > 0 ? setTimeout(onAbort, timeoutMs) : 0;
+  signal?.addEventListener("abort", onAbort, { once: true });
   let res;
   try {
-    res = await fetch(
-      `${getApiUrl()}${path}`,
-      getFetchOptions({ ...rest, signal: controller.signal })
-    );
+    res = await fetch(`${getApiUrl()}${withQuery(path, query)}`, getFetchOptions({ ...rest, signal: controller.signal }));
   } catch (err) {
     const failure = new Error(
       err?.name === "AbortError" && !signal?.aborted ? "Request timed out" : "Cannot reach the server"
@@ -204,16 +171,38 @@ export async function apiJson(path, options = {}) {
     throw failure;
   } finally {
     clearTimeout(timer);
-    if (signal) signal.removeEventListener("abort", onAbort);
+    signal?.removeEventListener("abort", onAbort);
   }
   if (res.status === 401) {
     const relayLogin = res.headers.get("X-Relay-Login");
     if (relayLogin) returnToSite(relayLogin);
     else reportUnauthorized();
   }
+  return res;
+}
+
+function withQuery(path, query) {
+  const params = new URLSearchParams();
+  Object.entries(query || {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
+  });
+  const text = params.toString();
+  return text ? `${path}?${text}` : path;
+}
+
+/**
+ * Call the API and read the JSON it answers with.
+ * Throws an Error that carries the server's message and the HTTP status.
+ * @param {string} path - The endpoint, such as "/api/info"
+ * @param {Object} options - those of apiRequest, plus `fallback`: what to say
+ *   when the server turns the request down without giving a reason.
+ */
+export async function apiJson(path, options = {}) {
+  const { fallback, ...rest } = options;
+  const res = await apiRequest(path, rest);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const failure = new Error(body?.error || `HTTP ${res.status}`);
+    const failure = new Error(body?.error || fallback || `HTTP ${res.status}`);
     failure.status = res.status;
     failure.body = body;
     throw failure;
@@ -222,11 +211,10 @@ export async function apiJson(path, options = {}) {
 }
 
 /**
- * Add the sign-in token to an address the browser loads by itself. A player,
- * a link, or a new tab cannot send a header, so the token rides in the query.
+ * The full address of something the browser loads by itself, such as a
+ * picture or a video. A player, a link, or a new tab cannot send a header,
+ * so the sign-in token rides in the query.
  */
-export function withToken(url) {
-  const token = getAuthToken();
-  if (!token || token === "null" || token === "undefined") return url;
-  return `${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+export function mediaUrl(path, query) {
+  return `${getApiUrl()}${withQuery(path, { ...query, token: getAuthToken() })}`;
 }

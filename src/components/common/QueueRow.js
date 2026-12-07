@@ -7,6 +7,7 @@ import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { MUTED } from "../../theme/colors";
 
 // Shared building blocks for the download and conversion queues: one card
 // per item with a grip to drag it to a new place in line, a status tile, a
@@ -44,6 +45,17 @@ export function SortableQueue({ ids, onMove, children }) {
 }
 
 /**
+ * inOrder puts a list in the order a row was just dragged to, until the
+ * device has confirmed it. `order` is the ids, or null for the list as it is.
+ */
+export function inOrder(items, order, idOf) {
+  if (!order) return items;
+  const place = new Map(order.map((id, index) => [id, index]));
+  const at = (item) => place.get(idOf(item)) ?? order.length;
+  return [...items].sort((a, b) => at(a) - at(b));
+}
+
+/**
  * SortableQueueItem is one draggable row. children is called with the grip
  * to put at the row's left edge.
  */
@@ -56,7 +68,6 @@ export function SortableQueueItem({ id, label, children }) {
         {...attributes}
         {...listeners}
         aria-label={label ? `Move ${label}` : "Move"}
-        data-no-dnd="true"
         onClick={(event) => event.stopPropagation()}
         sx={{
           flex: "0 0 auto",
@@ -95,21 +106,12 @@ export function SortableQueueItem({ id, label, children }) {
   );
 }
 
-export const TONES = {
-  active: "primary",
-  paused: "warning",
-  waiting: "neutral",
-  done: "success",
-  failed: "error",
-};
-
-const NEUTRAL = "rgba(255, 255, 255, 0.62)";
+// What a row's colors say of it. A palette's own name works as well.
+const TONES = { active: "primary", done: "success", failed: "error" };
 
 function toneColor(theme, tone) {
-  if (tone === "paused") return theme.palette.activity?.paused || theme.palette.primary.alt;
-  const key = TONES[tone] || tone;
-  if (key === "neutral") return NEUTRAL;
-  return (theme.palette[key] || theme.palette.primary).main;
+  if (tone === "paused") return theme.palette.activity.paused;
+  return theme.palette[TONES[tone] || tone]?.main || MUTED;
 }
 
 export function StatusPill({ tone = "neutral", label }) {
@@ -165,7 +167,7 @@ export function QualityTags({ tags }) {
         fontWeight: 700,
         letterSpacing: 0.3,
         borderColor: "rgba(255,255,255,0.18)",
-        color: NEUTRAL,
+        color: MUTED,
         "& .MuiChip-label": { px: 0.75 },
       }}
     />
@@ -240,7 +242,6 @@ export function QueueLine({ icon, tone = "waiting", title, detail, caption, menu
         py: 0.875,
         borderRadius: 1.5,
         bgcolor: "rgba(255,255,255,0.025)",
-        textAlign: "left",
         "&:hover": { bgcolor: "rgba(255,255,255,0.05)" },
       }}
     >
@@ -267,14 +268,14 @@ export function QueueLine({ icon, tone = "waiting", title, detail, caption, menu
             {title}
           </Box>
           {detail ? (
-            <Box component="span" sx={{ color: NEUTRAL }}>
+            <Box component="span" sx={{ color: MUTED }}>
               {" · "}
               {detail}
             </Box>
           ) : null}
         </Typography>
         {caption ? (
-          <Typography noWrap sx={{ fontSize: "0.75rem", color: NEUTRAL, fontVariantNumeric: "tabular-nums" }}>
+          <Typography noWrap sx={{ fontSize: "0.75rem", color: MUTED, fontVariantNumeric: "tabular-nums" }}>
             {caption}
           </Typography>
         ) : null}
@@ -284,9 +285,9 @@ export function QueueLine({ icon, tone = "waiting", title, detail, caption, menu
   );
 }
 
-// QueueRow lays out one item. `progress` is 0..1 or null for no bar.
 /**
- * QueueRow is one card in a queue. With onToggle the card opens and closes
+ * QueueRow is one card in a queue. `progress` is 0 to 1, or null for no bar.
+ * With onToggle the card opens and closes
  * when it is pressed, to show `children` under it: `expanded` says which,
  * and `expandLabel` names what is shown, such as "files". A press on one of
  * the card's buttons is that button's alone.
@@ -322,7 +323,6 @@ export function QueueRow({
         bgcolor: "rgba(255,255,255,0.035)",
         border: "1px solid",
         borderColor: tone === "active" ? alpha(theme.palette.primary.main, 0.35) : "rgba(255,255,255,0.06)",
-        textAlign: "left",
         transition: "border-color 200ms ease, background-color 200ms ease",
         "&:hover": { bgcolor: "rgba(255,255,255,0.055)" },
       })}
@@ -352,7 +352,7 @@ export function QueueRow({
             {title}
           </Typography>
           {detail ? (
-            <Typography sx={{ fontSize: "0.8125rem", color: NEUTRAL, lineHeight: 1.35, overflowWrap: "anywhere" }}>
+            <Typography sx={{ fontSize: "0.8125rem", color: MUTED, lineHeight: 1.35, overflowWrap: "anywhere" }}>
               {detail}
             </Typography>
           ) : null}
@@ -392,7 +392,7 @@ export function QueueRow({
             bgcolor: "rgba(255,255,255,0.08)",
             "& .MuiLinearProgress-bar": {
               borderRadius: 3,
-              bgcolor: toneColor(theme, tone === "neutral" ? "active" : tone) ,
+              bgcolor: toneColor(theme, tone === "neutral" ? "active" : tone),
             },
           })}
         />
@@ -403,7 +403,7 @@ export function QueueRow({
           sx={{
             mt: 0.75,
             fontSize: "0.75rem",
-            color: NEUTRAL,
+            color: MUTED,
             display: "flex",
             flexWrap: "wrap",
             columnGap: 1.5,
@@ -439,8 +439,7 @@ export function QueueSection({ label, count, gap = 1, children }) {
           fontWeight: 700,
           letterSpacing: 0.8,
           textTransform: "uppercase",
-          color: NEUTRAL,
-          textAlign: "left",
+          color: MUTED,
           mb: 1,
         }}
       >
@@ -456,20 +455,6 @@ export function QueueSection({ label, count, gap = 1, children }) {
   );
 }
 
-export function QueueEmpty({ icon, title, detail }) {
-  return (
-    <Box sx={{ py: 5, px: 2, textAlign: "center", color: NEUTRAL }}>
-      <Box sx={{ "& svg": { fontSize: 40, opacity: 0.6 }, mb: 1 }}>{icon}</Box>
-      <Typography sx={{ fontWeight: 600, color: "text.primary" }}>{title}</Typography>
-      {detail ? (
-        <Typography variant="body2" sx={{ mt: 0.5 }}>
-          {detail}
-        </Typography>
-      ) : null}
-    </Box>
-  );
-}
-
 export function SummaryStat({ icon, label, value }) {
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
@@ -478,7 +463,7 @@ export function SummaryStat({ icon, label, value }) {
         <Typography sx={{ fontSize: "0.9375rem", fontWeight: 700, lineHeight: 1.2, fontVariantNumeric: "tabular-nums" }}>
           {value}
         </Typography>
-        <Typography sx={{ fontSize: "0.6875rem", color: NEUTRAL, textTransform: "uppercase", letterSpacing: 0.6 }}>
+        <Typography sx={{ fontSize: "0.6875rem", color: MUTED, textTransform: "uppercase", letterSpacing: 0.6 }}>
           {label}
         </Typography>
       </Box>

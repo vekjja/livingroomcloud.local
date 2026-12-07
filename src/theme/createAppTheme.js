@@ -17,15 +17,7 @@ export function createAppTheme(overrides = {}) {
         '"Segoe UI Emoji"',
         '"Segoe UI Symbol"',
       ].join(","),
-      headerFontFamily: [
-        "Roboto",
-        "Source Code Pro",
-        "Menlo",
-        "Consolas",
-        "Liberation Mono",
-        "Courier New",
-        "monospace",
-      ].join(","),
+      button: { textTransform: "none" },
     },
     shape: {
       borderRadius: 3,
@@ -34,14 +26,12 @@ export function createAppTheme(overrides = {}) {
       mode: "dark",
       primary: {
         main: colors.primary,
-        alt: colors.accent,
       },
       secondary: {
         main: colors.surface,
       },
       error: {
         main: colors.error,
-        alt: colors.accent,
       },
       success: {
         main: colors.success,
@@ -56,27 +46,17 @@ export function createAppTheme(overrides = {}) {
         main: colors.activity,
         paused: colors.accent,
       },
-      musicPlayer: {
-        playing: colors.activity,
-        paused: colors.accent,
-        stopped: colors.surface,
-      },
     },
     components: {
       MuiTooltip: {
         styleOverrides: {
           tooltip: {
             fontSize: "0.75rem",
-            backgroundColor: "primary",
             color: "white",
             padding: "6px 10px",
             borderRadius: "4px",
             maxWidth: "200px",
             textAlign: "center",
-            fontFamily: "Roboto Slab, sans-serif",
-          },
-          arrow: {
-            color: "primary",
           },
         },
         defaultProps: {

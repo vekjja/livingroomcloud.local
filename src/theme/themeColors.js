@@ -34,7 +34,7 @@ function persistColors(colors) {
   safeSetItem(STORAGE_KEY, JSON.stringify(overrides));
 }
 
-export function loadThemeColors() {
+function loadThemeColors() {
   const colors = { ...defaultColors };
   const raw = safeGetItem(STORAGE_KEY);
   if (!raw) return colors;
@@ -62,13 +62,11 @@ export function ThemeColorsProvider({ children }) {
   const [colors, setColors] = useState(loadThemeColors);
   const theme = useMemo(() => createAppTheme(colors), [colors]);
 
-  const setColor = useCallback((key, value) => {
-    if (!(key in defaultColors)) return;
-    const hex = normalizeHex(value);
-    if (!hex) return;
+  // Takes the colors to change. One that is not a color is left as it was.
+  const changeColors = useCallback((changes) => {
     setColors((current) => {
-      if (normalizeHex(current[key]) === hex) return current;
-      const next = { ...current, [key]: hex };
+      const next = { ...current };
+      for (const key of Object.keys(defaultColors)) next[key] = normalizeHex(changes[key]) || current[key];
       persistColors(next);
       return next;
     });
@@ -80,8 +78,8 @@ export function ThemeColorsProvider({ children }) {
   }, []);
 
   const value = useMemo(
-    () => ({ colors, setColor, resetColors }),
-    [colors, setColor, resetColors]
+    () => ({ colors, setColors: changeColors, resetColors }),
+    [colors, changeColors, resetColors]
   );
 
   return (

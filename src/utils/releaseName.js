@@ -50,12 +50,28 @@ function tidy(list) {
   return list.join(" ").replace(/\s*[-–(]+\s*$/, "").replace(/^[\s-–]+/, "").trim();
 }
 
+// The same names are read again on every poll of a list, so each is worked
+// out once.
+const known = new Map();
+const MAX_KNOWN = 1000;
+
 export function releaseName(raw) {
-  const base = String(raw || "").split("/").pop() || "";
+  const key = String(raw || "");
+  let parsed = known.get(key);
+  if (!parsed) {
+    if (known.size >= MAX_KNOWN) known.clear();
+    parsed = parse(key);
+    known.set(key, parsed);
+  }
+  return parsed;
+}
+
+function parse(raw) {
+  const base = raw.split("/").pop() || "";
   const parts = words(base);
   const tags = [];
-  let title = [];
-  let after = [];
+  const title = [];
+  const after = [];
   let season = 0;
   let episode = 0;
   let year = 0;

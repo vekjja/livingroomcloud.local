@@ -1,8 +1,9 @@
 // The dashboard's view of updates: one copy of the server's update status,
 // shared by the popup and the settings screen, and the calls that act on it.
 
-import { useEffect, useState } from "react";
-import { getApiUrl, getFetchOptions } from "./api";
+import { useSyncExternalStore } from "react";
+import { apiJson } from "./api";
+import { createStore, steady } from "./live";
 import { notify } from "./notify";
 import { safeGetItem, safeRemoveItem, safeSetItem } from "./storage";
 
@@ -15,17 +16,13 @@ const RESTART_LIMIT_MS = 2 * 60 * 1000;
 const DISMISSED_KEY = "livingroom.update.dismissed";
 const INSTALLED_KEY = "livingroom.update.installed";
 
-let status = null;
+const status = createStore(null);
+const same = steady();
 let watchers = 0;
-let timer = null;
+let timer = 0;
 let loading = false;
 let restartSince = 0;
 let restartWarned = false;
-const listeners = new Set();
-
-function emit() {
-  listeners.forEach((listener) => listener(status));
-}
 
 function busy(next) {
   return Boolean(next && (next.checking || next.phase || next.system?.running));
@@ -33,9 +30,7 @@ function busy(next) {
 
 function schedule() {
   clearTimeout(timer);
-  timer = null;
-  if (watchers <= 0) return;
-  timer = setTimeout(load, busy(status) ? BUSY_MS : IDLE_MS);
+  if (watchers > 0) timer = setTimeout(load, busy(status.get()) ? BUSY_MS : IDLE_MS);
 }
 
 // accept takes a status from the server. A different running version means
@@ -43,25 +38,23 @@ function schedule() {
 // this tab is the old dashboard. Load the new one.
 function accept(next) {
   if (!next || typeof next !== "object") return;
-  if (status && status.current && next.current && status.current !== next.current) {
+  const known = status.get()?.current;
+  if (known && next.current && known !== next.current) {
     safeSetItem(INSTALLED_KEY, next.current);
     window.location.reload();
     return;
   }
   restartSince = 0;
   restartWarned = false;
-  status = next;
-  emit();
+  status.set(same(next));
 }
 
 // The server goes away while it restarts into the new version. Keep showing
 // that instead of an error, and keep asking until it answers.
 function unreachable() {
-  if (!status || (status.phase !== "installing" && status.phase !== "restarting")) return;
-  if (status.phase !== "restarting") {
-    status = { ...status, phase: "restarting", progress: 0 };
-    emit();
-  }
+  const now = status.get();
+  if (now?.phase !== "installing" && now?.phase !== "restarting") return;
+  if (now.phase !== "restarting") status.set({ ...now, phase: "restarting", progress: 0 });
   if (!restartSince) restartSince = Date.now();
   if (!restartWarned && Date.now() - restartSince > RESTART_LIMIT_MS) {
     restartWarned = true;
@@ -76,11 +69,9 @@ async function load() {
   if (loading) return;
   loading = true;
   try {
-    const res = await fetch(`${getApiUrl()}/api/update`, getFetchOptions());
-    if (res.ok) accept(await res.json());
-    else if (res.status >= 500) unreachable();
-  } catch {
-    unreachable();
+    accept(await apiJson("/api/update"));
+  } catch (err) {
+    if (!err.status || err.status >= 500) unreachable();
   } finally {
     loading = false;
     schedule();
@@ -88,9 +79,11 @@ async function load() {
 }
 
 async function post(path, fallback) {
-  const res = await fetch(`${getApiUrl()}${path}`, getFetchOptions({ method: "POST" }));
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || fallback);
+  const body = await apiJson(path, { method: "POST", fallback, timeoutMs: 0 }).catch((err) => {
+    // What was shown while waiting for the answer is not so. Ask again.
+    load();
+    throw err;
+  });
   accept(body);
   schedule();
   return body;
@@ -98,8 +91,8 @@ async function post(path, fallback) {
 
 /** Ask GitHub for the latest release now. */
 export function checkForUpdate() {
-  status = status ? { ...status, checking: true } : status;
-  emit();
+  const now = status.get();
+  if (now) status.set({ ...now, checking: true });
   return post("/api/update/check", "Could not check for updates.");
 }
 
@@ -129,28 +122,22 @@ export function takeInstalledVersion() {
   return version || "";
 }
 
+function watch(listener) {
+  const stop = status.subscribe(listener);
+  watchers += 1;
+  if (watchers === 1) load();
+  return () => {
+    stop();
+    watchers -= 1;
+    if (watchers <= 0) clearTimeout(timer);
+  };
+}
+
 /**
  * The server's update status, or null before the first answer. Mounting this
  * anywhere starts the polling; it stops when the last user unmounts.
  */
-export function useUpdateStatus() {
-  const [value, setValue] = useState(status);
-  useEffect(() => {
-    listeners.add(setValue);
-    watchers += 1;
-    setValue(status);
-    if (watchers === 1) load();
-    return () => {
-      listeners.delete(setValue);
-      watchers -= 1;
-      if (watchers <= 0) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    };
-  }, []);
-  return value;
-}
+export const useUpdateStatus = () => useSyncExternalStore(watch, status.get, status.get);
 
 /** "5 minutes ago" for a timestamp from the server. */
 export function timeAgo(value) {

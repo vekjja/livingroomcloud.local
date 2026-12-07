@@ -5,41 +5,22 @@
 // only hides what a viewer cannot use; the device turns it away anyway.
 // Until the device has said, the dashboard shows everything.
 
-import { useEffect, useState } from "react";
+import { createStore } from "./live";
 import { safeGetItem, safeSetItem } from "./storage";
 
 const ROLE_KEY = "livingroom.role";
 
-function clean(value) {
-  return value === "viewer" ? "viewer" : value === "admin" ? "admin" : null;
-}
+const clean = (value) => (value === "viewer" || value === "admin" ? value : null);
 
-let role = clean(safeGetItem(ROLE_KEY));
-const listeners = new Set();
+const role = createStore(clean(safeGetItem(ROLE_KEY)));
 
 /** setRole is told the role the device answered with. */
 export function setRole(next) {
   const value = clean(next);
-  if (!value || value === role) return;
-  role = value;
+  if (!value || value === role.get()) return;
   safeSetItem(ROLE_KEY, value);
-  listeners.forEach((listener) => listener(role));
-}
-
-/** isViewer says whether this person may only watch and listen. */
-export function isViewer() {
-  return role === "viewer";
+  role.set(value);
 }
 
 /** useIsAdmin is false for a viewer, and true otherwise. */
-export function useIsAdmin() {
-  const [value, setValue] = useState(role);
-  useEffect(() => {
-    listeners.add(setValue);
-    setValue(role);
-    return () => {
-      listeners.delete(setValue);
-    };
-  }, []);
-  return value !== "viewer";
-}
+export const useIsAdmin = () => role.use() !== "viewer";

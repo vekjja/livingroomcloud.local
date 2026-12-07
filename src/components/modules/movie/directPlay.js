@@ -70,7 +70,7 @@ function playsSound(track, probe) {
 }
 
 /** preferredAudio is the place in the list of the track to start with: English, else the first. */
-export function preferredAudio(audios) {
+function preferredAudio(audios) {
   const list = Array.isArray(audios) ? audios : [];
   const english = list.findIndex((track) => /^en/i.test(String(track?.language || "")));
   return english >= 0 ? english : 0;
