@@ -1,27 +1,15 @@
-import React, {
-  useState,
-  useEffect,
-  useCallback,
-  useRef,
-  Suspense,
-  lazy,
-} from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { ThemeColorsProvider } from "./theme/themeColors";
 import Box from "@mui/material/Box";
 import Container from "@mui/material/Container";
 import LinearProgress from "@mui/material/LinearProgress";
 import CloudCircleIcon from "@mui/icons-material/CloudCircle";
 import { bannerTitle } from "./utils/format";
-import { apiJson, getApiUrl, UNAUTHORIZED_EVENT } from "./utils/api";
+import { apiJson, UNAUTHORIZED_EVENT } from "./utils/api";
 import { getAuthToken } from "./utils/auth";
 import { setRole } from "./utils/access";
 import { notify } from "./utils/notify";
-import {
-  configForDevice,
-  rememberBrowserModules,
-  withBrowserModules,
-} from "./components/modules/moduleLayout";
-import { MusicPlayerProvider } from "./components/modules/music/MusicPlayerHost";
+import { loadWindows, saveWindows } from "./components/modules/windowLayout";
 import Notifications from "./components/common/Notifications";
 
 // How often the server is asked whether it is still there. Each request
@@ -33,34 +21,38 @@ const RETRY_MS = 2000;
 // CPU, memory, and network move every moment, but only while something on
 // screen is showing them.
 const INFO_MS = 2000;
+// Nobody is looking at a tab in the background. A song there plays on from
+// its own requests.
+const HIDDEN_MS = 30000;
 const REQUEST_TIMEOUT_MS = 4000;
 // How long the page may sit at "starting" before a missing connection is
 // shown as lost.
 const STARTUP_GRACE_MS = 12000;
 
-// Lazy-load heavier UI chunks so first paint is faster
-const Modules = lazy(() => import("./components/modules/Modules"));
-const Login = lazy(() => import("./components/auth/Login"));
-const SettingsButtonBar = lazy(() => import("./components/toolbar/SettingsButtonBar"));
-const UpdatePrompt = lazy(() => import("./components/update/UpdatePrompt"));
-const TvRemote = lazy(() => import("./components/tv/TvRemote"));
-const TvLockScreen = lazy(() => import("./components/tv/TvLockScreen"));
+// The page comes up first, and then the sign-in or the desktop. What belongs
+// to the desktop has one name, and so is one file: on its own, each part would
+// bring a copy of what they share.
+const Modules = lazy(() => import(/* webpackChunkName: "desktop" */ "./components/modules/Modules"));
+const Login = lazy(() => import(/* webpackChunkName: "login" */ "./components/auth/Login"));
+const SettingsButtonBar = lazy(() => import(/* webpackChunkName: "desktop" */ "./components/toolbar/SettingsButtonBar"));
+const UpdatePrompt = lazy(() => import(/* webpackChunkName: "desktop" */ "./components/update/UpdatePrompt"));
+const TvRemote = lazy(() => import(/* webpackChunkName: "desktop" */ "./components/tv/TvRemote"));
+const TvLockScreen = lazy(() => import(/* webpackChunkName: "desktop" */ "./components/tv/TvLockScreen"));
 
-function mediaPlaying(music, video) {
-  return (
-    (music.isPlaying && !music.isPaused) || (video.isPlaying && !video.isPaused)
-  );
-}
+const STOPPED = { isPlaying: false, isPaused: false };
+const NO_WINDOWS = [];
 
-function mediaPaused(music, video) {
-  if (mediaPlaying(music, video)) return false;
-  return (
-    (music.isPlaying && music.isPaused) || (video.isPlaying && video.isPaused)
-  );
+// What plays in this browser: "playing", "paused", or "" for nothing.
+function mediaState(...players) {
+  if (players.some((player) => player.isPlaying && !player.isPaused)) return "playing";
+  return players.some((player) => player.isPlaying) ? "paused" : "";
 }
 
 function App() {
+  // The device's settings, or null until they have been read.
   const [config, setConfig] = useState(null);
+  // The windows on the desktop. They belong to this browser, not the device.
+  const [modules, setModules] = useState(loadWindows);
   const [authenticated, setAuthenticated] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(false);
   const [networkEnabled, setNetworkEnabled] = useState(false);
@@ -82,85 +74,39 @@ function App() {
     return () => clearTimeout(timer);
   }, [connectionSettled]);
   const [deviceInfo, setDeviceInfo] = useState(null);
-  // Music player state for banner color
-  const [musicPlaybackState, setMusicPlaybackState] = useState({
-    isPlaying: false,
-    isPaused: false,
-  });
-  const [videoPlaybackState, setVideoPlaybackState] = useState({
-    isPlaying: false,
-    isPaused: false,
-  });
+  const [musicPlayback, setMusicPlayback] = useState(STOPPED);
+  const [videoPlayback, setVideoPlayback] = useState(STOPPED);
+  const deviceName = config?.deviceName || "Living Room Cloud";
 
   useEffect(() => {
-    document.title = config?.deviceName || "Living Room Cloud";
-  }, [config]);
+    document.title = deviceName;
+  }, [deviceName]);
 
-  const apiURL = getApiUrl();
   const headerRef = useRef(null);
 
   // Measure header height and expose as CSS var to avoid brittle vh math on mobile.
   useEffect(() => {
     const el = headerRef.current;
-    if (!el) return;
-
-    const setVar = () => {
-      const h = el.getBoundingClientRect?.().height || el.offsetHeight || 0;
-      const px = Math.max(0, Math.round(h));
-      document.documentElement.style.setProperty(
-        "--app-header-height",
-        `${px}px`
-      );
-    };
-
-    setVar();
-
-    let ro = null;
-    if (window.ResizeObserver) {
-      ro = new ResizeObserver(() => setVar());
-      try {
-        ro.observe(el);
-      } catch {
-        // ignore
-      }
-    }
-
-    window.addEventListener("resize", setVar, { passive: true });
-    return () => {
-      window.removeEventListener("resize", setVar);
-      if (ro) {
-        try {
-          ro.disconnect();
-        } catch {
-          // ignore
-        }
-      }
-    };
+    const measure = () =>
+      document.documentElement.style.setProperty("--app-header-height", `${Math.round(el.getBoundingClientRect().height)}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
 
-  // Defer any network activity until the page is fully loaded.
-  // This avoids "blank screen on mobile" scenarios where the app immediately
-  // starts asking the server before the UI is visible.
+  // Ask nothing of the server until the page has been drawn, so that a phone
+  // never sits on a blank screen. This does not wait for the page's "load":
+  // that comes after the fonts, which are on the internet, and a device
+  // without it would keep everybody waiting.
   useEffect(() => {
-    const enable = () => {
-      const run = () => {
-        setNetworkEnabled(true);
-      };
-      // Prefer idle time so render/layout settles before network work begins.
-      if (window.requestIdleCallback) {
-        window.requestIdleCallback(run, { timeout: 1500 });
-      } else {
-        setTimeout(run, 750);
-      }
-    };
-
-    if (document.readyState === "complete") {
-      enable();
-      return;
+    const start = () => setNetworkEnabled(true);
+    if (!window.requestIdleCallback) {
+      const timer = setTimeout(start, 100);
+      return () => clearTimeout(timer);
     }
-
-    window.addEventListener("load", enable, { once: true });
-    return () => window.removeEventListener("load", enable);
+    const idle = window.requestIdleCallback(start, { timeout: 500 });
+    return () => window.cancelIdleCallback(idle);
   }, []);
 
   // Find out whether the server asks for a sign-in. A stored token is
@@ -173,8 +119,7 @@ function App() {
     const bootstrapAuth = async () => {
       setCheckingAuth(true);
       let signedIn = true;
-      const existing = getAuthToken();
-      if (!existing || existing === "null" || existing === "undefined") {
+      if (!getAuthToken()) {
         try {
           const health = await apiJson("/api/health", { timeoutMs: 8000 });
           signedIn = !health?.auth;
@@ -208,8 +153,12 @@ function App() {
   }, []);
 
   const applyConfig = useCallback((fromServer) => {
-    if (!fromServer || typeof fromServer !== "object") return;
-    setConfig(withBrowserModules({ ...fromServer, apiURL: getApiUrl() }));
+    if (fromServer && typeof fromServer === "object") setConfig(fromServer);
+  }, []);
+
+  const changeWindows = useCallback((next) => {
+    saveWindows(next);
+    setModules(next);
   }, []);
 
   // Keep in touch with the server. One small request every few seconds
@@ -222,12 +171,32 @@ function App() {
     if (!authenticated) return;
 
     const controller = new AbortController();
+    const ask = (path) => apiJson(path, { timeoutMs: REQUEST_TIMEOUT_MS, signal: controller.signal });
     let stopped = false;
     let timer = 0;
     let busy = false;
     let again = false;
     let connected = false;
     let tried = false;
+
+    const askAll = async () => {
+      const wantInfo = watchSystemInfoRef.current;
+      if (connected) {
+        if (wantInfo) setDeviceInfo(await ask("/api/info"));
+        else setRole((await ask("/api/ping")).role);
+        return;
+      }
+      // What this person may do can have changed while the server was away:
+      // a new password, or the owner changing a guest's role.
+      const [ping, settings, info] = await Promise.all([
+        ask("/api/ping"),
+        ask("/api/config"),
+        wantInfo ? ask("/api/info") : null,
+      ]);
+      setRole(ping.role);
+      applyConfig(settings);
+      if (info) setDeviceInfo(info);
+    };
 
     const beat = async () => {
       if (stopped) return;
@@ -237,73 +206,38 @@ function App() {
       }
       busy = true;
       clearTimeout(timer);
+      const offline = navigator.onLine === false;
       let reachable = false;
-      let offline = false;
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        offline = true;
-      } else {
+      if (!offline) {
         try {
-          if (watchSystemInfoRef.current) {
-            const info = await apiJson("/api/info", {
-              timeoutMs: REQUEST_TIMEOUT_MS,
-              signal: controller.signal,
-            });
-            if (!stopped) setDeviceInfo(info);
-          } else {
-            const ping = await apiJson("/api/ping", {
-              timeoutMs: REQUEST_TIMEOUT_MS,
-              signal: controller.signal,
-            });
-            setRole(ping?.role);
-          }
+          await askAll();
           reachable = true;
         } catch (err) {
-          // 401 is handled where it is reported. Anything else that came
-          // with a status is still an answer from the server.
-          if (err?.status === 401) {
-            busy = false;
-            return;
-          }
-          reachable = Number(err?.status) > 0;
-        }
-      }
-      if (stopped) return;
-      if (reachable && !connected) {
-        try {
-          // What this person may do can have changed while the server was
-          // away: a new password, or the owner changing a guest's role.
-          const ping = await apiJson("/api/ping", { signal: controller.signal });
-          setRole(ping?.role);
-          applyConfig(await apiJson("/api/config", { signal: controller.signal }));
-        } catch (err) {
-          if (err?.status === 401) {
-            busy = false;
-            return;
-          }
-          reachable = false;
+          // The sign-in window is up, and signing in starts this again.
+          if (err?.status === 401) return;
+          // Anything else that came with a status is still an answer, once
+          // the settings are known.
+          reachable = connected && err?.status > 0;
         }
       }
       if (stopped) return;
       connected = reachable;
       setConnectionSettled(true);
-      setServerStatus(
-        reachable ? "connected" : offline ? "offline" : tried ? "reconnecting" : "connecting"
-      );
+      setServerStatus(reachable ? "connected" : offline ? "offline" : tried ? "reconnecting" : "connecting");
       tried = true;
       busy = false;
-      const wait = !reachable ? RETRY_MS : watchSystemInfoRef.current ? INFO_MS : PING_MS;
       if (again) {
         again = false;
         beat();
         return;
       }
-      timer = setTimeout(beat, wait);
+      const wait = !reachable ? RETRY_MS : watchSystemInfoRef.current ? INFO_MS : PING_MS;
+      timer = setTimeout(beat, document.hidden ? HIDDEN_MS : wait);
     };
 
     // The network or the tab coming back is a reason to ask right away.
     const poke = () => {
-      if (document.visibilityState === "hidden") return;
-      beat();
+      if (!document.hidden) beat();
     };
     pokeRef.current = poke;
     window.addEventListener("online", poke);
@@ -330,40 +264,16 @@ function App() {
   };
 
   /**
-   * Update the settings in this browser only.
-   * Used for immediate UI updates, and for the module layout, which is
-   * never sent to the server.
-   * @param {Object} newConfig - The new configuration object (can be partial)
-   */
-  const updateLocalConfig = useCallback(
-    (newConfig) => {
-      if (Array.isArray(newConfig?.modules)) {
-        rememberBrowserModules(newConfig.modules);
-      }
-      setConfig((prev) => ({ ...prev, ...newConfig, apiURL }));
-    },
-    [apiURL]
-  );
-
-  /**
    * Save settings on the server and show them here.
    * Answers true when the server has them, false when it refused or could
    * not be reached. The reason is shown as a notification.
    * @param {Object} newConfig - The settings to save (can be partial)
    */
-  const saveConfigFromButton = useCallback(
+  const saveConfig = useCallback(
     async (newConfig) => {
-      updateLocalConfig(newConfig);
-      // Modules stay in this browser, so a modules-only save is not sent.
-      const forServer = configForDevice(newConfig);
-      if (!forServer || Object.keys(forServer).length === 0) return true;
+      setConfig((known) => ({ ...known, ...newConfig }));
       try {
-        applyConfig(
-          await apiJson("/api/config", {
-            method: "PUT",
-            body: JSON.stringify(forServer),
-          })
-        );
+        applyConfig(await apiJson("/api/config", { method: "PUT", json: newConfig }));
         pokeRef.current?.();
         return true;
       } catch (err) {
@@ -380,17 +290,18 @@ function App() {
         return false;
       }
     },
-    [applyConfig, updateLocalConfig]
+    [applyConfig]
   );
 
   /**
    * Read the settings and system info again.
    * Used when opening settings to show the latest state.
    */
-  const refreshConfigFromDevice = useCallback(async () => {
+  const refreshConfig = useCallback(async () => {
     try {
-      applyConfig(await apiJson("/api/config"));
-      setDeviceInfo(await apiJson("/api/info"));
+      const [settings, info] = await Promise.all([apiJson("/api/config"), apiJson("/api/info")]);
+      applyConfig(settings);
+      setDeviceInfo(info);
     } catch (err) {
       console.warn("⚙️ Could not refresh the settings:", err?.message || err);
     }
@@ -398,8 +309,10 @@ function App() {
 
   // The System and Settings windows show what the device reports about
   // itself, so it is read while one of them is showing.
-  const wantInfo = (config?.modules || []).some(
-    (mod) => (mod.type === "systemInfo" || mod.type === "settings") && !mod.minimized
+  // Until the settings have been read there is nothing to show in a window.
+  const windows = config ? modules : NO_WINDOWS;
+  const wantInfo = windows.some(
+    (module) => (module.type === "systemInfo" || module.type === "settings") && !module.minimized
   );
   watchSystemInfoRef.current = wantInfo;
 
@@ -411,8 +324,14 @@ function App() {
   // Login is the next step when a token is required, so that is not "starting".
   const starting = !connectionSettled && (!authChecked || authenticated);
   const connectionLost = !serverOnline && !starting;
-  const playing = mediaPlaying(musicPlaybackState, videoPlaybackState);
-  const paused = mediaPaused(musicPlaybackState, videoPlaybackState);
+  const media = mediaState(musicPlayback, videoPlayback);
+  const bannerColor = connectionLost
+    ? "error.main"
+    : !starting && media
+    ? media === "paused"
+      ? "activity.paused"
+      : "activity.main"
+    : "secondary.light";
 
   return (
     <ThemeColorsProvider>
@@ -444,17 +363,9 @@ function App() {
         disableGutters
         maxWidth={false}
         sx={{
-          fontFamily: (theme) => theme.typography.headerFontFamily,
-          backgroundColor: connectionLost
-            ? "error.main"
-            : starting
-            ? "secondary.light"
-            : paused
-            ? "activity.paused"
-            : playing
-            ? "activity.main"
-            : "secondary.light",
-          color: connectionLost || (!starting && (playing || paused)) ? "white" : "primary.main",
+          fontFamily: (theme) => theme.typography.fontFamily,
+          backgroundColor: bannerColor,
+          color: bannerColor === "secondary.light" ? "primary.main" : "white",
           fontSize: { xs: "0.7rem", sm: "0.8rem" },
           fontWeight: 500,
           letterSpacing: { xs: "0.02em", md: "0.04em" },
@@ -496,25 +407,19 @@ function App() {
               textOverflow: "ellipsis",
             }}
           >
-            {bannerTitle(config?.deviceName || "Living Room Cloud")}
+            {bannerTitle(deviceName)}
           </span>
           <CloudCircleIcon sx={{ fontSize: "1.15em", flexShrink: 0 }} />
         </span>
       </Container>
 
-      <MusicPlayerProvider
-        deviceOnline={serverOnline}
-        globalConfig={config}
-        onMusicPlaybackChange={setMusicPlaybackState}
-      >
-        {/* Settings Button Bar */}
         <Suspense fallback={null}>
           <SettingsButtonBar
-            config={config}
+            modules={windows}
             deviceOnline={serverOnline}
             serverStatus={serverStatus}
-            musicPlayback={musicPlaybackState}
-            videoPlayback={videoPlaybackState}
+            musicPlayback={musicPlayback}
+            videoPlayback={videoPlayback}
           />
         </Suspense>
 
@@ -537,13 +442,16 @@ function App() {
         >
           <Suspense fallback={<LinearProgress color="inherit" />}>
             <Modules
+              modules={windows}
+              onChange={changeWindows}
+              ready={Boolean(config)}
               config={config}
-              saveConfig={updateLocalConfig}
-              saveConfigToDevice={saveConfigFromButton}
-              deviceOnline={serverOnline}
               deviceInfo={deviceInfo}
-              onVideoPlaybackChange={setVideoPlaybackState}
-              onRefreshConfig={refreshConfigFromDevice}
+              deviceOnline={serverOnline}
+              saveConfigToDevice={saveConfig}
+              onRefreshConfig={refreshConfig}
+              onMusicPlaybackChange={setMusicPlayback}
+              onVideoPlaybackChange={setVideoPlayback}
             />
           </Suspense>
         </Container>
@@ -553,10 +461,9 @@ function App() {
           <Suspense fallback={null}>
             <TvRemote />
             {/* The same remote on a phone's lock screen. */}
-            <TvLockScreen localPlaying={playing} />
+            <TvLockScreen localPlaying={media === "playing"} />
           </Suspense>
         )}
-      </MusicPlayerProvider>
 
       {/* Show login modal when not authenticated */}
       {!authenticated && authChecked && !checkingAuth && (

@@ -52,34 +52,40 @@ function initials(info) {
 }
 
 // ArtTile stands in for cover art: the artist's initials on a color that is
-// always the same for that artist.
-export function ArtTile({ info, size = 40, className, sx }) {
+// always the same for that artist. A list draws one for every song, so it is
+// a plain element.
+const tileStyle = {
+  flex: "0 0 auto",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  color: "rgba(255,255,255,0.92)",
+  fontWeight: 800,
+  letterSpacing: "0.5px",
+  lineHeight: 1,
+  userSelect: "none",
+};
+
+export function ArtTile({ info, size = 40, sx }) {
   const hue = trackHue(info);
-  return (
-    <Box
-      className={className}
-      aria-hidden="true"
-      sx={{
-        width: size,
-        height: size,
-        flex: "0 0 auto",
-        borderRadius: size > 56 ? 2 : 1.25,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        color: "rgba(255,255,255,0.92)",
-        fontWeight: 800,
-        fontSize: size * 0.38,
-        letterSpacing: 0.5,
-        lineHeight: 1,
-        background: `linear-gradient(135deg, hsl(${hue} 65% 46%), hsl(${(hue + 50) % 360} 70% 26%))`,
-        boxShadow: size > 56 ? "0 8px 24px rgba(0,0,0,0.45)" : "none",
-        userSelect: "none",
-        ...sx,
-      }}
-    >
+  const large = size > 56;
+  const look = {
+    ...tileStyle,
+    width: size,
+    height: size,
+    fontSize: size * 0.38,
+    borderRadius: large ? "6px" : "4px",
+    background: `linear-gradient(135deg, hsl(${hue} 65% 46%), hsl(${(hue + 50) % 360} 70% 26%))`,
+    boxShadow: large ? "0 8px 24px rgba(0,0,0,0.45)" : "none",
+  };
+  return sx ? (
+    <Box aria-hidden="true" sx={{ ...look, ...sx }}>
       {initials(info)}
     </Box>
+  ) : (
+    <div aria-hidden="true" style={look}>
+      {initials(info)}
+    </div>
   );
 }
 
@@ -119,18 +125,4 @@ export function Equalizer({ moving = true, size = 16, color = "currentColor" }) 
       ))}
     </Box>
   );
-}
-
-export function formatTime(seconds) {
-  if (!seconds || Number.isNaN(seconds) || !Number.isFinite(seconds)) return "0:00";
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${mins}:${secs.toString().padStart(2, "0")}`;
-}
-
-export function formatFileSize(bytes) {
-  const n = Number(bytes) || 0;
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }

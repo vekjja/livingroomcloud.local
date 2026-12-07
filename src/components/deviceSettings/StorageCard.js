@@ -8,7 +8,7 @@
  * device until it is back.
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useState } from "react";
 import { MenuItem, Select } from "@mui/material";
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 import SdCardRoundedIcon from "@mui/icons-material/SdCardRounded";
@@ -17,6 +17,7 @@ import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
 import { SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
 import { fetchDrives } from "../../utils/drives";
 import { bytesToHumanReadable } from "../../utils/format";
+import { usePoll } from "../../utils/live";
 
 // How often to look again while the card is open, so a drive that is
 // plugged in shows up without a reload.
@@ -92,20 +93,14 @@ export default function StorageCard({ config, onSave }) {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      setState(await fetchDrives());
+  const refresh = usePoll(fetchDrives, {
+    every: REFRESH_MS,
+    onData: (next) => {
+      setState(next);
       setError("");
-    } catch (err) {
-      setError(err.message || "Couldn't check the drives");
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [load]);
+    },
+    onError: (err) => setError(err.message),
+  });
 
   const drives = state?.drives || [];
   const downloads = state?.downloads ?? config?.storage?.downloads ?? "";
@@ -117,7 +112,7 @@ export default function StorageCard({ config, onSave }) {
     setSaving(true);
     try {
       await onSave({ storage: { downloads, videos, [key]: mount } });
-      await load();
+      await refresh().catch(() => {});
     } finally {
       setSaving(false);
     }

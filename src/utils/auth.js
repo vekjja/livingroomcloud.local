@@ -11,7 +11,9 @@ const TOKEN_KEY = "livingroom_auth_token";
  * @returns {string|null} The authentication token or null if not found
  */
 export const getAuthToken = () => {
-  return safeGetItem(TOKEN_KEY);
+  const token = safeGetItem(TOKEN_KEY);
+  // An earlier version could store these words in place of no token.
+  return token && token !== "null" && token !== "undefined" ? token : null;
 };
 
 /**
@@ -24,14 +26,6 @@ export const setAuthToken = (token) => {
   } else {
     safeRemoveItem(TOKEN_KEY);
   }
-};
-
-/**
- * Check if user is authenticated
- * @returns {boolean} True if token exists
- */
-export const isAuthenticated = () => {
-  return !!getAuthToken();
 };
 
 /**

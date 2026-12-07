@@ -1,259 +1,86 @@
 import React from "react";
-import {
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Box,
-  useTheme,
-  useMediaQuery,
-} from "@mui/material";
-import CloseIcon from "@mui/icons-material/Close";
-import IButton from "./IButton";
+import { Box, Dialog, DialogActions, DialogContent, DialogTitle, useMediaQuery, useTheme } from "@mui/material";
+import { scrollbarSx } from "./controls";
 
+// What the TV's remote and the phone's tabs take of the bottom of the page.
+const PHONE_HEIGHT = "calc(100% - var(--tv-remote-height, 0px) - var(--app-tabbar-height, 0px))";
+
+/**
+ * A dialog that keeps clear of the toolbar and the TV's remote. On a phone it
+ * fills what they leave.
+ */
 export default function SettingsModal({
-  open,
-  onClose,
   title,
-  children,
-  actions,
-  tabs,
-  maxWidth = "sm",
-  fullWidth = true,
+  icon: Icon,
+  onClose,
   disableEscapeKeyDown = false,
-  paperSx = {},
-  contentSx = {},
-  docked = false,
+  actions,
+  paperSx,
+  contentSx,
   zIndex,
-  keepMounted = false,
-  closeButton = false,
+  children,
 }) {
   const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
-  const sheet = docked && isMobile;
+  const phone = useMediaQuery(theme.breakpoints.down("sm"));
 
   return (
     <Dialog
-      open={open}
+      open
       onClose={onClose}
-      maxWidth={maxWidth}
-      fullWidth={fullWidth}
-      fullScreen={isMobile && !sheet}
-      hideBackdrop={sheet}
-      disableEnforceFocus={sheet}
-      disableAutoFocus={sheet}
+      fullScreen={phone}
+      maxWidth={false}
       disableEscapeKeyDown={disableEscapeKeyDown}
-      disableRestoreFocus={true}
-      keepMounted={keepMounted}
+      disableRestoreFocus
       PaperProps={{
         sx: {
           bgcolor: "background.paper",
-          display: "flex",
-          flexDirection: "column",
-          borderRadius: theme.shape.borderRadius,
-          ...(isMobile
-            ? { margin: 0 }
+          ...(phone
+            ? { m: 0, height: PHONE_HEIGHT, maxHeight: PHONE_HEIGHT, borderRadius: 0 }
             : {
-                margin: "auto",
-                width: maxWidth === false ? "650px" : "auto",
-                minWidth: maxWidth === false ? "650px" : "400px",
-                maxWidth: maxWidth === false ? "650px" : "600px",
-                maxHeight: "81vh",
-              }),
-          ...paperSx,
-          // On a wider screen the header and the toolbar stay above an
-          // open dialog, and the TV remote floats below it, so it fits in
-          // the space between them.
-          ...(isMobile
-            ? null
-            : {
+                m: "auto",
+                width: 600,
+                // The header and the toolbar stay above an open dialog, and
+                // the remote floats below it. It fits between them.
                 maxHeight: "calc(100dvh - var(--app-chrome-bottom, 116px) - 24px - var(--tv-remote-height, 0px))",
-                minHeight: "unset",
+                ...paperSx,
               }),
-          ...(sheet
-            ? {
-                position: "fixed",
-                top: "var(--app-chrome-bottom, 116px)",
-                right: 0,
-                // The TV's remote, when it is showing, keeps its place under this.
-                bottom: "calc(var(--tv-remote-height, 0px) + var(--app-tabbar-height, 0px))",
-                left: 0,
-                width: "100%",
-                minWidth: 0,
-                maxWidth: "100%",
-                // The sheet reaches from the toolbar to the bottom edge and no
-                // further, whatever height its own window asks for.
-                height: "auto",
-                minHeight: 0,
-                maxHeight: "none",
-                margin: 0,
-                borderRadius: 0,
-                pb: "env(safe-area-inset-bottom)",
-              }
-            : isMobile
-            ? {
-                width: "100%",
-                minWidth: "100%",
-                maxWidth: "100%",
-                height: "calc(100% - var(--tv-remote-height, 0px) - var(--app-tabbar-height, 0px))",
-                maxHeight: "calc(100% - var(--tv-remote-height, 0px) - var(--app-tabbar-height, 0px))",
-                margin: 0,
-                borderRadius: 0,
-              }
-            : null),
         },
       }}
       sx={{
-        ...(zIndex != null && !sheet ? { zIndex } : null),
-        ...(sheet
-            ? {
-              zIndex: Math.min(zIndex ?? 900, 990),
-              pointerEvents: "none",
-              "& .MuiDialog-container": {
-                pointerEvents: "none",
-                alignItems: "stretch",
-              },
-              "& .MuiDialog-paper": {
-                pointerEvents: "auto",
-              },
-            }
+        zIndex,
+        "& .MuiDialog-container": phone
+          ? { alignItems: "flex-start" }
           : {
-              // On a phone the window starts at the top, so the room left
-              // for the TV's remote is at the bottom. On a wider screen it
-              // is centered in the space under the toolbar.
-              ...(isMobile
-                ? { "& .MuiDialog-container": { alignItems: "flex-start" } }
-                : {
-                    "& .MuiDialog-container": {
-                      boxSizing: "border-box",
-                      pt: "calc(var(--app-chrome-bottom, 116px) + 12px)",
-                      pb: "calc(12px + var(--tv-remote-height, 0px))",
-                    },
-                  }),
-              "& .MuiDialog-paper": {
-                margin: isMobile ? 0 : "auto",
-              },
-            }),
-        "& .MuiBackdrop-root": {
-          backdropFilter: "blur(2px)",
-          backgroundColor: "rgba(0, 0, 0, 0.5)",
-        },
+              boxSizing: "border-box",
+              pt: "calc(var(--app-chrome-bottom, 116px) + 12px)",
+              pb: "calc(12px + var(--tv-remote-height, 0px))",
+            },
+        "& .MuiBackdrop-root": { backdropFilter: "blur(2px)", backgroundColor: "rgba(0, 0, 0, 0.5)" },
       }}
     >
       <DialogTitle
         sx={{
-          pb: 1,
-          pt: isMobile ? "max(8px, env(safe-area-inset-top))" : 1,
+          display: "flex",
+          alignItems: "center",
+          gap: 0.75,
           px: 1.5,
+          pt: phone ? "max(8px, env(safe-area-inset-top))" : 1,
+          pb: 1,
           fontSize: "0.9375rem",
           fontWeight: 600,
           lineHeight: 1.4,
-          overflowWrap: "anywhere",
-          color: "text.primary",
-          position: "relative",
         }}
       >
-        {/* Same corner as a window: close at the far right. */}
-        {closeButton && !sheet ? (
-          <Box className="window-actions" sx={{ position: "absolute", top: 3, right: 8, display: "flex" }}>
-            {closeButton && !sheet ? (
-              <IButton
-                Icon={CloseIcon}
-                onClick={onClose}
-                label="Close"
-                sx={{ color: "primary.main", "& .MuiSvgIcon-root": { fontSize: 18 } }}
-              />
-            ) : null}
-          </Box>
-        ) : null}
-        {/* The icon beside the title is smaller than the default 24px. */}
-        <Box
-          className="window-title"
-          sx={{
-            textAlign: "left",
-            // Room for the buttons in the top right corner.
-            pr: closeButton && !sheet ? 8 : 0,
-            "& .MuiSvgIcon-root": { fontSize: 18 },
-            // Callers center their title row. A window title sits top left, like a card's.
-            "& > *": { justifyContent: "flex-start !important" },
-          }}
-        >
-          {title}
-        </Box>
+        {Icon ? <Icon color="primary" sx={{ fontSize: 18 }} /> : null}
+        {title}
       </DialogTitle>
-      {tabs && (
-        <Box
-          sx={{
-            borderBottom: 1,
-            borderColor: "divider",
-            px: 2,
-          }}
-        >
-          {tabs}
-        </Box>
-      )}
-      <DialogContent
-        sx={{
-          flex: 1,
-          display: "flex",
-          flexDirection: "column",
-          minHeight: 0,
-          p: 2,
-          pt: isMobile ? 1.5 : 1.5,
-          pb: isMobile ? 1.5 : 1.5,
-          overflowY: "auto",
-          "&::-webkit-scrollbar": {
-            width: "6px",
-          },
-          "&::-webkit-scrollbar-track": {
-            background: "rgba(255, 255, 255, 0.1)",
-            borderRadius: "3px",
-          },
-          "&::-webkit-scrollbar-thumb": {
-            background: "rgba(255, 255, 255, 0.3)",
-            borderRadius: "3px",
-            "&:hover": {
-              background: "rgba(255, 255, 255, 0.5)",
-            },
-          },
-          ...contentSx,
-        }}
-      >
-        <Box
-          sx={{
-            mt: 0,
-            display: "flex",
-            flexDirection: "column",
-            flex: 1,
-            minHeight: 0,
-          }}
-        >
-          {children}
-        </Box>
+      <DialogContent sx={{ display: "flex", flexDirection: "column", p: 2, py: 1.5, ...scrollbarSx, ...contentSx }}>
+        {/* Room for the label of a field at the very top. */}
+        <Box sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, pt: 0.75 }}>{children}</Box>
       </DialogContent>
-      {actions && (
-        <DialogActions
-          sx={{
-            p: 2,
-            pt: 1.5,
-            pb: isMobile ? "max(12px, env(safe-area-inset-bottom))" : 2,
-            gap: 1,
-            flexWrap: "wrap",
-            flexDirection: isMobile ? "column" : "row",
-            alignItems: isMobile ? "stretch" : "center",
-            justifyContent: "flex-end",
-            "& .MuiButton-root": {
-              minWidth: isMobile ? 0 : "100px",
-              width: isMobile ? "100%" : "auto",
-              height: isMobile ? "44px" : "36px",
-              fontSize: isMobile ? "0.9375rem" : "0.8125rem",
-              m: "0 !important",
-            },
-          }}
-        >
-          {actions}
-        </DialogActions>
-      )}
+      {actions ? (
+        <DialogActions sx={{ p: 2, pt: 1.5, pb: phone ? "max(12px, env(safe-area-inset-bottom))" : 2 }}>{actions}</DialogActions>
+      ) : null}
     </Dialog>
   );
 }

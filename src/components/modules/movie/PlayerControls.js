@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useRef, useState } from "react";
-import { Box, IconButton, Slider, Tooltip } from "@mui/material";
+import { Box, IconButton, Slider, Tooltip, Typography } from "@mui/material";
 import VolumeDownRoundedIcon from "@mui/icons-material/VolumeDownRounded";
 import VolumeOffRoundedIcon from "@mui/icons-material/VolumeOffRounded";
 import VolumeUpRoundedIcon from "@mui/icons-material/VolumeUpRounded";
@@ -20,6 +20,28 @@ export function formatClock(seconds) {
   const ss = String(s).padStart(2, "0");
   if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${ss}`;
   return `${m}:${ss}`;
+}
+
+/** "1:23 / 45:00", of which a small player shows the first half. */
+export function TimeLabel({ value, duration }) {
+  return (
+    <Typography
+      className="pc-time"
+      sx={{
+        flex: "0 0 auto",
+        ml: 0.5,
+        color: "#fff",
+        fontSize: "0.8125rem",
+        fontWeight: 600,
+        fontVariantNumeric: "tabular-nums",
+        whiteSpace: "nowrap",
+        "& .pc-total": { color: "rgba(255,255,255,0.6)", fontWeight: 500 },
+      }}
+    >
+      {formatClock(value)}
+      <span className="pc-total"> / {formatClock(duration)}</span>
+    </Typography>
+  );
 }
 
 // `hint` is the keyboard shortcut, shown in the tooltip after the label.
@@ -49,6 +71,10 @@ export function ControlButton({ label, hint, onClick, disabled, active, classNam
     </Tooltip>
   );
 }
+
+// What fills the rail. Where it ends moves several times a second, so that is
+// a style of its own and not a new class each time.
+const fillSx = { position: "absolute", top: 0, bottom: 0, left: 0 };
 
 // Scrubber is the progress bar. onScrub runs while the bar is dragged and
 // onCommit when the drag ends or a key moves it. Hovering shows the time
@@ -159,28 +185,22 @@ export function Scrubber({ value, duration, buffered, disabled, onScrub, onCommi
         >
           {(buffered || []).map((range) => (
             <Box
-              key={`${range.start}-${range.end}`}
-              sx={{
-                position: "absolute",
-                top: 0,
-                bottom: 0,
-                left: `${pct(range.start)}%`,
-                width: `${Math.max(0, pct(range.end) - pct(range.start))}%`,
-                bgcolor: "rgba(255,255,255,0.4)",
-              }}
+              key={range.start}
+              style={{ left: `${pct(range.start)}%`, width: `${Math.max(0, pct(range.end) - pct(range.start))}%` }}
+              sx={{ ...fillSx, bgcolor: "rgba(255,255,255,0.4)" }}
             />
           ))}
           {hover && !dragging ? (
-            <Box sx={{ position: "absolute", top: 0, bottom: 0, left: 0, width: `${hover.share * 100}%`, bgcolor: "rgba(255,255,255,0.25)" }} />
+            <Box style={{ width: `${hover.share * 100}%` }} sx={{ ...fillSx, bgcolor: "rgba(255,255,255,0.25)" }} />
           ) : null}
-          <Box sx={{ position: "absolute", top: 0, bottom: 0, left: 0, width: `${pct(value)}%`, bgcolor: "primary.main" }} />
+          <Box style={{ width: `${pct(value)}%` }} sx={{ ...fillSx, bgcolor: "primary.main" }} />
         </Box>
         <Box
           className="sc-thumb"
+          style={{ left: `${pct(value)}%` }}
           sx={{
             position: "absolute",
             top: "50%",
-            left: `${pct(value)}%`,
             width: 14,
             height: 14,
             borderRadius: "50%",
@@ -194,10 +214,10 @@ export function Scrubber({ value, duration, buffered, disabled, onScrub, onCommi
       </Box>
       {hover && total ? (
         <Box
+          style={{ left: `clamp(22px, ${hover.x}px, calc(100% - 22px))` }}
           sx={{
             position: "absolute",
             bottom: 22,
-            left: `clamp(22px, ${hover.x}px, calc(100% - 22px))`,
             transform: "translateX(-50%)",
             px: 0.75,
             py: 0.25,

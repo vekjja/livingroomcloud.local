@@ -11,10 +11,9 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
-import { Box, IconButton, ListItemIcon, Menu, MenuItem, Slider, Tooltip, Typography, useMediaQuery } from "@mui/material";
+import { Box, IconButton, Slider, Tooltip, Typography, useMediaQuery } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import AudiotrackRoundedIcon from "@mui/icons-material/AudiotrackRounded";
-import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import ClosedCaptionRoundedIcon from "@mui/icons-material/ClosedCaptionRounded";
 import ExpandLessRoundedIcon from "@mui/icons-material/ExpandLessRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
@@ -38,9 +37,9 @@ import { ArtTile } from "../modules/music/musicUi";
 import { tvPress, useTvHosted, useTvStatus } from "../../utils/tv";
 import { useTvControls } from "./useTvControls";
 import { useTvMedia } from "./tvMedia";
-import TvResolutionMenu, { canChooseResolution, resolutionLabel } from "./TvResolutionMenu";
+import { useTvMenus } from "./TvMenus";
+import { MUTED } from "../../theme/colors";
 
-const MUTED = "rgba(255, 255, 255, 0.62)";
 const REPEAT_NEXT = { off: "all", all: "one", one: "off" };
 const REPEAT_LABEL = { off: "Repeat is off", all: "Repeating all songs", one: "Repeating this song" };
 
@@ -91,10 +90,10 @@ export default function TvRemote() {
     if (!visible || !node) return undefined;
     const measure = () => root.style.setProperty("--tv-remote-height", `${Math.ceil(node.getBoundingClientRect().height)}px`);
     measure();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
-    observer?.observe(node);
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
     return () => {
-      observer?.disconnect();
+      observer.disconnect();
       root.style.removeProperty("--tv-remote-height");
     };
   }, [visible]);
@@ -145,9 +144,7 @@ export function TvNowPlaying() {
 function RemoteCard({ status, shown, embedded = false, phone = false }) {
   const [expanded, setExpanded] = useState(false);
   const open = embedded || expanded;
-  const [audioMenu, setAudioMenu] = useState(null);
-  const [subMenu, setSubMenu] = useState(null);
-  const [modeMenu, setModeMenu] = useState(null);
+  const choose = useTvMenus(status);
   const controls = useTvControls(status);
 
   const { duration, position, seekable, volume, seekTo, changeVolume } = controls;
@@ -155,28 +152,6 @@ function RemoteCard({ status, shown, embedded = false, phone = false }) {
   const VolumeIcon = quiet ? VolumeOffRoundedIcon : volume < 0.5 ? VolumeDownRoundedIcon : VolumeUpRoundedIcon;
   const several = status.count > 1;
   const music = status.kind === "music";
-  const audios = status.audios || [];
-  const subtitles = status.subtitles || [];
-
-  const tick = (on) => (
-    <ListItemIcon sx={{ minWidth: 28, color: "primary.main" }}>{on ? <CheckRoundedIcon fontSize="small" /> : null}</ListItemIcon>
-  );
-  const menuProps = {
-    anchorOrigin: { vertical: "top", horizontal: "center" },
-    transformOrigin: { vertical: "bottom", horizontal: "center" },
-    slotProps: {
-      paper: {
-        sx: {
-          minWidth: 180,
-          bgcolor: "rgba(24, 24, 24, 0.96)",
-          backgroundImage: "none",
-          border: "1px solid rgba(255,255,255,0.1)",
-          borderRadius: 2,
-          "& .MuiMenuItem-root": { fontSize: "0.875rem", minHeight: 36 },
-        },
-      },
-    },
-  };
 
   return (
     <>
@@ -184,7 +159,6 @@ function RemoteCard({ status, shown, embedded = false, phone = false }) {
         sx={{
           position: "relative",
           overflow: "hidden",
-          textAlign: "left",
           pointerEvents: "auto",
           ...(embedded
             ? {
@@ -214,7 +188,7 @@ function RemoteCard({ status, shown, embedded = false, phone = false }) {
         {/* A line along the top edge shows how far in the TV is. */}
         {!open ? (
           <Box sx={{ position: "absolute", top: 0, left: 0, right: 0, height: 3, bgcolor: "rgba(255,255,255,0.12)" }}>
-            <Box sx={{ height: "100%", width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%`, bgcolor: "primary.main" }} />
+            <Box style={{ width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%` }} sx={{ height: "100%", bgcolor: "primary.main" }} />
           </Box>
         ) : null}
 
@@ -279,22 +253,18 @@ function RemoteCard({ status, shown, embedded = false, phone = false }) {
                   </RemoteButton>
                 </>
               ) : null}
-              {audios.length > 1 ? (
-                <RemoteButton label="Audio" onClick={(event) => setAudioMenu(event.currentTarget)}>
+              {choose.audio ? (
+                <RemoteButton label="Audio" {...choose.audio}>
                   <AudiotrackRoundedIcon />
                 </RemoteButton>
               ) : null}
-              {subtitles.length > 0 ? (
-                <RemoteButton label="Subtitles" active={status.subtitle > 0} onClick={(event) => setSubMenu(event.currentTarget)}>
+              {choose.subtitle ? (
+                <RemoteButton label="Subtitles" {...choose.subtitle}>
                   <ClosedCaptionRoundedIcon />
                 </RemoteButton>
               ) : null}
-              {canChooseResolution(status) && !music ? (
-                <RemoteButton
-                  label={`Resolution${status.display ? `: ${resolutionLabel(status.display)}` : ""}`}
-                  active={Boolean(status.mode)}
-                  onClick={(event) => setModeMenu(event.currentTarget)}
-                >
+              {choose.resolution && !music ? (
+                <RemoteButton {...choose.resolution}>
                   <HdRoundedIcon />
                 </RemoteButton>
               ) : null}
@@ -366,47 +336,7 @@ function RemoteCard({ status, shown, embedded = false, phone = false }) {
         </Box>
       </Box>
 
-      <TvResolutionMenu status={status} anchor={modeMenu} onClose={() => setModeMenu(null)} menuProps={menuProps} />
-      <Menu anchorEl={audioMenu} open={Boolean(audioMenu)} onClose={() => setAudioMenu(null)} {...menuProps}>
-        {audios.map((track) => (
-          <MenuItem
-            key={track.id}
-            selected={track.id === status.audio}
-            onClick={() => {
-              setAudioMenu(null);
-              tvPress("audio", track.id);
-            }}
-          >
-            {tick(track.id === status.audio)}
-            {track.label}
-          </MenuItem>
-        ))}
-      </Menu>
-      <Menu anchorEl={subMenu} open={Boolean(subMenu)} onClose={() => setSubMenu(null)} {...menuProps}>
-        <MenuItem
-          selected={!(status.subtitle > 0)}
-          onClick={() => {
-            setSubMenu(null);
-            tvPress("subtitle", 0);
-          }}
-        >
-          {tick(!(status.subtitle > 0))}
-          Off
-        </MenuItem>
-        {subtitles.map((track) => (
-          <MenuItem
-            key={track.id}
-            selected={track.id === status.subtitle}
-            onClick={() => {
-              setSubMenu(null);
-              tvPress("subtitle", track.id);
-            }}
-          >
-            {tick(track.id === status.subtitle)}
-            {track.label}
-          </MenuItem>
-        ))}
-      </Menu>
+      {choose.menus}
     </>
   );
 }

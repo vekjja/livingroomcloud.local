@@ -6,8 +6,8 @@ import {
   themeColorsAreDefault,
   useThemeColors,
 } from "../../theme/themeColors";
-import { defaultColors } from "../../theme/colors";
-import { MUTED, SettingsSection } from "./settingsUi";
+import { MONO, MUTED, defaultColors } from "../../theme/colors";
+import { SettingsSection } from "./settingsUi";
 import TvWallpaperSetting from "../tv/TvWallpaperSetting";
 import { useIsAdmin } from "../../utils/access";
 
@@ -43,17 +43,8 @@ function samePalette(a, b) {
 
 export default function CustomizationCard() {
   const isAdmin = useIsAdmin();
-  const { colors, setColor, resetColors } = useThemeColors();
+  const { colors, setColors, resetColors } = useThemeColors();
   const isDefault = themeColorsAreDefault(colors);
-
-  const applyPreset = (preset) => {
-    if (!Object.keys(preset.colors).length) {
-      resetColors();
-      return;
-    }
-    const next = presetColors(preset);
-    themeColorFields.forEach(({ key }) => setColor(key, next[key]));
-  };
 
   // One tile for each palette. A dark one is drawn on its own surface, so
   // the tile shows how dark it is.
@@ -65,7 +56,7 @@ export default function CustomizationCard() {
         return (
           <ButtonBase
             key={preset.name}
-            onClick={() => applyPreset(preset)}
+            onClick={() => setColors(palette)}
             aria-pressed={active}
             sx={{
               display: "flex",
@@ -110,7 +101,7 @@ export default function CustomizationCard() {
       <SettingsSection
         title="Colors"
         action={
-          <Button size="small" onClick={resetColors} disabled={isDefault} sx={{ textTransform: "none" }}>
+          <Button size="small" onClick={resetColors} disabled={isDefault}>
             Reset to default
           </Button>
         }
@@ -147,7 +138,7 @@ export default function CustomizationCard() {
                 />
                 <Box sx={{ minWidth: 0, textAlign: "left" }}>
                   <Typography sx={{ fontSize: "0.875rem", fontWeight: 600 }}>{label}</Typography>
-                  <Typography sx={{ fontSize: "0.75rem", fontFamily: "'Source Code Pro', monospace", color: MUTED }}>
+                  <Typography sx={{ fontSize: "0.75rem", fontFamily: MONO, color: MUTED }}>
                     {value.toUpperCase()}
                   </Typography>
                 </Box>
@@ -156,7 +147,7 @@ export default function CustomizationCard() {
                   type="color"
                   aria-label={`${label} color`}
                   value={value}
-                  onChange={(event) => setColor(key, event.target.value)}
+                  onChange={(event) => setColors({ [key]: event.target.value })}
                   sx={{ position: "absolute", inset: 0, opacity: 0, width: "100%", height: "100%", cursor: "pointer" }}
                 />
               </Box>

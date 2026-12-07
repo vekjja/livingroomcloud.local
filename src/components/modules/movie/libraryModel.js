@@ -1,33 +1,41 @@
-// Pure helpers that turn the flat video list into what the library shows:
-// shows with seasons, movies, and what to continue watching.
+// Pure helpers that turn the flat video list into what the library and the
+// player show: titles, shows with seasons, movies, and what to continue
+// watching.
+//
+// The list keeps the object of a video that has not changed (see
+// videoLibrary.js). What is worked out from one video, or from one show, is
+// kept with it, so a list in which one video changed is one video's work.
 
-import { libraryLabel } from "../../../utils/files";
+import { compareNames } from "../../../utils/format";
 import { episodeCode, shownRating, videoPosterUrl } from "../../../utils/videoLibrary";
 
 export function stripExtension(name) {
   return String(name || "").replace(/\.[^./]+$/, "");
 }
 
-export function videoRoot(config) {
-  const raw = String(config?.videoDir || config?.movieDir || "/Videos");
-  const trimmed = raw.replace(/\/+$/, "") || "/Videos";
-  if (/^\/(movies|movie)$/i.test(trimmed)) return "/Videos";
-  return trimmed;
-}
-
-export function libraryTitle(file, root) {
+/** The show or the movie. One the library has no name for goes by its file's path. */
+export function libraryTitle(file) {
   if (file?.title) return file.title;
-  return stripExtension(libraryLabel(file, root));
+  return stripExtension(String(file?.path || "").replace(/^\/[^/]+\//, "") || file?.name);
 }
 
 export function isEpisode(file) {
   return Number(file?.season) > 0 && Number(file?.episode) > 0;
 }
 
-export function posterSrc(path, stamp) {
-  if (!path) return "";
-  const url = videoPosterUrl(path);
-  return stamp ? `${url}&v=${stamp}` : url;
+/** dotted joins the parts there are: "2021 · 2 seasons". */
+export const dotted = (...parts) => parts.filter(Boolean).join(" · ");
+
+export function shortCode(file) {
+  return isEpisode(file) ? `S${Number(file.season)} · E${Number(file.episode)}` : "";
+}
+
+/** titleParts is the two lines a player shows: the show or movie, then the episode or year. */
+export function titleParts(file) {
+  return {
+    title: libraryTitle(file),
+    subtitle: isEpisode(file) ? dotted(shortCode(file), file.episodeTitle) : String(file?.year || ""),
+  };
 }
 
 export function episodeName(file) {
@@ -39,25 +47,39 @@ export function episodeName(file) {
   return number ? `Episode ${number}` : "Episode";
 }
 
-export function shortCode(file) {
-  const season = Number(file?.season) || 0;
-  const episode = Number(file?.episode) || 0;
-  if (season <= 0 || episode <= 0) return "";
-  return `S${season} · E${episode}`;
+// Pictures. Each is the address of one, or "" when there is none. The stamp
+// is in the address so that a new picture is not shown from an old copy.
+
+const picture = (path, stamp) => (path ? `${videoPosterUrl(path)}${stamp ? `&v=${stamp}` : ""}` : "");
+const ownArt = (file) => picture(file?.poster, file?.posterStamp);
+const seasonArt = (file) => picture(file?.seasonPoster, file?.seasonPosterStamp);
+const coverArt = (file) => picture(file?.showPoster, file?.showPosterStamp);
+
+/** A wide still for an episode or movie: its own frame first, then posters. */
+export const stillArt = (file) => ownArt(file) || seasonArt(file) || coverArt(file);
+
+/** A poster: the show's for an episode, and a movie's own. */
+export const posterArt = (file) => (isEpisode(file) && (coverArt(file) || seasonArt(file))) || ownArt(file);
+
+/** mediaDescription is what the lock screen and the media keys' panel show. */
+export function mediaDescription(file) {
+  if (!file?.path) return null;
+  const title = libraryTitle(file);
+  const artwork = posterArt(file);
+  const code = episodeCode(file);
+  if (!code) return { title, subtitle: String(file.year || ""), album: "", artwork };
+  return { title: dotted(code, file.episodeTitle), subtitle: title, album: `Season ${Number(file.season)}`, artwork };
 }
 
-// Total length in seconds: the probed duration, else OMDb's "30 min".
-export function totalSeconds(file) {
+// Lengths, in seconds. The total is the probed duration, else OMDb's "30 min".
+function totalSeconds(file) {
   const duration = Number(file?.duration) || 0;
   if (duration > 0) return duration;
   const match = /(\d+)\s*min/i.exec(String(file?.runtime || ""));
   return match ? Number(match[1]) * 60 : 0;
 }
 
-export function resumeSeconds(file) {
-  const resume = Number(file?.resume) || 0;
-  return resume > 0 ? resume : 0;
-}
+const resumeSeconds = (file) => Math.max(0, Number(file?.resume) || 0);
 
 // Share watched, 0..1. Zero when there is no resume point or no length.
 export function watchedShare(file) {
@@ -72,8 +94,7 @@ export function remainingLabel(file) {
   const total = totalSeconds(file);
   if (!resume) return "";
   if (!total) return "In progress";
-  const minutes = Math.max(1, Math.round((total - resume) / 60));
-  return `${minutes} min left`;
+  return `${Math.max(1, Math.round((total - resume) / 60))} min left`;
 }
 
 export function runtimeLabel(file) {
@@ -81,134 +102,174 @@ export function runtimeLabel(file) {
   if (!total) return "";
   const minutes = Math.round(total / 60);
   if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return rest ? `${hours}h ${rest}m` : `${hours}h`;
+  return `${Math.floor(minutes / 60)}h${rest ? ` ${rest}m` : ""}`;
 }
 
-function watchedAt(file) {
-  return Number(file?.watchedAt) || 0;
-}
+// Order.
 
-function episodeOrder(a, b) {
-  return (Number(a.season) || 0) - (Number(b.season) || 0) || (Number(a.episode) || 0) - (Number(b.episode) || 0);
-}
+const byEpisode = (a, b) =>
+  (Number(a.season) || 0) - (Number(b.season) || 0) || (Number(a.episode) || 0) - (Number(b.episode) || 0);
+
+const byTitle = (a, b) => compareNames(a.title, b.title);
 
 // The most recent resume point wins. Without timestamps (an older server)
 // the furthest episode along is the best guess.
-function laterWatch(a, b) {
-  const at = watchedAt(b) - watchedAt(a);
-  if (at) return at;
-  return episodeOrder(b, a);
+const watchedAt = (file) => Number(file.watchedAt) || 0;
+const byLastWatched = (a, b) => watchedAt(b) - watchedAt(a) || byEpisode(b, a);
+
+/**
+ * inShelfOrder is the order Next and Previous follow: by title, then season
+ * and episode, as the library shows it. The file names do not sort that way.
+ */
+export function inShelfOrder(files) {
+  return files
+    .map((file) => ({ file, title: libraryTitle(file) }))
+    .sort((a, b) => byTitle(a, b) || byEpisode(a.file, b.file) || compareNames(a.file.path, b.file.path))
+    .map(({ file }) => file);
 }
 
-function firstArt(episodes, key) {
-  for (const file of episodes) {
-    if (file[key]) return { path: file[key], stamp: file[`${key}Stamp`] };
+export function sameShow(a, b) {
+  return Number(a?.season) > 0 && Number(b?.season) > 0 && libraryTitle(a) === libraryTitle(b);
+}
+
+// The library.
+
+const films = new WeakMap();
+
+function filmOf(file) {
+  let film = films.get(file);
+  if (!film) {
+    film = {
+      kind: "movie",
+      key: `movie:${file.path}`,
+      title: libraryTitle(file),
+      file,
+      art: ownArt(file),
+      year: Number(file.year) || 0,
+      rating: shownRating(file),
+    };
+    films.set(file, film);
   }
-  return null;
+  return film;
 }
 
-export function showArt(show) {
-  return (
-    firstArt(show.episodes, "showPoster") ||
-    firstArt(show.episodes, "seasonPoster") ||
-    firstArt(show.episodes, "poster") || { path: "", stamp: 0 }
-  );
+function makeShow(title, files) {
+  const episodes = [...files].sort(byEpisode);
+  const seasons = new Map();
+  episodes.forEach((file) => {
+    const season = Number(file.season);
+    if (!seasons.has(season)) seasons.set(season, []);
+    seasons.get(season).push(file);
+  });
+  const first = (value) => episodes.map(value).find(Boolean) || "";
+  const about = episodes.find((file) => shownRating(file) || file.genre || Number(file.year) > 0) || episodes[0];
+  return {
+    kind: "show",
+    key: `show:${title}`,
+    title,
+    files,
+    episodes,
+    seasons: [...seasons].map(([season, list]) => ({ season, episodes: list })),
+    art: first(coverArt) || first(seasonArt) || first(ownArt),
+    year: Number(first((file) => Number(file.year) > 0 && file.year)) || 0,
+    rating: shownRating(about),
+    genre: String(about.genre || "").trim(),
+    imdbId: about.imdbId || "",
+    // The episode it was left at.
+    current: episodes.filter(resumeSeconds).sort(byLastWatched)[0] || null,
+  };
 }
 
-export function seasonArt(show, season) {
-  return firstArt(season.episodes, "seasonPoster") || showArt(show);
-}
+const sameFiles = (a, b) => a.length === b.length && a.every((file, i) => file === b[i]);
 
-// A wide still for an episode or movie: its own frame first, then posters.
-export function stillArt(file) {
-  if (file?.poster) return { path: file.poster, stamp: file.posterStamp };
-  if (file?.seasonPoster) return { path: file.seasonPoster, stamp: file.seasonPosterStamp };
-  return { path: file?.showPoster || "", stamp: file?.showPosterStamp };
-}
+let knownShows = new Map();
 
-export function movieArt(file) {
-  return { path: file?.poster || "", stamp: file?.posterStamp };
-}
-
-// groupLibrary builds the shelves: shows (with seasons) and movies.
-export function groupLibrary(files, root) {
+/** groupLibrary builds the shelves: shows (with seasons) and movies. */
+export function groupLibrary(files) {
   const movies = [];
-  const shows = new Map();
+  const titles = new Map();
   files.forEach((file) => {
     if (!isEpisode(file)) {
-      movies.push(file);
+      movies.push(filmOf(file));
       return;
     }
-    const title = libraryTitle(file, root);
-    if (!shows.has(title)) shows.set(title, []);
-    shows.get(title).push(file);
+    const title = libraryTitle(file);
+    if (!titles.has(title)) titles.set(title, []);
+    titles.get(title).push(file);
   });
-  const byTitle = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true });
-  const series = [...shows.entries()].map(([title, episodes]) => {
-    const sorted = [...episodes].sort(episodeOrder);
-    const seasons = new Map();
-    sorted.forEach((file) => {
-      const n = Number(file.season);
-      if (!seasons.has(n)) seasons.set(n, []);
-      seasons.get(n).push(file);
-    });
-    const meta = sorted.find((file) => shownRating(file) || file.genre || Number(file.year) > 0) || sorted[0];
-    const started = sorted.filter((file) => resumeSeconds(file) > 0).sort(laterWatch);
-    return {
-      kind: "show",
-      key: `show:${title}`,
-      title,
-      episodes: sorted,
-      seasons: [...seasons.entries()].map(([season, list]) => ({ season, episodes: list })),
-      year: Number(sorted.find((file) => Number(file.year) > 0)?.year) || 0,
-      rating: shownRating(meta),
-      genre: String(meta?.genre || "").trim(),
-      imdbId: meta?.imdbId || "",
-      current: started[0] || null,
-      lastWatched: started.length ? watchedAt(started[0]) : 0,
-    };
+  const shows = new Map();
+  titles.forEach((list, title) => {
+    const known = knownShows.get(title);
+    shows.set(title, known && sameFiles(known.files, list) ? known : makeShow(title, list));
   });
-  const films = movies.map((file) => ({
-    kind: "movie",
-    key: `movie:${file.path}`,
-    title: libraryTitle(file, root),
-    file,
-    year: Number(file.year) || 0,
-    rating: shownRating(file),
-    genre: String(file.genre || "").trim(),
-    lastWatched: resumeSeconds(file) > 0 ? watchedAt(file) : 0,
-  }));
-  series.sort(byTitle);
-  films.sort(byTitle);
-  return { series, movies: films };
+  knownShows = shows;
+  return { series: [...shows.values()].sort(byTitle), movies: movies.sort(byTitle) };
 }
 
-// continueWatching is one entry per show (its latest episode) plus movies
-// with a resume point, most recently watched first.
-export function continueWatching(grouped, limit = 16) {
-  const entries = [];
-  grouped.series.forEach((show) => {
-    if (show.current) entries.push({ key: show.key, show, file: show.current });
-  });
-  grouped.movies.forEach((movie) => {
-    if (resumeSeconds(movie.file) > 0) entries.push({ key: movie.key, show: null, file: movie.file });
-  });
-  entries.sort((a, b) => laterWatch(a.file, b.file));
-  return entries.slice(0, limit);
+/**
+ * continueWatching is one entry per show (its latest episode) plus movies
+ * with a resume point, most recently watched first.
+ */
+export function continueWatching({ series, movies }, limit = 16) {
+  return [
+    ...series.filter((show) => show.current).map((show) => ({ key: show.key, show, file: show.current })),
+    ...movies.filter(({ file }) => resumeSeconds(file)).map(({ key, file }) => ({ key, show: null, file })),
+  ]
+    .sort((a, b) => byLastWatched(a.file, b.file))
+    .slice(0, limit);
 }
 
-// nextUp is the episode the show's play button opens: the one in progress,
-// else the first episode.
-export function nextUp(show) {
-  return show.current || show.episodes[0] || null;
+/** The episodes of a show, or the one film, that a "Continue watching" card stands for. */
+export const startedFiles = ({ show, file }) => (show ? show.episodes.filter(resumeSeconds) : [file]);
+
+/** nextUp is the episode the show's play button opens: the one in progress, else the first. */
+export const nextUp = (show) => show.current || show.episodes[0];
+
+// What a search looks through, for each video.
+const texts = new WeakMap();
+
+function matches(file, query) {
+  let text = texts.get(file);
+  if (text === undefined) {
+    text = [libraryTitle(file), file.episodeTitle, file.year, episodeCode(file), file.genre].join(" ").toLowerCase();
+    texts.set(file, text);
+  }
+  return text.includes(query);
 }
 
-export function matchesQuery(file, root, query) {
-  if (!query) return true;
-  const blob = [libraryTitle(file, root), file.episodeTitle, file.year, episodeCode(file), file.genre]
-    .join(" ")
-    .toLowerCase();
-  return blob.includes(query);
+/**
+ * searchLibrary finds the shows and movies of one kind ("all", "shows" or
+ * "movies") that match, and the episodes that match by something other than
+ * their show's name. `query` is in small letters.
+ */
+export function searchLibrary({ series, movies }, kind, query) {
+  const shows = [];
+  const episodes = [];
+  series.forEach((show) => {
+    const named = !query || show.title.toLowerCase().includes(query);
+    const found = named ? [] : show.episodes.filter((file) => matches(file, query));
+    if (named || found.length) shows.push(show);
+    episodes.push(...found);
+  });
+  const items = [
+    ...(kind === "movies" ? [] : shows),
+    ...(kind === "shows" ? [] : query ? movies.filter(({ file }) => matches(file, query)) : movies),
+  ];
+  return { items: kind === "all" ? items.sort(byTitle) : items, episodes: episodes.slice(0, 24) };
+}
+
+/**
+ * pickAtRandom draws a title first and then, for a show, one of its episodes,
+ * so a long show is no likelier than a film.
+ */
+export function pickAtRandom(files) {
+  const titles = new Map();
+  files.forEach((file) => {
+    const title = libraryTitle(file);
+    if (!titles.has(title)) titles.set(title, []);
+    titles.get(title).push(file);
+  });
+  const draw = (list) => list[Math.floor(Math.random() * list.length)];
+  return files.length ? draw(draw([...titles.values()])) : null;
 }

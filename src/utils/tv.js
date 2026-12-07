@@ -7,10 +7,11 @@
 // also answers "installed: true", and its "Play on the TV" buttons stay in
 // view, switched off.
 
-import { useEffect, useState } from "react";
-import { apiJson, getApiUrl, getFetchOptions } from "./api";
-import { getAuthToken } from "./auth";
+import { useEffect, useSyncExternalStore } from "react";
+import { apiJson, mediaUrl } from "./api";
+import { createStore, steady } from "./live";
 import { notify } from "./notify";
+import { safeGetItem, safeSetItem } from "./storage";
 
 // How often to ask: while something plays, while the TV shows its logo, and
 // on a device that has no TV, where one may still be set up later.
@@ -20,44 +21,47 @@ const ABSENT_MS = 30000;
 // A tab in the background does not need the seconds to tick.
 const HIDDEN_MS = 15000;
 
-let status = null;
+/** onTv is the path of the video a status says the TV has, or "". */
+export const onTv = (now) => (now?.available && now.kind === "video" && now.path) || "";
+
+const status = createStore(null);
+const same = steady();
 let watchers = 0;
-let timer = null;
+let timer = 0;
 let loading = false;
 // Counts answers, so one that was asked for before a button press cannot
 // write over what the press returned.
 let stamp = 0;
 let shownError = "";
-const listeners = new Set();
-
-function emit() {
-  listeners.forEach((listener) => listener(status));
-}
 
 function interval() {
-  if (typeof document !== "undefined" && document.hidden) return HIDDEN_MS;
+  if (document.hidden) return HIDDEN_MS;
+  const now = status.get();
   // A device set up for a TV is asked more often, so the buttons come to
   // life soon after a screen is plugged in.
-  if (!status?.available) return status?.installed ? IDLE_MS : ABSENT_MS;
-  return status.kind ? PLAYING_MS : IDLE_MS;
+  if (!now?.available) return now?.installed ? IDLE_MS : ABSENT_MS;
+  return now.kind ? PLAYING_MS : IDLE_MS;
 }
 
 function schedule() {
   clearTimeout(timer);
-  timer = null;
-  if (watchers <= 0) return;
-  timer = setTimeout(load, interval());
+  if (watchers > 0) timer = setTimeout(load, interval());
 }
+
+// The video on the TV and where it was when the TV was last heard from. It is
+// kept when the TV stops, to carry on from there.
+let lastVideo = null;
 
 function accept(next) {
   if (!next || typeof next !== "object") return;
   stamp += 1;
-  status = next;
+  if (onTv(next)) lastVideo = { path: next.path, position: Number(next.position) || 0, duration: Number(next.duration) || 0 };
   // A file the TV could not open is said once, to whoever is looking.
   const problem = next.error || "";
   if (problem && problem !== shownError) notify(problem, { severity: "error", title: "TV" });
   shownError = problem;
-  emit();
+  // An idle TV answers the same every time, and that renders nothing.
+  status.set(same(next));
 }
 
 async function load() {
@@ -75,11 +79,9 @@ async function load() {
   }
 }
 
-if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && watchers > 0) load();
-  });
-}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && watchers > 0) load();
+});
 
 // Told of every press that is sent to the TV, in the same turn as the tap
 // that made it. The lock screen controls need a tap to start their sound.
@@ -93,7 +95,15 @@ export function onTvPress(listener) {
   };
 }
 
-async function post(path, body) {
+// post sends a request whose answer is the TV's new status.
+async function post(path, options) {
+  const next = await apiJson(path, { method: "POST", ...options });
+  accept(next);
+  schedule();
+  return next;
+}
+
+async function press(path, json) {
   pressListeners.forEach((listener) => {
     try {
       listener();
@@ -101,10 +111,7 @@ async function post(path, body) {
       // A listener's trouble is not the press's.
     }
   });
-  const next = await apiJson(path, { method: "POST", body: JSON.stringify(body) });
-  accept(next);
-  schedule();
-  return next;
+  return post(path, { json });
 }
 
 /**
@@ -112,7 +119,7 @@ async function post(path, body) {
  * @param {{kind: "video"|"music", paths: string[], index?: number, position?: number, shuffle?: boolean, repeat?: "off"|"all"|"one"}} request
  */
 export function tvPlay(request) {
-  return post("/api/tv/play", request);
+  return press("/api/tv/play", request);
 }
 
 /**
@@ -121,7 +128,7 @@ export function tvPlay(request) {
  * id, 0 for no subtitles), shuffle, and repeat (off, all, one).
  */
 export function tvControl(action, value) {
-  return post("/api/tv/control", { action, value });
+  return press("/api/tv/control", { action, value });
 }
 
 /** tvPress is tvControl for a button: a refusal is shown, not thrown. */
@@ -132,27 +139,36 @@ export function tvPress(action, value) {
   });
 }
 
+function watch(listener) {
+  const stop = status.subscribe(listener);
+  watchers += 1;
+  if (watchers === 1) load();
+  return () => {
+    stop();
+    watchers -= 1;
+    if (watchers <= 0) clearTimeout(timer);
+  };
+}
+
+/** tvNow is what useTvStatus returns, for a handler. */
+export const tvNow = status.get;
+
+/** lastTvVideo is the video the TV has or had last: { path, position, duration }, or null. */
+export const lastTvVideo = () => lastVideo;
+
+const everything = (now) => now;
+
 /**
  * What the TV is doing, or null before the first answer. Mounting this
  * anywhere starts the polling; it stops when the last user unmounts.
+ *
+ * While something plays the status changes every second. Somebody who only
+ * wants to know one thing about it gives a `select` that picks it out as a
+ * plain value, and renders only when that changes.
  */
-export function useTvStatus() {
-  const [value, setValue] = useState(status);
-  useEffect(() => {
-    listeners.add(setValue);
-    watchers += 1;
-    setValue(status);
-    if (watchers === 1) load();
-    return () => {
-      listeners.delete(setValue);
-      watchers -= 1;
-      if (watchers <= 0) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    };
-  }, []);
-  return value;
+export function useTvStatus(select = everything) {
+  const read = () => select(status.get());
+  return useSyncExternalStore(watch, read, read);
 }
 
 // A player that is on screen shows the controls for what the TV plays
@@ -160,15 +176,12 @@ export function useTvStatus() {
 // The player and the remote docked at the bottom are one, so the remote
 // stays away while such a player is in view, and shows when it is not.
 const hosts = { video: 0, music: 0 };
-const hostListeners = new Set();
+const hosted = createStore({ video: false, music: false });
 
-function hostedNow() {
-  return { video: hosts.video > 0, music: hosts.music > 0 };
-}
-
-function emitHosts() {
-  const now = hostedNow();
-  hostListeners.forEach((listener) => listener(now));
+function host(kind, change) {
+  hosts[kind] += change;
+  const now = { video: hosts.video > 0, music: hosts.music > 0 };
+  if (now[kind] !== hosted.get()[kind]) hosted.set(now);
 }
 
 /**
@@ -178,82 +191,37 @@ function emitHosts() {
 export function useTvHost(active, kind = "video") {
   useEffect(() => {
     if (!active) return undefined;
-    hosts[kind] += 1;
-    emitHosts();
-    return () => {
-      hosts[kind] -= 1;
-      emitHosts();
-    };
+    host(kind, 1);
+    return () => host(kind, -1);
   }, [active, kind]);
 }
 
 /** useTvHosted is, for video and for music, whether a player in view shows the TV's controls. */
-export function useTvHosted() {
-  const [hosted, setHosted] = useState(hostedNow);
-  useEffect(() => {
-    hostListeners.add(setHosted);
-    setHosted(hostedNow());
-    return () => {
-      hostListeners.delete(setHosted);
-    };
-  }, []);
-  return hosted;
-}
+export const useTvHosted = hosted.use;
 
 // Where this browser plays a video that is picked: "here", or "tv" once
 // "Play on the TV" was pressed. It stays that way, across videos and visits,
 // until "Play here" is pressed. Each phone and computer keeps its own.
 const OUTPUT_KEY = "livingroom.videoOutput";
-const outputListeners = new Set();
 
-function readOutput() {
-  try {
-    return window.localStorage.getItem(OUTPUT_KEY) === "tv" ? "tv" : "here";
-  } catch {
-    return "here";
-  }
-}
+const readOutput = () => (safeGetItem(OUTPUT_KEY) === "tv" ? "tv" : "here");
+const output = createStore(readOutput());
 
-let videoOutput = typeof window === "undefined" ? "here" : readOutput();
+// Another tab of this browser changed it.
+window.addEventListener("storage", (event) => {
+  if (event.key === OUTPUT_KEY) output.set(readOutput());
+});
 
-function emitOutput() {
-  outputListeners.forEach((listener) => listener(videoOutput));
-}
-
-if (typeof window !== "undefined") {
-  // Another tab of this browser changed it.
-  window.addEventListener("storage", (event) => {
-    if (event.key !== OUTPUT_KEY) return;
-    videoOutput = readOutput();
-    emitOutput();
-  });
-}
-
-/** setVideoOutput takes "tv" or "here". */
+/** setVideoOutput takes "tv" or "here". In private browsing it holds for this visit. */
 export function setVideoOutput(next) {
   const value = next === "tv" ? "tv" : "here";
-  if (value === videoOutput) return;
-  videoOutput = value;
-  try {
-    window.localStorage.setItem(OUTPUT_KEY, value);
-  } catch {
-    // Private browsing. It holds for this visit.
-  }
-  emitOutput();
+  if (value === output.get()) return;
+  safeSetItem(OUTPUT_KEY, value);
+  output.set(value);
 }
 
 /** useVideoOutput is "tv" or "here". */
-export function useVideoOutput() {
-  const [value, setValue] = useState(videoOutput);
-  useEffect(() => {
-    outputListeners.add(setValue);
-    setValue(videoOutput);
-    return () => {
-      outputListeners.delete(setValue);
-    };
-  }, []);
-  return value;
-}
+export const useVideoOutput = output.use;
 
 // The wallpaper: a picture the TV shows in place of the logo while nothing
 // plays. `status.wallpaper` is when it was chosen, and zero means the logo.
@@ -263,36 +231,14 @@ export function useVideoOutput() {
  * shows: { folder, shuffle, every, random }. `every` is seconds. An empty
  * folder turns it off.
  */
-export function setTvPictures(settings) {
-  return wallpaperRequest("/api/tv/wallpaper/folder", JSON.stringify(settings), "application/json");
-}
+export const setTvPictures = (settings) => post("/api/tv/wallpaper/folder", { json: settings, timeoutMs: 0 });
 
 /** tvWallpaperUrl is the picture the TV shows while idle, for a preview. */
-export function tvWallpaperUrl(stamp) {
-  const query = new URLSearchParams({ v: String(stamp || 0) });
-  const token = getAuthToken();
-  if (token) query.set("token", token);
-  return `${getApiUrl()}/api/tv/wallpaper?${query}`;
-}
-
-async function wallpaperRequest(path, body, type) {
-  const res = await fetch(
-    `${getApiUrl()}${path}`,
-    getFetchOptions({ method: "POST", body, headers: type ? { "Content-Type": type } : undefined })
-  );
-  const answer = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(answer.error || `The device answered ${res.status}`);
-  accept(answer);
-  schedule();
-  return answer;
-}
+export const tvWallpaperUrl = (chosen) => mediaUrl("/api/tv/wallpaper", { v: chosen || 0 });
 
 /** setTvWallpaper takes a JPEG as a Blob. */
-export function setTvWallpaper(picture) {
-  return wallpaperRequest("/api/tv/wallpaper", picture, "image/jpeg");
-}
+export const setTvWallpaper = (picture) =>
+  post("/api/tv/wallpaper", { body: picture, headers: { "Content-Type": "image/jpeg" }, timeoutMs: 0 });
 
 /** resetTvWallpaper puts the logo back. */
-export function resetTvWallpaper() {
-  return wallpaperRequest("/api/tv/wallpaper/reset");
-}
+export const resetTvWallpaper = () => post("/api/tv/wallpaper/reset");

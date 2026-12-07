@@ -1,17 +1,17 @@
-import React, { useState } from "react";
-import { Box, IconButton, Tooltip, Typography } from "@mui/material";
+import React from "react";
+import { Box, IconButton, InputAdornment, TextField, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
-import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
+import { MONO, MUTED } from "../../theme/colors";
+import { CopyButton } from "../common/controls";
 
 // Shared layout for the settings screen: titled sections holding grouped
 // rows, in the style of a phone's settings app.
 
-export const MUTED = "rgba(255, 255, 255, 0.62)";
-
 export function SettingsSection({ title, description, children, action }) {
   return (
-    <Box sx={{ mb: 3, textAlign: "left" }}>
+    <Box sx={{ mb: 3 }}>
       {title ? (
         <Box sx={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 1, mb: 1, px: 0.5 }}>
           <Box sx={{ minWidth: 0 }}>
@@ -86,7 +86,7 @@ export function SettingsRow({ icon, label, detail, children, onClick, selected, 
               color: MUTED,
               lineHeight: 1.4,
               overflowWrap: "anywhere",
-              ...(mono ? { fontFamily: "'Source Code Pro', monospace" } : null),
+              ...(mono ? { fontFamily: MONO } : null),
             }}
           >
             {detail}
@@ -102,15 +102,13 @@ export function SettingsRow({ icon, label, detail, children, onClick, selected, 
 
 // ValueRow shows a fact with a copy button.
 export function ValueRow({ icon, label, value, copy = true }) {
-  const [copied, setCopied] = useState(false);
-  const text = value == null || value === "" ? "" : String(value);
-  const canCopy = copy && Boolean(text) && typeof navigator !== "undefined" && navigator.clipboard;
+  const text = String(value ?? "");
   return (
     <SettingsRow icon={icon} label={label}>
       <Typography
         sx={{
           fontSize: "0.875rem",
-          fontFamily: "'Source Code Pro', monospace",
+          fontFamily: MONO,
           color: text ? "text.primary" : MUTED,
           textAlign: "right",
           overflowWrap: "anywhere",
@@ -119,26 +117,7 @@ export function ValueRow({ icon, label, value, copy = true }) {
       >
         {text || "Unknown"}
       </Typography>
-      {canCopy ? (
-        <Tooltip title={copied ? "Copied" : `Copy ${label.toLowerCase()}`}>
-          <IconButton
-            size="small"
-            aria-label={`Copy ${label}`}
-            onClick={() => {
-              navigator.clipboard.writeText(text).then(
-                () => {
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
-                },
-                () => {}
-              );
-            }}
-            sx={{ color: copied ? "success.main" : MUTED }}
-          >
-            {copied ? <CheckRoundedIcon fontSize="small" /> : <ContentCopyRoundedIcon fontSize="small" />}
-          </IconButton>
-        </Tooltip>
-      ) : null}
+      {copy ? <CopyButton text={text} label={`Copy ${label.toLowerCase()}`} /> : null}
     </SettingsRow>
   );
 }
@@ -153,7 +132,6 @@ export function SettingsNote({ tone = "muted", children }) {
         fontSize: "0.8125rem",
         lineHeight: 1.45,
         color: tone === "error" ? "error.main" : tone === "warning" ? "warning.main" : MUTED,
-        textAlign: "left",
       }}
     >
       {children}
@@ -161,13 +139,34 @@ export function SettingsNote({ tone = "muted", children }) {
   );
 }
 
-export function formatUptime(seconds) {
-  const n = Math.floor(Number(seconds) || 0);
-  if (n <= 0) return "";
-  const days = Math.floor(n / 86400);
-  const hours = Math.floor((n % 86400) / 3600);
-  const minutes = Math.floor((n % 3600) / 60);
-  if (days) return `${days} d ${hours} h`;
-  if (hours) return `${hours} h ${minutes} min`;
-  return `${Math.max(1, minutes)} min`;
+// PasswordField is a password with a button that shows what was typed.
+export function PasswordField({ label, helperText, value, onChange, shown, onToggle, disabled }) {
+  return (
+    <TextField
+      fullWidth
+      size="small"
+      label={label}
+      helperText={helperText}
+      type={shown ? "text" : "password"}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      disabled={disabled}
+      autoComplete="new-password"
+      InputProps={{
+        endAdornment: (
+          <InputAdornment position="end">
+            <IconButton
+              aria-label={shown ? "Hide password" : "Show password"}
+              onClick={onToggle}
+              edge="end"
+              size="small"
+              disabled={disabled}
+            >
+              {shown ? <VisibilityOffIcon /> : <VisibilityIcon />}
+            </IconButton>
+          </InputAdornment>
+        ),
+      }}
+    />
+  );
 }

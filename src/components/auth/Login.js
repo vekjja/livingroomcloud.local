@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { Box, TextField, Button, Alert, CircularProgress } from "@mui/material";
-import { buildApiUrl } from "../../utils/api";
+import { apiRequest } from "../../utils/api";
 import { setAuthToken } from "../../utils/auth";
 import { setRole } from "../../utils/access";
+import { primaryPillSx } from "../common/controls";
 import SettingsModal from "../common/SettingsModal";
 
 const Login = ({ onLoginSuccess }) => {
@@ -16,14 +17,7 @@ const Login = ({ onLoginSuccess }) => {
     setLoading(true);
 
     try {
-      const response = await fetch(buildApiUrl("/api/auth/login"), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ password }),
-      });
-
+      const response = await apiRequest("/api/auth/login", { json: { password } });
       const data = await response.json().catch(() => ({}));
 
       if (response.status === 429) {
@@ -38,14 +32,9 @@ const Login = ({ onLoginSuccess }) => {
       }
 
       setRole(data.role);
-      // If auth is disabled, token will be empty string
-      if (data.token) {
-        setAuthToken(data.token);
-        onLoginSuccess();
-      } else {
-        // Auth is disabled, allow access
-        onLoginSuccess();
-      }
+      // There is no token when the password was turned off in the meantime.
+      if (data.token) setAuthToken(data.token);
+      onLoginSuccess();
     } catch (err) {
       setError(err.message || "Failed to login. Please try again.");
       setLoading(false);
@@ -54,13 +43,11 @@ const Login = ({ onLoginSuccess }) => {
 
   return (
     <SettingsModal
-      open={true}
-      onClose={() => {}} // Prevent closing - user must login
-      disableEscapeKeyDown={true} // Prevent ESC key from closing
+      title="Living Room Cloud"
+      // Nothing closes it but the password.
+      disableEscapeKeyDown
       // Above the toolbar, which is no use before a password is given.
       zIndex={1400}
-      title="Living Room Cloud"
-      maxWidth="sm"
       actions={
         <Button
           type="submit"
@@ -68,8 +55,9 @@ const Login = ({ onLoginSuccess }) => {
           variant="contained"
           disabled={loading}
           fullWidth
+          sx={{ ...primaryPillSx, height: 44 }}
         >
-          {loading ? <CircularProgress size={24} /> : "Login"}
+          {loading ? <CircularProgress size={24} /> : "Sign in"}
         </Button>
       }
     >

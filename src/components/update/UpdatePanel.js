@@ -7,7 +7,9 @@ import React, { useState } from "react";
 import { Box, Button, CircularProgress, LinearProgress, Typography } from "@mui/material";
 import CloudDownloadRoundedIcon from "@mui/icons-material/CloudDownloadRounded";
 import Inventory2RoundedIcon from "@mui/icons-material/Inventory2Rounded";
-import { MUTED, SettingsNote, SettingsRow, SettingsSection } from "../deviceSettings/settingsUi";
+import { MUTED } from "../../theme/colors";
+import { pillSx, primaryPillSx, scrollbarSx } from "../common/controls";
+import { SettingsNote, SettingsRow, SettingsSection } from "../deviceSettings/settingsUi";
 import { notify } from "../../utils/notify";
 import {
   checkForUpdate,
@@ -18,8 +20,6 @@ import {
   useUpdateStatus,
 } from "../../utils/update";
 
-const pillSx = { textTransform: "none", borderRadius: 5, px: 2, boxShadow: "none", whiteSpace: "nowrap" };
-const primarySx = { ...pillSx, color: "#000", fontWeight: 700 };
 const quietSx = { ...pillSx, borderColor: "rgba(255,255,255,0.25)", color: "text.primary" };
 
 const INSTALL_STEPS = {
@@ -39,7 +39,7 @@ function ProgressRow({ label, value, detail }) {
   const known = typeof value === "number";
   const percent = known ? Math.round(Math.max(0, Math.min(1, value)) * 100) : null;
   return (
-    <Box sx={{ px: 2, py: 1.5, textAlign: "left" }}>
+    <Box sx={{ px: 2, py: 1.5 }}>
       <Box sx={{ display: "flex", justifyContent: "space-between", gap: 2, mb: 0.75 }}>
         <Typography sx={{ fontSize: "0.8125rem" }}>{label}</Typography>
         {known ? (
@@ -63,11 +63,11 @@ function ProgressRow({ label, value, detail }) {
   );
 }
 
-export function ReleaseNotes({ notes }) {
+function ReleaseNotes({ notes }) {
   const lines = releaseNoteLines(notes);
   if (!lines.length) return null;
   return (
-    <Box sx={{ px: 2, py: 1.5, maxHeight: 180, overflowY: "auto", textAlign: "left" }}>
+    <Box sx={{ px: 2, py: 1.5, maxHeight: 180, overflowY: "auto", ...scrollbarSx }}>
       {lines.map((line, index) =>
         line.heading ? (
           <Typography key={index} sx={{ fontSize: "0.8125rem", fontWeight: 700, mt: index ? 1 : 0, mb: 0.25 }}>
@@ -138,12 +138,10 @@ export default function UpdatePanel({ installButton = true }) {
   const checking = Boolean(status?.checking) || starting === "check";
   let appAction = null;
   if (status && !installing) {
-    if (status.canInstall && !installButton) {
+    if (status.canInstall) {
       // The popup has its own "Update now" under the panel.
-      appAction = null;
-    } else if (status.canInstall) {
-      appAction = (
-        <Button variant="contained" size="small" onClick={run("install", installUpdate)} disabled={Boolean(starting)} sx={primarySx}>
+      appAction = installButton && (
+        <Button variant="contained" size="small" onClick={run("install", installUpdate)} disabled={Boolean(starting)} sx={primaryPillSx}>
           Update and restart
         </Button>
       );

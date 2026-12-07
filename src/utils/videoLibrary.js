@@ -1,120 +1,91 @@
 // The server converts videos the browser cannot play. These calls list that
 // queue and build the stream URL for a video that is ready.
 
-import { getApiUrl, getFetchOptions } from "./api";
+import { apiJson, apiRequest, getApiUrl, mediaUrl } from "./api";
+import { createLive } from "./live";
 import { safeGetItem, safeSetItem } from "./storage";
-import { getAuthToken } from "./auth";
 import { noteLibraryPositions } from "./watchProgress";
 
-// The library, the player, and the toolbar each ask for this list every few
-// seconds. Callers asking at the same moment share one request. The request
-// carries the tag of the list already in hand, and the server answers 304
-// with no body while nothing has changed, so the polling stays off the link
-// a video is playing over. Callers share the returned object and must not
-// change it.
+// The list is asked for every few seconds. The request carries the tag of
+// the list already in hand, and the server answers 304 with no body while
+// nothing has changed, so the polling stays off the link a video is playing
+// over. The same list is then the same object, which renders nothing.
+// Everybody shares it and must not change it.
 let listed = null;
-let listFlight = null;
+
+// In a new list, most videos are as they were. Those keep the object they
+// had, and so does the list of the ready ones when none of them changed, so
+// a conversion's progress draws nothing in the library.
+let known = new Map();
+
+function keepKnown(items) {
+  const next = new Map();
+  const kept = items.map((item) => {
+    const text = JSON.stringify(item);
+    const before = known.get(item.path);
+    const entry = before?.text === text ? before : { text, item };
+    next.set(item.path, entry);
+    return entry.item;
+  });
+  known = next;
+  return kept;
+}
+
+function readyOf(items) {
+  const ready = items.filter((item) => item.status === "ready");
+  const before = listed?.list.ready;
+  return before?.length === ready.length && ready.every((item, i) => item === before[i]) ? before : ready;
+}
 
 async function askForVideos() {
-  const url = `${getApiUrl()}/api/videos`;
-  const options = getFetchOptions();
-  const known = listed && listed.url === url && listed.tag ? listed : null;
-  if (known) options.headers["If-None-Match"] = known.tag;
   const askedAt = performance.now();
-  const res = await fetch(url, options);
-  if (res.status === 304 && known) {
-    noteLibraryPositions(known.list.items, askedAt);
-    return known.list;
+  const res = await apiRequest("/api/videos", {
+    timeoutMs: 20000,
+    headers: listed?.tag ? { "If-None-Match": listed.tag } : undefined,
+  });
+  if (res.status !== 304 || !listed) {
+    if (!res.ok) throw new Error(`Could not list videos (${res.status})`);
+    const body = await res.json();
+    const items = keepKnown(Array.isArray(body?.items) ? body.items : []);
+    listed = { tag: res.headers.get("ETag") || "", list: { items, ready: readyOf(items), ffmpeg: Boolean(body?.ffmpeg) } };
   }
-  if (!res.ok) throw new Error(`Could not list videos (${res.status})`);
-  const body = await res.json();
-  const list = { items: Array.isArray(body?.items) ? body.items : [], ffmpeg: Boolean(body?.ffmpeg) };
-  listed = { url, tag: res.headers.get("ETag") || "", list };
-  noteLibraryPositions(list.items, askedAt);
-  return list;
+  noteLibraryPositions(listed.list.items, askedAt);
+  return listed.list;
 }
 
-export function fetchVideos() {
-  if (listFlight) return listFlight;
-  const flight = askForVideos();
-  const done = () => {
-    if (listFlight === flight) listFlight = null;
-  };
-  listFlight = flight;
-  flight.then(done, done);
-  return flight;
-}
+/**
+ * The library: { items, ready, ffmpeg }. `items` is every video and `ready`
+ * the ones that can be watched. The toolbar, the library, the player and the
+ * conversions all watch this one list.
+ */
+export const liveVideos = createLive(askForVideos);
+
+// These are work on the device's disk, and some ask the internet about a
+// title, so they take as long as they take.
+const post = (action, query, fallback) =>
+  apiJson(`/api/videos/${action}`, { method: "POST", query, fallback, timeoutMs: 0 });
 
 export async function renameVideo(path, title, year) {
-  const query = new URLSearchParams({ path, title, year: String(year || "") });
-  const res = await fetch(
-    `${getApiUrl()}/api/videos/rename?${query}`,
-    getFetchOptions({ method: "POST" })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not rename the video");
+  const body = await post("rename", { path, title, year }, "Could not rename the video");
   return body.path || path;
 }
 
 export async function refreshVideoMetadata(path, title, year) {
-  const query = new URLSearchParams({ path, title, year: String(year || "") });
-  const res = await fetch(
-    `${getApiUrl()}/api/videos/metadata?${query}`,
-    getFetchOptions({ method: "POST" })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not update the metadata");
+  const body = await post("metadata", { path, title, year }, "Could not update the metadata");
   return body.path || path;
 }
 
-export async function renameVideoGroup(title, season, name, year) {
-  const query = new URLSearchParams({
-    title,
-    season: String(season || 0),
-    name,
-    year: String(year || ""),
-  });
-  const res = await fetch(
-    `${getApiUrl()}/api/videos/group/rename?${query}`,
-    getFetchOptions({ method: "POST" })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not rename the show");
-}
+// A group is a show, or one season of it when `season` is above zero.
+export const renameVideoGroup = (title, season, name, year) =>
+  post("group/rename", { title, season: season || 0, name, year }, "Could not rename the show");
 
-export async function refreshVideoGroup(title, season, year) {
-  const query = new URLSearchParams({
-    title,
-    season: String(season || 0),
-    year: String(year || ""),
-  });
-  const res = await fetch(
-    `${getApiUrl()}/api/videos/group/metadata?${query}`,
-    getFetchOptions({ method: "POST" })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not update the metadata");
-}
+export const refreshVideoGroup = (title, season, year) =>
+  post("group/metadata", { title, season: season || 0, year }, "Could not update the metadata");
 
-export async function deleteVideoGroup(title, season) {
-  const query = new URLSearchParams({ title, season: String(season || 0) });
-  const res = await fetch(
-    `${getApiUrl()}/api/videos/group/delete?${query}`,
-    getFetchOptions({ method: "POST" })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not delete the videos");
-}
+export const deleteVideoGroup = (title, season) =>
+  post("group/delete", { title, season: season || 0 }, "Could not delete the videos");
 
-export async function deleteVideo(path) {
-  const query = new URLSearchParams({ path });
-  const res = await fetch(
-    `${getApiUrl()}/api/videos/delete?${query}`,
-    getFetchOptions({ method: "POST" })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not delete the video");
-}
+export const deleteVideo = (path) => post("delete", { path }, "Could not delete the video");
 
 // Whether a conversion keeps the file as it arrived, beside the MP4, for the
 // TV to play. The last choice made in this browser is offered again.
@@ -128,10 +99,6 @@ export function rememberKeepOriginal(keep) {
   safeSetItem(KEEP_KEY, keep ? "1" : "0");
 }
 
-// convertVideo asks the device to convert a video that is in the library as
-// it arrived, so a browser can play it. With `keep` the original stays
-// beside the MP4. It answers with the path the video will have when that is
-// done.
 // The server names each thing a conversion does in a log's terms, such as
 // "MKV to MP4" or "AC-3 audio to AAC". These say the same in everyday words.
 const DOLBY_SOUND = new Set(["AC-3", "E-AC-3", "TrueHD"]);
@@ -164,88 +131,38 @@ export function changesSentence(changes) {
   return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 }
 
+// convertVideo asks the device to convert a video that is in the library as
+// it arrived, so a browser can play it. With `keep` the original stays
+// beside the MP4. It answers with the path the video will have when that is
+// done.
 export async function convertVideo(path, keep = false) {
-  const query = new URLSearchParams({ path });
-  if (keep) query.set("keep", "1");
-  const res = await fetch(
-    `${getApiUrl()}/api/videos/convert?${query}`,
-    getFetchOptions({ method: "POST" })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `Could not convert (${res.status})`);
+  const body = await post("convert", { path, keep: keep ? 1 : "" }, "Could not convert the video");
   return body.path || path;
 }
 
-export async function retryVideo(path) {
-  const query = new URLSearchParams({ path });
-  const res = await fetch(
-    `${getApiUrl()}/api/videos/retry?${query}`,
-    getFetchOptions({ method: "POST" })
-  );
-  if (!res.ok) throw new Error(`Could not retry (${res.status})`);
-}
-
-export async function pauseVideo(path) {
-  return controlConversion(path, "pause");
-}
-
-export async function resumeVideo(path) {
-  return controlConversion(path, "resume");
-}
+export const retryVideo = (path) => post("retry", { path }, "Could not retry");
+export const pauseVideo = (path) => post("pause", { path }, "Could not pause");
+export const resumeVideo = (path) => post("resume", { path }, "Could not resume");
 
 // direction is "up", "down", or "top", or "before" to put the video right
 // ahead of the one at the path `before` (last when that is empty).
-export async function prioritizeVideo(path, direction, before = "") {
-  const query = new URLSearchParams({ path, direction });
-  if (direction === "before") query.set("before", before);
-  const res = await fetch(
-    `${getApiUrl()}/api/videos/priority?${query}`,
-    getFetchOptions({ method: "POST" })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not change the conversion order");
-}
+export const prioritizeVideo = (path, direction, before = "") =>
+  post("priority", { path, direction, before }, "Could not change the conversion order");
 
-async function controlConversion(path, action) {
-  const query = new URLSearchParams({ path });
-  const res = await fetch(
-    `${getApiUrl()}/api/videos/${action}?${query}`,
-    getFetchOptions({ method: "POST" })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `Could not ${action}`);
-}
+export const videoPosterUrl = (path) => mediaUrl("/api/videos/poster", { path });
 
-// A <video> element cannot send headers, so the token rides in the query.
-export function videoPosterUrl(path) {
-  const query = new URLSearchParams({ path });
-  const token = getAuthToken();
-  if (token) query.set("token", token);
-  return `${getApiUrl()}/api/videos/poster?${query}`;
-}
+// The size is part of a stream's address so a replaced file is not played
+// from an old cached copy. The same file keeps one address, and the browser
+// can reuse the index it already stored.
+const sizeTag = (size) => (Number(size) > 0 ? size : "");
 
-export function videoStreamUrl(path, audio = 0, size = 0) {
-  const query = new URLSearchParams({ path });
-  if (Number(audio) > 0) query.set("audio", String(audio));
-  // The size is part of the address so a replaced file is not played from
-  // an old cached copy. The same file keeps one address, and the browser
-  // can reuse the index it already stored.
-  if (Number(size) > 0) query.set("v", String(size));
-  const token = getAuthToken();
-  if (token) query.set("token", token);
-  return `${getApiUrl()}/api/videos/stream?${query}`;
-}
+export const videoStreamUrl = (path, audio = 0, size = 0) =>
+  mediaUrl("/api/videos/stream", { path, audio: Number(audio) > 0 ? audio : "", v: sizeTag(size) });
 
 // videoOriginalUrl is the file a video arrived as, for a browser that plays
-// it without its being converted. The size keeps a replaced file from being
-// played from an old cached copy.
-export function videoOriginalUrl(path, size = 0) {
-  const query = new URLSearchParams({ path, original: "1" });
-  if (Number(size) > 0) query.set("v", String(size));
-  const token = getAuthToken();
-  if (token) query.set("token", token);
-  return `${getApiUrl()}/api/videos/stream?${query}`;
-}
+// it without its being converted.
+export const videoOriginalUrl = (path, size = 0) =>
+  mediaUrl("/api/videos/stream", { path, original: 1, v: sizeTag(size) });
 
 // videoRepackageUrl is a video that has not been converted, repackaged by
 // the device as it is read, from `seconds` in and with the audio track at
@@ -259,21 +176,14 @@ export function videoRepackageUrl(path, seconds = 0, audio = -1) {
   return `${getApiUrl()}/api/videos/repackage?${query}`;
 }
 
-export async function switchVideoAudio(path, audio) {
-  const query = new URLSearchParams({ path, audio: String(audio) });
-  const res = await fetch(
-    `${getApiUrl()}/api/videos/audio?${query}`,
-    getFetchOptions({ method: "POST" })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not switch the audio");
-}
+export const switchVideoAudio = (path, audio) => post("audio", { path, audio }, "Could not switch the audio");
 
 export async function fetchVideoTracks(path) {
-  const query = new URLSearchParams({ path });
-  const res = await fetch(`${getApiUrl()}/api/videos/tracks?${query}`, getFetchOptions());
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not read the tracks");
+  const body = await apiJson("/api/videos/tracks", {
+    query: { path },
+    fallback: "Could not read the tracks",
+    timeoutMs: 0,
+  });
   return {
     audios: Array.isArray(body?.audios) ? body.audios : [],
     subs: Array.isArray(body?.subs) ? body.subs : [],
@@ -286,17 +196,7 @@ export async function fetchVideoTracks(path) {
   };
 }
 
-export function videoSubtitleUrl(path, index) {
-  const query = new URLSearchParams({ path, index: String(index) });
-  const token = getAuthToken();
-  if (token) query.set("token", token);
-  return `${getApiUrl()}/api/videos/subtitles?${query}`;
-}
-
-export function underRoot(item, root) {
-  const base = String(root || "").replace(/\/+$/, "").toLowerCase();
-  return !base || String(item?.path || "").toLowerCase().startsWith(`${base}/`);
-}
+export const videoSubtitleUrl = (path, index) => mediaUrl("/api/videos/subtitles", { path, index });
 
 export function episodeCode(file) {
   const season = Number(file?.season) || 0;

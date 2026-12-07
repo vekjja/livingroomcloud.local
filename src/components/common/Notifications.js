@@ -73,6 +73,12 @@ function Note({ note, onDone }) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      // These follow the finger, so they are not worth a class each.
+      style={{
+        transform: `translateX(${dragX}px)${leaving ? " translateY(8px) scale(0.98)" : ""}`,
+        opacity: leaving ? 0 : 1 - Math.min(0.6, Math.abs(dragX) / 300),
+        transition: dragRef.current ? "none" : `opacity ${LEAVE_MS}ms ease, transform ${LEAVE_MS}ms ease`,
+      }}
       sx={(theme) => {
         const color = theme.palette[tone.palette].main;
         return {
@@ -87,24 +93,17 @@ function Note({ note, onDone }) {
           p: 1.25,
           pr: 0.75,
           borderRadius: 3,
-          textAlign: "left",
           color: "text.primary",
           bgcolor: "rgba(28, 30, 32, 0.92)",
           backdropFilter: "blur(14px) saturate(1.4)",
           border: `1px solid ${alpha(color, 0.35)}`,
           boxShadow: `0 12px 32px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.04) inset`,
           touchAction: "pan-y",
-          transform: `translateX(${dragX}px)`,
-          opacity: leaving ? 0 : 1 - Math.min(0.6, Math.abs(dragX) / 300),
-          transition: dragRef.current
-            ? "none"
-            : `opacity ${LEAVE_MS}ms ease, transform ${LEAVE_MS}ms ease`,
           animation: "noteIn 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2)",
           "@keyframes noteIn": {
             from: { opacity: 0, transform: "translateY(16px) scale(0.97)" },
             to: { opacity: 1, transform: "translateY(0) scale(1)" },
           },
-          ...(leaving ? { transform: `translateX(${dragX}px) translateY(8px) scale(0.98)` } : null),
         };
       }}
     >
@@ -161,7 +160,7 @@ function Note({ note, onDone }) {
               note.action.onClick();
               setLeaving(true);
             }}
-            sx={{ mt: 0.5, ml: -0.75, textTransform: "none", fontWeight: 700, color: `${tone.palette}.main` }}
+            sx={{ mt: 0.5, ml: -0.75, fontWeight: 700, color: `${tone.palette}.main` }}
           >
             {note.action.label}
           </Button>

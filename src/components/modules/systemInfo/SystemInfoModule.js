@@ -1,205 +1,24 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Box, LinearProgress, Typography, useTheme } from "@mui/material";
+import { Box, Typography, useTheme } from "@mui/material";
 import CloudCircleIcon from "@mui/icons-material/CloudCircle";
+import LeakAddIcon from "@mui/icons-material/LeakAdd";
+import MemoryIcon from "@mui/icons-material/Memory";
+import SpeedIcon from "@mui/icons-material/Speed";
+import StorageIcon from "@mui/icons-material/Storage";
 import Module from "../Module";
-import InfoCard from "../../common/InfoCard";
-import InfoRow from "../../common/InfoRow";
-import { SECTIONS } from "../../common/SectionTitle";
-import { bannerTitle, bytesToHumanReadable } from "../../../utils/format";
-import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
-
-const usageCaptionSx = {
-  fontSize: "clamp(0.75rem, calc(0.8rem * var(--module-scale, 1)), 0.9rem)",
-  lineHeight: 1.35,
-  fontWeight: 600,
-  letterSpacing: 0.4,
-  textTransform: "uppercase",
-};
-
-function UsageBar({ label, percent }) {
-  const value = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0;
-  return (
-    <Box>
-      <Box sx={{ display: "flex", justifyContent: "space-between", mb: 0.5 }}>
-        <Typography variant="caption" color="text.secondary" sx={usageCaptionSx}>
-          {label}
-        </Typography>
-        <Typography variant="caption" color="text.secondary" sx={usageCaptionSx}>
-          {value.toFixed(1)}%
-        </Typography>
-      </Box>
-      <LinearProgress
-        variant="determinate"
-        value={value}
-        sx={{
-          "&&": {
-            height: 8,
-            minHeight: 8,
-            maxHeight: 8,
-          },
-          borderRadius: 1,
-          backgroundColor: "background.paper",
-          "& .MuiLinearProgress-bar": {
-            height: 8,
-            borderRadius: 1,
-            backgroundColor: "primary.main",
-          },
-        }}
-      />
-    </Box>
-  );
-}
-
-function EmptyNote({ children }) {
-  return (
-    <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>
-      {children}
-    </Typography>
-  );
-}
-
-const panelSx = {
-  width: "100%",
-  maxWidth: "100%",
-  boxSizing: "border-box",
-  minWidth: 0,
-  flex: "0 0 auto",
-  display: "flex",
-  flexDirection: "column",
-  justifyContent: "flex-start",
-  gap: "calc(12px * var(--module-scale, 1))",
-  p: "calc(12px * var(--module-scale, 1))",
-  backgroundColor: "action.hover",
-  borderRadius: 1,
-};
-
-function InfoPanel({ label, minBlock = false, children }) {
-  return (
-    <Box data-min-block={minBlock ? "" : undefined} sx={panelSx}>
-      {label ? (
-        <Typography color="text.secondary" sx={usageCaptionSx}>
-          {label}
-        </Typography>
-      ) : null}
-      {children}
-    </Box>
-  );
-}
-
-function CpuBody({ deviceInfo }) {
-  const cores = Number(deviceInfo?.cpu_cores) || 0;
-  if (!cores) return <EmptyNote>No CPU information available</EmptyNote>;
-  const load = [deviceInfo?.load1, deviceInfo?.load5, deviceInfo?.load15]
-    .map((n) => (Number.isFinite(Number(n)) ? Number(n).toFixed(2) : "0.00"))
-    .join("  ");
-  return (
-    <InfoPanel>
-      <UsageBar label="Usage" percent={Number(deviceInfo?.cpu_percent) || 0} />
-      <InfoRow inline label="Cores:" value={String(cores)} />
-      <InfoRow inline label="Load:" value={load} />
-    </InfoPanel>
-  );
-}
-
-function MemoryBody({ deviceInfo }) {
-  const free = deviceInfo?.memory_free;
-  const total = deviceInfo?.memory_total;
-  const used = deviceInfo?.memory_used;
-  const ready = free !== undefined && total && used !== undefined;
-  if (!ready) return <EmptyNote>No memory information available</EmptyNote>;
-  return <Volume total={total} used={used} />;
-}
-
-const networkValueSize = "clamp(0.875rem, calc(0.95rem * var(--module-scale, 1)), 1.05rem)";
-
-function NetworkBody({ deviceInfo, config }) {
-  return (
-    <InfoPanel>
-      <InfoRow
-        inline
-        valueSize={networkValueSize}
-        label="Device Name:"
-        value={config?.deviceName || "Living Room Cloud"}
-      />
-      <InfoRow
-        inline
-        valueSize={networkValueSize}
-        label="Hostname:"
-        value={deviceInfo?.hostname || "N/A"}
-      />
-      <InfoRow
-        inline
-        valueSize={networkValueSize}
-        label="mDNS Hostname:"
-        value={deviceInfo?.mdns || "N/A"}
-      />
-      <InfoRow
-        inline
-        valueSize={networkValueSize}
-        label="IP Address:"
-        value={deviceInfo?.ip || "N/A"}
-      />
-      <InfoRow
-        inline
-        valueSize={networkValueSize}
-        label="MAC Address:"
-        value={deviceInfo?.mac || "N/A"}
-      />
-    </InfoPanel>
-  );
-}
-
-function Volume({
-  label,
-  total,
-  used,
-  minBlock = false,
-  fields = ["total", "used", "free"],
-}) {
-  const free = total - used;
-  const percent = total > 0 ? (used / total) * 100 : 0;
-  const rows = {
-    total: ["Total:", total],
-    used: ["Used:", used],
-    free: ["Free:", free],
-  };
-  return (
-    <InfoPanel label={label} minBlock={minBlock}>
-      {fields.map((key) => (
-        <InfoRow
-          key={key}
-          inline
-          label={rows[key][0]}
-          value={bytesToHumanReadable(rows[key][1])}
-        />
-      ))}
-      <UsageBar label="Usage" percent={percent} />
-    </InfoPanel>
-  );
-}
+import { MUTED } from "../../../theme/colors";
+import { bannerTitle, bytesToHumanReadable, formatUptime } from "../../../utils/format";
+import { scrollbarSx } from "../../common/controls";
 
 function shareOf(used, total) {
   if (!total) return 0;
   return Math.max(0, Math.min(100, (used / total) * 100));
 }
 
-const MUTED = "rgba(255, 255, 255, 0.62)";
-
 function rateLabel(bytesPerSecond) {
   const n = Number(bytesPerSecond);
   if (!Number.isFinite(n) || n <= 0) return "0 B/s";
   return `${bytesToHumanReadable(n)}/s`;
-}
-
-function uptimeLabel(seconds) {
-  const n = Math.floor(Number(seconds) || 0);
-  if (n <= 0) return "";
-  const days = Math.floor(n / 86400);
-  const hours = Math.floor((n % 86400) / 3600);
-  const minutes = Math.floor((n % 3600) / 60);
-  if (days) return `${days} d ${hours} h`;
-  if (hours) return `${hours} h ${minutes} min`;
-  return `${Math.max(1, minutes)} min`;
 }
 
 // Usage color: the theme's primary until it gets full.
@@ -215,7 +34,6 @@ const tileSx = {
   border: "1px solid rgba(255,255,255,0.06)",
   p: 1.5,
   minWidth: 0,
-  textAlign: "left",
 };
 
 function TileLabel({ icon: Icon, children, right }) {
@@ -303,7 +121,7 @@ function smoothPath(points) {
   return d;
 }
 
-function NetworkTile({ deviceInfo, grow }) {
+function NetworkTile({ deviceInfo }) {
   const theme = useTheme();
   const boxRef = useRef(null);
   const [size, setSize] = useState({ w: 320, h: 110 });
@@ -370,13 +188,13 @@ function NetworkTile({ deviceInfo, grow }) {
     // The tile takes the spare height but never shrinks below its own
     // contents. A narrow card stacks the two readings, and a tile squeezed
     // smaller than that pushed the chart out over the storage bar.
-    <Box sx={{ ...tileSx, display: "flex", flexDirection: "column", gap: 1, flex: grow ? "1 0 auto" : "0 0 auto", overflow: "hidden" }}>
-      <TileLabel icon={SECTIONS.network.icon}>Network</TileLabel>
+    <Box sx={{ ...tileSx, display: "flex", flexDirection: "column", gap: 1, flex: "1 0 auto", overflow: "hidden" }}>
+      <TileLabel icon={LeakAddIcon}>Network</TileLabel>
       <Box sx={{ display: "flex", columnGap: 3, rowGap: 0.75, flexWrap: "wrap", flex: "0 0 auto" }}>
         {legend(downColor, "Download", latest.down, peakDown)}
         {legend(upColor, "Upload", latest.up, peakUp)}
       </Box>
-      <Box ref={boxRef} sx={{ position: "relative", flex: grow ? "1 0 72px" : "0 0 auto", height: grow ? "auto" : 96, minHeight: 60, mx: -0.5 }}>
+      <Box ref={boxRef} sx={{ position: "relative", flex: "1 0 96px", mx: -0.5 }}>
         <svg width={w} height={h} style={{ position: "absolute", inset: 0, display: "block", overflow: "visible" }} aria-hidden="true">
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -400,7 +218,7 @@ function StorageTile({ disks }) {
   const theme = useTheme();
   return (
     <Box sx={{ ...tileSx, display: "flex", flexDirection: "column", gap: 1.25, flex: "0 0 auto" }}>
-      <TileLabel icon={SECTIONS.storage.icon}>Storage</TileLabel>
+      <TileLabel icon={StorageIcon}>Storage</TileLabel>
       {disks.length === 0 ? (
         <Typography sx={{ fontSize: "0.8125rem", color: MUTED }}>No disks available</Typography>
       ) : (
@@ -421,7 +239,7 @@ function StorageTile({ disks }) {
                 </Typography>
               </Box>
               <Box sx={{ height: 8, borderRadius: 4, bgcolor: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
-                <Box sx={{ width: `${percent}%`, height: "100%", borderRadius: 4, bgcolor: color, transition: "width 600ms ease" }} />
+                <Box style={{ width: `${percent}%` }} sx={{ height: "100%", borderRadius: 4, bgcolor: color, transition: "width 600ms ease" }} />
               </Box>
             </Box>
           );
@@ -431,34 +249,20 @@ function StorageTile({ disks }) {
   );
 }
 
-function SystemBody({ deviceInfo, config, bound = false, grow = false }) {
-  if (!deviceInfo) return <EmptyNote>Waiting for this computer</EmptyNote>;
+function SystemBody({ deviceInfo, deviceName }) {
   const cpu = Number(deviceInfo.cpu_percent) || 0;
   const cores = Number(deviceInfo.cpu_cores) || 0;
   const total = Number(deviceInfo.memory_total) || 0;
   const used = Number(deviceInfo.memory_used) || 0;
   const disks = Array.isArray(deviceInfo.disks) ? deviceInfo.disks : [];
-  const name = bannerTitle(config?.deviceName || deviceInfo.hostname || "Living Room Cloud");
-  const uptime = uptimeLabel(deviceInfo.uptime);
+  const name = bannerTitle(deviceName || deviceInfo.hostname || "Living Room Cloud");
+  const uptime = formatUptime(deviceInfo.uptime);
   const busyCores = cores ? ((cpu / 100) * cores).toFixed(1) : "";
   const load = Number.isFinite(Number(deviceInfo.load1)) && deviceInfo.load1 != null ? Number(deviceInfo.load1).toFixed(2) : "";
-  const stretch = bound || grow;
 
   return (
-    <Box
-      sx={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 1.25,
-        width: "100%",
-        minWidth: 0,
-        flex: stretch ? "1 1 auto" : "0 0 auto",
-        height: stretch ? "100%" : "auto",
-        minHeight: 0,
-        overflow: stretch ? "auto" : "visible",
-      }}
-    >
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0, flexWrap: "wrap", textAlign: "left", flex: "0 0 auto" }}>
+    <>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0, flexWrap: "wrap", flex: "0 0 auto" }}>
         <Typography sx={{ fontSize: "1rem", fontWeight: 700, minWidth: 0 }} noWrap>
           {name}
         </Typography>
@@ -469,133 +273,40 @@ function SystemBody({ deviceInfo, config, bound = false, grow = false }) {
       </Box>
       <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))", gap: 1.25, flex: "0 0 auto" }}>
         <UsageTile
-          icon={SECTIONS.cpu.icon}
+          icon={SpeedIcon}
           label="CPU"
           value={cpu}
           primary={cores ? `${busyCores} of ${cores} cores` : "Processor"}
           secondary={load ? `Load ${load}` : ""}
         />
         <UsageTile
-          icon={SECTIONS.memory.icon}
+          icon={MemoryIcon}
           label="Memory"
           value={shareOf(used, total)}
           primary={total ? `${bytesToHumanReadable(used)} used` : "Memory"}
           secondary={total ? `of ${bytesToHumanReadable(total)}` : ""}
         />
       </Box>
-      <NetworkTile deviceInfo={deviceInfo} grow={stretch} />
+      <NetworkTile deviceInfo={deviceInfo} />
       <StorageTile disks={disks} />
-    </Box>
+    </>
   );
 }
 
-function StorageBody({ deviceInfo }) {
-  const disks = Array.isArray(deviceInfo?.disks) ? deviceInfo.disks : [];
-  if (disks.length === 0) {
-    return <EmptyNote>No disks available</EmptyNote>;
-  }
+/**
+ * The System window: how busy the device is. It opens as tall as what it
+ * shows. Made taller, the network chart takes the room.
+ */
+export default function SystemInfoModule({ module, deviceInfo, deviceName, deviceOnline }) {
   return (
-    <Box
-      sx={{
-        width: "100%",
-        maxWidth: "100%",
-        boxSizing: "border-box",
-        minWidth: 0,
-        flex: "1 1 auto",
-        minHeight: 0,
-        overflow: "auto",
-        ...moduleScrollbarSx,
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "safe center",
-        gap: "calc(12px * var(--module-scale, 1))",
-      }}
-    >
-      {disks.map((disk, index) => (
-        <Volume
-          key={disk.id || disk.mount || disk.name}
-          minBlock={index === 0}
-          label={disk.name || disk.mount || "Disk"}
-          total={disk.total}
-          used={disk.used}
-          fields={["used", "free", "total"]}
-        />
-      ))}
-    </Box>
-  );
-}
-
-export default function SystemInfoModule({
-  module,
-  config,
-  deviceInfo,
-  deviceOnline = true,
-  onDelete,
-  onUpdate,
-}) {
-  const info = module?.info;
-  const section = SECTIONS[info];
-  const title = section?.title || "System Info";
-  const customSize = module?.size === "custom" && Number(module.width) > 0;
-  const customHeight = module?.size === "custom" && Number(module.height) > 0;
-  const grow = customHeight || Boolean(module?.maximized);
-
-  let body = <EmptyNote>Unknown system info</EmptyNote>;
-  if (!deviceInfo && deviceOnline) {
-    body = <EmptyNote>Waiting for device info</EmptyNote>;
-  } else if (info === "cpu") {
-    body = <CpuBody deviceInfo={deviceInfo} />;
-  } else if (info === "memory") {
-    body = <MemoryBody deviceInfo={deviceInfo} />;
-  } else if (info === "network") {
-    body = <NetworkBody deviceInfo={deviceInfo} config={config} />;
-  } else if (info === "storage") {
-    body = <StorageBody deviceInfo={deviceInfo} />;
-  } else if (info === "system") {
-    body = <SystemBody deviceInfo={deviceInfo} config={config} grow={grow} />;
-  }
-
-  const Frame = Module;
-  const frameProps = {
-        moduleConfig: module,
-        online: deviceOnline,
-        onDelete: () => onDelete(module.key),
-        deletePlacement: "start",
-        onResize: (size) => onUpdate?.(module.key, resizedModule(size)),
-        onToggleWide: () => onUpdate?.(module.key, { maximized: !module.maximized }),
-        sx: {
-          ...(customSize
-            ? null
-            : {
-                width: "calc(100% - 20px)",
-                maxWidth: "calc(100% - 20px)",
-                minWidth: 0,
-              }),
-          ...(module?.size === "custom" && Number(module.height) > 0
-            ? null
-            : { height: "auto", minHeight: 0, maxHeight: "none" }),
-          boxSizing: "border-box",
-          "& > .MuiCardContent-root": {
-            minHeight: "auto",
-          },
-        },
-      };
-
-  return (
-    <Frame {...frameProps}>
-      <InfoCard
-        embedded
-        fluid
-        scale
-        fit={info === "system" && !grow}
-        center={info !== "system"}
-        hug={info !== "storage" && info !== "system"}
-        minHeight="auto"
-        title={title}
-        icon={section?.icon}
-      >
-        {body}
-      </InfoCard>
-    </Frame>
+    <Module module={module} online={deviceOnline} bodySx={{ gap: 1.25, overflowY: "auto", ...scrollbarSx }}>
+      {deviceInfo ? (
+        <SystemBody deviceInfo={deviceInfo} deviceName={deviceName} />
+      ) : (
+        <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>
+          Waiting for the device
+        </Typography>
+      )}
+    </Module>
   );
 }
