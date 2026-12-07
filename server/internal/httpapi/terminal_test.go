@@ -146,6 +146,9 @@ func TestTerminalRunsAShellForAnAdmin(t *testing.T) {
 	printed(t, conn, "sum-42")
 	printed(t, conn, "20 90")
 	tell(t, conn, terminalMessage{Type: "resize", Cols: 100, Rows: 33})
+	// The shell can undo a resize as it shows its prompt. It is put back
+	// within this time: see terminal.Session.Resize.
+	time.Sleep(150 * time.Millisecond)
 	typeIn(t, conn, "stty size\n")
 	printed(t, conn, "33 100")
 

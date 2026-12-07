@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -50,6 +51,7 @@ func TestAShellRunsWhatIsTyped(t *testing.T) {
 	_ = s.Write([]byte("stty size\n"))
 	until(t, st, "30 100")
 	s.Resize(120, 40)
+	time.Sleep(2 * resizeChecks[0])
 	_ = s.Write([]byte("stty size\n"))
 	until(t, st, "40 120")
 
@@ -120,8 +122,23 @@ func TestComingBackToAShell(t *testing.T) {
 	}
 }
 
+// Shells differ in what they do when they are hung up on, and sh is not the
+// same one everywhere, so this is tried with each that is here.
 func TestAShellNobodyWatchesIsEnded(t *testing.T) {
+	for _, shell := range []string{"/bin/sh", "/bin/bash", "/bin/dash"} {
+		if _, err := os.Stat(shell); err != nil {
+			continue
+		}
+		t.Run(filepath.Base(shell), func(t *testing.T) {
+			t.Parallel()
+			testNobodyWatches(t, shell)
+		})
+	}
+}
+
+func testNobodyWatches(t *testing.T, shell string) {
 	m := manager(t)
+	m.Shell = shell
 	m.Linger = 300 * time.Millisecond
 	dir := t.TempDir()
 	mark := filepath.Join(dir, "hup")
@@ -131,7 +148,9 @@ func TestAShellNobodyWatchesIsEnded(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := s.Watch()
-	_ = s.Write([]byte("trap 'touch " + mark + "' HUP; echo ready-$((3+3))\n"))
+	// It waits in a command and not at its prompt. Some shells, such as the
+	// sh of Debian, only get to a trap once they are past the prompt.
+	_ = s.Write([]byte("trap 'touch " + mark + "; exit' HUP; echo ready-$((3+3)); while :; do sleep 1 & wait; done\n"))
 	until(t, st, "ready-6")
 	// While it is watched it stays, however long.
 	time.Sleep(500 * time.Millisecond)
@@ -279,5 +298,105 @@ func TestEndingTakesWhatIsRunningAlong(t *testing.T) {
 			t.Fatalf("after ending: the shell ended %v, sleep still running %v", ended, running)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// bash reads the size of its terminal and writes it back at every prompt. A
+// resize that came in between was undone, and the shell was left with the
+// wrong size.
+func TestAResizeIsKept(t *testing.T) {
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		t.Skip("there is no bash here")
+	}
+	m := manager(t)
+	m.Shell = "/bin/bash"
+	s, err := m.Open(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := s.Watch()
+	_ = s.Write([]byte("echo ready-$((4+4))\n"))
+	until(t, st, "ready-8")
+	go func() {
+		for {
+			if _, err := st.Next(t.Context()); err != nil {
+				return
+			}
+		}
+	}()
+	for i := range 400 {
+		cols, rows := 60+i%100, 20+i%30
+		_ = s.Write([]byte("\n"))
+		time.Sleep(time.Duration(i%9) * 100 * time.Microsecond)
+		s.Resize(cols, rows)
+		// Long enough for the shell to have shown its prompt.
+		time.Sleep(4 * time.Millisecond)
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			gotCols, gotRows, err := getSize(s.tty)
+			if err == nil && gotRows == rows && gotCols == cols {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("resize %d to %d by %d was left at %d by %d (%v)", i, cols, rows, gotCols, gotRows, err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
+
+// A shell that takes no notice of being hung up on must not outlive the
+// server, which is about to exit and cannot come back to it.
+func TestCloseLeavesNothingRunning(t *testing.T) {
+	m := manager(t)
+	s, err := m.Open(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := s.Watch()
+	_ = s.Write([]byte("trap '' HUP; echo deaf-$((5+4))\n"))
+	until(t, st, "deaf-9")
+	start := time.Now()
+	m.Close()
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("closing took %v", took)
+	}
+	// Signal 0 only asks whether the process is there.
+	if syscall.Kill(s.cmd.Process.Pid, 0) == nil {
+		t.Error("the shell is still running")
+	}
+	if m.Count() != 0 {
+		t.Errorf("%d shells are still listed", m.Count())
+	}
+}
+
+// Leaving a shell with something still running in the background is leaving
+// it. The terminal does not wait for that program, which holds it open.
+func TestExitDoesNotWaitForWhatWasLeftRunning(t *testing.T) {
+	m := manager(t)
+	s, err := m.Open(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := s.Watch()
+	_ = s.Write([]byte("(trap '' HUP; sleep 20 &); echo bye-$((6+6)); exit 5\n"))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var seen strings.Builder
+	for {
+		out, err := st.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("the shell did not end: %v", err)
+		}
+		seen.Write(out)
+	}
+	if !strings.Contains(seen.String(), "bye-12") {
+		t.Errorf("its last output is missing: %q", seen.String())
+	}
+	if code, ended := s.Ended(); !ended || code != 5 {
+		t.Errorf("ended %v with %d", ended, code)
 	}
 }
