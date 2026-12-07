@@ -23,6 +23,12 @@ function fileErrorText(code) {
       return "That is a folder";
     case "no_space":
       return "There is not enough space";
+    case "exists":
+      return "Something with that name is already there";
+    case "into_itself":
+      return "A folder cannot go inside itself";
+    case "other_disk":
+      return "That folder is on another disk, and things cannot be moved between disks yet";
     default:
       return code || "Something went wrong";
   }
@@ -38,12 +44,17 @@ async function call(path, options) {
   }
 }
 
-const post = (path, json) => call(path, { json });
+// Names that start with "." are left out of everything here, unless `hidden`
+// is asked for. The server only goes along with that for an admin, and never
+// for the places passwords and keys are kept.
+const withHidden = (hidden) => (hidden ? 1 : "");
+
+const post = (path, json, hidden) => call(path, { json, query: { hidden: withHidden(hidden) }, timeoutMs: 0 });
 
 // One folder. "/" lists the disks. Answers { path, files }, where path is
 // the real folder.
-export async function listFiles(path) {
-  const body = await call("/api/files", { query: { path } });
+export async function listFiles(path, hidden = false) {
+  const body = await call("/api/files", { query: { path, hidden: withHidden(hidden) } });
   return { path: body?.path || path, files: Array.isArray(body?.files) ? body.files : [] };
 }
 
@@ -71,19 +82,21 @@ export function libraryLabel(file, root) {
 }
 
 // Space on the disk that holds path: { total, used, free } in bytes.
-export async function fetchStorage(path) {
-  const body = await call("/api/storage", { query: { path: path || "/" } });
+export async function fetchStorage(path, hidden = false) {
+  const body = await call("/api/storage", { query: { path: path || "/", hidden: withHidden(hidden) } });
   return { total: body?.total || 0, used: body?.used || 0, free: body?.free || 0 };
 }
 
-export const makeFolder = (path, name) => post("/api/files/mkdir", { path, name });
-export const renameFile = (path, name) => post("/api/files/rename", { path, name });
-export const deleteFile = (path) => post("/api/files/delete", { path });
+export const makeFolder = (path, name, hidden) => post("/api/files/mkdir", { path, name }, hidden);
+export const renameFile = (path, name, hidden) => post("/api/files/rename", { path, name }, hidden);
+export const deleteFile = (path, hidden) => post("/api/files/delete", { path }, hidden);
+/** moveFile puts the file or folder at `path` into the folder `to`, on the same disk. */
+export const moveFile = (path, to, hidden) => post("/api/files/move", { path, to }, hidden);
 
 // The address of a file, for a player, a link, or a new tab. With download
 // the browser saves it instead of showing it.
-export function fileUrl(path, { download = false } = {}) {
-  return mediaUrl("/api/stream", { path, download: download ? 1 : "" });
+export function fileUrl(path, { download = false, hidden = false } = {}) {
+  return mediaUrl("/api/stream", { path, download: download ? 1 : "", hidden: withHidden(hidden) });
 }
 
 // Length and encoding of one song: { size, durationMs, bitrate, sampleRate }.
@@ -94,9 +107,9 @@ export function fetchAudioInfo(path, signal) {
 // Send one file into the folder dir. The browser streams it from disk, so a
 // film does not have to fit in memory. Answers { done, cancel }: done
 // settles when the server has the whole file.
-export function uploadFile(dir, file, onProgress) {
+export function uploadFile(dir, file, onProgress, hidden = false) {
   const xhr = new XMLHttpRequest();
-  const query = new URLSearchParams({ path: dir, name: file.name });
+  const query = new URLSearchParams({ path: dir, name: file.name, ...(hidden ? { hidden: 1 } : null) });
   const done = new Promise((resolve, reject) => {
     xhr.open("PUT", `${getApiUrl()}/api/files/upload?${query}`);
     const auth = getAuthHeader();

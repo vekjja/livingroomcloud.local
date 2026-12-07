@@ -6,7 +6,7 @@
 // videoLibrary.js). What is worked out from one video, or from one show, is
 // kept with it, so a list in which one video changed is one video's work.
 
-import { compareNames } from "../../../utils/format";
+import { compareNames, compareTitles } from "../../../utils/format";
 import { episodeCode, shownRating, videoPosterUrl } from "../../../utils/videoLibrary";
 
 export function stripExtension(name) {
@@ -111,7 +111,7 @@ export function runtimeLabel(file) {
 const byEpisode = (a, b) =>
   (Number(a.season) || 0) - (Number(b.season) || 0) || (Number(a.episode) || 0) - (Number(b.episode) || 0);
 
-const byTitle = (a, b) => compareNames(a.title, b.title);
+const byTitle = (a, b) => compareTitles(a.title, b.title);
 
 // The most recent resume point wins. Without timestamps (an older server)
 // the furthest episode along is the best guess.

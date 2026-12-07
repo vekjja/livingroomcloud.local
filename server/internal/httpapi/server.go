@@ -28,6 +28,7 @@ import (
 	"livingroom.cloud/server/internal/fsys"
 	"livingroom.cloud/server/internal/remote"
 	"livingroom.cloud/server/internal/system"
+	"livingroom.cloud/server/internal/terminal"
 	"livingroom.cloud/server/internal/torrents"
 	"livingroom.cloud/server/internal/tv"
 	"livingroom.cloud/server/internal/update"
@@ -62,7 +63,9 @@ type Server struct {
 	// outside the network, when the owner has turned that on.
 	Remote *remote.Client
 	// TV plays on the screen plugged into the device, when there is one.
-	TV        *tv.Player
+	TV *tv.Player
+	// Terminals are the shells open in the dashboard's terminal.
+	Terminals *terminal.Manager
 	LogFile   string
 	Dashboard string
 	// Reboot restarts the machine. Tests replace it.
@@ -90,7 +93,9 @@ func New(layout Layout) (*Server, error) {
 	if err := os.MkdirAll(dataAbs, 0o755); err != nil {
 		return nil, err
 	}
-	roots := &fsys.Roots{Libraries: absLibraries(layout.libraries())}
+	// The settings, with the sign-in password, are in the data folder. The
+	// file browser never goes there, wherever the folder is.
+	roots := &fsys.Roots{Libraries: absLibraries(layout.libraries()), Secret: []string{dataAbs}}
 	if err := roots.Prepare(); err != nil {
 		return nil, err
 	}
@@ -126,6 +131,7 @@ func New(layout Layout) (*Server, error) {
 		Host:      &system.Host{},
 		Videos:    newVideoLibrary(videoRoot, layout.videoVirtual(), dataAbs, layout),
 		Torrents:  torrents.New(layout.QbitURL, layout.QbitUser, layout.QbitPassword),
+		Terminals: terminal.NewManager(),
 		LogFile:   logFile,
 		Dashboard: dash,
 		Reboot:    rebootHost,
@@ -200,6 +206,7 @@ func (s *Server) maintainTorrents(ctx context.Context) {
 
 // Close stops a running conversion so ffmpeg does not outlive the server.
 func (s *Server) Close() {
+	s.Terminals.Close()
 	s.stop()
 	<-s.stopped
 	s.Videos.Close()
@@ -275,6 +282,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/files", s.authed(s.listFiles))
 	mux.HandleFunc("POST /api/files/mkdir", s.admin(s.mkdir))
 	mux.HandleFunc("POST /api/files/rename", s.admin(s.rename))
+	mux.HandleFunc("POST /api/files/move", s.admin(s.move))
 	mux.HandleFunc("POST /api/files/delete", s.admin(s.delete))
 	mux.HandleFunc("PUT /api/files/upload", s.admin(s.upload))
 	mux.HandleFunc("GET /api/stream", s.authed(s.stream))
@@ -322,6 +330,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tv/wallpaper", s.admin(s.setTVWallpaper))
 	mux.HandleFunc("POST /api/tv/wallpaper/reset", s.admin(s.resetTVWallpaper))
 	mux.HandleFunc("POST /api/tv/wallpaper/folder", s.admin(s.setTVPictures))
+	// The terminal checks who is asking itself: a WebSocket cannot carry the
+	// token the way other requests do.
+	mux.HandleFunc("GET /api/terminal", s.terminal)
 	mux.HandleFunc("GET /api/remote", s.authed(s.remoteStatus))
 	// An admin changes remote access at home or through livingroom.cloud.
 	// A code to link the device is only given out at home.

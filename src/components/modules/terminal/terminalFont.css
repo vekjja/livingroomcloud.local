@@ -1,0 +1,46 @@
+/*
+ * The terminal's font: FiraMono Nerd Font Mono. It comes with the dashboard,
+ * so a phone that has never heard of it shows the same icons as a computer
+ * that has it installed, and a device with no internet shows them too.
+ *
+ * It is in three files (see src/fonts/terminal). The letters are small. The
+ * icons are not, and unicode-range keeps a browser from fetching them until
+ * an icon is on screen. They are listed for both weights, as a bold line in
+ * a prompt has icons too.
+ */
+
+@font-face {
+  font-family: "FiraMono Nerd Font Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../../../fonts/terminal/FiraMonoNerdFontMono-Text-Regular.woff2") format("woff2");
+  unicode-range: U+0-DFFF, U+F900-EFFFF;
+}
+
+@font-face {
+  font-family: "FiraMono Nerd Font Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../../../fonts/terminal/FiraMonoNerdFontMono-Text-Bold.woff2") format("woff2");
+  unicode-range: U+0-DFFF, U+F900-EFFFF;
+}
+
+@font-face {
+  font-family: "FiraMono Nerd Font Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../../../fonts/terminal/FiraMonoNerdFontMono-Icons.woff2") format("woff2");
+  unicode-range: U+E000-F8FF, U+F0000-10FFFF;
+}
+
+@font-face {
+  font-family: "FiraMono Nerd Font Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../../../fonts/terminal/FiraMonoNerdFontMono-Icons.woff2") format("woff2");
+  unicode-range: U+E000-F8FF, U+F0000-10FFFF;
+}

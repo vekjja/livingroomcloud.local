@@ -321,11 +321,6 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
                 ) : null
               }
             >
-              <SummaryStat
-                icon={<DownloadRoundedIcon />}
-                label="Downloading"
-                value={`${active.length} of ${downloads.length}`}
-              />
               <SummaryStat icon={<SpeedRoundedIcon />} label="Download speed" value={speedLabel(totalSpeed)} />
             </SummaryBar>
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"livingroom.cloud/server/internal/auth"
 	"livingroom.cloud/server/internal/fsys"
 	"livingroom.cloud/server/internal/media"
 	"livingroom.cloud/server/internal/system"
@@ -26,16 +27,33 @@ func (s *Server) refreshDisks() {
 	s.Files.SetVolumes(vols)
 }
 
+// files is the disks as this request may use them. hidden=1 adds the names
+// that start with ".", for an admin only: a viewer who asks gets what
+// everybody gets.
+func (s *Server) files(r *http.Request) fsys.Access {
+	if r.URL.Query().Get("hidden") == "" {
+		return s.Files.Plain()
+	}
+	if role, ok := s.role(r); !ok || role != auth.Admin {
+		return s.Files.Plain()
+	}
+	return s.Files.WithHidden()
+}
+
 // resolve turns a path from the dashboard into a real one. A player asks
 // for the same file many times while it plays, so the disks are only looked
 // for again when the path does not fit the ones already known.
 func (s *Server) resolve(p string) (string, error) {
-	full, err := s.Files.Resolve(p)
+	return s.resolveAs(s.Files.Plain(), p)
+}
+
+func (s *Server) resolveAs(files fsys.Access, p string) (string, error) {
+	full, err := files.Resolve(p)
 	if err == nil {
 		return full, nil
 	}
 	s.refreshDisks()
-	return s.Files.Resolve(p)
+	return files.Resolve(p)
 }
 
 func fileError(w http.ResponseWriter, err error) {
@@ -57,7 +75,7 @@ func (s *Server) storage(w http.ResponseWriter, r *http.Request) {
 	}
 	if full == "" {
 		var err error
-		if full, err = s.Files.Resolve(p); err != nil {
+		if full, err = s.files(r).Resolve(p); err != nil {
 			slog.Warn("💾 storage failed", "path", p, "err", fsys.Code(err))
 			fileError(w, err)
 			return
@@ -70,11 +88,13 @@ func (s *Server) storage(w http.ResponseWriter, r *http.Request) {
 // listFiles lists one folder, or with recursive=1 every file below it.
 // ext narrows a recursive listing to the given extensions, comma separated.
 // path in the answer is the real folder, which matters when the request
-// named a library by its short name.
+// named a library by its short name. hidden=1 lists hidden names too, for an
+// admin.
 func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 	s.refreshDisks()
 	q := r.URL.Query()
 	p := q.Get("path")
+	access := s.files(r)
 	var (
 		files []fsys.Entry
 		err   error
@@ -86,7 +106,7 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		files, err = s.Files.ListRecursive(p, exts)
 	} else {
-		files, err = s.Files.List(p)
+		files, err = access.List(p)
 	}
 	if err != nil {
 		slog.Warn("📁 list files failed", "path", p, "err", fsys.Code(err))
@@ -94,7 +114,7 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := "/"
-	if full, err := s.Files.Resolve(p); err == nil {
+	if full, err := access.Resolve(p); err == nil {
 		dir = full
 	}
 	slog.Debug("📁 list files", "path", dir, "count", len(files))
@@ -104,6 +124,8 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 type fileRequest struct {
 	Path string `json:"path"`
 	Name string `json:"name"`
+	// To is the folder a file is moved into.
+	To string `json:"to"`
 }
 
 func readFileRequest(w http.ResponseWriter, r *http.Request) (fileRequest, bool) {
@@ -121,7 +143,7 @@ func (s *Server) mkdir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.refreshDisks()
-	s.fileResult(w, "mkdir", s.Files.Mkdir(body.Path, body.Name), "path", body.Path, "name", body.Name)
+	s.fileResult(w, "mkdir", s.files(r).Mkdir(body.Path, body.Name), "path", body.Path, "name", body.Name)
 }
 
 func (s *Server) rename(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +152,17 @@ func (s *Server) rename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.refreshDisks()
-	s.fileResult(w, "rename", s.Files.Rename(body.Path, body.Name), "path", body.Path, "name", body.Name)
+	s.fileResult(w, "rename", s.files(r).Rename(body.Path, body.Name), "path", body.Path, "name", body.Name)
+}
+
+// move puts a file or folder into another folder on the same disk.
+func (s *Server) move(w http.ResponseWriter, r *http.Request) {
+	body, ok := readFileRequest(w, r)
+	if !ok {
+		return
+	}
+	s.refreshDisks()
+	s.fileResult(w, "move", s.files(r).Move(body.Path, body.To), "path", body.Path, "to", body.To)
 }
 
 func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +171,7 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.refreshDisks()
-	s.fileResult(w, "delete", s.Files.Delete(body.Path), "path", body.Path)
+	s.fileResult(w, "delete", s.files(r).Delete(body.Path), "path", body.Path)
 }
 
 func (s *Server) fileResult(w http.ResponseWriter, op string, err error, attrs ...any) {
@@ -160,12 +192,13 @@ func (s *Server) fileResult(w http.ResponseWriter, op string, err error, attrs .
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	name := q.Get("name")
-	if !fsys.ValidName(name) {
+	access := s.files(r)
+	if !access.ValidName(name) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_name"})
 		return
 	}
 	s.refreshDisks()
-	dir, err := s.Files.Resolve(q.Get("path"))
+	dir, err := access.Resolve(q.Get("path"))
 	if err != nil {
 		fileError(w, err)
 		return
@@ -224,7 +257,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 // the browser to save the file instead of showing it.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("path")
-	full, err := s.resolve(p)
+	full, err := s.resolveAs(s.files(r), p)
 	if err != nil {
 		slog.Warn("📁 serve file failed", "path", p, "err", fsys.Code(err))
 		fileError(w, err)
