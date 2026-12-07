@@ -3,6 +3,7 @@ package videos
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
@@ -87,6 +88,109 @@ func TestRepackagingKeepsThePictureAndMakesTheSoundAAC(t *testing.T) {
 	at, _ := strconv.ParseFloat(strings.TrimSpace(strings.Split(strings.TrimSpace(string(first)), "\n")[0]), 64)
 	if at < 2 || at > 3.5 {
 		t.Fatalf("the first picture from second 3 is stamped %v", at)
+	}
+}
+
+// mp4Boxes calls each for every box in b, with its type and what is in it.
+func mp4Boxes(b []byte, each func(kind string, body []byte)) {
+	for len(b) >= 8 {
+		size := int(binary.BigEndian.Uint32(b))
+		if size < 8 || size > len(b) {
+			return
+		}
+		each(string(b[4:8]), b[8:size])
+		b = b[size:]
+	}
+}
+
+// firstShown is when the first frame of the picture in the first fragment is
+// shown, in the units of its track: the fragment's start and the frame's own
+// offset from it, which is all a browser goes by.
+func firstShown(t *testing.T, stream []byte) int64 {
+	t.Helper()
+	var shown int64
+	found := false
+	mp4Boxes(stream, func(kind string, moof []byte) {
+		if kind != "moof" || found {
+			return
+		}
+		mp4Boxes(moof, func(kind string, traf []byte) {
+			if kind != "traf" || found {
+				return
+			}
+			var track uint32
+			var start int64
+			mp4Boxes(traf, func(kind string, box []byte) {
+				switch kind {
+				case "tfhd":
+					track = binary.BigEndian.Uint32(box[4:])
+				case "tfdt":
+					if box[0] == 1 {
+						start = int64(binary.BigEndian.Uint64(box[4:]))
+					} else {
+						start = int64(binary.BigEndian.Uint32(box[4:]))
+					}
+				case "trun":
+					if track != 1 || found {
+						return
+					}
+					found = true
+					shown = start
+					flags := binary.BigEndian.Uint32(box) & 0xffffff
+					// Before the offset come the count and, where the flags
+					// say so, two fields for the run and three for the frame.
+					at := 8
+					for _, flag := range []uint32{0x1, 0x4, 0x100, 0x200, 0x400} {
+						if flags&flag != 0 {
+							at += 4
+						}
+					}
+					if flags&0x800 != 0 {
+						shown += int64(int32(binary.BigEndian.Uint32(box[at:])))
+					}
+				}
+			})
+		})
+	})
+	if !found {
+		t.Fatal("there is no picture in the first fragment")
+	}
+	return shown
+}
+
+// Frames are sent in the order they are decoded. Where some are shown before
+// ones they depend on, the first was stamped a few frames late, and the
+// whole picture was that much behind the sound.
+func TestARepackagedPictureIsNotBehindTheSound(t *testing.T) {
+	needFFmpeg(t)
+	root, shelf := t.TempDir(), t.TempDir()
+	path := filepath.Join(shelf, "Film", "Film.mkv")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("ffmpeg", "-v", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=4",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+		"-c:v", "libx264", "-preset", "veryfast", "-bf", "3", "-pix_fmt", "yuv420p", "-g", "24",
+		"-c:a", "eac3", "-ac", "6", path).CombinedOutput()
+	if err != nil {
+		t.Skipf("this ffmpeg cannot make the sample: %v %s", err, out)
+	}
+	reorders, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=has_b_frames", "-of", "csv=p=0", path).Output()
+	if err != nil || strings.TrimSpace(string(reorders)) == "0" {
+		t.Fatalf("the sample has no frames out of order: %q %v", reorders, err)
+	}
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.OnDemand = true
+	ctx := context.Background()
+	lib.scan(ctx)
+	var sent bytes.Buffer
+	if err := lib.Repackage(ctx, "/Videos/Film/Film.mkv", 0, -1, &sent, nil); err != nil {
+		t.Fatal(err)
+	}
+	if shown := firstShown(t, sent.Bytes()); shown != 0 {
+		t.Errorf("the first frame, which is shown at 0, is stamped %d", shown)
 	}
 }
 

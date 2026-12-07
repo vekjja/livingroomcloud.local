@@ -9,6 +9,12 @@
 // is waiting ahead of the picture, which holds the device back too, and
 // what is well behind the picture is let go. A seek to somewhere that is
 // not held drops the answer being read and asks for a new one from there.
+//
+// Two answers are never joined. An answer starts with the picture from the
+// keyframe before, up to ten seconds back, and with the sound from where it
+// was asked for, and laid over what is held, Chrome plays the sound later
+// from there on, by a little more each time. One answer lasts for the whole
+// video, and when it is lost the next one starts afresh, as after a seek.
 
 import { getFetchOptions } from "../../../utils/api";
 
@@ -22,9 +28,13 @@ const BEHIND = 30;
 const LEAD = 1;
 // A seek this far past what is held waits for the answer being read.
 const REACH = 10;
-// An answer nothing has been read from for this long is given up. The
-// device stops its work, and a new answer is asked for when one is needed.
-const IDLE_MS = 15000;
+// An answer is given up when the video has been paused for this long with
+// enough in hand. Until then it only waits, which costs the device a little
+// memory, and playing goes on at once.
+const IDLE_MS = 5 * 60 * 1000;
+// An answer that was lost while playing is replaced when this many seconds
+// are left of what is held.
+const NEARLY_OUT = 1;
 const RETRY_MS = [1000, 3000, 8000];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -183,9 +193,10 @@ export function openRemux(video, { urlAt, duration = 0, mime, at = 0, onError })
         let idle = 0;
         while (live(id) && aheadNow() >= wanted()) {
           await sleep(250);
-          idle += 250;
+          // A video that is playing gets to what is held soon.
+          idle = video.paused ? idle + 250 : 0;
           if (idle >= IDLE_MS && live(id)) {
-            // Paused, with plenty in hand. Let the device rest.
+            // Let the device rest.
             mine.abort();
             reading = false;
             return;
@@ -230,10 +241,9 @@ export function openRemux(video, { urlAt, duration = 0, mime, at = 0, onError })
     }
   };
 
-  // begin drops the answer being read and asks for the video from `time`.
-  // With `clear` what is held goes too: the new answer is from elsewhere.
-  // Without it the new answer carries on from where what is held ends.
-  const begin = (time, clear) => {
+  // restart drops the answer being read and what is held, and asks for the
+  // video from `time`.
+  const restart = (time) => {
     run += 1;
     const id = run;
     abort?.abort();
@@ -251,10 +261,13 @@ export function openRemux(video, { urlAt, duration = 0, mime, at = 0, onError })
           // Nothing was being read.
         }
       }
-      if (clear && ranges().length) {
-        buffer.remove(0, Infinity);
-        await settled();
-      }
+      if (!ranges().length) return;
+      buffer.remove(0, Infinity);
+      await settled();
+      // The element still has some of the old answer in its decoders, and
+      // would carry on from that. A seek empties them, also one to where it
+      // already is.
+      if (live(id) && !video.seeking) video.currentTime = time;
     }).then(
       () => {
         if (live(id)) void read(from, id);
@@ -262,15 +275,15 @@ export function openRemux(video, { urlAt, duration = 0, mime, at = 0, onError })
       (err) => fail(err)
     );
   };
-  const carryOn = (end) => begin(end, false);
-  const restart = (time) => begin(time, true);
+  // The answer was let go or lost, and there is more of the video to come.
+  const lost = () => !reading && !finished && Date.now() >= retryAt;
 
   const check = () => {
     if (disposed || failed || !buffer || media.readyState === "closed") return;
     const time = video.currentTime || 0;
     const range = rangeAt(time);
     if (range) {
-      if (!reading && !finished && Date.now() >= retryAt && range.end - time < wanted() - 2) carryOn(range.end);
+      if (lost() && !video.paused && range.end - time < NEARLY_OUT) restart(time);
       return;
     }
     const list = ranges();
@@ -291,6 +304,11 @@ export function openRemux(video, { urlAt, duration = 0, mime, at = 0, onError })
   const onPlaying = () => {
     played = true;
   };
+  // Better a moment's wait now, when Play was just pressed, than in the
+  // middle of a scene once what is held runs out.
+  const onPlay = () => {
+    if (buffer && !disposed && !failed && lost()) restart(video.currentTime || 0);
+  };
 
   const onOpen = () => {
     if (disposed || buffer) return;
@@ -306,6 +324,7 @@ export function openRemux(video, { urlAt, duration = 0, mime, at = 0, onError })
     timer = setInterval(check, 500);
     video.addEventListener("seeking", check);
     video.addEventListener("playing", onPlaying);
+    video.addEventListener("play", onPlay);
   };
   media.addEventListener("sourceopen", onOpen);
 
@@ -326,6 +345,7 @@ export function openRemux(video, { urlAt, duration = 0, mime, at = 0, onError })
       media.removeEventListener("sourceopen", onOpen);
       video.removeEventListener("seeking", check);
       video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("play", onPlay);
       if (managed) video.disableRemotePlayback = remoteWas;
       URL.revokeObjectURL(url);
     },
