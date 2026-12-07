@@ -1,0 +1,127 @@
+import React from "react";
+import { Box, Typography } from "@mui/material";
+import { bytesToHumanReadable } from "../../../utils/format";
+import { inLine } from "../../../utils/videoLibrary";
+import { CopyButton, labelSx } from "../../common/controls";
+import { MUTED } from "../../../theme/colors";
+import { BackButton, TitleHero } from "./TitlePage";
+import { dotted, lineLabel, remainingLabel, runtimeLabel, watchedShare } from "./libraryModel";
+import { useVideoTracks } from "./useVideoTracks";
+
+// By its width, as a film in a wide shape has fewer lines than its name says.
+const SHARPNESS = [
+  [3400, "4K"],
+  [2400, "1440p"],
+  [1700, "1080p"],
+  [1200, "720p"],
+];
+
+function pictureLabel(video) {
+  const width = Number(video?.width) || 0;
+  if (!width) return "";
+  return SHARPNESS.find(([least]) => width >= least)?.[1] || "Standard definition";
+}
+
+// The first few, and how many more there are. Two tracks with one name are
+// the same language twice.
+function trackNames(tracks, none) {
+  const names = [...new Set(tracks.map((track) => track.label))];
+  if (!names.length) return none;
+  return names.length > 4 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+}
+
+function playsOn(file, canConvert) {
+  if (inLine(file)) return `The TV and most browsers. ${lineLabel(file)}.`;
+  if (file.original) return "The TV gets the original, browsers get the MP4";
+  if (file.convert) return `The TV and most browsers.${canConvert ? " Convert it for the rest." : ""}`;
+  return "The TV and every browser";
+}
+
+const day = (at) => (at ? new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "");
+
+/**
+ * One movie: what it is about, and what there is to know about the file.
+ * @param {Object} props
+ * @param {Object} props.movie - From groupLibrary.
+ * @param {string} props.backLabel
+ * @param {() => void} props.onBack
+ * @param {(file: Object) => void} props.onPlay
+ * @param {(file: Object) => void} [props.onEdit] - For an admin.
+ */
+export default function MoviePage({ movie, backLabel, onBack, onPlay, onEdit }) {
+  const { file, title } = movie;
+  const tracks = useVideoTracks(file.path);
+  const share = watchedShare(file);
+  const left = remainingLabel(file);
+  // Until the file has been looked into, its three lines hold their place.
+  const known = (value) => (tracks ? value(tracks) : "…");
+  const details = [
+    ["Picture", known(({ video }) => pictureLabel(video))],
+    ["Sound", known(({ audios }) => trackNames(audios, "None"))],
+    ["Subtitles", known(({ subs }) => trackNames(subs, "None"))],
+    ["Size", file.size ? bytesToHumanReadable(file.size) : ""],
+    ["Last watched", day(file.watchedAt)],
+    ["Plays on", playsOn(file, Boolean(onEdit))],
+  ].filter(([, value]) => value);
+
+  return (
+    <>
+      <BackButton label={backLabel} onClick={onBack} />
+      <TitleHero
+        about={{ title, art: movie.art, rating: movie.rating, genre: String(file.genre || "").trim(), imdbId: file.imdbId }}
+        facts={dotted(movie.year, runtimeLabel(file))}
+        watched={file.watched && !share}
+        file={file}
+        playLabel={left ? "Resume" : "Play"}
+        onPlay={onPlay}
+        onMenu={onEdit ? () => onEdit(file) : undefined}
+      >
+        {left ? (
+          <Box sx={{ mt: 1.5, maxWidth: 320 }}>
+            {share ? (
+              <Box sx={{ height: 4, borderRadius: 2, overflow: "hidden", bgcolor: "rgba(255, 255, 255, 0.25)" }}>
+                <Box style={{ width: `${share * 100}%` }} sx={{ height: "100%", bgcolor: "primary.main" }} />
+              </Box>
+            ) : null}
+            <Typography sx={{ mt: 0.5, fontSize: "0.75rem", color: "rgba(255, 255, 255, 0.75)" }}>{left}</Typography>
+          </Box>
+        ) : null}
+      </TitleHero>
+
+      <Typography sx={{ maxWidth: "68ch", mb: 3, px: 0.5, fontSize: "0.9375rem", lineHeight: 1.6, color: file.plot ? "text.primary" : MUTED }}>
+        {file.plot || "Nobody has told us what this one is about yet."}
+      </Typography>
+
+      <Box
+        component="dl"
+        sx={{
+          m: 0,
+          px: 0.5,
+          pb: 1,
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
+          columnGap: 3,
+          rowGap: 2,
+          "& dt": labelSx,
+          "& dd": { m: 0, mt: 0.25, fontSize: "0.875rem", lineHeight: 1.45, overflowWrap: "anywhere" },
+        }}
+      >
+        {details.map(([name, value]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+        {onEdit ? (
+          <Box sx={{ gridColumn: "1 / -1" }}>
+            <dt>File</dt>
+            <Box component="dd" sx={{ display: "flex", alignItems: "center", gap: 0.5, color: MUTED }}>
+              {file.path}
+              <CopyButton text={file.path} label="Copy the file's path" />
+            </Box>
+          </Box>
+        ) : null}
+      </Box>
+    </>
+  );
+}

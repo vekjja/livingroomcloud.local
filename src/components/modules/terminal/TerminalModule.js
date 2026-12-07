@@ -6,10 +6,6 @@ import "./terminalFont.css";
 import {
   Box,
   Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   Divider,
   IconButton,
   ListItemIcon,
@@ -39,6 +35,7 @@ import { WindowContext } from "../windowContext";
 import { requestModuleOpen } from "../moduleFocus";
 import { rememberSession } from "../moduleSession";
 import { EmptyState, labelSx, pillSx, primaryPillSx } from "../../common/controls";
+import Prompt from "../../common/Prompt";
 import { MONO, MUTED } from "../../../theme/colors";
 import { notify } from "../../../utils/notify";
 import { safeGetItem, safeSetItem } from "../../../utils/storage";
@@ -698,12 +695,7 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
         </Box>
       </Module>
 
-      <Menu
-        anchorEl={menu}
-        open={Boolean(menu)}
-        onClose={() => setMenu(null)}
-        slotProps={{ paper: { sx: { minWidth: 220, borderRadius: 2, "& .MuiMenuItem-root": { fontSize: "0.875rem" } } } }}
-      >
+      <Menu anchorEl={menu} open={Boolean(menu)} onClose={() => setMenu(null)}>
         <MenuItem onClick={pick(() => copy(termRef.current.getSelection(), "the selection"))} disabled={!termRef.current?.hasSelection()}>
           <ListItemIcon>
             <ContentCopyRoundedIcon fontSize="small" />
@@ -782,59 +774,52 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
       </Menu>
 
       {pasting !== null ? (
-        <Dialog open onClose={() => setPasting(null)} fullWidth maxWidth="xs">
-          <DialogTitle>Paste into the terminal</DialogTitle>
-          <DialogContent>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-              Your browser keeps its clipboard to itself here, so paste into this box first.
-            </Typography>
-            <TextField
-              autoFocus
-              fullWidth
-              multiline
-              minRows={3}
-              maxRows={10}
-              value={pasting}
-              onChange={(event) => setPasting(event.target.value)}
-              placeholder="Paste here"
-              inputProps={{ "aria-label": "Text to paste", autoCapitalize: "off", autoCorrect: "off", spellCheck: false, style: { fontFamily: MONO, fontSize: "0.875rem" } }}
-            />
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setPasting(null)}>Cancel</Button>
-            <Button
-              variant="contained"
-              disabled={!pasting}
-              onClick={() => {
-                termRef.current?.paste(pasting);
-                setPasting(null);
-                termRef.current?.focus();
-              }}
-            >
-              Paste
-            </Button>
-          </DialogActions>
-        </Dialog>
+        <Prompt
+          icon={ContentPasteRoundedIcon}
+          title="Paste into the terminal"
+          detail="Your browser keeps its clipboard to itself here, so paste into this box first."
+          onClose={() => setPasting(null)}
+          go="Paste"
+          ready={Boolean(pasting)}
+          onGo={() => {
+            termRef.current?.paste(pasting);
+            setPasting(null);
+            termRef.current?.focus();
+          }}
+        >
+          <TextField
+            autoFocus
+            fullWidth
+            multiline
+            minRows={3}
+            maxRows={10}
+            value={pasting}
+            onChange={(event) => setPasting(event.target.value)}
+            placeholder="Paste here"
+            inputProps={{ "aria-label": "Text to paste", autoCapitalize: "off", autoCorrect: "off", spellCheck: false, style: { fontFamily: MONO, fontSize: "0.875rem" } }}
+          />
+        </Prompt>
       ) : null}
 
-      <Dialog open={helping} onClose={() => setHelping(false)} fullWidth maxWidth="xs">
-        <DialogTitle>Keys and gestures</DialogTitle>
-        <DialogContent>
-          {HELP.map(([keys, what]) => (
-            <Box key={keys} sx={{ display: "flex", gap: 1.5, py: 0.75, alignItems: "baseline" }}>
-              <Typography sx={{ ...labelSx, flex: "0 0 132px", color: "primary.main" }}>{keys}</Typography>
-              <Typography variant="body2">{what}</Typography>
-            </Box>
-          ))}
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
-            The shell keeps running while this window is out of sight, and for a quarter of an hour after the page is closed. Closing the window
-            ends it.
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setHelping(false)}>Got it</Button>
-        </DialogActions>
-      </Dialog>
+      <Prompt
+        open={helping}
+        icon={KeyboardRoundedIcon}
+        title="Keys and gestures"
+        width={460}
+        onClose={() => setHelping(false)}
+        cancel="Got it"
+      >
+        {HELP.map(([keys, what]) => (
+          <Box key={keys} sx={{ display: "flex", gap: 1.5, py: 0.75, alignItems: "baseline" }}>
+            <Typography sx={{ ...labelSx, flex: "0 0 132px", color: "primary.main" }}>{keys}</Typography>
+            <Typography variant="body2">{what}</Typography>
+          </Box>
+        ))}
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
+          The shell keeps running while this window is out of sight, and for a quarter of an hour after the page is closed. Closing the window
+          ends it.
+        </Typography>
+      </Prompt>
     </>
   );
 }

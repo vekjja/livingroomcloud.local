@@ -7,7 +7,7 @@
 // kept with it, so a list in which one video changed is one video's work.
 
 import { compareNames, compareTitles } from "../../../utils/format";
-import { episodeCode, shownRating, videoPosterUrl } from "../../../utils/videoLibrary";
+import { episodeCode, inLine, shownRating, videoPosterUrl } from "../../../utils/videoLibrary";
 
 export function stripExtension(name) {
   return String(name || "").replace(/\.[^./]+$/, "");
@@ -105,6 +105,11 @@ export function runtimeLabel(file) {
   const rest = minutes % 60;
   return `${Math.floor(minutes / 60)}h${rest ? ` ${rest}m` : ""}`;
 }
+
+const IN_LINE = { queued: "In line to convert", converting: "Converting now", paused: "Conversion paused" };
+
+/** lineLabel says how far the conversion is that a library video is waiting for, or "". */
+export const lineLabel = (file) => (inLine(file) ? IN_LINE[file.status] : "");
 
 // Order.
 
