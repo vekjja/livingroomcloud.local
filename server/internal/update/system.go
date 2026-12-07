@@ -60,7 +60,16 @@ type System struct {
 
 	mu        sync.Mutex
 	startedAt time.Time
+	// askedAt and wasActive are the last answer from systemd about the
+	// unit. While an update runs the dashboard asks for the status every
+	// second, and apt can be quiet for a long time; without these each of
+	// those questions would start a systemctl of its own.
+	askedAt   time.Time
+	wasActive bool
 }
+
+// activeFor is how long an answer from systemd about the unit is kept.
+const activeFor = 3 * time.Second
 
 // NewSystem uses the paths provisioning installs.
 func NewSystem() *System {
@@ -98,6 +107,7 @@ func (s *System) Start(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	s.startedAt = started
+	s.askedAt = time.Time{}
 	s.mu.Unlock()
 	slog.Info("📦 system update started")
 	return nil
@@ -149,10 +159,21 @@ func (s *System) Status() SystemStatus {
 }
 
 func (s *System) active() bool {
+	s.mu.Lock()
+	if !s.askedAt.IsZero() && time.Since(s.askedAt) < activeFor {
+		active := s.wasActive
+		s.mu.Unlock()
+		return active
+	}
+	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, _ := s.Systemctl(ctx, "is-active", s.Unit)
-	return out == "activating" || out == "active"
+	active := out == "activating" || out == "active"
+	s.mu.Lock()
+	s.askedAt, s.wasActive = time.Now(), active
+	s.mu.Unlock()
+	return active
 }
 
 // failure is the last thing apt said, which is usually the reason.

@@ -99,7 +99,7 @@ func (s *Server) streamVideo(w http.ResponseWriter, r *http.Request) {
 	// answers those, including a 304 when the cached copy is still current.
 	src := videos.NewPlayReader(f, st)
 	defer src.Close()
-	if r.Header.Get("Range") == "" || strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") {
+	if ranged := r.Header.Get("Range"); ranged == "" || strings.HasPrefix(ranged, "bytes=0-") {
 		slog.Info("🎬 video stream", "path", virtual, "file", st.Name(), "size", st.Size())
 	}
 	w.Header().Set("Content-Type", videoType(full))
@@ -404,7 +404,7 @@ func (s *Server) repackageVideo(w http.ResponseWriter, r *http.Request) {
 	release := context.AfterFunc(r.Context(), func() { _ = control.SetWriteDeadline(time.Now()) })
 	defer release()
 	started := false
-	err := s.Videos.Repackage(r.Context(), virtual, start, audio, flushing{w}, func() {
+	err := s.Videos.Repackage(r.Context(), virtual, start, audio, flushing{w, control}, func() {
 		started = true
 		w.Header().Set("Content-Type", "video/mp4")
 		w.Header().Set("Cache-Control", "no-store")
@@ -427,10 +427,13 @@ func (s *Server) repackageVideo(w http.ResponseWriter, r *http.Request) {
 
 // flushing sends each piece on as it is written, so the browser has the
 // start of the video while the rest is still being read.
-type flushing struct{ w http.ResponseWriter }
+type flushing struct {
+	w       http.ResponseWriter
+	control *http.ResponseController
+}
 
 func (f flushing) Write(b []byte) (int, error) {
 	n, err := f.w.Write(b)
-	_ = http.NewResponseController(f.w).Flush()
+	_ = f.control.Flush()
 	return n, err
 }

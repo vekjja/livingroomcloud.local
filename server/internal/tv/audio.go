@@ -17,8 +17,7 @@ import (
 // that belongs to the socket with a screen in it is chosen here.
 
 type audioDevice struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	Name string `json:"name"`
 }
 
 // chooseAudio points mpv at the HDMI socket in use. A device that was set

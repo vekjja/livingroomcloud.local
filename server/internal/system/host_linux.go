@@ -9,12 +9,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
-
-func osHostname() (string, error) { return os.Hostname() }
 
 func readCPU() (idle, total uint64, cores int, load1, load5, load15 float64) {
 	cores = runtime.NumCPU()
@@ -51,30 +50,15 @@ func memory() (total, used, free uint64) {
 	if err != nil {
 		return 0, 0, 0
 	}
-	var memTotal, memAvail uint64
-	for _, line := range strings.Split(string(b), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		n, err := strconv.ParseUint(fields[1], 10, 64)
-		if err != nil {
-			continue
-		}
-		switch strings.TrimSuffix(fields[0], ":") {
-		case "MemTotal":
-			memTotal = n * 1024
-		case "MemAvailable":
-			memAvail = n * 1024
-		}
-	}
+	memTotal, memAvail := parseMeminfo(string(b))
 	if memAvail > memTotal {
 		memAvail = memTotal
 	}
 	return memTotal, memTotal - memAvail, memAvail
 }
 
-func model() string {
+// model is the board this runs on, which does not change while it runs.
+var model = sync.OnceValue(func() string {
 	for _, p := range []string{
 		"/sys/firmware/devicetree/base/model",
 		"/proc/device-tree/model",
@@ -88,7 +72,7 @@ func model() string {
 		}
 	}
 	return "linux"
-}
+})
 
 func uptimeSeconds() int64 {
 	b, err := os.ReadFile("/proc/uptime")
@@ -130,7 +114,9 @@ func readNet(iface string) (rx, tx uint64) {
 }
 
 func readRSSI(iface string) (int, bool) {
-	if iface == "" {
+	// Only a Wi-Fi radio has a signal. On a cable there is nothing to ask
+	// iw for, and it is not started to find that out.
+	if _, err := os.Stat("/sys/class/net/" + iface + "/phy80211"); err != nil {
 		return 0, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

@@ -23,8 +23,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/jpeg"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -33,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -287,13 +286,43 @@ func New(root, virtual, cache string) *Library {
 }
 
 // HasFFmpeg reports whether conversion is possible on this host.
+//
+// The answer is looked up along PATH, and it is asked for with every list
+// the dashboard polls. It is kept for a few seconds, so installing ffmpeg
+// is still noticed without a restart.
 func HasFFmpeg() bool {
-	_, a := exec.LookPath("ffmpeg")
-	_, b := exec.LookPath("ffprobe")
-	return a == nil && b == nil
+	path := os.Getenv("PATH")
+	ffmpegFound.mu.Lock()
+	defer ffmpegFound.mu.Unlock()
+	if ffmpegFound.path != path || time.Since(ffmpegFound.at) > ffmpegLookEvery {
+		_, a := exec.LookPath("ffmpeg")
+		_, b := exec.LookPath("ffprobe")
+		ffmpegFound.has, ffmpegFound.path, ffmpegFound.at = a == nil && b == nil, path, time.Now()
+	}
+	return ffmpegFound.has
+}
+
+const ffmpegLookEvery = 3 * time.Second
+
+var ffmpegFound struct {
+	mu   sync.Mutex
+	path string
+	at   time.Time
+	has  bool
+}
+
+// art is a picture in the library as the dashboard asks for it, with the
+// time it last changed.
+type art struct {
+	virtual string
+	stamp   int64
 }
 
 // Items lists every video, sorted by path.
+//
+// The dashboard asks for this every few seconds. A hundred episodes share
+// one show poster and a few season posters, so each picture is looked at
+// once for the whole list, not once for each video that shows it.
 func (l *Library) Items() []Item {
 	l.mu.Lock()
 	items := make([]Item, 0, len(l.entries))
@@ -306,25 +335,78 @@ func (l *Library) Items() []Item {
 		items = append(items, item)
 	}
 	l.mu.Unlock()
-	for i := range items {
-		if items[i].Season > 0 && items[i].Title != "" {
-			items[i].ShowPoster = l.showPosterVirtual(items[i].Title)
-			items[i].SeasonPoster = l.seasonPosterVirtual(items[i].Title, items[i].Season)
+
+	type seasonOf struct {
+		title  string
+		season int
+	}
+	shows := map[string]art{}
+	seasons := map[seasonOf]art{}
+	stamps := map[string]int64{}
+	posterStamp := func(virtual string) int64 {
+		if virtual == "" {
+			return 0
 		}
-		items[i].PosterStamp = l.imageStamp(items[i].Poster)
-		items[i].ShowPosterStamp = l.imageStamp(items[i].ShowPoster)
-		items[i].SeasonPosterStamp = l.imageStamp(items[i].SeasonPoster)
+		stamp, known := stamps[virtual]
+		if !known {
+			stamp = l.imageStamp(virtual)
+			stamps[virtual] = stamp
+		}
+		return stamp
+	}
+	for i := range items {
+		item := &items[i]
+		if item.Season > 0 && item.Title != "" {
+			show, known := shows[item.Title]
+			if !known {
+				show = l.coverArt(l.showCoverPath(item.Title), true)
+				shows[item.Title] = show
+			}
+			key := seasonOf{item.Title, item.Season}
+			season, known := seasons[key]
+			if !known {
+				season = l.coverArt(l.seasonCoverPath(item.Title, item.Season), false)
+				seasons[key] = season
+			}
+			item.ShowPoster, item.ShowPosterStamp = show.virtual, show.stamp
+			item.SeasonPoster, item.SeasonPosterStamp = season.virtual, season.stamp
+		}
+		item.PosterStamp = posterStamp(item.Poster)
 	}
 	// The same library must list in the same order every time. The dashboard
 	// compares one answer with the next, and Next and Previous follow it.
-	sort.Slice(items, func(i, j int) bool {
-		a, b := strings.ToLower(items[i].Path), strings.ToLower(items[j].Path)
-		if a != b {
-			return a < b
-		}
-		return items[i].Path < items[j].Path
-	})
+	sort.Sort(&byPath{items: items, lower: lowerPaths(items)})
 	return items
+}
+
+// byPath sorts videos by path without regard to case, and by the path as
+// written when two differ only in case. The lower-case paths are made once,
+// not once for every comparison.
+type byPath struct {
+	items []Item
+	lower []string
+}
+
+func lowerPaths(items []Item) []string {
+	lower := make([]string, len(items))
+	for i := range items {
+		lower[i] = strings.ToLower(items[i].Path)
+	}
+	return lower
+}
+
+func (b *byPath) Len() int { return len(b.items) }
+
+func (b *byPath) Less(i, j int) bool {
+	if b.lower[i] != b.lower[j] {
+		return b.lower[i] < b.lower[j]
+	}
+	return b.items[i].Path < b.items[j].Path
+}
+
+func (b *byPath) Swap(i, j int) {
+	b.items[i], b.items[j] = b.items[j], b.items[i]
+	b.lower[i], b.lower[j] = b.lower[j], b.lower[i]
 }
 
 // WatchAll is every saved resume position, keyed by virtual path. A video
@@ -743,9 +825,12 @@ func (l *Library) identity(virtual, title string, year int) (release, error) {
 	}, nil
 }
 
+// trailingYear is a year in brackets at the end of a title, as in "Film (2019)".
+var trailingYear = regexp.MustCompile(`\s+\((19|20)\d{2}\)$`)
+
 func displayTitle(title string) string {
 	title = strings.Join(strings.Fields(strings.TrimSpace(title)), " ")
-	if m := regexp.MustCompile(`\s+\((19|20)\d{2}\)$`).FindString(title); m != "" {
+	if m := trailingYear.FindString(title); m != "" {
 		title = strings.TrimSpace(strings.TrimSuffix(title, m))
 	}
 	if title == "" || strings.ContainsAny(title, `/\:`) || strings.Contains(title, "..") {
@@ -1830,6 +1915,15 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 	if l.Find == nil || len(rows) == 0 {
 		return
 	}
+	// A video is picked when its row is missing something, or when it is a
+	// film without a poster of its own. The first is known from the row. The
+	// second means looking at a file, which waits until the lock is let go.
+	type film struct {
+		e   *entry
+		row Record
+		art string
+	}
+	var films []film
 	l.mu.Lock()
 	var pick *entry
 	var rec Record
@@ -1838,22 +1932,23 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 		if !ok || e.Status != Ready || e.Title == "" || l.posterTried["meta:"+e.Path] {
 			continue
 		}
-		missingArt := false
+		if row.Rating == "" || row.Plot == "" || row.IMDbID == "" {
+			pick, rec = e, row
+			break
+		}
 		if e.Season == 0 {
-			art := posterBeside(e.full)
-			missingArt = true
-			if st, err := os.Stat(art); err == nil && st.Size() > 0 && !wideImage(art) {
-				missingArt = false
-			}
+			films = append(films, film{e, row, posterBeside(e.full)})
 		}
-		if row.Rating != "" && row.Plot != "" && row.IMDbID != "" && !missingArt {
-			continue
-		}
-		pick = e
-		rec = row
-		break
 	}
 	l.mu.Unlock()
+	if pick == nil {
+		for _, f := range films {
+			if st, err := os.Stat(f.art); err != nil || st.Size() == 0 || wideImage(f.art) {
+				pick, rec = f.e, f.row
+				break
+			}
+		}
+	}
 	if pick == nil {
 		return
 	}
@@ -2015,14 +2110,22 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 	if l.Find == nil {
 		return
 	}
+	// The cover is the same for every episode of a show, so a show whose
+	// cover is its own is settled by the first of them.
+	settled := map[string]bool{}
 	for _, video := range videos {
-		if video.season <= 0 || video.title == "" || l.showCoverPath(video.title) == "" {
+		if video.season <= 0 || video.title == "" || settled[video.title] {
 			continue
 		}
 		cover := l.showCoverPath(video.title)
+		if cover == "" {
+			settled[video.title] = true
+			continue
+		}
 		sum := hashFile(cover)
 		// A cover that matches an episode image is that episode's picture, not the series art.
 		if sum != "" && shared[sum] == 0 && !folderArt[sum] {
+			settled[video.title] = true
 			continue
 		}
 		key := "show:" + strings.ToLower(video.title)
@@ -2624,8 +2727,15 @@ func occupied(target, self string) bool {
 
 // Poster is the cover image saved beside a library video.
 func (l *Library) Poster(virtual string) (string, error) {
+	full, _, err := l.posterFile(virtual)
+	return full, err
+}
+
+// posterFile finds a picture on the shelves by the path the dashboard
+// asks for it with.
+func (l *Library) posterFile(virtual string) (string, fs.FileInfo, error) {
 	if l.Shelf == "" || !strings.HasSuffix(strings.ToLower(virtual), ".jpg") {
-		return "", fs.ErrNotExist
+		return "", nil, fs.ErrNotExist
 	}
 	rel := strings.TrimPrefix(virtual, strings.TrimRight(l.Virtual, "/")+"/")
 	for _, shelf := range l.shelves() {
@@ -2633,11 +2743,26 @@ func (l *Library) Poster(virtual string) (string, error) {
 		if !inside(shelf, full) {
 			continue
 		}
-		if _, err := os.Stat(full); err == nil {
-			return full, nil
+		if info, err := os.Stat(full); err == nil {
+			return full, info, nil
 		}
 	}
-	return "", fs.ErrNotExist
+	return "", nil, fs.ErrNotExist
+}
+
+// coverArt is a show or season cover for the list, or nothing when the
+// file is not there. A cover is always on the first shelf, so the file
+// looked at here is the one the dashboard is then served. empty says
+// whether a file with nothing in it still counts.
+func (l *Library) coverArt(path string, empty bool) art {
+	if path == "" {
+		return art{}
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() || (!empty && info.Size() == 0) {
+		return art{}
+	}
+	return art{virtual: l.virtualOf(path), stamp: info.ModTime().UnixMilli()}
 }
 
 func (l *Library) posterVirtual(video string) string {
@@ -2660,19 +2785,6 @@ func posterBeside(video string) string {
 	return strings.TrimSuffix(video, filepath.Ext(video)) + ".jpg"
 }
 
-func wideImage(path string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	cfg, _, err := image.DecodeConfig(f)
-	if err != nil {
-		return false
-	}
-	return cfg.Width > cfg.Height
-}
-
 func (l *Library) showCoverPath(title string) string {
 	if l.Shelf == "" {
 		return ""
@@ -2691,18 +2803,6 @@ func (l *Library) seasonCoverPath(title string, season int) string {
 	}
 	ext := filepath.Ext(show)
 	return strings.TrimSuffix(show, ext) + fmt.Sprintf(" S%02d%s", season, ext)
-}
-
-func (l *Library) seasonPosterVirtual(title string, season int) string {
-	path := l.seasonCoverPath(title, season)
-	if path == "" {
-		return ""
-	}
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() || info.Size() == 0 {
-		return ""
-	}
-	return l.virtualOf(path)
 }
 
 // serviceReady fills in names and pictures for videos that are already
@@ -2731,10 +2831,14 @@ func (l *Library) saveNextPoster(ctx context.Context) {
 func (l *Library) saveOneShowPoster(ctx context.Context) bool {
 	l.mu.Lock()
 	var pick *entry
+	// Every episode of a show has the same cover, so each show is looked
+	// at once.
+	looked := map[string]bool{}
 	for _, e := range l.entries {
-		if e.Status != Ready || e.Season <= 0 || e.Title == "" {
+		if e.Status != Ready || e.Season <= 0 || e.Title == "" || looked[e.Title] {
 			continue
 		}
+		looked[e.Title] = true
 		key := "show:" + strings.ToLower(e.Title)
 		if l.posterTried[key] || !l.coverMissing(l.showCoverPath(e.Title)) {
 			continue
@@ -2767,20 +2871,30 @@ func (l *Library) saveOneShowPoster(ctx context.Context) bool {
 }
 
 func (l *Library) saveOneEpisodePoster(ctx context.Context) {
+	type episode struct {
+		e   *entry
+		art string
+	}
+	var episodes []episode
 	l.mu.Lock()
-	var pick *entry
 	for _, e := range l.entries {
 		if e.Status != Ready || e.Season <= 0 || e.Episode <= 0 || e.Title == "" || e.full == "" {
 			continue
 		}
-		key := "eposter:" + e.Path
-		if l.posterTried[key] || !l.coverMissing(posterBeside(e.full)) {
-			continue
+		if !l.posterTried["eposter:"+e.Path] {
+			episodes = append(episodes, episode{e, posterBeside(e.full)})
 		}
-		pick = e
-		break
 	}
 	l.mu.Unlock()
+	// The files are looked at with the lock let go, so the list the
+	// dashboard asks for does not wait on the disk.
+	var pick *entry
+	for _, ep := range episodes {
+		if l.coverMissing(ep.art) {
+			pick = ep.e
+			break
+		}
+	}
 	if pick == nil {
 		return
 	}
@@ -2870,7 +2984,10 @@ func (l *Library) saveOneSeasonArt(ctx context.Context) {
 		if e.Status != Ready || e.Season <= 0 || e.Title == "" {
 			continue
 		}
-		seasons[e.Title] = append(seasons[e.Title], e.Season)
+		// One entry for each season, not one for each episode in it.
+		if !slices.Contains(seasons[e.Title], e.Season) {
+			seasons[e.Title] = append(seasons[e.Title], e.Season)
+		}
 	}
 	for name, list := range seasons {
 		if l.posterTried["seasons:"+strings.ToLower(name)] {
@@ -2958,11 +3075,7 @@ func (l *Library) showPosterVirtual(title string) string {
 }
 
 func (l *Library) imageStamp(virtual string) int64 {
-	full, err := l.Poster(virtual)
-	if err != nil {
-		return 0
-	}
-	info, err := os.Stat(full)
+	_, info, err := l.posterFile(virtual)
 	if err != nil {
 		return 0
 	}
@@ -3001,19 +3114,6 @@ func coverFileName(title string) string {
 	return name + ".jpg"
 }
 
-func hashFile(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	sum := sha1.New()
-	if _, err := io.Copy(sum, f); err != nil {
-		return ""
-	}
-	return hex.EncodeToString(sum.Sum(nil))
-}
-
 func posterHashes(root string) map[string]bool {
 	found := map[string]bool{}
 	if root == "" {
@@ -3049,6 +3149,7 @@ func captureFrame(ctx context.Context, video, dest, avoid string) error {
 			last = err
 			continue
 		}
+		pictures.forget(tmp)
 		info, err := os.Stat(tmp)
 		if err != nil || info.Size() == 0 {
 			_ = os.Remove(tmp)
@@ -3064,64 +3165,14 @@ func captureFrame(ctx context.Context, video, dest, avoid string) error {
 			_ = os.Remove(tmp)
 			return err
 		}
+		pictures.forget(tmp)
+		pictures.forget(dest)
 		return nil
 	}
 	if last == nil {
 		last = fmt.Errorf("could not capture a thumbnail")
 	}
 	return last
-}
-
-// samePicture reports whether two images are the same picture. Byte hashes
-// miss a poster that was saved again at a different size.
-func samePicture(a, b string) bool {
-	if a == "" || b == "" || samePath(a, b) {
-		return false
-	}
-	left, err := samplePicture(a)
-	if err != nil {
-		return false
-	}
-	right, err := samplePicture(b)
-	if err != nil {
-		return false
-	}
-	diff := 0
-	for i := range left {
-		d := int(left[i]) - int(right[i])
-		if d < 0 {
-			d = -d
-		}
-		diff += d
-	}
-	return diff/len(left) < 24
-}
-
-func samplePicture(path string) ([144]byte, error) {
-	var out [144]byte
-	f, err := os.Open(path)
-	if err != nil {
-		return out, err
-	}
-	defer f.Close()
-	img, _, err := image.Decode(f)
-	if err != nil {
-		return out, err
-	}
-	bounds := img.Bounds()
-	width, height := bounds.Dx(), bounds.Dy()
-	if width < 1 || height < 1 {
-		return out, fmt.Errorf("empty image")
-	}
-	n := 0
-	for y := 0; y < 12; y++ {
-		for x := 0; x < 12; x++ {
-			r, g, b, _ := img.At(bounds.Min.X+x*width/12, bounds.Min.Y+y*height/12).RGBA()
-			out[n] = byte((r + g + b) / 3 >> 8)
-			n++
-		}
-	}
-	return out, nil
 }
 
 func sharedPoster(path string) bool {

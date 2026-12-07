@@ -79,11 +79,12 @@ func (s *Server) setTVWallpaper(w http.ResponseWriter, r *http.Request) {
 	}
 	// Written beside it and moved into place, so mpv never opens half a file.
 	target := s.TV.Wallpaper
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err == nil {
+	err = os.MkdirAll(filepath.Dir(target), 0o755)
+	if err == nil {
 		err = os.WriteFile(target+".new", data, 0o644)
-		if err == nil {
-			err = os.Rename(target+".new", target)
-		}
+	}
+	if err == nil {
+		err = os.Rename(target+".new", target)
 	}
 	if err != nil {
 		slog.Warn("📺 could not save the TV wallpaper", "err", err)

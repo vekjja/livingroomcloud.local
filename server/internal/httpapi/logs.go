@@ -188,24 +188,59 @@ type logFile struct {
 	path string
 	max  int64
 	f    *os.File
+	// size is how long the file is. It is asked of the disk once and then
+	// counted as lines are written, so a line does not cost a look at the
+	// file before it.
+	size  int64
+	sized bool
+}
+
+// Write is called with mu held, by the handler that writes each line.
+func (f *logFile) Write(p []byte) (int, error) {
+	n, err := f.f.Write(p)
+	f.size += int64(n)
+	return n, err
 }
 
 func (f *logFile) rotateLocked() {
 	if f == nil || f.f == nil || f.max <= 0 {
 		return
 	}
-	st, err := f.f.Stat()
-	if err != nil || st.Size() < f.max {
+	if !f.sized {
+		st, err := f.f.Stat()
+		if err != nil {
+			return
+		}
+		f.size, f.sized = st.Size(), true
+	}
+	if f.size < f.max {
 		return
 	}
-	body, err := os.ReadFile(f.path)
+	if err := copyLog(f.path, f.path+".1"); err != nil {
+		return
+	}
+	if f.f.Truncate(0) == nil {
+		f.size = 0
+	}
+}
+
+// copyLog copies the log aside from one file to the other, without holding
+// the megabytes of it in memory on the way.
+func copyLog(from, to string) error {
+	in, err := os.Open(from)
 	if err != nil {
-		return
+		return err
 	}
-	if err := os.WriteFile(f.path+".1", body, 0o644); err != nil {
-		return
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
 	}
-	_ = f.f.Truncate(0)
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // rotatingJSON writes JSON lines and rolls the file before it grows without a bound.

@@ -199,13 +199,10 @@ func radioAddress(dev string) string {
 }
 
 func WifiScan(ctx context.Context) ([]WifiNetwork, error) {
+	// An error from nmcli always comes with its reason.
 	seen, err := nmHost{}.Survey(ctx, "", scanFresh)
 	if err != nil {
-		message := err.Error()
-		if message == "" {
-			message = "could not list Wi-Fi networks"
-		}
-		return nil, fmt.Errorf("%s", message)
+		return nil, err
 	}
 	return networksFrom(seen), nil
 }

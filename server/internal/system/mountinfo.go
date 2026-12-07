@@ -21,6 +21,14 @@ func parseMountInfo(line string) (id, point, source string, ok bool) {
 	return left[2], unescapeMount(left[4]), unescapeMount(right[1]), true
 }
 
+// mountEscapes are how the kernel writes a space, a tab, a new line, and a
+// backslash in a path.
+var mountEscapes = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+
 func unescapeMount(s string) string {
-	return strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`).Replace(s)
+	// Most paths have none of them.
+	if strings.IndexByte(s, '\\') < 0 {
+		return s
+	}
+	return mountEscapes.Replace(s)
 }

@@ -24,13 +24,12 @@ type Disk struct {
 }
 
 type rawMount struct {
-	id     string
-	source string
-	point  string
-	total  uint64
-	used   uint64
-	free   uint64
-	usb    bool
+	id    string
+	point string
+	total uint64
+	used  uint64
+	free  uint64
+	usb   bool
 }
 
 // Home is the directory this process treats as the user's home.
@@ -51,7 +50,7 @@ func Home() string {
 // Discover returns the local disks, one entry per device.
 // Mounts are read from the operating system. Filesystem type names are not used.
 func Discover(home string) []Disk {
-	return disksFrom(collectMounts(), home)
+	return disksFrom(collectMounts(home), home)
 }
 
 func disksFrom(mounts []rawMount, home string) []Disk {

@@ -260,7 +260,10 @@ func (p *Player) session(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			p.remember(ctx, c, false)
+			// The server is stopping. Its context is already over, and a
+			// question asked with it would not be sent, so the place the
+			// video is at is asked for with one that still runs.
+			p.remember(context.WithoutCancel(ctx), c)
 			return nil
 		case <-c.done:
 			return errClosed
@@ -278,7 +281,7 @@ func (p *Player) session(ctx context.Context) error {
 			moving := p.media != nil && !p.paused && !p.loading
 			p.mu.Unlock()
 			if moving {
-				p.remember(ctx, c, false)
+				p.remember(ctx, c)
 			}
 		}
 	}
@@ -314,8 +317,12 @@ func (p *Player) setup(ctx context.Context, c *conn) error {
 
 	var file string
 	_ = p.get(ctx, c, "path", &file)
-	saved := p.loadState()
-	adopted := saved != nil && file != "" && saved.Files[file] != ""
+	// What was playing is only read back when mpv still has a file.
+	var saved *media
+	if file != "" {
+		saved = p.loadState()
+	}
+	adopted := saved != nil && saved.Files[file] != ""
 
 	p.mu.Lock()
 	p.c = c
@@ -361,7 +368,7 @@ func (p *Player) backdrop(ctx context.Context, c *conn, kind string) {
 }
 
 func (p *Player) detach(c *conn) {
-	c.close()
+	c.shut()
 	p.mu.Lock()
 	was := p.c == c
 	var path string
@@ -389,16 +396,18 @@ func (p *Player) do(ctx context.Context, c *conn, args ...any) (json.RawMessage,
 	return c.call(ctx, args...)
 }
 
+// get reads one property into out.
 func (p *Player) get(ctx context.Context, c *conn, name string, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, commandLimit)
-	defer cancel()
-	return c.get(ctx, name, out)
+	data, err := p.do(ctx, c, "get_property", name)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, out)
 }
 
 func (p *Player) set(ctx context.Context, c *conn, name string, value any) error {
-	ctx, cancel := context.WithTimeout(ctx, commandLimit)
-	defer cancel()
-	return c.set(ctx, name, value)
+	_, err := p.do(ctx, c, "set_property", name, value)
+	return err
 }
 
 // picture is what the TV shows while nothing plays: the owner's wallpaper
@@ -572,7 +581,7 @@ func (p *Player) property(ctx context.Context, c *conn, name string, data json.R
 	paused := name == "pause" && p.paused && !wasPaused && p.media != nil
 	p.mu.Unlock()
 	if paused {
-		p.remember(ctx, c, false)
+		p.remember(ctx, c)
 	}
 }
 
@@ -617,7 +626,7 @@ func (p *Player) refresh(ctx context.Context, c *conn) {
 }
 
 // remember saves where the video on the TV is.
-func (p *Player) remember(ctx context.Context, c *conn, finished bool) {
+func (p *Player) remember(ctx context.Context, c *conn) {
 	p.mu.Lock()
 	video := p.media != nil && p.media.Kind == KindVideo && !p.loading
 	p.mu.Unlock()
@@ -625,11 +634,12 @@ func (p *Player) remember(ctx context.Context, c *conn, finished bool) {
 		return
 	}
 	p.refresh(ctx, c)
-	p.report(finished)
+	p.report()
 }
 
-// report passes on the position this player last read.
-func (p *Player) report(finished bool) {
+// report passes on the position this player last read. A video that
+// reached its end is reported where that is noticed, not here.
+func (p *Player) report() {
 	p.mu.Lock()
 	var path string
 	if p.media != nil && p.media.Kind == KindVideo {
@@ -638,7 +648,7 @@ func (p *Player) report(finished bool) {
 	seconds, total := p.position, p.duration
 	p.mu.Unlock()
 	if path != "" && p.Progress != nil {
-		p.Progress(path, seconds, total, finished)
+		p.Progress(path, seconds, total, false)
 	}
 }
 
@@ -653,11 +663,19 @@ func (p *Player) Status(ctx context.Context) Status {
 	}
 	scr := p.screenNow()
 	installed := p.installed()
-	chosen := p.chosenMode()
-	choosable := p.canChooseMode()
+	// The resolution that was chosen is only shown for a screen that
+	// offers more than one, so it is only looked up for such a screen.
+	choosable := len(scr.Modes) > 1 && p.canChooseMode()
+	chosen := ""
+	if choosable {
+		chosen = p.chosenMode()
+	}
 	slideshow := p.slideshow()
 	slides := len(p.slidePictures())
 	picture := p.pictureStamp()
+	// Looked at before the lock is taken: the disk is not asked anything
+	// while the player is held.
+	wallpaper := p.wallpaperTime()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := Status{
@@ -673,12 +691,12 @@ func (p *Player) Status(ctx context.Context) Status {
 		Audios:    []Track{},
 		Subtitles: []Track{},
 		Error:     p.err,
-		Wallpaper: p.wallpaperTime(),
+		Wallpaper: wallpaper,
 		Modes:     []string{},
 	}
 	if st.Available {
 		st.Display, st.Native = p.shown, scr.Native
-		if choosable && len(scr.Modes) > 1 {
+		if choosable {
 			st.Modes, st.Mode = scr.Modes, chosen
 		}
 	}
@@ -798,7 +816,7 @@ func (p *Player) Play(ctx context.Context, req PlayRequest) error {
 
 	p.queueMu.Lock()
 	defer p.queueMu.Unlock()
-	p.remember(ctx, c, false)
+	p.remember(ctx, c)
 
 	start := "none"
 	if req.Position >= 1 {
@@ -915,7 +933,7 @@ func (p *Player) Stop(ctx context.Context) error {
 	}
 	p.queueMu.Lock()
 	defer p.queueMu.Unlock()
-	p.remember(ctx, c, false)
+	p.remember(ctx, c)
 	p.mu.Lock()
 	had := p.media != nil
 	p.media = nil
@@ -978,7 +996,7 @@ func (p *Player) Control(ctx context.Context, action string, value json.RawMessa
 			p.mu.Lock()
 			p.position = seconds
 			p.mu.Unlock()
-			p.report(false)
+			p.report()
 		}
 	case "volume":
 		err = p.set(ctx, c, "volume", math.Round(clamp(numberOf(value), 0, 1)*100))

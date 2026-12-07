@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -73,12 +74,19 @@ type Download struct {
 
 // Client talks to one qBittorrent WebUI.
 type Client struct {
-	host        string
-	user        string
-	pass        string
+	host string
+	user string
+	pass string
+	// sessionMu guards what the first request sets up: the session and the
+	// two settings that are sent once. Requests arrive side by side, from the
+	// dashboard and from the loop that keeps the queue.
+	sessionMu   sync.Mutex
 	qb          *qbit
 	queueReady  bool
 	listenReady bool
+	// loggedIn is when qBittorrent last accepted the password, in Unix
+	// nanoseconds. The cookie from that login is good for an hour.
+	loggedIn atomic.Int64
 	// downloadSlots is the last max_active_downloads sent to qBittorrent.
 	// qBittorrent treats 0 as unlimited, so a pause never uses 0 to hold the
 	// queue. -1 means it has not been set.
@@ -138,10 +146,19 @@ type remoteTorrent struct {
 	ContentPath string  `json:"content_path"`
 }
 
+// loginEvery is how long a login is taken to hold. The dashboard asks for
+// the download list every couple of seconds, and each of those used to
+// start with a login of its own. A session that qBittorrent has dropped
+// sooner, because it restarted, is found by the 403 it answers with, and
+// the request is sent again after a fresh login.
+const loginEvery = time.Minute
+
 func (c *Client) session(ctx context.Context) (*qbit, error) {
 	if !c.Configured() {
 		return nil, fmt.Errorf("qBittorrent is not configured")
 	}
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
 	if c.qb == nil {
 		jar, err := cookiejar.New(nil)
 		if err != nil {
@@ -149,9 +166,11 @@ func (c *Client) session(ctx context.Context) (*qbit, error) {
 		}
 		c.qb = &qbit{http: &http.Client{Jar: jar}}
 	}
-	if err := c.login(ctx, c.qb); err != nil {
-		slog.Warn("🧲 qBittorrent login failed", "host", c.host, "err", oneLine(err))
-		return nil, err
+	if time.Since(time.Unix(0, c.loggedIn.Load())) > loginEvery {
+		if err := c.login(ctx, c.qb); err != nil {
+			slog.Warn("🧲 qBittorrent login failed", "host", c.host, "err", oneLine(err))
+			return nil, err
+		}
 	}
 	if err := c.prepareQueue(ctx, c.qb); err != nil {
 		slog.Warn("🧲 could not set the download queue", "err", err)
@@ -197,8 +216,8 @@ func (c *Client) prepareQueue(ctx context.Context, qb *qbit) error {
 	return nil
 }
 
-// setDownloadSlots changes how many torrents qBittorrent may download at once.
-// Zero holds the queue while a download is paused. One is the normal limit.
+// setDownloadSlots changes how many torrents qBittorrent may download at
+// once. It only sends anything when prepareQueue could not set the limit.
 func (c *Client) setDownloadSlots(ctx context.Context, qb *qbit, n int) error {
 	c.mu.Lock()
 	same := c.downloadSlots == n
@@ -237,12 +256,22 @@ func (c *Client) holdPaused(ctx context.Context, qb *qbit, holding, except strin
 	if err != nil {
 		return false, err
 	}
+	held, _, err := c.holdPausedIn(ctx, qb, list, holding, except)
+	return held, err
+}
+
+// holdPausedIn is holdPaused for a list that was just read. changed says
+// whether anything was asked of qBittorrent, so the list is out of date.
+func (c *Client) holdPausedIn(ctx context.Context, qb *qbit, list []remoteTorrent, holding, except string) (held, changed bool, err error) {
 	holding = strings.ToLower(strings.TrimSpace(holding))
 	except = strings.ToLower(strings.TrimSpace(except))
-	held := holding != ""
+	held = holding != ""
 	chosen := c.noteChosen(list)
 	var parked []string
 	var waiting []string
+	// running: a download that is neither held back nor set aside is
+	// under way.
+	running := false
 	for _, t := range list {
 		hash := strings.ToLower(strings.TrimSpace(t.Hash))
 		if hash == "" || hash == except || hash == holding || hash == chosen || c.isStaged(t.Hash, t.Tags) || c.isStopped(t.Hash, t.Tags) || finished(string(t.State), t.Progress) {
@@ -251,8 +280,9 @@ func (c *Client) holdPaused(ctx context.Context, qb *qbit, holding, except strin
 		if c.isParked(t.Hash, t.Tags) {
 			parked = append(parked, hash)
 			if activeState(string(t.State)) {
+				changed = true
 				if err := c.stopTorrent(ctx, qb, hash); err != nil {
-					return true, err
+					return true, changed, err
 				}
 			}
 			continue
@@ -264,26 +294,22 @@ func (c *Client) holdPaused(ctx context.Context, qb *qbit, holding, except strin
 		}
 		if activeState(state) || queuedState(state) {
 			waiting = append(waiting, hash)
+			running = running || activeState(state)
 		}
 	}
 	if !held {
 		// The download moved to the top is the one that should run. The
 		// others stay stopped until that one is paused, stopped, or finished.
 		if chosen != "" {
-			return false, nil
+			return false, changed, nil
 		}
 		// A download is already running, so parked torrents stay stopped.
 		// Starting them now can make qBittorrent run them beside it.
-		for _, t := range list {
-			hash := strings.ToLower(strings.TrimSpace(t.Hash))
-			if hash == "" || hash == except || c.isStaged(t.Hash, t.Tags) || c.isStopped(t.Hash, t.Tags) || c.isParked(t.Hash, t.Tags) || finished(string(t.State), t.Progress) {
-				continue
-			}
-			if activeState(string(t.State)) {
-				return false, nil
-			}
+		if running {
+			return false, changed, nil
 		}
 		for _, hash := range parked {
+			changed = true
 			c.markParked(hash, false)
 			_, _ = c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
 				"hashes": {hash}, "tags": {parkedTag},
@@ -291,21 +317,22 @@ func (c *Client) holdPaused(ctx context.Context, qb *qbit, holding, except strin
 			if err := c.postAny(ctx, qb, []string{"torrents/start", "torrents/resume"}, url.Values{
 				"hashes": {hash},
 			}); err != nil {
-				return false, err
+				return false, changed, err
 			}
 		}
-		return false, nil
+		return false, changed, nil
 	}
 	for _, hash := range waiting {
+		changed = true
 		c.markParked(hash, true)
 		_, _ = c.form(ctx, qb, http.MethodPost, "torrents/addTags", url.Values{
 			"hashes": {hash}, "tags": {parkedTag},
 		})
 		if err := c.stopTorrent(ctx, qb, hash); err != nil {
-			return true, err
+			return true, changed, err
 		}
 	}
-	return true, nil
+	return true, changed, nil
 }
 
 func (c *Client) stopTorrent(ctx context.Context, qb *qbit, hash string) error {
@@ -412,7 +439,10 @@ func (c *Client) StartSearch(ctx context.Context, query string) (Search, error) 
 	}
 	c.stopActiveSearch(ctx, qb)
 	group := &searchGroup{query: query, waiting: searchPluginNames(), started: time.Now()}
-	if err := c.fillSearch(ctx, qb, group); err != nil || len(group.jobs) == 0 {
+	group.mu.Lock()
+	defer group.mu.Unlock()
+	read, err := c.fillSearch(ctx, qb, group)
+	if err != nil || len(group.jobs) == 0 {
 		if err == nil {
 			err = fmt.Errorf("qBittorrent did not start the search")
 		}
@@ -426,12 +456,16 @@ func (c *Client) StartSearch(ctx context.Context, query string) (Search, error) 
 	c.active = group
 	c.mu.Unlock()
 	slog.Info("🧲 torrent search", "query", query, "id", group.jobs[0], "plugins", len(group.jobs))
-	return c.collect(ctx, qb, group.jobs[0], group)
+	return c.merge(ctx, qb, group, read)
 }
 
 // searchGroup is one user search spread across one qBittorrent job per index.
 // A stalled index stays in its own job, so the others can still return hits.
 type searchGroup struct {
+	// mu keeps one poll of the search at a time. The dashboard asks every
+	// second without waiting for the answer before, and two polls at once
+	// would each start the next index.
+	mu      sync.Mutex
 	query   string
 	waiting []string
 	jobs    []int
@@ -450,34 +484,50 @@ func (c *Client) Results(ctx context.Context, id int) (Search, error) {
 	if group == nil {
 		return c.oneSearch(ctx, qb, id)
 	}
-	return c.collect(ctx, qb, id, group)
+	group.mu.Lock()
+	defer group.mu.Unlock()
+	// A search that could not start another index still has the hits of
+	// the ones that are running.
+	read, _ := c.fillSearch(ctx, qb, group)
+	return c.merge(ctx, qb, group, read)
 }
 
-func (c *Client) fillSearch(ctx context.Context, qb *qbit, group *searchGroup) error {
+// fillSearch starts waiting indexes while qBittorrent has room for them. To
+// know how many are running it reads each job, and it hands back what it
+// read, by job, so the hits are not asked for a second time. A job whose
+// read failed is left out.
+func (c *Client) fillSearch(ctx context.Context, qb *qbit, group *searchGroup) (map[int]Search, error) {
+	read := make(map[int]Search, len(group.jobs)+len(group.waiting))
 	running := 0
-	for _, id := range group.jobs {
+	look := func(id int) {
 		found, err := c.readResults(ctx, qb, id)
-		if err != nil || searchRunning(found.Status) {
+		if err != nil {
+			delete(read, id)
+			running++
+			return
+		}
+		read[id] = found
+		if searchRunning(found.Status) {
 			running++
 		}
+	}
+	for _, id := range group.jobs {
+		look(id)
 	}
 	for running < searchSlots && len(group.waiting) > 0 {
 		plugin := group.waiting[0]
 		id, started, err := c.startPlugin(ctx, qb, group.query, plugin)
 		if err != nil {
-			return err
+			return read, err
 		}
 		if !started {
-			return nil
+			return read, nil
 		}
 		group.waiting = group.waiting[1:]
 		group.jobs = append(group.jobs, id)
-		found, err := c.readResults(ctx, qb, id)
-		if err != nil || searchRunning(found.Status) {
-			running++
-		}
+		look(id)
 	}
-	return nil
+	return read, nil
 }
 
 func (c *Client) startPlugin(ctx context.Context, qb *qbit, query, plugin string) (int, bool, error) {
@@ -501,10 +551,10 @@ func (c *Client) startPlugin(ctx context.Context, qb *qbit, query, plugin string
 	return started.ID, true, nil
 }
 
-func (c *Client) collect(ctx context.Context, qb *qbit, id int, group *searchGroup) (Search, error) {
-	if err := c.fillSearch(ctx, qb, group); err != nil && len(group.jobs) == 0 {
-		return Search{}, err
-	}
+// merge is the answer for a search: the hits of every job, as fillSearch
+// just read them. The search is named by its first job.
+func (c *Client) merge(ctx context.Context, qb *qbit, group *searchGroup, read map[int]Search) (Search, error) {
+	id := group.jobs[0]
 	known, err := c.knownHashes(ctx, qb)
 	if err != nil {
 		return Search{}, err
@@ -517,8 +567,8 @@ func (c *Client) collect(ctx context.Context, qb *qbit, id int, group *searchGro
 			continue
 		}
 		seenJob[job] = true
-		found, err := c.readResults(ctx, qb, job)
-		if err != nil {
+		found, ok := read[job]
+		if !ok {
 			running = true
 			continue
 		}
@@ -577,6 +627,8 @@ func (c *Client) stopActiveSearch(ctx context.Context, qb *qbit) {
 	if group == nil {
 		return
 	}
+	group.mu.Lock()
+	defer group.mu.Unlock()
 	c.stopGroup(ctx, qb, group)
 }
 
@@ -860,15 +912,7 @@ func (c *Client) isStopped(hash, tags string) bool {
 	c.mu.Lock()
 	on := c.stopped[strings.ToLower(strings.TrimSpace(hash))]
 	c.mu.Unlock()
-	if on {
-		return true
-	}
-	for _, tag := range strings.Split(tags, ",") {
-		if strings.EqualFold(strings.TrimSpace(tag), stoppedTag) {
-			return true
-		}
-	}
-	return false
+	return on || hasTag(tags, stoppedTag)
 }
 
 func (c *Client) markParked(hash string, on bool) {
@@ -969,15 +1013,7 @@ func (c *Client) isParked(hash, tags string) bool {
 	c.mu.Lock()
 	on := c.parked[strings.ToLower(strings.TrimSpace(hash))]
 	c.mu.Unlock()
-	if on {
-		return true
-	}
-	for _, tag := range strings.Split(tags, ",") {
-		if strings.EqualFold(strings.TrimSpace(tag), parkedTag) {
-			return true
-		}
-	}
-	return false
+	return on || hasTag(tags, parkedTag)
 }
 
 // queueLine is every download the view shows, in the order the user sees.
@@ -996,23 +1032,37 @@ func (c *Client) queueLine(list []remoteTorrent) []Download {
 			Paused: pausedState(state) && !stopped && !parked, Stopped: stopped,
 		})
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return c.queuePlace(out[i]) < c.queuePlace(out[j])
-	})
+	c.sortQueue(out)
 	return out
 }
 
-func (c *Client) queuePlace(item Download) int64 {
-	hash := strings.ToLower(strings.TrimSpace(item.Hash))
+// sortQueue puts downloads in the order the user arranged, and those the
+// user never placed after them in qBittorrent's own order. Each download's
+// place is worked out once, with one look at the arranged order, and not
+// again for every comparison.
+func (c *Client) sortQueue(line []Download) {
+	type placed struct {
+		place int64
+		item  Download
+	}
+	rows := make([]placed, len(line))
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.order) == 0 {
-		return queueRank(item.Priority)
+	for i, item := range line {
+		place := queueRank(item.Priority)
+		if len(c.order) > 0 {
+			if at, ok := c.order[strings.ToLower(strings.TrimSpace(item.Hash))]; ok {
+				place = int64(at)
+			} else {
+				place += 1 << 20
+			}
+		}
+		rows[i] = placed{place, item}
 	}
-	if place, ok := c.order[hash]; ok {
-		return int64(place)
+	c.mu.Unlock()
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].place < rows[j].place })
+	for i := range rows {
+		line[i] = rows[i].item
 	}
-	return 1<<20 + queueRank(item.Priority)
 }
 
 // applyQueueOrder remembers the line and asks qBittorrent to put the first
@@ -1117,15 +1167,7 @@ func (c *Client) isStaged(hash, tags string) bool {
 	c.mu.Lock()
 	on := c.staged[strings.ToLower(strings.TrimSpace(hash))]
 	c.mu.Unlock()
-	if on {
-		return true
-	}
-	for _, tag := range strings.Split(tags, ",") {
-		if strings.EqualFold(strings.TrimSpace(tag), stagingTag) {
-			return true
-		}
-	}
-	return false
+	return on || hasTag(tags, stagingTag)
 }
 
 func (c *Client) addedHash(ctx context.Context, qb *qbit, before map[string]bool, rawURL string) (string, error) {
@@ -1583,20 +1625,13 @@ func (c *Client) Stop(ctx context.Context, hash string) error {
 
 // Remove takes a download out of the queue and deletes its files.
 func (c *Client) Remove(ctx context.Context, hash string) error {
-	return c.drop(ctx, hash, true)
-}
-
-func (c *Client) drop(ctx context.Context, hash string, deleteFiles bool) error {
 	qb, hash, err := c.ready(ctx, hash)
 	if err != nil {
 		return err
 	}
-	if err := c.deleteTorrents(ctx, qb, []string{hash}, deleteFiles); err != nil {
-		slog.Warn("🧲 could not remove torrent", "hash", hash, "files", deleteFiles, "err", err)
-		if deleteFiles {
-			return fmt.Errorf("could not remove the download")
-		}
-		return fmt.Errorf("could not stop the download")
+	if err := c.deleteTorrents(ctx, qb, []string{hash}, true); err != nil {
+		slog.Warn("🧲 could not remove torrent", "hash", hash, "files", true, "err", err)
+		return fmt.Errorf("could not remove the download")
 	}
 	if _, err := c.holdPaused(ctx, qb, "", ""); err != nil {
 		slog.Warn("🧲 could not release the download queue", "err", err)
@@ -1626,32 +1661,67 @@ func (c *Client) Settle(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := c.removeFinished(ctx, qb); err != nil {
+	list, err := c.listTorrents(ctx, qb)
+	if err != nil {
 		return err
 	}
-	_, err = c.holdPaused(ctx, qb, "", "")
+	removed, err := c.removeFinished(ctx, qb, list)
+	if err != nil {
+		return err
+	}
+	if removed {
+		// The list no longer holds what was just removed.
+		if list, err = c.listTorrents(ctx, qb); err != nil {
+			return err
+		}
+	}
+	_, _, err = c.holdPausedIn(ctx, qb, list, "", "")
 	return err
 }
 
-// Downloads lists torrents that have not finished, earliest in the queue first.
-// dir is accepted so the caller can create the save folder; the queue itself
-// is the whole client because only one download runs at a time.
-func (c *Client) Downloads(ctx context.Context, dir string) ([]Download, error) {
-	_ = dir
+// Downloads lists torrents that have not finished, earliest in the queue
+// first. The queue is the whole client, because only one download runs at
+// a time.
+//
+// The dashboard asks for this every couple of seconds. qBittorrent is asked
+// for its torrents once, and that one list serves the tidying of finished
+// torrents, the holding of the queue, and the answer. It is read again only
+// after one of those changed something.
+func (c *Client) Downloads(ctx context.Context) ([]Download, error) {
 	qb, err := c.session(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.removeFinished(ctx, qb); err != nil {
-		slog.Warn("🧲 could not remove finished torrents", "err", err)
-	}
-	if _, err := c.holdPaused(ctx, qb, "", ""); err != nil {
-		slog.Warn("🧲 could not hold the queue for a paused download", "err", err)
-	}
 	list, err := c.listTorrents(ctx, qb)
 	if err != nil {
-		slog.Warn("🧲 could not list torrents", "err", err)
-		return nil, err
+		// One request that failed is asked again, as the three separate
+		// reads of the list once allowed.
+		if list, err = c.listTorrents(ctx, qb); err != nil {
+			slog.Warn("🧲 could not list torrents", "err", err)
+			return nil, err
+		}
+	}
+	stale, err := c.removeFinished(ctx, qb, list)
+	if err != nil {
+		slog.Warn("🧲 could not remove finished torrents", "err", err)
+		stale = true
+	}
+	if stale {
+		if list, err = c.listTorrents(ctx, qb); err != nil {
+			slog.Warn("🧲 could not list torrents", "err", err)
+			return nil, err
+		}
+	}
+	_, stale, err = c.holdPausedIn(ctx, qb, list, "", "")
+	if err != nil {
+		slog.Warn("🧲 could not hold the queue for a paused download", "err", err)
+		stale = true
+	}
+	if stale {
+		if list, err = c.listTorrents(ctx, qb); err != nil {
+			slog.Warn("🧲 could not list torrents", "err", err)
+			return nil, err
+		}
 	}
 	var out []Download
 	for _, t := range list {
@@ -1668,20 +1738,16 @@ func (c *Client) Downloads(ctx context.Context, dir string) ([]Download, error) 
 			Paused: pausedState(state) && !stopped && !parked, Stopped: stopped,
 		})
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return c.queuePlace(out[i]) < c.queuePlace(out[j])
-	})
+	c.sortQueue(out)
 	if out == nil {
 		out = []Download{}
 	}
 	return out, nil
 }
 
-func (c *Client) removeFinished(ctx context.Context, qb *qbit) error {
-	list, err := c.listTorrents(ctx, qb)
-	if err != nil {
-		return err
-	}
+// removeFinished takes the finished torrents in list out of qBittorrent.
+// It reports whether there were any, so the caller knows the list is old.
+func (c *Client) removeFinished(ctx context.Context, qb *qbit, list []remoteTorrent) (bool, error) {
 	var hashes []string
 	for _, t := range list {
 		if t.Hash != "" && !c.isStaged(t.Hash, t.Tags) && finished(string(t.State), t.Progress) {
@@ -1689,11 +1755,11 @@ func (c *Client) removeFinished(ctx context.Context, qb *qbit) error {
 		}
 	}
 	if len(hashes) == 0 {
-		return nil
+		return false, nil
 	}
 	renames := c.finishedNames(ctx, qb, list)
 	if err := c.deleteTorrents(ctx, qb, hashes, false); err != nil {
-		return err
+		return true, err
 	}
 	for _, file := range renames {
 		if err := os.Rename(file.src, file.dst); err != nil {
@@ -1703,7 +1769,7 @@ func (c *Client) removeFinished(ctx context.Context, qb *qbit) error {
 		slog.Info("📥 download finished", "path", file.dst)
 	}
 	slog.Info("🧲 removed finished torrents", "count", len(hashes))
-	return nil
+	return true, nil
 }
 
 // finishedNames is a completed video that qBittorrent left under its
@@ -1865,23 +1931,16 @@ func (c *Client) ensurePlugins(ctx context.Context, qb *qbit) error {
 		slog.Info("🧲 installed torrent search plugins", "count", len(sources))
 		turnOn = searchPluginNames()
 	}
-	if err = c.setPlugins(ctx, qb, turnOn, true); err != nil {
-		return err
-	}
-	return nil
+	return c.enablePlugins(ctx, qb, turnOn)
 }
 
-func (c *Client) setPlugins(ctx context.Context, qb *qbit, names []string, enabled bool) error {
+func (c *Client) enablePlugins(ctx context.Context, qb *qbit, names []string) error {
 	if len(names) == 0 {
 		return nil
 	}
-	flag := "false"
-	if enabled {
-		flag = "true"
-	}
 	_, err := c.form(ctx, qb, http.MethodPost, "search/enablePlugin", url.Values{
 		"names":  {strings.Join(names, "|")},
-		"enable": {flag},
+		"enable": {"true"},
 	})
 	return err
 }
@@ -1891,35 +1950,15 @@ func (c *Client) form(ctx context.Context, qb *qbit, method, path string, values
 }
 
 func (c *Client) formTimeout(ctx context.Context, qb *qbit, method, path string, values url.Values, timeout time.Duration) ([]byte, error) {
-	if values == nil {
-		values = url.Values{}
+	buf, res, err := c.send(ctx, qb, method, path, values, timeout)
+	if err == nil && res.StatusCode == http.StatusForbidden {
+		// qBittorrent no longer knows this session: it restarted, or the
+		// session ran out. Sign in and ask once more.
+		c.loggedIn.Store(0)
+		if c.login(ctx, qb) == nil {
+			buf, res, err = c.send(ctx, qb, method, path, values, timeout)
+		}
 	}
-	endpoint := c.host + "/api/v2/" + path
-	var body io.Reader
-	if method == http.MethodPost {
-		body = strings.NewReader(values.Encode())
-	} else if encoded := values.Encode(); encoded != "" {
-		endpoint += "?" + encoded
-	}
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Referer", c.host+"/")
-	req.Header.Set("Origin", c.host)
-	if method == http.MethodPost {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	req = req.WithContext(ctx)
-	res, err := qb.http.Do(req)
-	if err != nil {
-		slog.Warn("🧲 qBittorrent request failed", "path", path, "err", err)
-		return nil, err
-	}
-	defer res.Body.Close()
-	buf, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -1928,6 +1967,40 @@ func (c *Client) formTimeout(ctx context.Context, qb *qbit, method, path string,
 		return nil, fmt.Errorf("qBittorrent returned %s", res.Status)
 	}
 	return buf, nil
+}
+
+// send makes one request and returns its body and the response it came
+// with, whose own body is already read and closed.
+func (c *Client) send(ctx context.Context, qb *qbit, method, path string, values url.Values, timeout time.Duration) ([]byte, *http.Response, error) {
+	endpoint := c.host + "/api/v2/" + path
+	var body io.Reader
+	if method == http.MethodPost {
+		body = strings.NewReader(values.Encode())
+	} else if encoded := values.Encode(); encoded != "" {
+		endpoint += "?" + encoded
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Referer", c.host+"/")
+	req.Header.Set("Origin", c.host)
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	res, err := qb.http.Do(req)
+	if err != nil {
+		slog.Warn("🧲 qBittorrent request failed", "path", path, "err", err)
+		return nil, nil, err
+	}
+	defer res.Body.Close()
+	buf, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return nil, nil, err
+	}
+	return buf, res, nil
 }
 
 func decodeResults(id int, body []byte) (Search, error) {
@@ -2011,6 +2084,10 @@ type torrentSource struct {
 }
 
 func (c *Client) login(ctx context.Context, qb *qbit) error {
+	// A qBittorrent that takes the connection and then says nothing must
+	// not hold the queue loop for good.
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.host+"/api/v2/auth/login", strings.NewReader(url.Values{
 		"username": {c.user},
 		"password": {c.pass},
@@ -2040,6 +2117,7 @@ func (c *Client) login(ctx context.Context, qb *qbit) error {
 		return err
 	}
 	qb.http.Jar.SetCookies(root, res.Cookies())
+	c.loggedIn.Store(time.Now().UnixNano())
 	return nil
 }
 

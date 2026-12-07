@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -14,8 +13,6 @@ import (
 
 	"golang.org/x/sys/unix"
 )
-
-func osHostname() (string, error) { return os.Hostname() }
 
 func readCPU() (idle, total uint64, cores int, load1, load5, load15 float64) {
 	return 0, 0, 0, 0, 0, 0

@@ -82,7 +82,7 @@ func (s *Store) Merge(patch map[string]any) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, key := range []string{"modules", "apiURL", "wifi", "sd", "log"} {
+	for _, key := range unusedKeys {
 		delete(patch, key)
 	}
 	next := clone(s.data)
@@ -148,9 +148,13 @@ func mergeAuth(stored, patch any) (map[string]any, error) {
 
 // Auth reports whether a password is required, and the admin and viewer
 // passwords. An empty viewer password means there is none.
+//
+// Every request asks this to check its token, so the three values are read
+// where they are, without copying the settings first.
 func (s *Store) Auth() (required bool, admin, viewer string) {
-	cfg := s.Get()
-	auth, _ := cfg["auth"].(map[string]any)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	auth, _ := s.data["auth"].(map[string]any)
 	if auth == nil {
 		return false, "", ""
 	}
@@ -160,15 +164,37 @@ func (s *Store) Auth() (required bool, admin, viewer string) {
 	return required, admin, viewer
 }
 
+// Text is one setting that is a piece of text, such as "deviceName". It is
+// empty when the setting is missing or is something else.
+func (s *Store) Text(key string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	text, _ := s.data[key].(string)
+	return text
+}
+
+// Texts is the pieces of text in one group of settings, such as "storage".
+// It is for a caller that needs a few values often, where Get would copy
+// every setting to hand over two of them.
+func (s *Store) Texts(key string) map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	group, _ := s.data[key].(map[string]any)
+	out := make(map[string]string, len(group))
+	for name, value := range group {
+		if text, ok := value.(string); ok {
+			out[name] = text
+		}
+	}
+	return out
+}
+
 func (s *Store) load() error {
 	b, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		s.data = s.defaults()
-		return s.saveLocked()
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	// A file that is missing or empty starts from the defaults.
 	if len(b) == 0 {
 		s.data = s.defaults()
 		return s.saveLocked()
@@ -199,12 +225,16 @@ func (s *Store) load() error {
 	return nil
 }
 
+// unusedKeys are never stored: Merge leaves them out of a save, and
+// pruneUnused takes them out of a file that still has them.
+var unusedKeys = []string{"modules", "apiURL", "wifi", "sd", "log"}
+
 // pruneUnused drops settings left over from the original device.
 // The dashboard keeps its module layout in the browser, and this host does
 // not configure Wi-Fi, an SD card flag, or a separate log path.
 func pruneUnused(data map[string]any) bool {
 	removed := false
-	for _, key := range []string{"modules", "wifi", "sd", "log", "apiURL"} {
+	for _, key := range unusedKeys {
 		if _, ok := data[key]; ok {
 			delete(data, key)
 			removed = true
