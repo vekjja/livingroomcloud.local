@@ -14,8 +14,8 @@ import (
 // A video that has not been converted is repackaged as it is watched.
 //
 // A browser plays MP4 and little else, and no browser plays Dolby or DTS
-// sound. Most videos that arrive as MKV hold a picture every browser plays,
-// H.264 or HEVC, so only the wrapping and the sound stand in the way.
+// sound. Most videos that arrive as MKV hold a picture browsers play, H.264,
+// HEVC or AV1, so only the wrapping and the sound stand in the way.
 // Repackage copies the picture untouched, turns the sound into stereo AAC,
 // and writes fragmented MP4 as one stream, from any second of the video.
 // Copying a picture costs almost nothing and sound is cheap to encode, so a
@@ -28,10 +28,22 @@ import (
 // play. It has to be converted.
 var ErrNoRepackage = errors.New("this video's picture has to be converted")
 
+// repackableVideo reports a picture that can be sent to a browser as it is.
+// That is every picture a conversion would keep, and AV1 as well. A
+// conversion redoes AV1, because an iPhone older than the 15 Pro and many
+// laptops have no decoder for it. The ones that do play it repackaged, and
+// each browser says for itself whether it can.
+func repackableVideo(v *stream) bool {
+	if playableVideo(v) {
+		return true
+	}
+	return v != nil && v.Codec == "av1" && (v.PixFmt == "yuv420p" || v.PixFmt == "yuv420p10le")
+}
+
 // repackageArgs is the ffmpeg command line that repackages full from start
 // seconds in, with the audio track at index audio of the probe's list.
 func repackageArgs(p probe, full string, start float64, audio int) ([]string, error) {
-	if !playableVideo(p.Video) {
+	if !repackableVideo(p.Video) {
 		return nil, ErrNoRepackage
 	}
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
@@ -87,7 +99,7 @@ func (l *Library) CanRepackage(ctx context.Context, virtual string) bool {
 		return false
 	}
 	p, _, err := probeCached(ctx, full)
-	return err == nil && playableVideo(p.Video)
+	return err == nil && repackableVideo(p.Video)
 }
 
 // Repackage writes virtual to w as fragmented MP4 from start seconds in,

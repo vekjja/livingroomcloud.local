@@ -113,7 +113,7 @@ func (l *Library) Tracks(ctx context.Context, virtual string) (mediaTracks, erro
 		return mediaTracks{}, err
 	}
 	out := mediaTracks{Audios: []MediaTrack{}, Subs: []MediaTrack{}, Duration: p.Duration}
-	out.Repackage = HasFFmpeg() && playableVideo(p.Video)
+	out.Repackage = HasFFmpeg() && repackableVideo(p.Video)
 	if v := p.Video; v != nil {
 		out.Video = &VideoTrack{Codec: v.Codec, Width: v.Width, Height: v.Height, TenBit: strings.Contains(v.PixFmt, "10")}
 	}

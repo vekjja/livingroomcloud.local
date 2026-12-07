@@ -5,8 +5,9 @@
 //   "file"   The file itself, in the page's <video> element. Chrome and
 //            Edge play H.264 and HEVC in an MKV as they do in an MP4, when
 //            the sound is one they play too.
-//   "remux"  The device repackages the video as it is read: the picture as
-//            it is, the sound as AAC, in MP4 pieces (see remuxStream.js).
+//   "remux"  The device repackages the video as it is read: the picture
+//            (H.264, HEVC or AV1) as it is, the sound as AAC, in MP4
+//            pieces (see remuxStream.js).
 //            That is how Safari, which opens no MKV, plays one, and how any
 //            browser gets the sound of a video whose sound is Dolby or DTS.
 //
@@ -31,9 +32,13 @@ const CONTAINERS = {
   webm: "video/webm",
 };
 
+// The name a picture goes by in MP4, for the kinds the device repackages.
+// AV1 is one of them, though only a phone or laptop with an AV1 decoder
+// plays it: an iPhone 15 Pro or newer, and most others made since 2023.
 function pictureCodec(picture) {
   if (picture?.codec === "h264") return "avc1.640028";
   if (picture?.codec === "hevc") return picture.tenBit ? "hvc1.2.4.L120.90" : "hvc1.1.6.L120.90";
+  if (picture?.codec === "av1") return picture.tenBit ? "av01.0.08M.10" : "av01.0.08M.08";
   return "";
 }
 
@@ -47,8 +52,6 @@ function canShow(picture, probe) {
       return can('video/webm; codecs="vp9"');
     case "vp8":
       return can('video/webm; codecs="vp8"');
-    case "av1":
-      return can('video/mp4; codecs="av01.0.08M.08"');
     default:
       return false;
   }
