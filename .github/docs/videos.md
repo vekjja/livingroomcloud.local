@@ -17,13 +17,17 @@ A browser plays MP4 with H.264 or HEVC video and AAC or MP3 sound. A
 Most videos that are something else play in a browser too, without being
 converted and without asking:
 
-- **Repackaged as you watch.** When the picture is H.264 or HEVC, which is
-  what most MKV files hold, the device sends the video as MP4 while you
+- **Repackaged as you watch.** When the picture is H.264, HEVC or AV1, which
+  is what most MKV files hold, the device sends the video as MP4 while you
   watch it: the picture untouched and the sound as stereo AAC. This is how
   Safari on an iPhone plays an MKV, and how any browser gets the sound of a
   video whose sound is Dolby or DTS. Nothing is written to disk, the picture
   is not re-encoded, and the audio menu still picks the language. It needs
   ffmpeg on the device, and on an iPhone, iOS 17.1 or later.
+- **AV1 needs a device that can decode it.** An iPhone 15 Pro or newer does,
+  as do most phones and laptops made since 2023. An older iPhone has no AV1
+  decoder in any browser, so there an AV1 video is still offered for
+  converting.
 - **As the file is.** Chrome and Edge open an MKV or WebM themselves when
   they play its picture (H.264, HEVC, VP9 or AV1) and its sound, so those are
   played straight from the file.

@@ -317,6 +317,7 @@ func writeFile(path string, r io.Reader) error {
 	}
 	_, copyErr := io.Copy(f, io.LimitReader(r, 20<<20))
 	closeErr := f.Close()
+	pictures.forget(path)
 	if copyErr != nil {
 		return copyErr
 	}

@@ -7,11 +7,10 @@
  */
 
 import React, { useEffect, useState } from "react";
-import { Box, Button, Collapse, IconButton, InputAdornment, Switch, TextField } from "@mui/material";
+import { Box, Button, Collapse, Switch } from "@mui/material";
 import LockRoundedIcon from "@mui/icons-material/LockRounded";
-import VisibilityIcon from "@mui/icons-material/Visibility";
-import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
-import { SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
+import { primaryPillSx } from "../common/controls";
+import { PasswordField, SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
 
 // The server never sends a password, only whether one is set. The fields
 // start empty, and leaving one empty keeps the password in use.
@@ -22,30 +21,6 @@ function fromConfig(config) {
     viewerPassword: "",
     removeViewer: false,
   };
-}
-
-function PasswordField({ label, helperText, value, onChange, shown, onToggle }) {
-  return (
-    <TextField
-      fullWidth
-      size="small"
-      label={label}
-      helperText={helperText}
-      type={shown ? "text" : "password"}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      autoComplete="new-password"
-      InputProps={{
-        endAdornment: (
-          <InputAdornment position="end">
-            <IconButton aria-label={shown ? "Hide password" : "Show password"} onClick={onToggle} edge="end" size="small">
-              {shown ? <VisibilityOffIcon /> : <VisibilityIcon />}
-            </IconButton>
-          </InputAdornment>
-        ),
-      }}
-    />
-  );
 }
 
 export default function AuthInfoCard({ config, onSave }) {
@@ -111,7 +86,7 @@ export default function AuthInfoCard({ config, onSave }) {
             value={draft.password}
             onChange={(password) => change({ password })}
             shown={shown}
-            onToggle={() => setShown((now) => !now)}
+            onToggle={() => setShown(!shown)}
           />
           <PasswordField
             label={hasViewer && !draft.removeViewer ? "New viewer password" : "Viewer password (optional)"}
@@ -123,14 +98,14 @@ export default function AuthInfoCard({ config, onSave }) {
             value={draft.viewerPassword}
             onChange={(viewerPassword) => change({ viewerPassword, removeViewer: false })}
             shown={shown}
-            onToggle={() => setShown((now) => !now)}
+            onToggle={() => setShown(!shown)}
           />
           {hasViewer && !draft.viewerPassword ? (
             <Box>
               <Button
                 size="small"
                 onClick={() => change({ removeViewer: !draft.removeViewer })}
-                sx={{ textTransform: "none", color: draft.removeViewer ? "text.secondary" : "error.main", px: 0 }}
+                sx={{ color: draft.removeViewer ? "text.secondary" : "error.main", px: 0 }}
               >
                 {draft.removeViewer ? "Keep the viewer password" : "Remove the viewer password"}
               </Button>
@@ -145,7 +120,7 @@ export default function AuthInfoCard({ config, onSave }) {
               <SettingsNote>Next time you open the dashboard, it'll ask for the password.</SettingsNote>
             </Box>
           ) : null}
-          <Button size="small" onClick={() => setDraft(saved)} disabled={saving} sx={{ textTransform: "none" }}>
+          <Button size="small" onClick={() => setDraft(saved)} disabled={saving}>
             Cancel
           </Button>
           <Button
@@ -153,7 +128,7 @@ export default function AuthInfoCard({ config, onSave }) {
             variant="contained"
             onClick={save}
             disabled={saving || incomplete}
-            sx={{ textTransform: "none", borderRadius: 5, color: "#000", fontWeight: 700, px: 2.5, boxShadow: "none" }}
+            sx={primaryPillSx}
           >
             {saving ? "Saving" : "Save"}
           </Button>

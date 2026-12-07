@@ -2,11 +2,12 @@
 // /home/livingroomcloud/Videos/Film.mp4. "/Music" and "/Videos" are also
 // understood as short names for the two libraries.
 
-import { apiJson, getApiUrl, withToken } from "./api";
+import { apiJson, getApiUrl, mediaUrl } from "./api";
 import { getAuthHeader } from "./auth";
+import { compareNames } from "./format";
 
 // What the server's short error codes mean to a person.
-export function fileErrorText(code) {
+function fileErrorText(code) {
   switch (code) {
     case "protected":
       return "That folder is protected";
@@ -37,27 +38,22 @@ async function call(path, options) {
   }
 }
 
-const post = (path, body) => call(path, { method: "POST", body: JSON.stringify(body) });
+const post = (path, json) => call(path, { json });
 
 // One folder. "/" lists the disks. Answers { path, files }, where path is
 // the real folder.
 export async function listFiles(path) {
-  const body = await call(`/api/files?path=${encodeURIComponent(path)}`);
+  const body = await call("/api/files", { query: { path } });
   return { path: body?.path || path, files: Array.isArray(body?.files) ? body.files : [] };
 }
 
 // Every file below root with one of the extensions, sorted by path.
 // Hidden names are left out by the server.
 export async function listLibraryFiles(root, extensions) {
-  const query = new URLSearchParams({ path: root, recursive: "1" });
-  if (extensions?.length) query.set("ext", extensions.join(","));
-  const body = await call(`/api/files?${query}`, { timeoutMs: 30000 });
+  const query = { path: root, recursive: 1, ext: extensions?.join(",") };
+  const body = await call("/api/files", { query, timeoutMs: 30000 });
   const files = (Array.isArray(body?.files) ? body.files : []).filter((file) => !file.isDirectory);
-  files.sort((a, b) =>
-    String(a.path || a.name).localeCompare(String(b.path || b.name), undefined, {
-      sensitivity: "base",
-    })
-  );
+  files.sort((a, b) => compareNames(a.path || a.name, b.path || b.name));
   return { root: body?.path || root, files };
 }
 
@@ -76,7 +72,7 @@ export function libraryLabel(file, root) {
 
 // Space on the disk that holds path: { total, used, free } in bytes.
 export async function fetchStorage(path) {
-  const body = await call(`/api/storage?path=${encodeURIComponent(path || "/")}`);
+  const body = await call("/api/storage", { query: { path: path || "/" } });
   return { total: body?.total || 0, used: body?.used || 0, free: body?.free || 0 };
 }
 
@@ -87,14 +83,12 @@ export const deleteFile = (path) => post("/api/files/delete", { path });
 // The address of a file, for a player, a link, or a new tab. With download
 // the browser saves it instead of showing it.
 export function fileUrl(path, { download = false } = {}) {
-  const query = new URLSearchParams({ path });
-  if (download) query.set("download", "1");
-  return withToken(`${getApiUrl()}/api/stream?${query}`);
+  return mediaUrl("/api/stream", { path, download: download ? 1 : "" });
 }
 
 // Length and encoding of one song: { size, durationMs, bitrate, sampleRate }.
 export function fetchAudioInfo(path, signal) {
-  return apiJson(`/api/audio/info?path=${encodeURIComponent(path)}`, { signal });
+  return apiJson("/api/audio/info", { query: { path }, signal });
 }
 
 // Send one file into the folder dir. The browser streams it from disk, so a

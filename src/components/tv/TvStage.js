@@ -9,10 +9,9 @@
  * holds, and Play sends that one to the TV.
  */
 
-import React, { useState } from "react";
-import { Box, ListItemIcon, Menu, MenuItem, Typography } from "@mui/material";
+import React from "react";
+import { Box, Typography } from "@mui/material";
 import AudiotrackRoundedIcon from "@mui/icons-material/AudiotrackRounded";
-import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import ClosedCaptionRoundedIcon from "@mui/icons-material/ClosedCaptionRounded";
 import Forward10RoundedIcon from "@mui/icons-material/Forward10Rounded";
 import HdRoundedIcon from "@mui/icons-material/HdRounded";
@@ -24,23 +23,13 @@ import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import TvOffRoundedIcon from "@mui/icons-material/TvOffRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
-import { ControlButton, Scrubber, VolumeControl, formatClock } from "../modules/movie/PlayerControls";
-import { tvPress } from "../../utils/tv";
+import { ControlButton, Scrubber, TimeLabel, VolumeControl } from "../modules/movie/PlayerControls";
+import { tvPress, useTvStatus } from "../../utils/tv";
 import { useTvControls } from "./useTvControls";
-import TvResolutionMenu, { canChooseResolution, resolutionLabel } from "./TvResolutionMenu";
-
-const menuPaperSx = {
-  minWidth: 180,
-  bgcolor: "rgba(24, 24, 24, 0.96)",
-  backgroundImage: "none",
-  border: "1px solid rgba(255,255,255,0.1)",
-  borderRadius: 2,
-  "& .MuiMenuItem-root": { fontSize: "0.875rem", minHeight: 36 },
-};
+import { useTvMenus } from "./TvMenus";
 
 /**
  * @param {object} props
- * @param {object} props.status what useTvStatus returns
  * @param {boolean} [props.idle] the TV has no video at the moment
  * @param {boolean} [props.empty] and the card has none to send it
  * @param {() => void} [props.onPlay] send the card's video to the TV, or
@@ -51,38 +40,16 @@ const menuPaperSx = {
  * @param {() => void} props.onPlayHere bring the video back to this card
  * @param {boolean} [props.busy] a press is on its way to the TV
  */
-export default function TvStage({ status, idle, empty, title, subtitle, art, onPlay, onPlayHere, busy }) {
+export default function TvStage({ idle, empty, title, subtitle, art, onPlay, onPlayHere, busy }) {
+  const status = useTvStatus();
   const tv = useTvControls(status);
-  const [audioMenu, setAudioMenu] = useState(null);
-  const [subMenu, setSubMenu] = useState(null);
-  const [modeMenu, setModeMenu] = useState(null);
-  const sharpness = canChooseResolution(status);
-  const modeLabel = `Resolution${status.display ? `: ${resolutionLabel(status.display)}` : ""}`;
-
+  const choose = useTvMenus(status);
   const several = status.count > 1;
-  const audios = status.audios || [];
-  const subtitles = status.subtitles || [];
   const waiting = idle ? Boolean(busy) : Boolean(status.loading);
   // The big button in the middle offers Play.
   const offersPlay = idle ? !empty : Boolean(status.paused);
-  const note = idle
-    ? waiting
-      ? "Starting on the TV"
-      : "Plays on the TV"
-    : waiting
-    ? "Starting on the TV"
-    : status.paused
-    ? "Paused on the TV"
-    : "Playing on the TV";
+  const note = `${waiting ? "Starting" : idle ? "Plays" : status.paused ? "Paused" : "Playing"} on the TV`;
 
-  const tick = (on) => (
-    <ListItemIcon sx={{ minWidth: 28, color: "primary.main" }}>{on ? <CheckRoundedIcon fontSize="small" /> : null}</ListItemIcon>
-  );
-  const menuProps = {
-    anchorOrigin: { vertical: "top", horizontal: "center" },
-    transformOrigin: { vertical: "bottom", horizontal: "center" },
-    slotProps: { paper: { sx: menuPaperSx } },
-  };
   // A press here is for the TV. The card under this must not take it as a
   // press on its own video.
   const keep = (event) => event.stopPropagation();
@@ -203,7 +170,6 @@ export default function TvStage({ status, idle, empty, title, subtitle, art, onP
       </Box>
 
       <Box
-        data-no-dnd="true"
         sx={{
           position: "relative",
           flex: "0 0 auto",
@@ -229,8 +195,8 @@ export default function TvStage({ status, idle, empty, title, subtitle, art, onP
               <PlayArrowRoundedIcon />
             </ControlButton>
             <Box sx={{ flex: "1 1 auto", minWidth: 0 }} />
-            {sharpness ? (
-              <ControlButton label={modeLabel} active={Boolean(status.mode)} onClick={(event) => setModeMenu(event.currentTarget)}>
+            {choose.resolution ? (
+              <ControlButton {...choose.resolution}>
                 <HdRoundedIcon />
               </ControlButton>
             ) : null}
@@ -262,42 +228,20 @@ export default function TvStage({ status, idle, empty, title, subtitle, art, onP
                 <Forward10RoundedIcon />
               </ControlButton>
               <VolumeControl volume={tv.volume} muted={Boolean(status.muted)} onVolume={tv.changeVolume} onToggleMute={tv.toggleMute} />
-              <Typography
-                className="pc-time"
-                sx={{
-                  flex: "0 0 auto",
-                  ml: 0.5,
-                  color: "#fff",
-                  fontSize: "0.8125rem",
-                  fontWeight: 600,
-                  fontVariantNumeric: "tabular-nums",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {formatClock(tv.position)}
-                <Box component="span" className="pc-total" sx={{ color: "rgba(255,255,255,0.6)", fontWeight: 500 }}>
-                  {" / "}
-                  {formatClock(tv.duration)}
-                </Box>
-              </Typography>
+              <TimeLabel value={tv.position} duration={tv.duration} />
               <Box sx={{ flex: "1 1 auto", minWidth: 0 }} />
-              {audios.length > 1 ? (
-                <ControlButton label="Audio" onClick={(event) => setAudioMenu(event.currentTarget)}>
+              {choose.audio ? (
+                <ControlButton label="Audio" {...choose.audio}>
                   <AudiotrackRoundedIcon />
                 </ControlButton>
               ) : null}
-              {subtitles.length > 0 ? (
-                <ControlButton label="Subtitles" active={status.subtitle > 0} onClick={(event) => setSubMenu(event.currentTarget)}>
+              {choose.subtitle ? (
+                <ControlButton label="Subtitles" {...choose.subtitle}>
                   <ClosedCaptionRoundedIcon />
                 </ControlButton>
               ) : null}
-              {sharpness ? (
-                <ControlButton
-                  className="pc-mode"
-                  label={modeLabel}
-                  active={Boolean(status.mode)}
-                  onClick={(event) => setModeMenu(event.currentTarget)}
-                >
+              {choose.resolution ? (
+                <ControlButton className="pc-mode" {...choose.resolution}>
                   <HdRoundedIcon />
                 </ControlButton>
               ) : null}
@@ -312,47 +256,7 @@ export default function TvStage({ status, idle, empty, title, subtitle, art, onP
         )}
       </Box>
 
-      <TvResolutionMenu status={status} anchor={modeMenu} onClose={() => setModeMenu(null)} menuProps={menuProps} />
-      <Menu anchorEl={audioMenu} open={Boolean(audioMenu)} onClose={() => setAudioMenu(null)} {...menuProps}>
-        {audios.map((track) => (
-          <MenuItem
-            key={track.id}
-            selected={track.id === status.audio}
-            onClick={() => {
-              setAudioMenu(null);
-              tvPress("audio", track.id);
-            }}
-          >
-            {tick(track.id === status.audio)}
-            {track.label}
-          </MenuItem>
-        ))}
-      </Menu>
-      <Menu anchorEl={subMenu} open={Boolean(subMenu)} onClose={() => setSubMenu(null)} {...menuProps}>
-        <MenuItem
-          selected={!(status.subtitle > 0)}
-          onClick={() => {
-            setSubMenu(null);
-            tvPress("subtitle", 0);
-          }}
-        >
-          {tick(!(status.subtitle > 0))}
-          Off
-        </MenuItem>
-        {subtitles.map((track) => (
-          <MenuItem
-            key={track.id}
-            selected={track.id === status.subtitle}
-            onClick={() => {
-              setSubMenu(null);
-              tvPress("subtitle", track.id);
-            }}
-          >
-            {tick(track.id === status.subtitle)}
-            {track.label}
-          </MenuItem>
-        ))}
-      </Menu>
+      {choose.menus}
     </Box>
   );
 }

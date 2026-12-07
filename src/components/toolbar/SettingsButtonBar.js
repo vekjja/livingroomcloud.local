@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Drawer, Paper, Stack, Typography, useMediaQuery } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
@@ -6,10 +6,11 @@ import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { APPS, isApp } from "../apps";
-import { requestModuleToggle, subscribeWindows, windowState } from "../modules/moduleFocus";
+import { requestModuleToggle, useWindows } from "../modules/moduleFocus";
 import ToolbarButton from "./ToolbarButton";
 import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
 import { useIsAdmin } from "../../utils/access";
+import { safeGetItem, safeSetItem } from "../../utils/storage";
 import { useTvStatus } from "../../utils/tv";
 
 // The toolbar is how apps are opened. On a computer it is a row of round
@@ -33,18 +34,10 @@ const PHONE_START = ["library", "player", "music", "files"];
 // The order a new browser starts with is the order of APPS.
 function loadOrder(key, start = []) {
   try {
-    const saved = JSON.parse(window.localStorage.getItem(key) || "null");
+    const saved = JSON.parse(safeGetItem(key) || "null");
     return Array.isArray(saved) ? saved : start;
   } catch {
     return start;
-  }
-}
-
-function saveOrder(key, order) {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(order));
-  } catch {
-    // The order still holds for this visit.
   }
 }
 
@@ -56,17 +49,15 @@ function ordered(apps, order) {
   return out;
 }
 
-function useWindows() {
-  const [state, setState] = useState(windowState);
-  useEffect(() => subscribeWindows(setState), []);
-  return state;
-}
+// What the TV does for the color of a player's button: "video playing",
+// "music paused", or "" for nothing.
+const tvMedia = (tv) => (tv?.available && tv.kind ? `${tv.kind} ${tv.paused ? "paused" : "playing"}` : "");
 
 // What plays on the TV counts for a player's button as much as what plays
 // in this browser. `kind` is "video" or "music".
-function shownPlayback(tv, kind, playback) {
-  if (tv?.available && tv.kind === kind) return { isPlaying: true, isPaused: Boolean(tv.paused) };
-  return playback;
+function playerActivity(tv, kind, playback) {
+  const [onTv, state] = tv.split(" ");
+  return mediaActivity(onTv === kind ? { isPlaying: true, isPaused: state === "paused" } : playback);
 }
 
 function SortableBarItem({ id, children }) {
@@ -194,11 +185,11 @@ function AppTile({ app, state, onBar, disabled, onClick }) {
 }
 
 export default function SettingsButtonBar({
-  config,
+  modules,
   deviceOnline,
-  serverStatus = "connecting",
-  musicPlayback = null,
-  videoPlayback = null,
+  serverStatus,
+  musicPlayback,
+  videoPlayback,
 }) {
   const offlineTitle =
     serverStatus === "connecting"
@@ -210,12 +201,12 @@ export default function SettingsButtonBar({
   const isAdmin = useIsAdmin();
   const phone = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
   const windows = useWindows();
-  const tv = useTvStatus();
+  const tv = useTvStatus(tvMedia);
   const downloads = useDownloadActivity(deviceOnline && isAdmin);
   const conversions = useConversionActivity(deviceOnline && isAdmin);
   const activities = {
-    video: deviceOnline ? mediaActivity(shownPlayback(tv, "video", videoPlayback)) : "",
-    music: deviceOnline ? mediaActivity(shownPlayback(tv, "music", musicPlayback)) : "",
+    video: deviceOnline ? playerActivity(tv, "video", videoPlayback) : "",
+    music: deviceOnline ? playerActivity(tv, "music", musicPlayback) : "",
     downloads,
     conversions,
   };
@@ -226,24 +217,28 @@ export default function SettingsButtonBar({
   const [phoneOrder, setPhoneOrder] = useState(() => loadOrder(PHONE_ORDER_KEY, PHONE_START));
   const phoneBar = useMemo(() => ordered(apps, phoneOrder), [apps, phoneOrder]);
 
-  useEffect(() => saveOrder(ORDER_KEY, order), [order]);
-  useEffect(() => saveOrder(PHONE_ORDER_KEY, phoneOrder), [phoneOrder]);
+  // A button was dragged to another's place.
+  const drop = (key, shown, setOrderOf) => ({ active, over }) => {
+    const ids = shown.map((app) => app.id);
+    const from = ids.indexOf(active.id);
+    const to = ids.indexOf(over?.id);
+    if (from < 0 || to < 0 || from === to) return;
+    const next = arrayMove(ids, from, to);
+    setOrderOf(next);
+    safeSetItem(key, JSON.stringify(next));
+  };
 
   // What the button shows about its app's window.
-  const stateOf = useCallback(
-    (app) => {
-      const module = (config?.modules || []).find((item) => isApp(app, item));
-      const shown = Boolean(module) && !module.minimized;
-      return {
-        open: Boolean(module),
-        shown,
-        front: shown && windows.frontType === app.module.type && (app.module.info == null || windows.frontInfo === app.module.info),
-        activity: app.activity ? activities[app.activity] : "",
-      };
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [config?.modules, windows, activities.video, activities.music, downloads, conversions]
-  );
+  const stateOf = (app) => {
+    const module = modules.find((item) => isApp(app, item));
+    const shown = Boolean(module) && !module.minimized;
+    return {
+      open: Boolean(module),
+      shown,
+      front: shown && isApp(app, { type: windows.frontType, info: windows.frontInfo }),
+      activity: app.activity ? activities[app.activity] : "",
+    };
+  };
 
   const press = (app) => requestModuleToggle(app.module);
 
@@ -358,14 +353,7 @@ export default function SettingsButtonBar({
           <Box sx={{ width: 36, height: 4, borderRadius: 2, bgcolor: "rgba(255,255,255,0.2)", mx: "auto", mb: 1.75 }} />
           <DndContext
             sensors={sensors}
-            onDragEnd={({ active, over }) => {
-              if (!over || active.id === over.id) return;
-              const ids = phoneBar.map((app) => app.id);
-              const from = ids.indexOf(active.id);
-              const to = ids.indexOf(over.id);
-              if (from < 0 || to < 0) return;
-              setPhoneOrder(arrayMove(ids, from, to));
-            }}
+            onDragEnd={drop(PHONE_ORDER_KEY, phoneBar, setPhoneOrder)}
           >
             <SortableContext items={phoneBar.map((app) => app.id)} strategy={rectSortingStrategy}>
               <Box sx={{ display: "grid", gridTemplateColumns: `repeat(${PHONE_TABS}, minmax(0, 1fr))`, gap: 1 }}>
@@ -422,14 +410,7 @@ export default function SettingsButtonBar({
     >
       <DndContext
         sensors={sensors}
-        onDragEnd={({ active, over }) => {
-          if (!over || active.id === over.id) return;
-          const ids = bar.map((app) => app.id);
-          const from = ids.indexOf(active.id);
-          const to = ids.indexOf(over.id);
-          if (from < 0 || to < 0) return;
-          setOrder(arrayMove(ids, from, to));
-        }}
+        onDragEnd={drop(ORDER_KEY, bar, setOrder)}
       >
         <Stack direction="row" spacing={0} justifyContent="center" alignItems="center" sx={{ flexWrap: "wrap", gap: "6px", minHeight: 40 }}>
           <SortableContext items={bar.map((app) => app.id)} strategy={rectSortingStrategy}>

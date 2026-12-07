@@ -386,3 +386,53 @@ func TestNudgesWhileOneWaitsAddNothing(t *testing.T) {
 		t.Fatal("a second announcement planned a second look")
 	}
 }
+
+// While apt is quiet, the status asks systemd whether the helper is still
+// there. Asked every second, that must not start a systemctl every second.
+func TestQuietSystemUpdateAsksSystemdNowAndThen(t *testing.T) {
+	dir := t.TempDir()
+	unit := filepath.Join(dir, "unit")
+	status := filepath.Join(dir, "status")
+	for _, file := range []string{unit, status} {
+		if err := os.WriteFile(file, []byte("phase:refreshing\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	quiet := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(status, quiet, quiet); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	answer := "active"
+	sys := &System{Unit: "x.service", UnitFile: unit, StatusFile: status, LogFile: filepath.Join(dir, "log"),
+		Systemctl: func(_ context.Context, args ...string) (string, error) {
+			if len(args) > 0 && args[0] == "is-active" {
+				asked++
+			}
+			return answer, nil
+		}}
+	first := sys.Status()
+	if !first.Running {
+		t.Skipf("the status file does not read as running here: %+v", first)
+	}
+	for i := 0; i < 20; i++ {
+		if !sys.Status().Running {
+			t.Fatal("a running update was reported as stopped")
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("systemd was asked %d times for 21 looks at the status", asked)
+	}
+	// Once the answer is old, systemd is asked again, and a helper that is
+	// gone is reported.
+	answer = "inactive"
+	sys.mu.Lock()
+	sys.askedAt = time.Now().Add(-activeFor - time.Second)
+	sys.mu.Unlock()
+	if st := sys.Status(); st.Running || st.Phase != SystemFailed {
+		t.Fatalf("a helper that is gone = %+v", st)
+	}
+	if asked != 2 {
+		t.Fatalf("systemd was asked %d times", asked)
+	}
+}

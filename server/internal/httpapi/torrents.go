@@ -23,13 +23,14 @@ func (s *Server) listTorrents(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	dir, err := s.downloadDir(r.URL.Query().Get("dir"))
-	if err != nil {
+	// The folder is checked, and made when it is missing, so a download
+	// started next has somewhere to go.
+	if _, err := s.downloadDir(r.URL.Query().Get("dir")); err != nil {
 		slog.Warn("🧲 torrent folder rejected", "dir", r.URL.Query().Get("dir"), "err", err)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	items, err := s.Torrents.Downloads(r.Context(), dir)
+	items, err := s.Torrents.Downloads(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"configured": true,
@@ -39,6 +40,20 @@ func (s *Server) listTorrents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "items": items})
+}
+
+// torrentFiles lists the files of one download with their progress.
+func (s *Server) torrentFiles(w http.ResponseWriter, r *http.Request) {
+	if s.Torrents == nil || !s.Torrents.Configured() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "qBittorrent is not configured"})
+		return
+	}
+	files, err := s.Torrents.Files(r.Context(), r.URL.Query().Get("hash"))
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"files": files})
 }
 
 func (s *Server) startTorrentSearch(w http.ResponseWriter, r *http.Request) {
@@ -275,19 +290,15 @@ func (s *Server) downloadDir(dir string) (string, error) {
 	if err != nil || !info.IsDir() {
 		return "", errors.New("that folder is no longer there")
 	}
-	probe, err := os.CreateTemp(full, ".livingroom-write-*")
-	if err != nil {
+	if !writable(full) {
 		return "", errors.New("that folder cannot be written to")
 	}
-	probe.Close()
-	os.Remove(probe.Name())
 	return full, nil
 }
 
 func (s *Server) inLibrary(full string) bool {
 	for _, lib := range s.Files.Paths() {
-		rel, err := filepath.Rel(lib, full)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if contains(lib, full) {
 			return true
 		}
 	}

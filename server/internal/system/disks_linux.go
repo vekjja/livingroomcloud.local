@@ -10,12 +10,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func collectMounts() []rawMount {
+// collectMounts reads the mounted volumes worth showing: the root, the
+// one that holds home, and anything on a disk.
+func collectMounts(home string) []rawMount {
 	data, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
 		return nil
 	}
-	home := Home()
 	var out []rawMount
 	for _, line := range strings.Split(string(data), "\n") {
 		id, point, source, ok := parseMountInfo(line)
@@ -31,13 +32,12 @@ func collectMounts() []rawMount {
 		}
 		total, used, free := usageFrom(uint64(st.Bsize), st.Blocks, st.Bavail)
 		out = append(out, rawMount{
-			id:     id,
-			source: source,
-			point:  point,
-			total:  total,
-			used:   used,
-			free:   free,
-			usb:    usbDevice(source),
+			id:    id,
+			point: point,
+			total: total,
+			used:  used,
+			free:  free,
+			usb:   usbDevice(source),
 		})
 	}
 	return out

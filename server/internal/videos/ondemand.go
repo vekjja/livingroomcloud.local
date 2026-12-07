@@ -315,7 +315,8 @@ func (l *Library) saveShelfNotes(shelf string, notes map[string]note) {
 		return
 	}
 	tmp := file + ".new"
-	if err := os.WriteFile(tmp, data, 0o644); err == nil {
+	err = os.WriteFile(tmp, data, 0o644)
+	if err == nil {
 		err = os.Rename(tmp, file)
 	}
 	if err != nil {

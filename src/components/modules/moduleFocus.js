@@ -2,6 +2,8 @@
 // them. The toolbar and the apps ask it here, and read back which window is
 // in front.
 
+import { createStore } from "../../utils/live";
+
 const listeners = new Set();
 
 function ask(target, mode) {
@@ -31,20 +33,12 @@ export function subscribeModuleToggle(fn) {
 
 // What the dashboard shows right now: the type and info of the window in
 // front, and whether this is a phone, where one app fills the screen.
-let state = { frontType: "", frontInfo: "", phone: false };
-const stateListeners = new Set();
+const windows = createStore({ frontType: "", frontInfo: "", phone: false });
 
 export function announceWindows(next) {
-  if (next.frontType === state.frontType && next.frontInfo === state.frontInfo && next.phone === state.phone) return;
-  state = next;
-  stateListeners.forEach((fn) => fn(state));
+  const now = windows.get();
+  if (next.frontType === now.frontType && next.frontInfo === now.frontInfo && next.phone === now.phone) return;
+  windows.set(next);
 }
 
-export function subscribeWindows(fn) {
-  stateListeners.add(fn);
-  return () => stateListeners.delete(fn);
-}
-
-export function windowState() {
-  return state;
-}
+export const useWindows = windows.use;

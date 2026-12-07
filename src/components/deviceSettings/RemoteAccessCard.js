@@ -10,7 +10,7 @@
  * remote access off or unlinking ends that visit, so the card asks first.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Box,
   Button,
@@ -19,23 +19,22 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   InputBase,
   Link,
   Switch,
   ToggleButton,
   ToggleButtonGroup,
-  Tooltip,
   Typography,
 } from "@mui/material";
-import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
-import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import PublicRoundedIcon from "@mui/icons-material/PublicRounded";
 import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
 import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
 import WeekendRoundedIcon from "@mui/icons-material/WeekendRounded";
 import QRCode from "qrcode";
-import { MUTED, SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
+import { MONO, MUTED } from "../../theme/colors";
+import { usePoll } from "../../utils/live";
+import { CopyButton, pillFieldSx, pillSx, primaryPillSx } from "../common/controls";
+import { SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
 import {
   fetchCouch,
   fetchRemote,
@@ -53,38 +52,13 @@ const POLL_MS = 5000;
 // look for the result more often.
 const POLL_WAITING_MS = 2000;
 
-const pillButton = { textTransform: "none", borderRadius: 5, fontWeight: 700, px: 2, boxShadow: "none" };
+const removeSx = { ...pillSx, fontWeight: 700, color: "error.main" };
 
 function minutesLeft(until) {
   const seconds = Math.max(0, Math.round((until - Date.now()) / 1000));
   if (seconds >= 90) return `${Math.round(seconds / 60)} minutes`;
   if (seconds >= 60) return "a minute";
   return `${seconds} seconds`;
-}
-
-function CopyButton({ text }) {
-  const [copied, setCopied] = useState(false);
-  if (typeof navigator === "undefined" || !navigator.clipboard) return null;
-  return (
-    <Tooltip title={copied ? "Copied" : "Copy address"}>
-      <IconButton
-        size="small"
-        aria-label="Copy address"
-        onClick={() => {
-          navigator.clipboard.writeText(text).then(
-            () => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            },
-            () => {}
-          );
-        }}
-        sx={{ color: copied ? "success.main" : MUTED }}
-      >
-        {copied ? <CheckRoundedIcon fontSize="small" /> : <ContentCopyRoundedIcon fontSize="small" />}
-      </IconButton>
-    </Tooltip>
-  );
 }
 
 function PairingCode({ pairing, onDone }) {
@@ -132,7 +106,7 @@ function PairingCode({ pairing, onDone }) {
           aria-label={`Code ${pairing.code.split("").join(" ")}`}
           sx={{
             my: 1,
-            fontFamily: "'Source Code Pro', monospace",
+            fontFamily: MONO,
             fontSize: "2rem",
             fontWeight: 700,
             letterSpacing: 4,
@@ -164,7 +138,7 @@ function RoleSwitch({ value, onChange, disabled, label }) {
       }}
       sx={{
         flex: "0 0 auto",
-        "& .MuiToggleButton-root": { textTransform: "none", py: 0.25, px: 1.25, fontSize: "0.75rem", lineHeight: 1.6 },
+        "& .MuiToggleButton-root": { py: 0.25, px: 1.25, fontSize: "0.75rem", lineHeight: 1.6 },
       }}
     >
       <ToggleButton value="viewer">Viewer</ToggleButton>
@@ -184,29 +158,23 @@ function Couch() {
   const [newRole, setNewRole] = useState("viewer");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const live = useRef(true);
 
   const run = useCallback(async (work) => {
     setBusy(true);
     setError("");
     try {
-      const next = await work();
-      if (live.current) setCouch(next);
+      setCouch(await work());
       return true;
     } catch (err) {
-      if (live.current) setError(err?.message || "That did not work");
+      setError(err?.message || "That did not work");
       return false;
     } finally {
-      if (live.current) setBusy(false);
+      setBusy(false);
     }
   }, []);
 
   useEffect(() => {
-    live.current = true;
     run(fetchCouch);
-    return () => {
-      live.current = false;
-    };
   }, [run]);
 
   const guests = couch?.guests || [];
@@ -251,7 +219,7 @@ function Couch() {
             onClick={() => run(() => unseatGuest(guest))}
             disabled={busy}
             aria-label={`Remove ${guest}`}
-            sx={{ ...pillButton, color: "error.main" }}
+            sx={removeSx}
           >
             Remove
           </Button>
@@ -265,20 +233,10 @@ function Couch() {
           placeholder="name@gmail.com"
           disabled={busy || full || !couch}
           inputProps={{ "aria-label": "Google account email to add to the couch", autoCapitalize: "none", autoCorrect: "off", spellCheck: false }}
-          sx={{
-            flex: "1 1 auto",
-            minWidth: 0,
-            px: 1.5,
-            height: 38,
-            borderRadius: 5,
-            fontSize: "0.875rem",
-            bgcolor: "rgba(255, 255, 255, 0.07)",
-            border: "1px solid transparent",
-            "&.Mui-focused": { borderColor: "primary.main" },
-          }}
+          sx={{ ...pillFieldSx, flex: "1 1 auto", height: 38, fontSize: "0.875rem" }}
         />
         <RoleSwitch value={newRole} disabled={busy || full || !couch} label="What they may do" onChange={setNewRole} />
-        <Button type="submit" size="small" variant="contained" disabled={busy || full || !typed || !couch} sx={{ ...pillButton, color: "#000" }}>
+        <Button type="submit" size="small" variant="contained" disabled={busy || full || !typed || !couch} sx={primaryPillSx}>
           Add
         </Button>
       </Box>
@@ -299,29 +257,9 @@ export default function RemoteAccessCard() {
   const [pairing, setPairing] = useState(null);
   // "off" or "unlink" while asking an admin outside to confirm.
   const [confirm, setConfirm] = useState(null);
-  const live = useRef(true);
 
-  const refresh = useCallback(async () => {
-    try {
-      const next = await fetchRemote();
-      if (live.current) setStatus(next);
-    } catch {
-      // The dashboard already says when the server cannot be reached.
-    }
-  }, []);
-
-  useEffect(() => {
-    live.current = true;
-    refresh();
-    return () => {
-      live.current = false;
-    };
-  }, [refresh]);
-
-  useEffect(() => {
-    const timer = setInterval(refresh, pairing ? POLL_WAITING_MS : POLL_MS);
-    return () => clearInterval(timer);
-  }, [refresh, pairing]);
+  // When this fails, the dashboard already says the server cannot be reached.
+  usePoll(fetchRemote, { every: pairing ? POLL_WAITING_MS : POLL_MS, onData: setStatus });
 
   // The code has done its job once an account owns the device.
   useEffect(() => {
@@ -334,28 +272,18 @@ export default function RemoteAccessCard() {
     try {
       await work();
     } catch (err) {
-      if (live.current) setError(err?.message || "That did not work");
+      setError(err?.message || "That did not work");
     } finally {
-      if (live.current) setBusy(false);
+      setBusy(false);
     }
   };
 
-  const setEnabled = (on) =>
-    run(async () => {
-      const next = await setRemoteEnabled(on);
-      if (live.current) setStatus(next);
-    });
-
+  const setEnabled = (on) => run(async () => setStatus(await setRemoteEnabled(on)));
+  const doUnlink = () => run(async () => setStatus(await unlinkRemote()));
   const getCode = () =>
     run(async () => {
       const next = await requestPairing();
-      if (live.current) setPairing({ ...next, until: Date.now() + (Number(next.expiresIn) || 600) * 1000 });
-    });
-
-  const doUnlink = () =>
-    run(async () => {
-      const next = await unlinkRemote();
-      if (live.current) setStatus(next);
+      setPairing({ ...next, until: Date.now() + (Number(next.expiresIn) || 600) * 1000 });
     });
 
   const clearPairing = useCallback(() => setPairing(null), []);
@@ -407,13 +335,13 @@ export default function RemoteAccessCard() {
           label={status?.owner ? `Linked to ${status.owner}` : "Linked to an account"}
           detail="That account can open this dashboard from anywhere."
         >
-          <Button size="small" onClick={unlink} disabled={busy} sx={{ ...pillButton, color: "error.main" }}>
+          <Button size="small" onClick={unlink} disabled={busy} sx={removeSx}>
             Unlink
           </Button>
         </SettingsRow>
         {status?.url ? (
           <SettingsRow icon={<LinkRoundedIcon />} label="Address from outside" detail={plainAddress(status.url)} mono>
-            <CopyButton text={status.url} />
+            <CopyButton text={status.url} label="Copy address" />
           </SettingsRow>
         ) : null}
       </Collapse>
@@ -436,7 +364,7 @@ export default function RemoteAccessCard() {
               variant="contained"
               onClick={getCode}
               disabled={busy}
-              sx={{ ...pillButton, color: "#000" }}
+              sx={primaryPillSx}
             >
               Get a code
             </Button>
@@ -456,10 +384,10 @@ export default function RemoteAccessCard() {
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setConfirm(null)} sx={{ textTransform: "none" }}>
+          <Button onClick={() => setConfirm(null)}>
             {confirm === "unlink" ? "Keep it linked" : "Keep it on"}
           </Button>
-          <Button color="error" onClick={confirmed} sx={{ textTransform: "none" }}>
+          <Button color="error" onClick={confirmed}>
             {confirm === "unlink" ? "Unlink" : "Turn it off"}
           </Button>
         </DialogActions>

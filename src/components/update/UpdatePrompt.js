@@ -9,7 +9,8 @@ import React, { useEffect, useState } from "react";
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
 import SystemUpdateAltRoundedIcon from "@mui/icons-material/SystemUpdateAltRounded";
 import UpdatePanel from "./UpdatePanel";
-import { MUTED } from "../deviceSettings/settingsUi";
+import { MUTED } from "../../theme/colors";
+import { primaryPillSx } from "../common/controls";
 import { notify } from "../../utils/notify";
 import {
   dismissUpdate,
@@ -64,7 +65,7 @@ export default function UpdatePrompt() {
       </DialogTitle>
       <DialogContent sx={{ pb: 0 }}>
         {installing ? null : (
-          <Typography sx={{ fontSize: "0.875rem", color: MUTED, mb: 2, textAlign: "left" }}>
+          <Typography sx={{ fontSize: "0.875rem", color: MUTED, mb: 2 }}>
             Living Room Cloud {version} is fresh out of the oven. Installing takes about a minute, and anything
             playing pauses for a few seconds while the device restarts.
           </Typography>
@@ -74,7 +75,7 @@ export default function UpdatePrompt() {
         </Box>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2 }}>
-        <Button onClick={later} sx={{ textTransform: "none", color: "text.primary" }}>
+        <Button onClick={later} sx={{ color: "text.primary" }}>
           {installing ? "Hide" : "Later"}
         </Button>
         {installing || !offer ? null : (
@@ -82,7 +83,7 @@ export default function UpdatePrompt() {
             variant="contained"
             onClick={install}
             disabled={starting}
-            sx={{ textTransform: "none", borderRadius: 5, color: "#000", fontWeight: 700, px: 2.5, boxShadow: "none" }}
+            sx={primaryPillSx}
           >
             Update now
           </Button>

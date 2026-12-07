@@ -208,7 +208,7 @@ func (p *Player) SetResolution(ctx context.Context, mode string) error {
 func (p *Player) restart(ctx context.Context, c *conn) {
 	p.queueMu.Lock()
 	defer p.queueMu.Unlock()
-	p.remember(ctx, c, false)
+	p.remember(ctx, c)
 	kept := p.snapshot(ctx, c)
 	p.mu.Lock()
 	p.pending = kept
@@ -305,7 +305,7 @@ func (p *Player) watchScreen(ctx context.Context, c *conn) bool {
 		return false
 	}
 	slog.Info("📺 the screen was unplugged; the TV player waits for one")
-	p.remember(ctx, c, false)
+	p.remember(ctx, c)
 	_, _ = p.do(ctx, c, "quit")
 	return true
 }

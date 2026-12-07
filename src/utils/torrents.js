@@ -1,4 +1,5 @@
-import { getApiUrl, getFetchOptions } from "./api";
+import { apiJson } from "./api";
+import { createLive, steady } from "./live";
 
 // A finished download leaves the list, and so does one the user removes.
 // The ones removed from this browser are kept here to tell the two apart.
@@ -15,129 +16,69 @@ function markRemoved(hash, on = true) {
   else removedHere.delete(key);
 }
 
-export async function fetchTorrents(dir) {
-  const query = new URLSearchParams();
-  if (dir) query.set("dir", dir);
-  const res = await fetch(`${getApiUrl()}/api/torrents?${query}`, getFetchOptions());
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok && res.status !== 502) {
-    throw new Error(body.error || `Could not list downloads (${res.status})`);
-  }
-  return {
+const same = steady();
+
+async function askForTorrents() {
+  const body = await apiJson("/api/torrents", { timeoutMs: 20000, fallback: "Could not list downloads" }).catch((err) => {
+    // qBittorrent is not answering. The server says so in the usual shape.
+    if (err.status === 502) return err.body;
+    throw err;
+  });
+  return same({
     configured: Boolean(body.configured),
     items: Array.isArray(body.items) ? body.items : [],
     error: body.error || "",
-  };
+  });
 }
 
-export async function searchTorrents(query) {
-  const res = await fetch(
-    `${getApiUrl()}/api/torrents/search`,
-    getFetchOptions({
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query }),
-    })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "qBittorrent could not search");
-  return body;
+/**
+ * The downloads: { configured, items, error }. The toolbar, the search and
+ * the downloads window all watch this one list.
+ */
+export const liveTorrents = createLive(askForTorrents);
+
+// qBittorrent answers these, some of them only after it has reached the
+// internet, so they take as long as they take.
+const post = (action, json, fallback) => apiJson(`/api/torrents/${action}`, { json, fallback, timeoutMs: 0 });
+
+// fetchTorrentFiles lists the files of one download in the order they are
+// in it: { name, size, progress, skipped }.
+export async function fetchTorrentFiles(hash) {
+  const body = await apiJson("/api/torrents/files", {
+    query: { hash },
+    timeoutMs: 20000,
+    fallback: "Could not list the files",
+  });
+  return Array.isArray(body.files) ? body.files : [];
 }
 
-export async function torrentSearchResults(id) {
-  const query = new URLSearchParams({ id: String(id) });
-  const res = await fetch(`${getApiUrl()}/api/torrents/search?${query}`, getFetchOptions());
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "qBittorrent could not search");
-  return body;
-}
+export const searchTorrents = (query) => post("search", { query }, "qBittorrent could not search");
+
+export const torrentSearchResults = (id) =>
+  apiJson("/api/torrents/search", { query: { id }, timeoutMs: 20000, fallback: "qBittorrent could not search" });
 
 export async function controlTorrent(hash, action) {
   if (action === "remove") markRemoved(hash);
-  const res = await fetch(
-    `${getApiUrl()}/api/torrents/control`,
-    getFetchOptions({
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ hash, action }),
-    })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
+  try {
+    await post("control", { hash, action }, "Could not update the download");
+  } catch (err) {
     if (action === "remove") markRemoved(hash, false);
-    throw new Error(body.error || "Could not update the download");
+    throw err;
   }
 }
 
 // direction is "up", "down", or "top", or "before" to put the download
 // right ahead of the one with the hash `before` (last when that is empty).
-export async function prioritizeTorrent(hash, direction, before = "") {
-  const res = await fetch(
-    `${getApiUrl()}/api/torrents/priority`,
-    getFetchOptions({
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ hash, direction, before }),
-    })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not change the download order");
-}
+export const prioritizeTorrent = (hash, direction, before = "") =>
+  post("priority", { hash, direction, before }, "Could not change the download order");
 
-export async function stageTorrent(url) {
-  const res = await fetch(
-    `${getApiUrl()}/api/torrents/stage`,
-    getFetchOptions({
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
-    })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not read the torrent");
-  return body;
-}
+export const stageTorrent = (url) => post("stage", { url }, "Could not read the torrent");
 
 // dir is where the files are saved: a library by its short name, such as
 // "/Videos", or the path of a folder picked in the file browser.
-export async function beginTorrent(hash, dir, files) {
-  const res = await fetch(
-    `${getApiUrl()}/api/torrents/begin`,
-    getFetchOptions({
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ hash, dir, files }),
-    })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not start the download");
-}
+export const beginTorrent = (hash, dir, files) => post("begin", { hash, dir, files }, "Could not start the download");
 
-export async function discardTorrent(hash) {
+export function discardTorrent(hash) {
   markRemoved(hash);
-  const res = await fetch(
-    `${getApiUrl()}/api/torrents/discard`,
-    getFetchOptions({
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ hash }),
-    })
-  );
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || "Could not cancel the download");
-  }
-}
-
-export async function addTorrent(url, dir) {
-  const res = await fetch(
-    `${getApiUrl()}/api/torrents/add`,
-    getFetchOptions({
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, dir }),
-    })
-  );
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Could not start the download");
+  return post("discard", { hash }, "Could not cancel the download");
 }

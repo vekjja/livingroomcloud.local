@@ -13,8 +13,7 @@ import (
 )
 
 func (s *Server) deviceName() string {
-	name, _ := s.Config.Get()["deviceName"].(string)
-	return name
+	return s.Config.Text("deviceName")
 }
 
 // localOnly keeps a handler for people on the device's own network. It is

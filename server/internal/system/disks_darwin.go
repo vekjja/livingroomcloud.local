@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func collectMounts() []rawMount {
+func collectMounts(string) []rawMount {
 	n, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
 	if err != nil || n <= 0 {
 		return nil
@@ -36,12 +36,11 @@ func collectMounts() []rawMount {
 		seen[id+"\x00"+point] = true
 		total, used, free := usageFrom(uint64(st.Bsize), uint64(st.Blocks), uint64(st.Bavail))
 		out = append(out, rawMount{
-			id:     id,
-			source: cString(st.Mntfromname[:]),
-			point:  point,
-			total:  total,
-			used:   used,
-			free:   free,
+			id:    id,
+			point: point,
+			total: total,
+			used:  used,
+			free:  free,
 		})
 	}
 	return out

@@ -6,7 +6,7 @@ const LEVELS = {
   ERROR: "error",
 };
 
-export function levelKey(level) {
+function levelKey(level) {
   return LEVELS[String(level || "").toUpperCase()] || "";
 }
 
@@ -37,7 +37,18 @@ function parseSlogText(line) {
   return any ? fields : null;
 }
 
-export function parseLogLine(line) {
+// What the window asks of every line each time it draws is worked out once:
+// its level, when it was written, and its text to search.
+function prepared(line) {
+  return {
+    ...line,
+    key: levelKey(line.level),
+    at: Date.parse(line.time),
+    text: `${line.msg}\n${line.raw}`.toLowerCase(),
+  };
+}
+
+function parseLogLine(line) {
   const raw = String(line || "").trim();
   if (!raw) return null;
   if (raw.startsWith("{")) {
@@ -45,32 +56,25 @@ export function parseLogLine(line) {
       const obj = JSON.parse(raw);
       if (obj && typeof obj === "object" && !Array.isArray(obj)) {
         const { time, level, msg, message, ...fields } = obj;
-        return {
+        return prepared({
           time: time == null ? "" : String(time),
           level: String(level || "").toUpperCase(),
           msg: String(msg || message || ""),
           fields,
           raw,
-        };
+        });
       }
     } catch {
       // A text line can start with a brace. Fall through.
     }
   }
   const parsed = parseSlogText(raw);
-  if (!parsed) {
-    return { time: "", level: "", msg: raw, fields: {}, raw };
-  }
-  const time = parsed.time == null ? "" : String(parsed.time);
-  const level = String(parsed.level || "").toUpperCase();
-  const msg = parsed.msg == null ? "" : String(parsed.msg);
-  delete parsed.time;
-  delete parsed.level;
-  delete parsed.msg;
-  return { time, level, msg, fields: parsed, raw };
+  if (!parsed) return prepared({ time: "", level: "", msg: raw, fields: {}, raw });
+  const { time = "", level = "", msg = "", ...fields } = parsed;
+  return prepared({ time: String(time), level: String(level).toUpperCase(), msg: String(msg), fields, raw });
 }
 
-export function parseLogChunk(text) {
+function parseLogChunk(text) {
   return String(text || "")
     .split("\n")
     .map(parseLogLine)
@@ -113,18 +117,26 @@ export function formatChartTime(ms, span = 0) {
   return `${clock}:${pad(date.getSeconds())}`;
 }
 
-export function lineMatches(line, { levels, query, filters }) {
-  const key = levelKey(line.level);
-  if (key && levels && levels[key] === false) return false;
-  if (query) {
-    const needle = query.toLowerCase();
-    const hay = `${line.msg}\n${line.raw}`.toLowerCase();
-    if (!hay.includes(needle)) return false;
+/**
+ * filterLines goes over the lines once. `shown` pass everything. `searched`
+ * pass the levels and the search but not the field filters, for the panel
+ * that offers those. `levelCounts` leave out only the levels, so that a level
+ * that is off still says how many lines it would add.
+ */
+export function filterLines(lines, { levels, query, filters }) {
+  const needle = query.toLowerCase();
+  const levelCounts = { debug: 0, info: 0, warn: 0, error: 0 };
+  const searched = [];
+  const shown = [];
+  for (const line of lines) {
+    if (needle && !line.text.includes(needle)) continue;
+    const picked = filters.every((filter) => fieldText(line.fields[filter.key]) === filter.value);
+    if (picked && line.key) levelCounts[line.key] += 1;
+    if (line.key && !levels[line.key]) continue;
+    searched.push(line);
+    if (picked) shown.push(line);
   }
-  for (const filter of filters || []) {
-    if (fieldText(line.fields?.[filter.key]) !== filter.value) return false;
-  }
-  return true;
+  return { searched, shown, levelCounts };
 }
 
 export function fieldStats(lines) {
@@ -153,25 +165,20 @@ export function fieldStats(lines) {
     }));
 }
 
-const VOLUME_KEYS = ["error", "warn", "info", "debug"];
-
 // Each bucket carries the time it covers and `first`, the position in
 // `lines` of its earliest line (-1 when it has none), so a bar can be
 // labelled and can lead back to its lines.
 export function volumeBuckets(lines, buckets = 32) {
-  const timed = [];
-  lines.forEach((line, index) => {
-    const t = Date.parse(line.time);
-    if (!Number.isNaN(t)) timed.push({ t, index, level: levelKey(line.level) || "info" });
-  });
-  if (!timed.length) return [];
-  let max = timed[0].t;
-  for (const row of timed) {
-    if (row.t > max) max = row.t;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const { at } of lines) {
+    if (at < min) min = at;
+    if (at > max) max = at;
   }
+  if (max < min) return [];
   // Keep at least a minute on screen so two close lines share a bar
   // instead of being stretched across the whole chart.
-  const span = Math.max(max - timed.reduce((min, row) => Math.min(min, row.t), max), 60 * 1000);
+  const span = Math.max(max - min, 60 * 1000);
   const start = max - span;
   const width = span / buckets;
   const out = Array.from({ length: buckets }, (_, index) => ({
@@ -184,15 +191,13 @@ export function volumeBuckets(lines, buckets = 32) {
     end: start + (index + 1) * width,
     first: -1,
   }));
-  for (const row of timed) {
-    let index = Math.floor(((row.t - start) / span) * buckets);
-    if (index < 0) index = 0;
-    if (index >= buckets) index = buckets - 1;
-    const key = VOLUME_KEYS.includes(row.level) ? row.level : "info";
-    out[index][key] += 1;
-    out[index].total += 1;
-    if (out[index].first < 0 || row.index < out[index].first) out[index].first = row.index;
-  }
+  lines.forEach((line, position) => {
+    if (Number.isNaN(line.at)) return;
+    const bucket = out[Math.min(buckets - 1, Math.max(0, Math.floor((line.at - start) / width)))];
+    bucket[line.key || "info"] += 1;
+    bucket.total += 1;
+    if (bucket.first < 0) bucket.first = position;
+  });
   return out;
 }
 

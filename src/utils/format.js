@@ -7,54 +7,36 @@ export function bannerTitle(name) {
   return cleaned || "Living Room";
 }
 
-/**
- * Convert bytes to human-readable format with appropriate unit
- * Automatically scales to B, KB, MB, or GB
- * @param {number} bytes - Number of bytes to convert
- * @returns {string} Human-readable string (e.g., "1.5 MB", "512 KB")
- * @example
- * bytesToHumanReadable(1536) // Returns "1.5 KB"
- * bytesToHumanReadable(0) // Returns "0 B"
- */
-export const bytesToHumanReadable = (bytes) => {
-  if (!bytes || bytes === 0) return "0 B";
+const UNITS = ["B", "KB", "MB", "GB", "TB"];
 
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let unitIndex = 0;
-  let size = bytes;
-
-  while (size >= 1024 && unitIndex < units.length - 1) {
+/** "1.5 MB" for a number of bytes. */
+export function bytesToHumanReadable(bytes) {
+  let size = Number(bytes) || 0;
+  let unit = 0;
+  while (size >= 1024 && unit < UNITS.length - 1) {
     size /= 1024;
-    unitIndex++;
+    unit += 1;
   }
+  return `${unit ? size.toFixed(1) : Math.round(size)} ${UNITS[unit]}`;
+}
 
-  if (unitIndex === 0) {
-    return `${Math.round(size)} ${units[unitIndex]}`;
-  } else {
-    return `${size.toFixed(1)} ${units[unitIndex]}`;
-  }
-};
+/** "3 d 4 h" for how long something has been running, or "" when that is not known. */
+export function formatUptime(seconds) {
+  const n = Math.floor(Number(seconds) || 0);
+  if (n <= 0) return "";
+  const days = Math.floor(n / 86400);
+  const hours = Math.floor((n % 86400) / 3600);
+  const minutes = Math.floor((n % 3600) / 60);
+  if (days) return `${days} d ${hours} h`;
+  if (hours) return `${hours} h ${minutes} min`;
+  return `${Math.max(1, minutes)} min`;
+}
 
 /**
- * Format uptime in seconds to human-readable format
- * Shows days, hours, and minutes as appropriate
- * @param {number} uptimeSeconds - Uptime in seconds
- * @returns {string} Formatted uptime (e.g., "2h 30m", "45m", "1d 5h") or "N/A" if invalid
- * @example
- * formatUptime(3665) // Returns "1h 1m"
- * formatUptime(90000) // Returns "1d 1h"
+ * Sorts names the way people do: "Episode 2" before "Episode 10", and capitals
+ * like small letters. One comparer is kept, as making it is the slow part.
  */
-export const formatUptime = (uptimeSeconds) => {
-  if (!uptimeSeconds) return "N/A";
+export const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
-  const days = Math.floor(uptimeSeconds / 86400);
-  const hours = Math.floor((uptimeSeconds % 86400) / 3600);
-  const minutes = Math.floor((uptimeSeconds % 3600) / 60);
-
-  const parts = [];
-  if (days > 0) parts.push(`${days}d`);
-  if (hours > 0) parts.push(`${hours}h`);
-  if (minutes > 0) parts.push(`${minutes}m`);
-
-  return parts.length > 0 ? parts.join(" ") : "0m";
-};
+/** "1 file" or "3 files". */
+export const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;

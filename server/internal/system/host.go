@@ -3,8 +3,11 @@ package system
 
 import (
 	"net"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -66,6 +69,12 @@ type cpuSample struct {
 // Host caches a short-lived snapshot, so several dashboards asking at once
 // cost one reading.
 type Host struct {
+	// reading is held for a whole Collect. The processor and network figures
+	// are what changed since the reading before, so two readings taken at
+	// once would measure a moment and report nothing, or a spike. The one
+	// that waited is handed the snapshot the other just took.
+	reading sync.Mutex
+
 	mu       sync.Mutex
 	snapAt   time.Time
 	snap     Snapshot
@@ -73,13 +82,14 @@ type Host struct {
 	rssiBusy bool
 	rssiOK   bool
 	rssi     int
-	iface    string
 	cpuPrev  cpuSample
 	netPrev  netSample
 }
 
 // Collect returns memory, disk, and network details.
 func (h *Host) Collect() Snapshot {
+	h.reading.Lock()
+	defer h.reading.Unlock()
 	h.mu.Lock()
 	if time.Since(h.snapAt) < 750*time.Millisecond && h.snap.Hostname != "" {
 		snap := h.snap
@@ -88,26 +98,23 @@ func (h *Host) Collect() Snapshot {
 	}
 	h.mu.Unlock()
 
-	host, _ := hostname()
+	host, _ := os.Hostname()
 	ip, mac, iface := primaryInterface()
 	total, used, free := memory()
 	cpuPercent, cpuCores, load1, load5, load15 := h.cpuUsage()
 	netDown, netUp := h.netRates(iface)
 
 	h.mu.Lock()
-	h.iface = iface
+	var rssi *int
 	if h.rssiOK {
 		n := h.rssi
-		h.snap.RSSI = &n
-	} else {
-		h.snap.RSSI = nil
+		rssi = &n
 	}
 	stale := time.Since(h.rssiAt) > 10*time.Second
 	if stale && !h.rssiBusy && iface != "" {
 		h.rssiBusy = true
 		go h.refreshRSSI(iface)
 	}
-	rssi := h.snap.RSSI
 	h.mu.Unlock()
 
 	snap := Snapshot{
@@ -212,10 +219,6 @@ func (h *Host) refreshRSSI(iface string) {
 	h.mu.Unlock()
 }
 
-func hostname() (string, error) {
-	return osHostname()
-}
-
 func mdnsName(host string) string {
 	if host == "" {
 		return ""
@@ -256,4 +259,35 @@ func primaryInterface() (ip, mac, name string) {
 		}
 	}
 	return "", "", ""
+}
+
+// parseMeminfo reads the memory this machine has and how much of it is
+// available, in bytes, from the text of /proc/meminfo. The two lines wanted
+// are near the top of some fifty, so the rest are not split and parsed to be
+// thrown away.
+func parseMeminfo(text string) (total, available uint64) {
+	found := 0
+	for line := range strings.SplitSeq(text, "\n") {
+		key, rest, ok := strings.Cut(line, ":")
+		if !ok || (key != "MemTotal" && key != "MemAvailable") {
+			continue
+		}
+		fields := strings.Fields(rest)
+		if len(fields) == 0 {
+			continue
+		}
+		n, err := strconv.ParseUint(fields[0], 10, 64)
+		if err != nil {
+			continue
+		}
+		if key == "MemTotal" {
+			total = n * 1024
+		} else {
+			available = n * 1024
+		}
+		if found++; found == 2 {
+			break
+		}
+	}
+	return total, available
 }

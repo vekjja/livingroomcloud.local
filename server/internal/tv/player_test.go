@@ -932,3 +932,20 @@ func TestPicturesFromAFolder(t *testing.T) {
 	}
 	r.untilTrue("the logo", r.showsLogo)
 }
+
+// When the server stops, the place the video is at is saved as it is at
+// that moment, not as it was at the last look ten seconds earlier.
+func TestStoppingTheServerSavesWhereTheVideoIs(t *testing.T) {
+	r := newRig(t)
+	r.play(PlayRequest{Kind: KindVideo, Paths: []string{"/Videos/film.mkv"}, Position: 40})
+	r.until("the video to start", func(st Status) bool { return st.Path == "/Videos/film.mkv" && !st.Loading })
+	// mpv plays on. Nobody is told: the position is asked for, not sent.
+	r.mpv.mu.Lock()
+	r.mpv.props["time-pos"] = 500.0
+	r.mpv.mu.Unlock()
+	r.quit()
+	saved := r.progress()
+	if len(saved) == 0 || saved[len(saved)-1].Seconds != 500 {
+		t.Fatalf("saved at shutdown = %+v, want 500 seconds", saved)
+	}
+}

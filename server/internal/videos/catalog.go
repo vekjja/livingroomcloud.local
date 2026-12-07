@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -78,8 +79,61 @@ type WatchMark struct {
 
 // Postgres is the movie catalog. The pool connects on the first save.
 type Postgres struct {
-	DSN  string
-	pool *pgxpool.Pool
+	DSN string
+
+	// connecting lets one request open the pool while the others wait.
+	connecting sync.Mutex
+	pool       *pgxpool.Pool
+
+	marks watchCache
+}
+
+// watchCache holds the resume points and the watched marks as they were
+// last read. The library list carries both and is asked for every few
+// seconds, while they only change when somebody watches something. This
+// server is the only writer, so each write through it drops what is held
+// and the next list reads again.
+//
+// The maps are shared with every reader. They are never changed once
+// stored, and a reader must not change them either.
+type watchCache struct {
+	mu        sync.Mutex
+	writes    uint64
+	positions map[string]WatchMark
+	watched   map[string]time.Time
+}
+
+// changed is called after every write, whether or not it worked.
+func (c *watchCache) changed() {
+	c.mu.Lock()
+	c.writes++
+	c.positions, c.watched = nil, nil
+	c.mu.Unlock()
+}
+
+// held returns what is stored and the count of writes so far. A reader
+// that then asks the database hands that count back to keep, so a list
+// read while a write was under way is not stored.
+func (c *watchCache) held() (map[string]WatchMark, map[string]time.Time, uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.positions, c.watched, c.writes
+}
+
+func (c *watchCache) keepPositions(positions map[string]WatchMark, writes uint64) {
+	c.mu.Lock()
+	if c.writes == writes {
+		c.positions = positions
+	}
+	c.mu.Unlock()
+}
+
+func (c *watchCache) keepWatched(watched map[string]time.Time, writes uint64) {
+	c.mu.Lock()
+	if c.writes == writes {
+		c.watched = watched
+	}
+	c.mu.Unlock()
 }
 
 func (p *Postgres) Save(ctx context.Context, rec Record) error {
@@ -143,6 +197,7 @@ func (p *Postgres) Delete(ctx context.Context, path string) error {
 		slog.Warn("🗄️ movie catalog unavailable", "err", err)
 		return err
 	}
+	defer p.marks.changed()
 	if _, err := p.pool.Exec(ctx, `DELETE FROM movies WHERE path = $1`, path); err != nil {
 		slog.Warn("🗄️ could not delete the movie", "path", path, "err", err)
 		return err
@@ -170,6 +225,7 @@ func (p *Postgres) MarkWatched(ctx context.Context, path string) error {
 		slog.Warn("🗄️ movie catalog unavailable", "err", err)
 		return err
 	}
+	defer p.marks.changed()
 	if _, err := p.pool.Exec(ctx, `
 		INSERT INTO watched (path) VALUES ($1)
 		ON CONFLICT (path) DO UPDATE SET at = now()
@@ -186,6 +242,10 @@ func (p *Postgres) MarkWatched(ctx context.Context, path string) error {
 
 // Watched is every video that was watched to its end, and when.
 func (p *Postgres) Watched(ctx context.Context) (map[string]time.Time, error) {
+	_, held, writes := p.marks.held()
+	if held != nil {
+		return held, nil
+	}
 	if err := p.connect(ctx); err != nil {
 		return nil, err
 	}
@@ -203,7 +263,11 @@ func (p *Postgres) Watched(ctx context.Context) (map[string]time.Time, error) {
 		}
 		out[path] = at
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	p.marks.keepWatched(out, writes)
+	return out, nil
 }
 
 // Remember stores how far playback got. A later device seeks to this time.
@@ -216,6 +280,7 @@ func (p *Postgres) Remember(ctx context.Context, path string, seconds int) error
 		slog.Warn("🗄️ movie catalog unavailable", "err", err)
 		return err
 	}
+	defer p.marks.changed()
 	_, err := p.pool.Exec(ctx, `
 		INSERT INTO watch (path, seconds) VALUES ($1, $2)
 		ON CONFLICT (path) DO UPDATE SET seconds = EXCLUDED.seconds, updated_at = now()
@@ -236,6 +301,7 @@ func (p *Postgres) Forget(ctx context.Context, path string) error {
 		slog.Warn("🗄️ movie catalog unavailable", "err", err)
 		return err
 	}
+	defer p.marks.changed()
 	_, err := p.pool.Exec(ctx, `DELETE FROM watch WHERE path = $1`, path)
 	if err != nil {
 		slog.Warn("🗄️ could not clear the watch position", "path", path, "err", err)
@@ -245,6 +311,10 @@ func (p *Postgres) Forget(ctx context.Context, path string) error {
 
 // Positions is every saved resume time, keyed by virtual path.
 func (p *Postgres) Positions(ctx context.Context) (map[string]WatchMark, error) {
+	held, _, writes := p.marks.held()
+	if held != nil {
+		return held, nil
+	}
 	if err := p.connect(ctx); err != nil {
 		return nil, err
 	}
@@ -262,7 +332,11 @@ func (p *Postgres) Positions(ctx context.Context) (map[string]WatchMark, error) 
 		}
 		out[path] = mark
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	p.marks.keepPositions(out, writes)
+	return out, nil
 }
 
 // Position is the stored resume time in seconds. A missing row is zero.
@@ -295,6 +369,7 @@ func (p *Postgres) Relocate(ctx context.Context, from, to string) error {
 		slog.Warn("🗄️ movie catalog unavailable", "err", err)
 		return err
 	}
+	defer p.marks.changed()
 	if _, err := p.pool.Exec(ctx, `DELETE FROM watch WHERE path = $1`, to); err != nil {
 		return err
 	}
@@ -321,6 +396,10 @@ func (p *Postgres) Close() {
 }
 
 func (p *Postgres) connect(ctx context.Context) error {
+	// Requests arrive side by side. Without this, two that found no pool
+	// would each open one, and the first would never be closed.
+	p.connecting.Lock()
+	defer p.connecting.Unlock()
 	if p.pool != nil {
 		return nil
 	}

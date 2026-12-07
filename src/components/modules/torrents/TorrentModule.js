@@ -1,37 +1,44 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Box, Button, ButtonBase, Chip, IconButton, InputBase, LinearProgress, ListItemIcon, Menu, MenuItem, Skeleton, Typography } from "@mui/material";
+import React, { useMemo, useState } from "react";
+import { Box, Button, ButtonBase, Chip, LinearProgress, Skeleton, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
-import CloseIcon from "@mui/icons-material/Close";
 import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 import FilterListRoundedIcon from "@mui/icons-material/FilterListRounded";
 import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
-import SearchIcon from "@mui/icons-material/Search";
+import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import SortRoundedIcon from "@mui/icons-material/SortRounded";
 import TravelExploreRoundedIcon from "@mui/icons-material/TravelExploreRounded";
-import { DownloadOptions } from "./DownloadOptionsModule";
+import { DownloadOptions } from "./DownloadOptions";
 import Module from "../Module";
-import InfoCard from "../../common/InfoCard";
-import { SECTIONS } from "../../common/SectionTitle";
+import ChoiceMenu from "../../common/ChoiceMenu";
+import { EmptyState, SearchField, primaryPillSx, scrollbarSx } from "../../common/controls";
 import { QualityTags } from "../../common/QueueRow";
-import { moduleScrollbarSx, resizedModule } from "../moduleConfig";
-import { bytesToHumanReadable } from "../../../utils/format";
+import { MUTED } from "../../../theme/colors";
+import { bytesToHumanReadable, compareNames } from "../../../utils/format";
+import { useLive, usePoll } from "../../../utils/live";
 import { releaseName } from "../../../utils/releaseName";
 import { safeGetItem, safeSetItem } from "../../../utils/storage";
-import { fetchTorrents, searchTorrents, torrentSearchResults } from "../../../utils/torrents";
+import { liveTorrents, searchTorrents, torrentSearchResults } from "../../../utils/torrents";
 import { useSessionState } from "../moduleSession";
 
-const MUTED = "rgba(255, 255, 255, 0.62)";
 const RECENT_KEY = "livingroom.torrentSearches";
 const RECENT_MAX = 6;
 const QUALITIES = ["4K", "1080p", "720p", "SD"];
 const SORTS = [
-  { key: "seeders", label: "Most seeders" },
-  { key: "largest", label: "Largest" },
-  { key: "smallest", label: "Smallest" },
-  { key: "name", label: "Name" },
+  { value: "seeders", label: "Most seeders" },
+  { value: "largest", label: "Largest" },
+  { value: "smallest", label: "Smallest" },
+  { value: "name", label: "Name" },
 ];
+
+const bySeeders = (a, b) => (b.seeders || 0) - (a.seeders || 0);
+const COMPARE = {
+  seeders: bySeeders,
+  largest: (a, b) => (b.size || 0) - (a.size || 0),
+  smallest: (a, b) => (a.size || 0) - (b.size || 0),
+  name: (a, b) => compareNames(a.parsed.title, b.parsed.title) || bySeeders(a, b),
+};
 
 function readRecent() {
   try {
@@ -59,54 +66,25 @@ function compactCount(n) {
 }
 
 // A touch screen would raise its keyboard over the window, so only a mouse gets the cursor placed.
-const finePointer = () =>
-  typeof window !== "undefined" && !!window.matchMedia?.("(hover: hover) and (pointer: fine)").matches;
+const finePointer = () => window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
-function resultName(name) {
-  return String(name || "").replace(/\.[^./]+$/, "");
-}
-
-function bySeeders(a, b) {
-  return (b.seeders || 0) - (a.seeders || 0);
-}
-
-function parseEpisodeFilter(filter) {
-  const match = String(filter || "")
-    .trim()
-    .toLowerCase()
-    .match(/^s?(\d{1,2})(?:e|x)(\d{1,3})$/);
-  if (!match) return null;
-  const season = Number(match[1]);
-  const episode = Number(match[2]);
-  if (season <= 0 || episode <= 0) return null;
-  return { season, episode };
-}
-
-function titleHasEpisode(title, season, episode) {
-  const text = String(title || "").toLowerCase();
+// nameFilter is a test for the names of results. "S02E03" and "2x03" find
+// that episode however its name writes it. Anything else is looked for as it is.
+function nameFilter(filter) {
+  const text = filter.trim().toLowerCase();
+  if (!text) return () => true;
+  const [, season, episode] = /^s?(\d{1,2})[ex](\d{1,3})$/.exec(text) || [];
+  if (!(Number(season) > 0 && Number(episode) > 0)) return (name) => name.toLowerCase().includes(text);
   const gap = "[\\s._-]*";
-  const patterns = [
-    new RegExp(`(?:^|[^0-9])s${gap}0*${season}${gap}e${gap}0*${episode}(?![0-9])`),
-    new RegExp(`(?:^|[^0-9])0*${season}${gap}x${gap}0*${episode}(?![0-9])`),
-  ];
-  return patterns.some((pattern) => pattern.test(text));
+  const code = new RegExp(
+    `(?:^|[^0-9])(?:s${gap}0*${Number(season)}${gap}e|0*${Number(season)}${gap}x)${gap}0*${Number(episode)}(?![0-9])`,
+    "i"
+  );
+  return (name) => code.test(name);
 }
 
-function matchesResultFilter(name, filter) {
-  const query = String(filter || "").trim().toLowerCase();
-  if (!query) return true;
-  const title = String(name || "").toLowerCase();
-  const episode = parseEpisodeFilter(query);
-  if (episode) return titleHasEpisode(title, episode.season, episode.episode);
-  return title.includes(query);
-}
-
-export default function TorrentModule({
-  module,
-  deviceOnline = true,
-  onDelete,
-  onUpdate,
-}) {
+/** The Torrent Search window. Choosing the files of a result is its second step. */
+export default function TorrentModule({ module, deviceOnline }) {
   const [query, setQuery] = useSessionState("torrents", "query", "");
   const [filter, setFilter] = useSessionState("torrents", "filter", "");
   const [search, setSearch] = useSessionState("torrents", "search", null);
@@ -121,50 +99,24 @@ export default function TorrentModule({
   // The results already sent to the downloads list from this search.
   const [started, setStarted] = useSessionState("torrents", "started", []);
 
-  useEffect(() => {
-    if (!deviceOnline) return undefined;
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const next = await fetchTorrents();
-        if (cancelled) return;
-        setConfigured(next.configured);
-        if (!next.configured) setError(next.error || "qBittorrent is not configured");
-      } catch (err) {
-        if (!cancelled) {
-          console.warn("🧲 Could not list downloads:", err?.message || err);
-          setError(err?.message || "Could not list downloads");
-        }
-      }
-    };
-    load();
-    const timer = setInterval(load, 10000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [deviceOnline]);
+  useLive(liveTorrents, {
+    every: 10000,
+    enabled: deviceOnline,
+    onData: (next) => {
+      setConfigured(next.configured);
+      if (!next.configured) setError(next.error || "qBittorrent is not configured");
+    },
+    onError: (err) => setError(err.message),
+  });
 
-  useEffect(() => {
-    if (!search || search.status !== "Running") return undefined;
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const next = await torrentSearchResults(search.id);
-        if (cancelled) return;
-        const results = Array.isArray(next.results) ? [...next.results].sort(bySeeders) : [];
-        setSearch({ ...next, results });
-      } catch (err) {
-        if (!cancelled) setError(err?.message || "qBittorrent could not search");
-      }
-    };
-    load();
-    const timer = setInterval(load, 1000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [search?.id, search?.status]);
+  const running = search?.status === "Running";
+  usePoll(() => torrentSearchResults(search.id), {
+    key: search?.id,
+    every: 1000,
+    enabled: running,
+    onData: setSearch,
+    onError: (err) => setError(err.message),
+  });
 
   const remember = (text) => {
     setRecent((current) => {
@@ -187,13 +139,10 @@ export default function TorrentModule({
     setSearch(null);
     setError("");
     try {
-      const next = await searchTorrents(text);
-      const results = Array.isArray(next.results) ? [...next.results].sort(bySeeders) : [];
-      setSearch({ ...next, results });
-      console.log("🧲 torrent search:", text, next.results?.length || 0);
+      setSearch(await searchTorrents(text));
     } catch (err) {
       console.error("🧲 torrent search failed:", err);
-      setError(err?.message || "qBittorrent could not search");
+      setError(err.message);
     } finally {
       setSearching(false);
     }
@@ -205,15 +154,8 @@ export default function TorrentModule({
     setError("");
   };
 
-  const openHit = (hit) => {
-    if (!hit?.url) return;
-    // Choosing the files is the next step in this same view, on the
-    // dashboard card and in the toolbar window alike.
-    setPending(hit);
-  };
-
   const results = useMemo(
-    () => (search?.results || []).map((hit) => ({ ...hit, parsed: releaseName(hit.name) })),
+    () => (search?.results || []).map((hit) => ({ ...hit, name: hit.name || "", parsed: releaseName(hit.name) })),
     [search?.results]
   );
   const qualityCounts = useMemo(() => {
@@ -226,66 +168,33 @@ export default function TorrentModule({
     return counts;
   }, [results]);
   const visible = useMemo(() => {
-    const list = results.filter(
-      (hit) => matchesResultFilter(hit.name, filter) && (!quality || hit.parsed.tags.includes(quality))
-    );
-    const byName = (a, b) => a.parsed.title.localeCompare(b.parsed.title, undefined, { numeric: true, sensitivity: "base" });
-    if (sort === "largest") list.sort((a, b) => (b.size || 0) - (a.size || 0));
-    else if (sort === "smallest") list.sort((a, b) => (a.size || 0) - (b.size || 0));
-    else if (sort === "name") list.sort((a, b) => byName(a, b) || bySeeders(a, b));
-    else list.sort(bySeeders);
-    return list;
+    const named = nameFilter(filter);
+    return results
+      .filter((hit) => named(hit.name) && (!quality || hit.parsed.tags.includes(quality)))
+      .sort(COMPARE[sort]);
   }, [results, filter, quality, sort]);
-  const running = search?.status === "Running";
   const narrowed = Boolean(filter.trim()) || Boolean(quality);
-  const sortLabel = (SORTS.find((item) => item.key === sort) || SORTS[0]).label;
-
-  const pillSx = {
-    display: "flex",
-    alignItems: "center",
-    gap: 1,
-    px: 1.5,
-    borderRadius: 5,
-    bgcolor: "rgba(255,255,255,0.07)",
-    border: "1px solid transparent",
-    minWidth: 0,
-    "&:focus-within": { borderColor: "primary.main", bgcolor: "rgba(255,255,255,0.1)" },
-  };
-
-  const emptyState = (Icon, title, detail, extra) => (
-    <Box sx={{ py: 5, px: 2, textAlign: "center", color: MUTED }}>
-      <Icon sx={{ fontSize: 44, opacity: 0.6, mb: 1 }} />
-      <Typography sx={{ fontWeight: 600, color: "text.primary" }}>{title}</Typography>
-      {detail ? <Typography sx={{ fontSize: "0.875rem", mt: 0.5 }}>{detail}</Typography> : null}
-      {extra}
-    </Box>
-  );
+  const sortLabel = SORTS.find((item) => item.value === sort).label;
 
   const searchView = (
-    <Box sx={{ display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0, minWidth: 0, textAlign: "left" }}>
+    <Box sx={{ display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0, minWidth: 0 }}>
       <Box component="form" onSubmit={runSearch} sx={{ display: "flex", gap: 1, mb: 1.25, flex: "0 0 auto" }}>
-        <Box sx={{ ...pillSx, height: 40, flex: "1 1 auto" }}>
-          <SearchIcon sx={{ fontSize: 20, color: MUTED }} />
-          <InputBase
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search movies, shows, music"
-            autoFocus={finePointer()}
-            data-no-dnd="true"
-            inputProps={{ "aria-label": "Search torrents", enterKeyHint: "search" }}
-            sx={{ flex: "1 1 auto", minWidth: 0, fontSize: "0.9375rem" }}
-          />
-          {query ? (
-            <IconButton aria-label="Clear search" size="small" onClick={clearSearch} sx={{ mr: -0.75 }}>
-              <CloseIcon fontSize="small" />
-            </IconButton>
-          ) : null}
-        </Box>
+        <SearchField
+          value={query}
+          onChange={setQuery}
+          onClear={clearSearch}
+          label="Search torrents"
+          placeholder="Search movies, shows, music"
+          autoFocus={finePointer()}
+          enterKeyHint="search"
+          height={40}
+          sx={{ flex: "1 1 auto" }}
+        />
         <Button
           type="submit"
           variant="contained"
           disabled={searching || !query.trim() || !configured}
-          sx={{ textTransform: "none", fontWeight: 700, borderRadius: 5, px: 2.25, color: "#000", boxShadow: "none", flex: "0 0 auto" }}
+          sx={{ ...primaryPillSx, flex: "0 0 auto" }}
         >
           {searching ? "Searching" : "Search"}
         </Button>
@@ -293,22 +202,17 @@ export default function TorrentModule({
 
       {search ? (
         <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 0.75, mb: 1, flex: "0 0 auto" }}>
-          <Box sx={{ ...pillSx, height: 32, px: 1.25, flex: "1 1 150px", maxWidth: 260 }}>
-            <FilterListRoundedIcon sx={{ fontSize: 18, color: filter.trim() ? "primary.main" : MUTED }} />
-            <InputBase
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-              placeholder="Filter, e.g. S02E03"
-              data-no-dnd="true"
-              inputProps={{ "aria-label": "Filter results" }}
-              sx={{ flex: "1 1 auto", minWidth: 0, fontSize: "0.8125rem" }}
-            />
-            {filter ? (
-              <IconButton aria-label="Clear filter" size="small" onClick={() => setFilter("")} sx={{ mr: -0.75 }}>
-                <CloseIcon sx={{ fontSize: 16 }} />
-              </IconButton>
-            ) : null}
-          </Box>
+          <SearchField
+            value={filter}
+            onChange={setFilter}
+            label="Filter results"
+            clearLabel="Clear filter"
+            placeholder="Filter, e.g. S02E03"
+            icon={FilterListRoundedIcon}
+            iconColor={filter.trim() ? "primary.main" : MUTED}
+            height={32}
+            sx={{ flex: "1 1 150px", maxWidth: 260 }}
+          />
           {QUALITIES.filter((tag) => qualityCounts[tag]).map((tag) => {
             const active = quality === tag;
             return (
@@ -328,7 +232,7 @@ export default function TorrentModule({
             startIcon={<SortRoundedIcon />}
             onClick={(event) => setSortMenu(event.currentTarget)}
             aria-label={`Sort: ${sortLabel}`}
-            sx={{ textTransform: "none", color: MUTED, ml: "auto", whiteSpace: "nowrap", minWidth: 0 }}
+            sx={{ color: MUTED, ml: "auto", whiteSpace: "nowrap", minWidth: 0 }}
           >
             {sortLabel}
           </Button>
@@ -347,9 +251,13 @@ export default function TorrentModule({
         <Typography sx={{ fontSize: "0.8125rem", color: "error.main", mb: 1, flex: "0 0 auto" }}>{error}</Typography>
       ) : null}
 
-      <Box data-dnd-scroll="true" sx={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overflowX: "hidden", pr: 0.5, ...moduleScrollbarSx }}>
+      <Box sx={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overflowX: "hidden", pr: 0.5, ...scrollbarSx }}>
         {!configured ? (
-          emptyState(CloudOffRoundedIcon, "Search is not available", error || "qBittorrent is not connected on this device.")
+          <EmptyState
+            icon={CloudOffRoundedIcon}
+            title="Search is not available"
+            detail={error || "qBittorrent is not connected on this device."}
+          />
         ) : searching && !search ? (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
             {[0, 1, 2, 3, 4].map((key) => (
@@ -357,11 +265,12 @@ export default function TorrentModule({
             ))}
           </Box>
         ) : !search ? (
-          emptyState(
-            TravelExploreRoundedIcon,
-            "Find something to watch",
-            "Search by name, then pick the files you want.",
-            recent.length ? (
+          <EmptyState
+            icon={TravelExploreRoundedIcon}
+            title="Find something to watch"
+            detail="Search by name, then pick the files you want."
+          >
+            {recent.length ? (
               <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 0.75, mt: 2 }}>
                 {recent.map((item) => (
                   <Chip
@@ -375,26 +284,27 @@ export default function TorrentModule({
                   />
                 ))}
               </Box>
-            ) : null
-          )
+            ) : null}
+          </EmptyState>
         ) : visible.length === 0 && !running ? (
-          emptyState(
-            SearchIcon,
-            results.length ? "Nothing matches your filters" : "No results",
-            results.length ? "" : `Nothing was found for “${query.trim()}”.`,
-            results.length ? (
+          <EmptyState
+            icon={SearchRoundedIcon}
+            title={results.length ? "Nothing matches your filters" : "No results"}
+            detail={results.length ? "" : `Nothing was found for “${query.trim()}”.`}
+          >
+            {results.length ? (
               <Button
                 size="small"
                 onClick={() => {
                   setFilter("");
                   setQuality("");
                 }}
-                sx={{ mt: 1, textTransform: "none" }}
+                sx={{ mt: 1 }}
               >
                 Clear filters
               </Button>
-            ) : null
-          )
+            ) : null}
+          </EmptyState>
         ) : (
           <Box role="list" sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
             {visible.map((hit) => {
@@ -404,9 +314,9 @@ export default function TorrentModule({
                 <ButtonBase
                   key={hit.url}
                   role="listitem"
-                  title={resultName(hit.name)}
+                  title={hit.name}
                   aria-label={`${added ? "Added. Download again" : "Download"} ${hit.parsed.title}${hit.parsed.detail ? `, ${hit.parsed.detail}` : ""}`}
-                  onClick={() => openHit(hit)}
+                  onClick={() => setPending(hit)}
                   sx={(theme) => ({
                     display: "flex",
                     alignItems: "center",
@@ -478,62 +388,25 @@ export default function TorrentModule({
           </Box>
         )}
       </Box>
-      <Menu anchorEl={sortMenu} open={Boolean(sortMenu)} onClose={() => setSortMenu(null)}>
-        {SORTS.map((item) => (
-          <MenuItem
-            key={item.key}
-            selected={item.key === sort}
-            onClick={() => {
-              setSort(item.key);
-              setSortMenu(null);
-            }}
-            sx={{ fontSize: "0.875rem" }}
-          >
-            <ListItemIcon sx={{ minWidth: 28, color: "primary.main" }}>
-              {item.key === sort ? <CheckRoundedIcon fontSize="small" /> : null}
-            </ListItemIcon>
-            {item.label}
-          </MenuItem>
-        ))}
-      </Menu>
+      <ChoiceMenu anchor={sortMenu} options={SORTS} value={sort} onPick={setSort} onClose={() => setSortMenu(null)} />
     </Box>
   );
 
-  const content = pending ? (
-    <DownloadOptions inline key={pending.url} url={pending.url} name={pending.name || ""} onClose={(began) => {
-        if (began) setStarted([...started.filter((item) => item !== pending.url), pending.url]);
-        setPending(null);
-      }}
-    />
-  ) : (
-    searchView
-  );
-
-  const customSize = module?.size === "custom" && Number(module.width) > 0;
-
   return (
-    <Module
-      moduleConfig={module}
-      online={deviceOnline}
-      onDelete={() => onDelete?.(module.key)}
-      onResize={(size) => onUpdate?.(module.key, resizedModule(size))}
-      onToggleWide={() => onUpdate?.(module.key, { maximized: !module.maximized })}
-      sx={{
-        ...(customSize
-          ? null
-          : { width: "calc(100% - 20px)", maxWidth: "calc(100% - 20px)", minWidth: 0 }),
-        boxSizing: "border-box",
-      }}
-    >
-      <InfoCard
-        embedded
-        fluid
-        minHeight="auto"
-        title={SECTIONS.torrents.title}
-        icon={SECTIONS.torrents.icon}
-      >
-        {content}
-      </InfoCard>
+    <Module module={module} online={deviceOnline}>
+      {pending ? (
+        <DownloadOptions
+          key={pending.url}
+          url={pending.url}
+          name={pending.name}
+          onClose={(began) => {
+            if (began && !started.includes(pending.url)) setStarted([...started, pending.url]);
+            setPending(null);
+          }}
+        />
+      ) : (
+        searchView
+      )}
     </Module>
   );
 }
