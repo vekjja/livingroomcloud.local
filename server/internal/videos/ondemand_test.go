@@ -3,6 +3,7 @@ package videos
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,8 +108,13 @@ func TestOnDemandKeepsAVideoAsItArrivedUntilABrowserAsks(t *testing.T) {
 	if item := itemAt(t, lib, mkv); item.Status != Queued {
 		t.Fatalf("after asking: %+v", item)
 	}
-	if _, err := lib.Source(mkv); !errors.Is(err, ErrNotReady) {
-		t.Fatalf("the file while it is queued: %v", err)
+	// It is still the file it was, and can be watched that way. It is not
+	// yet one that every browser plays.
+	if full, err := lib.Source(mkv); err != nil || full != onShelf {
+		t.Fatalf("the file while it is queued: %q, %v", full, err)
+	}
+	if _, err := lib.Playable(ctx, mkv, 0); !errors.Is(err, ErrNeedsConvert) {
+		t.Fatalf("the file for a browser while it is queued: %v, want ErrNeedsConvert", err)
 	}
 	if target, err := lib.Convert(ctx, mkv, false); err != nil || target != mp4 {
 		t.Fatalf("asking twice = %q, %v", target, err)
@@ -332,6 +338,96 @@ func TestOnDemandKeepsAnMP4OriginalUnderAnotherName(t *testing.T) {
 	again.scan(ctx)
 	if items := again.Items(); len(items) != 1 || items[0].Path != path || !items[0].Original || items[0].Convert {
 		t.Fatalf("after a restart: %+v", items)
+	}
+}
+
+// A season is converted in one go: only the episodes that need it, in the
+// order they are watched in, and only of that season.
+func TestConvertGroupQueuesASeasonInOrder(t *testing.T) {
+	needFFmpeg(t)
+	shelf := t.TempDir()
+	dir := filepath.Join(shelf, "Courage")
+	at := func(name string) string { return "/Videos/Courage/" + name }
+	const (
+		first  = "Courage - S01E01 - A Night at the Katz Motel.mp4"
+		second = "Courage - S01E02 - Cajun Granny Stew.mkv"
+		third  = "Courage - S01E03 - The Shadow of Courage.mkv"
+		broken = "Courage - S01E04 - Dr. Le Quack.mkv"
+		later  = "Courage - S02E01 - Magic Tree of Nowhere.mkv"
+	)
+	for _, name := range []string{third, second, later} {
+		makeSample(t, filepath.Join(dir, name), false)
+	}
+	for _, name := range []string{first, broken} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("not a video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib := onDemandLibrary(t, t.TempDir(), shelf, recordList{watch: map[string]int{}})
+	ctx := context.Background()
+	lib.scan(ctx)
+
+	if _, err := lib.ConvertGroup(ctx, "Courage", 3, false); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a season that is not there: %v, want ErrNotExist", err)
+	}
+	if _, err := lib.ConvertGroup(ctx, " ", 1, false); err == nil {
+		t.Fatal("a group without a title was accepted")
+	}
+
+	// One of them cannot be read. The others are queued all the same.
+	done, err := lib.ConvertGroup(ctx, "courage", 1, true)
+	if err != nil || done != (GroupConvert{Queued: 2, Failed: 1}) {
+		t.Fatalf("season 1: %+v, %v", done, err)
+	}
+	two, three := itemAt(t, lib, at(second)), itemAt(t, lib, at(third))
+	if two.Status != Queued || three.Status != Queued || two.Order >= three.Order {
+		t.Fatalf("episode 2: %s at %d, episode 3: %s at %d", two.Status, two.Order, three.Status, three.Order)
+	}
+	for _, name := range []string{first, broken, later} {
+		if item := itemAt(t, lib, at(name)); item.Status != Ready {
+			t.Errorf("%s is %s, want it left alone", name, item.Status)
+		}
+	}
+
+	// Asking again queues nothing twice. What is left is the broken one, so
+	// that is what the answer is about.
+	if done, err := lib.ConvertGroup(ctx, "Courage", 1, true); err == nil || done.Queued != 0 {
+		t.Fatalf("asking again: %+v, %v", done, err)
+	}
+	if next := lib.next(); next == nil || next.Path != at(second) {
+		t.Fatalf("the first in line: %+v", next)
+	}
+
+	// Without a season it is the whole show. Only season 2 is left to add.
+	if err := os.Remove(filepath.Join(dir, broken)); err != nil {
+		t.Fatal(err)
+	}
+	lib.scan(ctx)
+	if done, err := lib.ConvertGroup(ctx, "Courage", 0, false); err != nil || done != (GroupConvert{Queued: 1}) {
+		t.Fatalf("the whole show: %+v, %v", done, err)
+	}
+	// Nothing left to do is not an error.
+	if done, err := lib.ConvertGroup(ctx, "Courage", 0, false); err != nil || done != (GroupConvert{}) {
+		t.Fatalf("with nothing left: %+v, %v", done, err)
+	}
+
+	// An episode can be watched as it is while it waits. A browser that
+	// plays it that way asks for its tracks first.
+	if full, err := lib.TVSource(at(second)); err != nil || full != filepath.Join(dir, second) {
+		t.Fatalf("the file for a TV while it waits: %q, %v", full, err)
+	}
+	if tracks, err := lib.Tracks(ctx, at(second)); err != nil || len(tracks.Audios) != 1 {
+		t.Fatalf("the tracks while it waits: %+v, %v", tracks, err)
+	}
+	if _, err := lib.Playable(ctx, at(second), 0); !errors.Is(err, ErrNeedsConvert) {
+		t.Fatalf("the file for a browser while it waits: %v, want ErrNeedsConvert", err)
+	}
+
+	// The choice to keep the original goes with each episode.
+	lib.convert(ctx, lib.next())
+	mp4 := strings.TrimSuffix(at(second), ".mkv") + ".mp4"
+	if item := itemAt(t, lib, mp4); item.Status != Ready || item.Convert || !item.Original {
+		t.Fatalf("episode 2 after converting: %+v", item)
 	}
 }
 

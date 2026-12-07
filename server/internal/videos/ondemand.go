@@ -28,58 +28,64 @@ var ErrNoFFmpeg = errors.New("ffmpeg is not installed on the server")
 // for a video that is already queued, or already plays in a browser, changes
 // nothing.
 func (l *Library) Convert(ctx context.Context, virtual string, keep bool) (string, error) {
+	target, _, err := l.ask(ctx, virtual, keep)
+	return target, err
+}
+
+// ask is Convert, and says whether this call is what queued the video.
+func (l *Library) ask(ctx context.Context, virtual string, keep bool) (path string, queued bool, err error) {
 	virtual = strings.TrimSpace(virtual)
 	l.mu.Lock()
 	e, ok := l.entries[virtual]
 	if !ok || e.full == "" {
 		l.mu.Unlock()
-		return "", fs.ErrNotExist
+		return "", false, fs.ErrNotExist
 	}
 	if e.asked && e.target != "" {
 		target := l.virtualOf(e.target)
 		l.mu.Unlock()
-		return target, nil
+		return target, false, nil
 	}
 	if e.Status != Ready {
 		l.mu.Unlock()
-		return "", ErrNotReady
+		return "", false, ErrNotReady
 	}
 	if !e.Convert {
 		l.mu.Unlock()
-		return virtual, nil
+		return virtual, false, nil
 	}
 	full, stamp := e.full, e.stamp
 	l.mu.Unlock()
 
 	if !HasFFmpeg() {
-		return "", ErrNoFFmpeg
+		return "", false, ErrNoFFmpeg
 	}
 	p, err := probeFile(ctx, full)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if p.Video == nil {
-		return "", errors.New("no video stream")
+		return "", false, errors.New("no video stream")
 	}
 	pl := planFor(p)
 	// The same name with an MP4 ending, in the same folder, so the poster
 	// beside it and the title it was found under stay where they are.
 	target := strings.TrimSuffix(full, filepath.Ext(full)) + ".mp4"
 	if occupied(target, full) {
-		return "", errors.New(filepath.Base(target) + " already exists in this folder; remove one of them to convert this file")
+		return "", false, errors.New(filepath.Base(target) + " already exists in this folder; remove one of them to convert this file")
 	}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// The file was replaced, renamed, or queued by someone else meanwhile.
 	if now, ok := l.entries[virtual]; !ok || now != e || e.stamp != stamp || e.Status != Ready {
-		return "", ErrNotReady
+		return "", false, ErrNotReady
 	}
 	e.probe, e.Duration = p, p.Duration
 	if pl.ready {
 		// It plays after all: an MP4 that was only assumed not to.
 		e.Convert, e.Changes = false, nil
-		return virtual, nil
+		return virtual, false, nil
 	}
 	e.Changes = pl.changes
 	e.target = target
@@ -88,7 +94,91 @@ func (l *Library) Convert(ctx context.Context, virtual string, keep bool) (strin
 	e.Order = l.highestOrder() + 1
 	slog.Info("🎬 video conversion asked for", "path", e.Path, "keep original", keep, "changes", strings.Join(e.Changes, ", "))
 	l.poke()
-	return l.virtualOf(target), nil
+	return l.virtualOf(target), true, nil
+}
+
+// GroupConvert says what ConvertGroup did with the episodes it was given.
+type GroupConvert struct {
+	// Queued is how many joined the line.
+	Queued int `json:"queued"`
+	// Failed is how many could not. The others are queued all the same.
+	Failed int `json:"failed"`
+}
+
+// ConvertGroup queues every episode of a show, or of one season when season
+// is greater than zero, that a browser cannot play as it is. They join the
+// line in the order they are watched in. An episode that already plays, or is
+// already in the line, is left alone. An error means that none was queued.
+func (l *Library) ConvertGroup(ctx context.Context, title string, season int, keep bool) (GroupConvert, error) {
+	var out GroupConvert
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return out, errors.New("missing title")
+	}
+	waiting, known := l.unconverted(title, season)
+	if !known {
+		return out, fs.ErrNotExist
+	}
+	var first error
+	for _, virtual := range waiting {
+		_, queued, err := l.ask(ctx, virtual, keep)
+		if errors.Is(err, ErrNoFFmpeg) {
+			return out, err
+		}
+		if err != nil {
+			slog.Warn("🎬 could not queue an episode", "path", virtual, "err", err)
+			out.Failed++
+			if first == nil {
+				first = err
+			}
+			continue
+		}
+		if queued {
+			out.Queued++
+		}
+	}
+	slog.Info("🎬 episodes queued for converting", "title", title, "season", season, "queued", out.Queued, "failed", out.Failed)
+	if out.Queued == 0 {
+		return out, first
+	}
+	return out, nil
+}
+
+// unconverted lists a group's episodes that are still as they arrived, in the
+// order they are watched in. known is false when there is no such group.
+func (l *Library) unconverted(title string, season int) (paths []string, known bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var waiting []*entry
+	for _, e := range l.entries {
+		if e.removed || !groupMatch(e.Title, e.Season, title, season) {
+			continue
+		}
+		known = true
+		if e.Status == Ready && e.Convert {
+			waiting = append(waiting, e)
+		}
+	}
+	sort.Slice(waiting, func(i, j int) bool {
+		a, b := waiting[i], waiting[j]
+		if a.Season != b.Season {
+			return a.Season < b.Season
+		}
+		if a.Episode != b.Episode {
+			return a.Episode < b.Episode
+		}
+		return a.Path < b.Path
+	})
+	for _, e := range waiting {
+		paths = append(paths, e.Path)
+	}
+	return paths, known
+}
+
+// inLine reports a library video whose conversion was asked for and is not
+// done. It stays in the library as it arrived until the MP4 takes its place.
+func (e *entry) inLine() bool {
+	return e.asked && (e.Status == Queued || e.Status == Converting || e.Status == Paused)
 }
 
 // browserSource is Source for a browser: a video that is still as it
@@ -116,8 +206,7 @@ func (l *Library) TVSource(virtual string) (string, error) {
 		return "", fs.ErrNotExist
 	}
 	full, original := e.full, e.original
-	waiting := e.asked && (e.Status == Queued || e.Status == Converting || e.Status == Paused)
-	ready := e.Status == Ready || waiting
+	ready := e.Status == Ready || e.inLine()
 	l.mu.Unlock()
 	if !ready {
 		return "", ErrNotReady

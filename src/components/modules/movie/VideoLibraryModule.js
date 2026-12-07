@@ -1,10 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Chip, IconButton, Menu, MenuItem, Tooltip, Typography } from "@mui/material";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Box, Chip, Divider, IconButton, ListItemIcon, Menu, MenuItem, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
 import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import MovieOutlinedIcon from "@mui/icons-material/MovieOutlined";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
+import TravelExploreRoundedIcon from "@mui/icons-material/TravelExploreRounded";
 import Module from "../Module";
 import { EmptyState, SearchField, labelSx, scrollbarSx } from "../../common/controls";
 import { isConversion } from "../../toolbar/activity";
@@ -14,14 +17,16 @@ import { useLive } from "../../../utils/live";
 import { notify } from "../../../utils/notify";
 import { useTvStatus, useVideoOutput } from "../../../utils/tv";
 import { useEvent } from "../../../utils/useEvent";
-import { liveVideos, refreshVideoGroup } from "../../../utils/videoLibrary";
+import { convertedPath, inLine, liveVideos, refreshVideoGroup } from "../../../utils/videoLibrary";
 import { clearWatchPosition } from "../../../utils/watchProgress";
 import { onModuleHome, requestModuleOpen } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
 import { ContinueCard, EpisodeRow, GridSkeleton, PosterCard, librarySx } from "./LibraryCards";
-import ShowPage, { chipLook } from "./ShowPage";
-import { DeleteVideoDialog, EditVideoDialog } from "./VideoDialogs";
-import { continueWatching, dotted, groupLibrary, isEpisode, pickAtRandom, searchLibrary, startedFiles } from "./libraryModel";
+import ShowPage from "./ShowPage";
+import { chipLook } from "./TitlePage";
+import { ConvertGroupDialog, DeleteVideoDialog, EditVideoDialog } from "./VideoDialogs";
+import VideoPage from "./VideoPage";
+import { continueWatching, dotted, groupLibrary, isEpisode, libraryTitle, pickAtRandom, searchLibrary, startedFiles } from "./libraryModel";
 import { requestVideoPlay } from "./videoPlayRequest";
 
 const REFRESH_MS = 2000;
@@ -39,6 +44,47 @@ const shelfSx = { ...labelSx, fontSize: "0.75rem", mb: 1 };
 // one, when whatever is picked next goes there too.
 const tvState = (tv) => (tv?.available ? (tv.kind === "video" ? "video" : "idle") : "");
 
+// GroupMenu is what can be done with a show, or with one season of it.
+function GroupMenu({ menu, onClose, convertible, busy, onRename, onLookUp, onConvert, onDelete }) {
+  // What it offers stays while it fades out.
+  const shown = useRef({ convertible, busy, season: 0 });
+  if (menu) shown.current = { convertible, busy, season: menu.target.season };
+  const { season } = shown.current;
+  const count = shown.current.convertible;
+  const held = shown.current.busy;
+  return (
+    <Menu anchorEl={menu?.anchor} open={Boolean(menu)} onClose={onClose}>
+      <MenuItem onClick={onRename} disabled={held}>
+        <ListItemIcon>
+          <EditRoundedIcon fontSize="small" />
+        </ListItemIcon>
+        {season ? "Rename season" : "Rename show"}
+      </MenuItem>
+      <MenuItem onClick={onLookUp} disabled={held}>
+        <ListItemIcon>
+          <TravelExploreRoundedIcon fontSize="small" />
+        </ListItemIcon>
+        Look up posters and plots
+      </MenuItem>
+      {count ? (
+        <MenuItem onClick={onConvert}>
+          <ListItemIcon>
+            <AutorenewRoundedIcon fontSize="small" />
+          </ListItemIcon>
+          Convert all episodes
+        </MenuItem>
+      ) : null}
+      <Divider sx={{ my: "6px !important" }} />
+      <MenuItem onClick={onDelete} sx={{ color: "error.main" }}>
+        <ListItemIcon sx={{ color: "error.main" }}>
+          <DeleteOutlineIcon fontSize="small" />
+        </ListItemIcon>
+        {season ? "Delete season" : "Delete show"}
+      </MenuItem>
+    </Menu>
+  );
+}
+
 /** The Video Library window: shows and movies, with what to continue on top. */
 export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
   // The videos that can be watched, or null until the list has been read.
@@ -48,11 +94,14 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
   const [converting, setConverting] = useState(0);
   const [search, setSearch] = useSessionState("videoLibrary", "searchQuery", "");
   const [filter, setFilter] = useSessionState("videoLibrary", "filter", "all");
+  // The page that is open: a show by its title, and a movie or an episode by
+  // its path. An episode's page is over its show's when it was opened there.
   const [openShow, setOpenShow] = useSessionState("videoLibrary", "openShow", "");
+  const [openVideo, setOpenVideo] = useSessionState("videoLibrary", "openVideo", "");
   const [openSeason, setOpenSeason] = useSessionState("videoLibrary", "openSeason", {});
   // The menu of a show or a season: { anchor, target }.
   const [menu, setMenu] = useState(null);
-  // What is being edited or deleted: { kind, target }.
+  // What is being edited, converted or deleted: { kind, target }.
   const [dialog, setDialog] = useState(null);
   const [updating, setUpdating] = useState(false);
   // A viewer watches. Renaming, deleting and converting are an admin's.
@@ -60,6 +109,9 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
   const tv = useTvStatus(tvState);
   const output = useVideoOutput();
   const scrollRef = useRef(null);
+  // How far down the shelves, and a show's page, were when another page was
+  // opened over them.
+  const topsRef = useRef({ shelves: 0, show: 0 });
 
   useLive(liveVideos, {
     every: REFRESH_MS,
@@ -88,19 +140,33 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
     if (gone) setOpenShow("");
   }, [gone, setOpenShow]);
 
+  // The same for a video, which goes by its path. One that was converted
+  // meanwhile has another, and its page stays.
+  const video = openVideo ? files?.find((file) => file.path === openVideo) : null;
+  const strayed = openVideo && files && !video && !dialog ? openVideo : "";
   useEffect(() => {
-    scrollRef.current.scrollTop = 0;
-  }, [openShow]);
+    if (!strayed) return;
+    const converted = convertedPath(strayed);
+    setOpenVideo(files.some((file) => file.path === converted) ? converted : "");
+  }, [strayed, files, setOpenVideo]);
+
+  // A page starts at its top, and what it was opened over is where it was left.
+  const page = video ? "video" : show ? "show" : "shelves";
+  useLayoutEffect(() => {
+    scrollRef.current.scrollTop = topsRef.current[page] || 0;
+  }, [page]);
 
   // Home is the shelves, from the top, with nothing searched for.
   useEffect(
     () =>
       onModuleHome("videoLibrary", () => {
+        topsRef.current = { shelves: 0, show: 0 };
         setOpenShow("");
+        setOpenVideo("");
         setSearch("");
         scrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
       }),
-    [setOpenShow, setSearch]
+    [setOpenShow, setOpenVideo, setSearch]
   );
 
   // The cards are only drawn again when they change, so each kind is given
@@ -110,14 +176,30 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
     requestVideoPlay(file);
   });
 
+  const showSeason = (title, season) => setOpenSeason((seasons) => ({ ...seasons, [title]: season }));
+
+  const openFile = useEvent((file) => {
+    topsRef.current[page] = scrollRef.current.scrollTop;
+    // Its show is at its season when the page is closed again.
+    if (isEpisode(file)) showSeason(libraryTitle(file), Number(file.season));
+    setOpenVideo(file.path);
+  });
+
   const open = useEvent((item) => {
     if (item.file) {
-      play(item.file);
+      openFile(item.file);
       return;
     }
-    setSearch("");
+    topsRef.current = { shelves: scrollRef.current.scrollTop, show: 0 };
     setOpenShow(item.title);
   });
+
+  // From an episode to its show, which may not be where it was opened from.
+  const openShowOf = (file) => {
+    if (openShow !== libraryTitle(file)) topsRef.current.show = 0;
+    setOpenShow(libraryTitle(file));
+    setOpenVideo("");
+  };
 
   // The card goes: the place the film was left at is forgotten, or, for a
   // show, the place in every episode that was started. Nothing is recorded as
@@ -145,6 +227,14 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
     if (pick) play(pick);
   };
 
+  // The episodes the menu is about: how many can be converted, and whether
+  // any is in line for that. A file the device is at work on keeps its name.
+  const menuEpisodes = (target) => {
+    const episodes = library.series.find(({ title }) => title === target?.title)?.episodes || [];
+    return episodes.filter((file) => !target.season || Number(file.season) === target.season);
+  };
+  const convertible = (target) => menuEpisodes(target).filter((file) => file.convert && !inLine(file)).length;
+
   const pickFromMenu = (action) => () => {
     const { target } = menu;
     setMenu(null);
@@ -170,6 +260,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
     return Number(current?.season) || seasons[0].season;
   };
 
+  const backLabel = query ? "Results" : "Library";
   let body;
   if (!files) {
     body = failed ? (
@@ -183,13 +274,27 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
     ) : (
       <EmptyState icon={MovieOutlinedIcon} title="No videos yet" detail="Add videos to /Videos and they will show up here." />
     );
+  } else if (video) {
+    body = (
+      <VideoPage
+        key={video.path}
+        file={video}
+        backLabel={show ? show.title : backLabel}
+        onBack={() => setOpenVideo("")}
+        onPlay={play}
+        onShow={openShowOf}
+        onEdit={isAdmin ? edit : undefined}
+      />
+    );
   } else if (show) {
     body = (
       <ShowPage
         show={show}
         season={seasonOf(show)}
-        onSeason={(season) => setOpenSeason((seasons) => ({ ...seasons, [show.title]: season }))}
+        onSeason={(season) => showSeason(show.title, season)}
+        backLabel={backLabel}
         onBack={() => setOpenShow("")}
+        onOpen={openFile}
         onPlay={play}
         onEdit={isAdmin ? edit : undefined}
         onMenu={isAdmin ? openMenu : undefined}
@@ -203,7 +308,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
             <Typography sx={shelfSx}>Continue watching</Typography>
             <Box className="lib-row" sx={scrollbarSx}>
               {watching.map((entry) => (
-                <ContinueCard key={entry.key} show={entry.show} file={entry.file} onPlay={play} onRemove={removeFromContinue} />
+                <ContinueCard key={entry.key} show={entry.show} file={entry.file} onOpen={open} onPlay={play} onRemove={removeFromContinue} />
               ))}
             </Box>
           </Box>
@@ -215,7 +320,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
             </Typography>
             <div className="lib-grid">
               {shelf.items.map((item) => (
-                <PosterCard key={item.key} item={item} onOpen={open} onMenu={isAdmin ? openCardMenu : undefined} />
+                <PosterCard key={item.key} item={item} onOpen={open} onPlay={play} onMenu={isAdmin ? openCardMenu : undefined} />
               ))}
             </div>
           </>
@@ -225,7 +330,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
             <Typography sx={shelfSx}>Episodes</Typography>
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
               {shelf.episodes.map((file) => (
-                <EpisodeRow key={file.path} withShow file={file} onPlay={play} onEdit={isAdmin ? edit : undefined} />
+                <EpisodeRow key={file.path} withShow file={file} onOpen={openFile} onPlay={play} onEdit={isAdmin ? edit : undefined} />
               ))}
             </Box>
           </Box>
@@ -255,7 +360,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
           ) : null
         }
       >
-        {files?.length && !show ? (
+        {files?.length && page === "shelves" ? (
           <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mb: 2, flex: "0 0 auto" }}>
             <SearchField
               value={search}
@@ -316,23 +421,28 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
           {body}
         </Box>
       </Module>
-      <Menu anchorEl={menu?.anchor} open={Boolean(menu)} onClose={() => setMenu(null)}>
-        <MenuItem onClick={pickFromMenu(edit)}>Rename</MenuItem>
-        <MenuItem onClick={pickFromMenu(updateGroup)} disabled={updating}>
-          Get metadata
-        </MenuItem>
-        <MenuItem onClick={pickFromMenu((target) => setDialog({ kind: "delete", target }))} sx={{ color: "error.main" }}>
-          Delete
-        </MenuItem>
-      </Menu>
+      <GroupMenu
+        menu={menu}
+        onClose={() => setMenu(null)}
+        convertible={convertible(menu?.target)}
+        busy={updating || menuEpisodes(menu?.target).some(inLine)}
+        onRename={pickFromMenu(edit)}
+        onLookUp={pickFromMenu(updateGroup)}
+        onConvert={pickFromMenu((target) => setDialog({ kind: "convert", target, count: convertible(target) }))}
+        onDelete={pickFromMenu((target) => setDialog({ kind: "delete", target }))}
+      />
       {dialog?.kind === "edit" ? (
         <EditVideoDialog
           target={dialog.target}
           onClose={() => setDialog(null)}
           onDelete={() => setDialog({ kind: "delete", target: dialog.target })}
-          onRenamed={(title) => setOpenShow((open) => (open === dialog.target.title ? title : open))}
+          onMoved={({ title, path }) => {
+            if (title) setOpenShow((open) => (open === dialog.target.title ? title : open));
+            if (path) setOpenVideo((open) => (open === dialog.target.path ? path : open));
+          }}
         />
       ) : null}
+      {dialog?.kind === "convert" ? <ConvertGroupDialog target={dialog.target} count={dialog.count} onClose={() => setDialog(null)} /> : null}
       {dialog?.kind === "delete" ? <DeleteVideoDialog target={dialog.target} onClose={() => setDialog(null)} /> : null}
     </>
   );

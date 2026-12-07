@@ -585,6 +585,7 @@ func TestAdminAndViewer(t *testing.T) {
 		{http.MethodPost, "/api/files/delete", `{"path":"/Music/a.mp3"}`},
 		{http.MethodPost, "/api/videos/delete?path=/Videos/a.mp4", ""},
 		{http.MethodPost, "/api/videos/convert?path=/Videos/a.mkv", ""},
+		{http.MethodPost, "/api/videos/group/convert?title=Courage&season=1", ""},
 		{http.MethodGet, "/api/torrents", ""},
 		{http.MethodGet, "/api/logs", ""},
 		{http.MethodPost, "/api/restart", ""},

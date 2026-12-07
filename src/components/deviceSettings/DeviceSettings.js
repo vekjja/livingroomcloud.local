@@ -4,14 +4,10 @@
  * content of the Settings window.
  */
 
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   Box,
   Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   Skeleton,
   Tab,
   Tabs,
@@ -38,6 +34,7 @@ import CustomizationCard from "./CustomizationCard";
 import UpdatePanel from "../update/UpdatePanel";
 import { useSessionState } from "../modules/moduleSession";
 import { pillSx } from "../common/controls";
+import Prompt from "../common/Prompt";
 import { MUTED } from "../../theme/colors";
 import { apiJson } from "../../utils/api";
 import { clearAuthToken } from "../../utils/auth";
@@ -195,6 +192,7 @@ function waitForRestart(name) {
 
 const POWER = {
   restart: {
+    icon: RestartAltRoundedIcon,
     title: "Restart?",
     button: "Restart",
     failed: "Could not restart",
@@ -206,6 +204,7 @@ const POWER = {
     },
   },
   shutdown: {
+    icon: PowerSettingsNewRoundedIcon,
     title: "Shut down?",
     button: "Shut down",
     failed: "Could not shut down",
@@ -222,10 +221,7 @@ const POWER = {
 // PowerDialog asks before the device restarts or shuts down. `action` is the
 // name of one of POWER, or "" when there is nothing to ask.
 function PowerDialog({ action, name, onClose }) {
-  // The words stay while the dialog fades out.
-  const shown = useRef(action);
-  if (action) shown.current = action;
-  const power = POWER[shown.current] || POWER.restart;
+  const power = POWER[action] || POWER.restart;
 
   const go = async () => {
     onClose();
@@ -241,18 +237,16 @@ function PowerDialog({ action, name, onClose }) {
   };
 
   return (
-    <Dialog open={Boolean(action)} onClose={onClose}>
-      <DialogTitle>{power.title}</DialogTitle>
-      <DialogContent>
-        <Typography variant="body2">{power.detail(name)}</Typography>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button color="error" onClick={go}>
-          {power.button}
-        </Button>
-      </DialogActions>
-    </Dialog>
+    <Prompt
+      open={Boolean(action)}
+      danger
+      icon={power.icon}
+      title={power.title}
+      detail={power.detail(name)}
+      onClose={onClose}
+      go={power.button}
+      onGo={go}
+    />
   );
 }
 

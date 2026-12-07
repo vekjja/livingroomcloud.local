@@ -15,10 +15,6 @@ import {
   Box,
   Button,
   Collapse,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   InputBase,
   Link,
   Switch,
@@ -27,13 +23,16 @@ import {
   Typography,
 } from "@mui/material";
 import PublicRoundedIcon from "@mui/icons-material/PublicRounded";
+import PublicOffRoundedIcon from "@mui/icons-material/PublicOffRounded";
 import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
+import LinkOffRoundedIcon from "@mui/icons-material/LinkOffRounded";
 import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
 import WeekendRoundedIcon from "@mui/icons-material/WeekendRounded";
 import QRCode from "qrcode";
 import { MONO, MUTED } from "../../theme/colors";
 import { usePoll } from "../../utils/live";
 import { CopyButton, pillFieldSx, pillSx, primaryPillSx } from "../common/controls";
+import Prompt from "../common/Prompt";
 import { SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
 import {
   fetchCouch,
@@ -374,24 +373,21 @@ export default function RemoteAccessCard() {
 
       {error ? <SettingsNote tone="error">{error}</SettingsNote> : null}
 
-      <Dialog open={Boolean(confirm)} onClose={() => setConfirm(null)}>
-        <DialogTitle>{confirm === "unlink" ? "Unlink this device?" : "Turn off remote access?"}</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2">
-            {confirm === "unlink"
-              ? "You're visiting through livingroom.cloud, so unlinking signs you out of this device, and everyone on the couch loses access too. Linking it again takes a code from its Settings, at home."
-              : "You're visiting through livingroom.cloud, so this ends your visit, and everyone on the couch's too. To turn it back on, you'll need to be home, on the same Wi-Fi as the device."}
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirm(null)}>
-            {confirm === "unlink" ? "Keep it linked" : "Keep it on"}
-          </Button>
-          <Button color="error" onClick={confirmed}>
-            {confirm === "unlink" ? "Unlink" : "Turn it off"}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <Prompt
+        open={Boolean(confirm)}
+        danger
+        icon={confirm === "unlink" ? LinkOffRoundedIcon : PublicOffRoundedIcon}
+        title={confirm === "unlink" ? "Unlink this device?" : "Turn off remote access?"}
+        detail={
+          confirm === "unlink"
+            ? "You're visiting through livingroom.cloud, so unlinking signs you out of this device, and everyone on the couch loses access too. Linking it again takes a code from its Settings, at home."
+            : "You're visiting through livingroom.cloud, so this ends your visit, and everyone on the couch's too. To turn it back on, you'll need to be home, on the same Wi-Fi as the device."
+        }
+        onClose={() => setConfirm(null)}
+        cancel={confirm === "unlink" ? "Keep it linked" : "Keep it on"}
+        go={confirm === "unlink" ? "Unlink" : "Turn it off"}
+        onGo={confirmed}
+      />
     </SettingsSection>
   );
 }

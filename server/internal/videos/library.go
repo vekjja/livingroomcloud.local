@@ -463,7 +463,8 @@ func (l *Library) WatchedAll(ctx context.Context) (map[string]time.Time, error) 
 	return l.Catalog.Watched(ctx)
 }
 
-// Source is the file to stream for a ready video.
+// Source is the file to stream for a ready video. One that is waiting for a
+// conversion someone asked for is still the file it was, so it counts.
 func (l *Library) Source(virtual string) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -471,7 +472,7 @@ func (l *Library) Source(virtual string) (string, error) {
 	if !ok {
 		return "", fs.ErrNotExist
 	}
-	if e.Status != Ready {
+	if e.Status != Ready && !e.inLine() {
 		return "", ErrNotReady
 	}
 	return e.full, nil
