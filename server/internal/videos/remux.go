@@ -83,7 +83,13 @@ func repackageArgs(p probe, full string, start float64, audio int) ([]string, er
 		"-muxdelay", "0", "-muxpreload", "0",
 		// frag_discont makes each piece say where in the video it is, not
 		// how far it is from where this stream began.
-		"-movflags", "+frag_keyframe+empty_moov+default_base_moof+frag_discont",
+		//
+		// negative_cts_offsets stamps the first frame with the time it is
+		// shown. Frames are sent in the order they are decoded, so the first
+		// one is sent a few frames early, and a file makes up for that with
+		// an edit list. A stream like this one has none, and without this
+		// the picture was that much behind the sound: 83 ms for most films.
+		"-movflags", "+frag_keyframe+empty_moov+default_base_moof+frag_discont+negative_cts_offsets",
 		"-f", "mp4", "pipe:1",
 	)
 	return args, nil
