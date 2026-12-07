@@ -1,5 +1,5 @@
 import { createTheme } from "@mui/material/styles";
-import { defaultColors } from "./colors";
+import { FLOATING, defaultColors } from "./colors";
 
 export function createAppTheme(overrides = {}) {
   const colors = { ...defaultColors, ...overrides };
@@ -48,6 +48,38 @@ export function createAppTheme(overrides = {}) {
       },
     },
     components: {
+      // Every dialog, menu and text field in the app has one look, and this is
+      // where it is.
+      MuiDialog: {
+        styleOverrides: {
+          root: { "& > .MuiBackdrop-root": { backgroundColor: "rgba(0, 0, 0, 0.6)", backdropFilter: "blur(4px)" } },
+          paper: { ...FLOATING, borderRadius: 16, boxShadow: "0 24px 70px rgba(0, 0, 0, 0.65)" },
+        },
+      },
+      MuiMenu: {
+        styleOverrides: {
+          paper: { ...FLOATING, minWidth: 190, borderRadius: 12, boxShadow: "0 12px 40px rgba(0, 0, 0, 0.55)" },
+          list: { padding: 6 },
+        },
+      },
+      MuiMenuItem: {
+        styleOverrides: {
+          root: ({ theme }) => ({
+            minHeight: 44,
+            padding: "6px 12px",
+            borderRadius: 8,
+            fontSize: "0.875rem",
+            "& .MuiListItemIcon-root": { minWidth: 32 },
+            [theme.breakpoints.up("sm")]: { minHeight: 38 },
+          }),
+        },
+      },
+      MuiOutlinedInput: {
+        styleOverrides: {
+          root: { borderRadius: 10, backgroundColor: "rgba(255, 255, 255, 0.04)" },
+        },
+      },
+      MuiButton: { styleOverrides: { root: { borderRadius: 15 } } },
       MuiTooltip: {
         styleOverrides: {
           tooltip: {

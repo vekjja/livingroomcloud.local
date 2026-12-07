@@ -205,6 +205,32 @@ func (s *Server) deleteVideoGroup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// convertVideoGroup queues the episodes of a show, or of one season, that a
+// browser cannot play yet. The answer says how many joined the line.
+func (s *Server) convertVideoGroup(w http.ResponseWriter, r *http.Request) {
+	if s.Videos == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "The video library is not available"})
+		return
+	}
+	title := r.URL.Query().Get("title")
+	season, _ := strconv.Atoi(r.URL.Query().Get("season"))
+	// Each episode is looked at before it is queued, which takes a while for a
+	// long season. A page that is closed meanwhile must not leave half of it.
+	ctx := context.WithoutCancel(r.Context())
+	done, err := s.Videos.ConvertGroup(ctx, title, season, r.URL.Query().Get("keep") == "1")
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Those episodes are not in the library"})
+	case errors.Is(err, videos.ErrNoFFmpeg):
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "This device cannot convert videos: ffmpeg is not installed"})
+	case err != nil:
+		slog.Warn("🎬 could not queue the episodes", "title", title, "season", season, "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Those episodes could not be queued for converting"})
+	default:
+		writeJSON(w, http.StatusOK, done)
+	}
+}
+
 func (s *Server) videoGroup(w http.ResponseWriter, r *http.Request, verb string, act func(ctx context.Context, title string, season, year int) error) {
 	if s.Videos == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not " + verb + " that show"})

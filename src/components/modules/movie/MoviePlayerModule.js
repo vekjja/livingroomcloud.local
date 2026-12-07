@@ -35,7 +35,9 @@ import {
 import { useEvent } from "../../../utils/useEvent";
 import {
   convertVideo,
+  convertedPath,
   fetchVideoTracks,
+  inLine,
   liveVideos,
   rememberKeepOriginal,
   videoRepackageUrl,
@@ -104,6 +106,10 @@ const snapshot = (file) => ({
   episodeTitle: file.episodeTitle || "",
   convert: Boolean(file.convert),
 });
+
+// Whether a video's conversion was already asked for, and what it will be
+// called once that is done.
+const askedFor = (file) => (inLine(file) ? { asked: true, to: convertedPath(file.path) } : { asked: false, to: "" });
 
 // What the player is doing. isPlaying says that a video is open, and isPaused
 // that it is held. nextOff is the next episode having been turned down.
@@ -589,7 +595,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     release();
     setCurrent(file);
     if (picked) remember(file);
-    if (jobRef.current?.from !== file.path) setJob({ from: file.path, to: "", asked: false, error: "", status: "", progress: 0 });
+    if (jobRef.current?.from !== file.path) setJob({ from: file.path, error: "", status: "", progress: 0, ...askedFor(file) });
   };
 
   // askConvert has the device convert the video. It is called when "Convert"
@@ -634,8 +640,12 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
       setJob({ ...held, asked: false, error: source.error });
       return;
     }
+    // Somebody else may have asked for it, or for its whole season.
+    const asking = held.asked ? null : askedFor(source);
     const progress = Number(source.progress) || 0;
-    if (source.status !== held.status || progress !== held.progress) setJob({ ...held, status: source.status, progress });
+    if (asking?.asked || source.status !== held.status || progress !== held.progress) {
+      setJob({ ...held, ...asking, status: source.status, progress });
+    }
   };
 
   useLive(liveVideos, {

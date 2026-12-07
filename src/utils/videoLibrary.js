@@ -13,17 +13,36 @@ import { noteLibraryPositions } from "./watchProgress";
 // Everybody shares it and must not change it.
 let listed = null;
 
+/**
+ * inLine says whether a library video is waiting to be converted, or being
+ * converted. It stays in the library meanwhile, and can be watched as it is.
+ */
+export const inLine = (item) =>
+  Boolean(item?.convert) && !item.filing && ["queued", "converting", "paused"].includes(item.status);
+
+/** convertedPath is what a library video is called once it has been converted. */
+export const convertedPath = (path) => `${path.replace(/\.[^./]+$/, "")}.mp4`;
+
 // In a new list, most videos are as they were. Those keep the object they
-// had, and so does the list of the ready ones when none of them changed, so
-// a conversion's progress draws nothing in the library.
+// had, and so does the list of the ready ones when none of them changed. In
+// that list a video that is being converted is without its progress, so a
+// conversion draws nothing in the library until it is done.
 let known = new Map();
+
+function onShelf(item, before) {
+  if (item.status === "ready") return { item };
+  if (!inLine(item)) return null;
+  const { progress, order, ...still } = item;
+  const text = JSON.stringify(still);
+  return before?.text === text ? before : { text, item: still };
+}
 
 function keepKnown(items) {
   const next = new Map();
   const kept = items.map((item) => {
     const text = JSON.stringify(item);
     const before = known.get(item.path);
-    const entry = before?.text === text ? before : { text, item };
+    const entry = before?.text === text ? before : { text, item, shelf: onShelf(item, before?.shelf) };
     next.set(item.path, entry);
     return entry.item;
   });
@@ -32,7 +51,7 @@ function keepKnown(items) {
 }
 
 function readyOf(items) {
-  const ready = items.filter((item) => item.status === "ready");
+  const ready = items.map((item) => known.get(item.path).shelf?.item).filter(Boolean);
   const before = listed?.list.ready;
   return before?.length === ready.length && ready.every((item, i) => item === before[i]) ? before : ready;
 }
@@ -138,6 +157,16 @@ export function changesSentence(changes) {
 export async function convertVideo(path, keep = false) {
   const body = await post("convert", { path, keep: keep ? 1 : "" }, "Could not convert the video");
   return body.path || path;
+}
+
+/**
+ * convertVideoGroup asks for every episode of a group that a browser cannot
+ * play as it is. It answers with how many joined the line and how many could
+ * not: { queued, failed }.
+ */
+export async function convertVideoGroup(title, season, keep = false) {
+  const body = await post("group/convert", { title, season: season || 0, keep: keep ? 1 : "" }, "Could not convert the episodes");
+  return { queued: Number(body.queued) || 0, failed: Number(body.failed) || 0 };
 }
 
 export const retryVideo = (path) => post("retry", { path }, "Could not retry");

@@ -1,12 +1,7 @@
 import React, { useState } from "react";
 import {
   Box,
-  Button,
   LinearProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   IconButton,
   Skeleton,
   Tooltip,
@@ -35,6 +30,7 @@ import { releaseName } from "../../../utils/releaseName";
 import Module from "../Module";
 import { fileKind } from "../files/fileKinds";
 import { EmptyState, labelSx, scrollbarSx } from "../../common/controls";
+import Prompt from "../../common/Prompt";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { useLive, usePoll } from "../../../utils/live";
 import { controlTorrent, fetchTorrentFiles, liveTorrents, prioritizeTorrent } from "../../../utils/torrents";
@@ -388,21 +384,17 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
           </>
         )}
         </Box>
-        <Dialog open={Boolean(pendingRemove)} onClose={() => setPendingRemove(null)}>
-          <DialogTitle>Delete this download?</DialogTitle>
-          <DialogContent>
-            <Typography variant="body2">
-              {pendingRemove ? titleOf(pendingRemove) : "It"} leaves the list, and what has downloaded so far is deleted
-              too.
-            </Typography>
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setPendingRemove(null)}>Keep it</Button>
-            <Button color="error" onClick={confirmRemove}>
-              Delete
-            </Button>
-          </DialogActions>
-        </Dialog>
+        <Prompt
+          open={Boolean(pendingRemove)}
+          danger
+          icon={DeleteOutlineIcon}
+          title="Delete this download?"
+          detail={`${pendingRemove ? titleOf(pendingRemove) : "It"} leaves the list, and what has downloaded so far is deleted too.`}
+          onClose={() => setPendingRemove(null)}
+          cancel="Keep it"
+          go="Delete"
+          onGo={confirmRemove}
+        />
     </Module>
   );
 }

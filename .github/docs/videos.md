@@ -13,6 +13,20 @@ The library is in alphabetical order by the first word that is not "the",
 "a" or "an", so "The Matrix" is under M. Next and Previous in the player
 follow the same order.
 
+A movie's picture opens its page: the plot, the rating, a link to IMDb, how
+sharp the picture is, which languages and subtitles it has, its size, and
+where it plays. The play button on the picture starts it right away. A show's
+picture opens its seasons and episodes, and an episode there, or in what a
+search found, opens a page of its own with the same things about that episode.
+The cards under **Continue watching** work the same way: the play button
+carries on, and the rest of the card opens the movie or the show. The way back
+leads to where you were: on the shelves, in the show, or in what you searched
+for.
+
+For an admin, the button with three dots changes the name, looks up the
+poster, plot and rating again, switches the sound a video starts with,
+converts, or deletes.
+
 ## What plays where
 
 A browser plays MP4 with H.264 or HEVC video and AAC or MP3 sound. A
@@ -44,8 +58,17 @@ A video a browser cannot play is converted when you ask: the player asks when
 you play such a video in a browser, and a video's settings in the library have
 **Convert for browsers**.
 
+To convert a whole season, open the show, press the three dots beside its
+seasons, and pick **Convert all episodes**. The three dots beside the show's
+play button do the same for every season. Episodes that already play in every
+browser, or are already in line, are left alone, and the rest are converted
+one at a time, first episode first.
+
+- A video stays in the library while it waits and while it is converted, and
+  is marked there as such. The TV plays it as it is meanwhile, and so does a
+  browser that can. Its name can be changed again once it is done.
 - The converted MP4 takes the original's place, or, with **Keep the original
-  for the TV**, sits beside it. A video that is there in both forms is one
+  too**, sits beside it. A video that is there in both forms is one
   video in the library: a browser plays the MP4 and the TV plays the original.
 - Conversion uses the Pi's hardware encoder when the board has one and falls
   back to software when it does not.

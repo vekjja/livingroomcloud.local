@@ -1,13 +1,22 @@
-import React, { useEffect, useState } from "react";
-import { Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, TextField, Typography } from "@mui/material";
+import React, { useState } from "react";
+import { Box, Button, Switch, TextField } from "@mui/material";
+import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
+import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import EditRoundedIcon from "@mui/icons-material/EditRounded";
+import MovieOutlinedIcon from "@mui/icons-material/MovieOutlined";
+import TravelExploreRoundedIcon from "@mui/icons-material/TravelExploreRounded";
+import TvRoundedIcon from "@mui/icons-material/TvRounded";
+import VolumeUpRoundedIcon from "@mui/icons-material/VolumeUpRounded";
+import { plural } from "../../../utils/format";
 import { notify } from "../../../utils/notify";
 import {
   changesSentence,
   convertVideo,
+  convertVideoGroup,
   deleteVideo,
   deleteVideoGroup,
-  fetchVideoTracks,
+  inLine,
   keepsOriginal,
   liveVideos,
   refreshVideoMetadata,
@@ -16,10 +25,15 @@ import {
   renameVideoGroup,
   switchVideoAudio,
 } from "../../../utils/videoLibrary";
-import { libraryTitle } from "./libraryModel";
+import { pillSx } from "../../common/controls";
+import Prompt from "../../common/Prompt";
+import { SettingsRow, SettingsSection } from "../../deviceSettings/settingsUi";
+import { requestModuleOpen } from "../moduleFocus";
+import { dotted, isEpisode, libraryTitle, lineLabel, posterArt, runtimeLabel, shortCode } from "./libraryModel";
+import { useVideoTracks } from "./useVideoTracks";
 
-// Both dialogs are about one video from the library, or about a group of
-// them: { scope: "show" or "season", title, year, season }.
+// These are about one video from the library, or about a group of them:
+// { scope: "show" or "season", title, year, season }.
 
 // useWork runs one piece of work on the device at a time. `busy` names it,
 // and `error` says what went wrong with the last one. The library is read
@@ -44,30 +58,30 @@ function useWork(onClose) {
   return { busy, error, run };
 }
 
-function Problem({ children }) {
-  return children ? (
-    <Typography variant="body2" color="error" sx={{ mt: 1 }}>
-      {children}
-    </Typography>
-  ) : null;
-}
+const groupName = ({ scope, title, season }) => (scope === "season" ? `${title}, season ${season}` : title);
 
-// The sound tracks a video can be switched between. A video with one has
-// nothing to choose.
-function useAudioTracks(path) {
-  const [tracks, setTracks] = useState([]);
-  useEffect(() => {
-    if (!path) return undefined;
-    let current = true;
-    fetchVideoTracks(path).then(
-      ({ audios }) => current && setTracks(audios.length > 1 ? audios : []),
-      (err) => console.warn("🎬 Could not read audio tracks:", err.message)
-    );
-    return () => {
-      current = false;
-    };
-  }, [path]);
-  return tracks;
+const rowButtonSx = { ...pillSx, px: 1.75, borderColor: "rgba(255, 255, 255, 0.25)", color: "text.primary" };
+
+const showConversions = { label: "Show", onClick: () => requestModuleOpen({ type: "videoConversions" }) };
+
+// Whether a conversion keeps the original beside the MP4, for the TV.
+function KeepOriginalRow({ label, keep, onChange, disabled }) {
+  return (
+    <SettingsRow
+      icon={<TvRoundedIcon />}
+      label={label}
+      detail="For the TV, with the sound it came with. Takes more space."
+      onClick={disabled ? undefined : () => onChange(!keep)}
+    >
+      <Switch
+        checked={keep}
+        disabled={disabled}
+        onClick={(event) => event.stopPropagation()}
+        onChange={(event) => onChange(event.target.checked)}
+        inputProps={{ "aria-label": label }}
+      />
+    </SettingsRow>
+  );
 }
 
 /**
@@ -77,125 +91,205 @@ function useAudioTracks(path) {
  * @param {Object} props.target
  * @param {() => void} props.onClose
  * @param {() => void} props.onDelete - Delete was pressed. It is asked again first.
- * @param {(title: string) => void} props.onRenamed - The new name of a show.
+ * @param {(to: {title?: string, path?: string}) => void} props.onMoved - The
+ *   new name of a show, or where a video is now that it has another name.
  */
-export function EditVideoDialog({ target, onClose, onDelete, onRenamed }) {
+export function EditVideoDialog({ target, onClose, onDelete, onMoved }) {
   const group = Boolean(target.scope);
   const [name, setName] = useState(() => libraryTitle(target));
   const [year, setYear] = useState(target.year ? String(target.year) : "");
-  // Whether a conversion keeps the original beside the MP4, for the TV.
   const [keep, setKeep] = useState(keepsOriginal);
-  const tracks = useAudioTracks(group || target.convert ? "" : target.path);
+  // A video with one sound track has nothing to choose. One that has not been
+  // converted has nothing that could be changed in place.
+  const tracks = useVideoTracks(group || target.convert ? "" : target.path);
+  const sounds = tracks?.audios.length > 1 ? tracks.audios : [];
   const { busy, error, run } = useWork(onClose);
   const working = Boolean(busy);
+  // The device is at work on the file, under the name it has.
+  const waiting = inLine(target);
+  const still = working || waiting;
   const named = name.trim();
 
   const rename = () =>
     run("name", async () => {
       if (!group) {
-        await renameVideo(target.path, named, Number(year) || 0);
+        onMoved({ path: await renameVideo(target.path, named, Number(year) || 0) });
         return;
       }
       await renameVideoGroup(target.title, target.season, named, Number(year) || 0);
-      if (target.scope === "show") onRenamed(named);
+      if (target.scope === "show") onMoved({ title: named });
     });
+
+  const lookUp = () =>
+    run("metadata", async () => onMoved({ path: await refreshVideoMetadata(target.path, named, Number(year) || 0) }));
 
   // The Conversions window shows how it goes.
   const convert = () =>
     run("convert", async () => {
       rememberKeepOriginal(keep);
       await convertVideo(target.path, keep);
-      notify(`${libraryTitle(target)} is being converted. It is back in the library when that is done.`, { title: "Converting" });
+      notify(`${dotted(libraryTitle(target), shortCode(target))} is in line. It stays in the library while it waits.`, { title: "Converting", action: showConversions });
     });
 
+  const about = group
+    ? { icon: EditRoundedIcon, title: `Rename ${target.scope}`, detail: `${groupName(target)}. Every episode in it gets the new name.` }
+    : {
+        icon: MovieOutlinedIcon,
+        picture: posterArt(target),
+        title: isEpisode(target) ? target.episodeTitle || shortCode(target) : libraryTitle(target),
+        detail: isEpisode(target)
+          ? dotted(libraryTitle(target), shortCode(target), runtimeLabel(target))
+          : dotted("Movie", target.year, runtimeLabel(target)),
+      };
+
   return (
-    <Dialog open onClose={working ? undefined : onClose} fullWidth maxWidth="xs">
-      <DialogTitle>{group ? `Rename ${target.scope}` : "Video"}</DialogTitle>
-      <DialogContent>
+    <Prompt
+      {...about}
+      width={group ? 420 : 480}
+      onClose={onClose}
+      go="Save name"
+      going="Saving"
+      onGo={rename}
+      busy={working}
+      working={busy === "name"}
+      ready={Boolean(named) && !waiting}
+      error={error}
+      aside={
+        group ? null : (
+          <Button color="error" startIcon={<DeleteOutlineIcon />} disabled={working} onClick={onDelete} sx={{ ...pillSx, px: 1.5, height: { xs: 44, sm: 36 } }}>
+            Delete
+          </Button>
+        )
+      }
+    >
+      <Box sx={{ display: "flex", gap: 1.25 }}>
         <TextField
-          autoFocus
+          autoFocus={group}
           fullWidth
-          margin="dense"
-          label="Name"
+          size="small"
+          label={!group && isEpisode(target) ? "Show" : "Name"}
           value={name}
           onChange={(event) => setName(event.target.value)}
-          disabled={working}
+          disabled={still}
         />
         <TextField
-          fullWidth
-          margin="dense"
+          size="small"
           label="Year"
           value={year}
           onChange={(event) => setYear(event.target.value.replace(/\D/g, "").slice(0, 4))}
-          disabled={working}
+          disabled={still}
           inputProps={{ inputMode: "numeric" }}
+          sx={{ flex: "0 0 84px" }}
         />
-        {target.convert ? (
-          <Box sx={{ mt: 2, display: "flex", flexDirection: "column", gap: 0.5, alignItems: "flex-start" }}>
-            <Typography variant="caption" color="text.secondary">
-              Watching in a browser
-            </Typography>
-            <Typography variant="body2">
-              {target.changes?.length
-                ? `Your TV can play this one as is. Browsers need a quick touch-up first: ${changesSentence(target.changes)}.`
-                : "Your TV can play this one as is. Browsers need it converted first."}
-            </Typography>
-            <FormControlLabel
-              control={<Checkbox size="small" checked={keep} onChange={(event) => setKeep(event.target.checked)} disabled={working} />}
-              label={<Typography variant="body2">Keep the original too, for the TV</Typography>}
-            />
-            <Button variant="outlined" onClick={convert} disabled={working}>
-              {busy === "convert" ? "Asking" : "Convert for browsers"}
-            </Button>
-          </Box>
-        ) : null}
-        {target.original ? (
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-            Two copies, one video: browsers get the MP4 and the TV gets the original.
-          </Typography>
-        ) : null}
-        {tracks.length ? (
-          <Box sx={{ mt: 2, display: "flex", flexDirection: "column", gap: 1 }}>
-            <Typography variant="caption" color="text.secondary">
-              Audio
-            </Typography>
-            {tracks.map((track) => {
-              const on = track.index === 0;
-              return (
-                <Button
-                  key={track.index}
-                  variant="outlined"
-                  disabled={on || working}
-                  onClick={() => run("audio", () => switchVideoAudio(target.path, track.index))}
-                  sx={{ justifyContent: "flex-start", color: "text.primary" }}
-                >
-                  {on ? `${track.label} · current` : track.label}
+      </Box>
+      {group ? null : (
+        <Box sx={{ mt: 2, "& > :last-child": { mb: 0 } }}>
+          <SettingsSection>
+            {waiting ? (
+              <SettingsRow
+                icon={<AutorenewRoundedIcon />}
+                label={lineLabel(target)}
+                detail="It stays in the library meanwhile. You can change its name again once this is done."
+              />
+            ) : (
+              <SettingsRow icon={<TravelExploreRoundedIcon />} label="Poster, plot and rating" detail="Looks it up again by the name and year above.">
+                <Button size="small" variant="outlined" onClick={lookUp} disabled={working || !named} sx={rowButtonSx}>
+                  {busy === "metadata" ? "Looking" : "Look up"}
                 </Button>
-              );
-            })}
-          </Box>
-        ) : null}
-        <Problem>{error}</Problem>
-      </DialogContent>
-      <DialogActions sx={{ px: 3, pb: 2 }}>
-        {group ? null : (
-          <Button color="error" startIcon={<DeleteOutlineIcon />} disabled={working} onClick={onDelete} sx={{ mr: "auto" }}>
-            Delete
-          </Button>
-        )}
-        <Button onClick={rename} disabled={working || !named}>
-          {busy === "name" ? "Saving" : "Save name"}
-        </Button>
-        {group ? null : (
-          <Button
-            onClick={() => run("metadata", () => refreshVideoMetadata(target.path, named, Number(year) || 0))}
-            disabled={working || !named}
-          >
-            {busy === "metadata" ? "Updating" : "Update metadata"}
-          </Button>
-        )}
-      </DialogActions>
-    </Dialog>
+              </SettingsRow>
+            )}
+            {target.original ? (
+              <SettingsRow icon={<TvRoundedIcon />} label="Two copies, one video" detail="Browsers get the MP4 and the TV gets the original." />
+            ) : null}
+          </SettingsSection>
+          {target.convert && !waiting ? (
+            <SettingsSection title="Watching in a browser">
+              <SettingsRow
+                icon={<AutorenewRoundedIcon />}
+                label="Convert for browsers"
+                detail={
+                  target.changes?.length
+                    ? `Your TV can play this one as is. Browsers may need a quick touch-up: ${changesSentence(target.changes)}.`
+                    : "Your TV can play this one as is. Browsers may need it converted first."
+                }
+              >
+                <Button size="small" variant="outlined" onClick={convert} disabled={working} sx={rowButtonSx}>
+                  {busy === "convert" ? "Asking" : "Convert"}
+                </Button>
+              </SettingsRow>
+              <KeepOriginalRow label="Keep the original too" keep={keep} onChange={setKeep} disabled={working} />
+            </SettingsSection>
+          ) : null}
+          {sounds.length ? (
+            <SettingsSection title="Sound" description="The one it starts with.">
+              {sounds.map((track) => {
+                const on = track.index === 0;
+                return (
+                  <SettingsRow
+                    key={track.index}
+                    icon={<VolumeUpRoundedIcon />}
+                    label={track.label}
+                    selected={on}
+                    onClick={on || working ? undefined : () => run("audio", () => switchVideoAudio(target.path, track.index))}
+                  >
+                    {on ? <CheckRoundedIcon aria-label="In use" sx={{ fontSize: 20, color: "primary.main" }} /> : null}
+                  </SettingsRow>
+                );
+              })}
+            </SettingsSection>
+          ) : null}
+        </Box>
+      )}
+    </Prompt>
+  );
+}
+
+/**
+ * ConvertGroupDialog asks before the episodes of a season, or of a whole show,
+ * are queued to be converted.
+ * @param {Object} props
+ * @param {Object} props.target
+ * @param {number} props.count - How many of them need it.
+ * @param {() => void} props.onClose
+ */
+export function ConvertGroupDialog({ target, count, onClose }) {
+  const [keep, setKeep] = useState(keepsOriginal);
+  const { busy, error, run } = useWork(onClose);
+
+  const convert = () =>
+    run("convert", async () => {
+      rememberKeepOriginal(keep);
+      const { queued, failed } = await convertVideoGroup(target.title, target.season, keep);
+      if (!queued) {
+        notify("These episodes already play in every browser, or are in line already.", { title: groupName(target) });
+        return;
+      }
+      const left = failed ? ` ${plural(failed, "other")} couldn't be added.` : "";
+      notify(`${plural(queued, "episode")} of ${groupName(target)} ${queued === 1 ? "is" : "are"} in line.${left}`, {
+        title: "Converting",
+        severity: failed ? "warning" : "info",
+        action: showConversions,
+      });
+    });
+
+  return (
+    <Prompt
+      icon={AutorenewRoundedIcon}
+      title={target.scope === "season" ? `Convert season ${target.season}?` : "Convert every season?"}
+      detail={`Makes ${plural(count, "episode")} of ${target.title} play in any browser. They take turns, first episode first, and stay in the library while they wait.`}
+      onClose={onClose}
+      go={`Convert ${plural(count, "episode")}`}
+      going="Lining them up"
+      onGo={convert}
+      busy={Boolean(busy)}
+      error={error}
+    >
+      <Box sx={{ "& > *": { mb: 0 } }}>
+        <SettingsSection>
+          <KeepOriginalRow label="Keep the originals too" keep={keep} onChange={setKeep} disabled={Boolean(busy)} />
+        </SettingsSection>
+      </Box>
+    </Prompt>
   );
 }
 
@@ -204,31 +298,27 @@ export function DeleteVideoDialog({ target, onClose }) {
   const { scope, season } = target;
   const { busy, error, run } = useWork(onClose);
   const title = libraryTitle(target);
-  const question = {
-    show: `Delete ${title} and every season? This removes the videos and their library records.`,
-    season: `Delete ${title}, season ${season}? This removes the videos in this season and their library records.`,
-  }[scope];
+  const episode = !scope && isEpisode(target);
+  const words = {
+    show: [`Delete all of ${title}?`, "Every season goes: the videos, and what the library knows about them. This can't be undone."],
+    season: [`Delete season ${season}?`, `Every episode in season ${season} of ${title} goes, files and all. This can't be undone.`],
+  }[scope] || [
+    episode ? `Delete ${dotted(shortCode(target), target.episodeTitle)}?` : `Delete ${title}?`,
+    `${episode ? `This episode of ${title}` : "The video"} goes, file and all. This can't be undone.`,
+  ];
   return (
-    <Dialog open onClose={busy ? undefined : onClose}>
-      <DialogTitle>{scope ? "Delete videos" : "Delete video"}</DialogTitle>
-      <DialogContent>
-        <Typography variant="body2">
-          {question || `Delete ${title}? This removes the video file and its library entry.`}
-        </Typography>
-        <Problem>{error}</Problem>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose} disabled={Boolean(busy)}>
-          Cancel
-        </Button>
-        <Button
-          color="error"
-          onClick={() => run("delete", () => (scope ? deleteVideoGroup(title, season) : deleteVideo(target.path)))}
-          disabled={Boolean(busy)}
-        >
-          {busy ? "Deleting" : "Delete"}
-        </Button>
-      </DialogActions>
-    </Dialog>
+    <Prompt
+      danger
+      icon={DeleteOutlineIcon}
+      title={words[0]}
+      detail={words[1]}
+      onClose={onClose}
+      cancel="Keep it"
+      go="Delete"
+      going="Deleting"
+      onGo={() => run("delete", () => (scope ? deleteVideoGroup(title, season) : deleteVideo(target.path)))}
+      busy={Boolean(busy)}
+      error={error}
+    />
   );
 }

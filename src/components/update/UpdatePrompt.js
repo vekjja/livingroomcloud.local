@@ -6,11 +6,10 @@
  */
 
 import React, { useEffect, useState } from "react";
-import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
+import { Box } from "@mui/material";
 import SystemUpdateAltRoundedIcon from "@mui/icons-material/SystemUpdateAltRounded";
 import UpdatePanel from "./UpdatePanel";
-import { MUTED } from "../../theme/colors";
-import { primaryPillSx } from "../common/controls";
+import Prompt from "../common/Prompt";
 import { notify } from "../../utils/notify";
 import {
   dismissUpdate,
@@ -58,37 +57,24 @@ export default function UpdatePrompt() {
   };
 
   return (
-    <Dialog open onClose={later} fullWidth maxWidth="sm" PaperProps={{ sx: { bgcolor: "background.paper", backgroundImage: "none" } }}>
-      <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-        <SystemUpdateAltRoundedIcon color="primary" />
-        {installing ? "Updating" : "Update available"}
-      </DialogTitle>
-      <DialogContent sx={{ pb: 0 }}>
-        {installing ? null : (
-          <Typography sx={{ fontSize: "0.875rem", color: MUTED, mb: 2 }}>
-            Living Room Cloud {version} is fresh out of the oven. Installing takes about a minute, and anything
-            playing pauses for a few seconds while the device restarts.
-          </Typography>
-        )}
-        <Box sx={{ "& > *:last-child": { mb: 0 } }}>
-          <UpdatePanel installButton={false} />
-        </Box>
-      </DialogContent>
-      <DialogActions sx={{ px: 3, py: 2 }}>
-        <Button onClick={later} sx={{ color: "text.primary" }}>
-          {installing ? "Hide" : "Later"}
-        </Button>
-        {installing || !offer ? null : (
-          <Button
-            variant="contained"
-            onClick={install}
-            disabled={starting}
-            sx={primaryPillSx}
-          >
-            Update now
-          </Button>
-        )}
-      </DialogActions>
-    </Dialog>
+    <Prompt
+      icon={SystemUpdateAltRoundedIcon}
+      title={installing ? "Updating" : "Update available"}
+      detail={
+        installing
+          ? ""
+          : `Living Room Cloud ${version} is fresh out of the oven. Installing takes about a minute, and anything playing pauses for a few seconds while the device restarts.`
+      }
+      width={560}
+      onClose={later}
+      cancel={installing ? "Hide" : "Later"}
+      go={installing || !offer ? "" : "Update now"}
+      onGo={install}
+      ready={!starting}
+    >
+      <Box sx={{ "& > *:last-child": { mb: 0 } }}>
+        <UpdatePanel installButton={false} />
+      </Box>
+    </Prompt>
   );
 }

@@ -4,10 +4,6 @@ import {
   Box,
   Button,
   ButtonBase,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   IconButton,
   LinearProgress,
   ListItemIcon,
@@ -38,6 +34,7 @@ import UploadRoundedIcon from "@mui/icons-material/UploadRounded";
 import VisibilityOffRoundedIcon from "@mui/icons-material/VisibilityOffRounded";
 import VisibilityRoundedIcon from "@mui/icons-material/VisibilityRounded";
 import { EmptyState, SearchField, labelSx, pillSx, primaryPillSx, scrollbarSx } from "../../common/controls";
+import Prompt from "../../common/Prompt";
 import { MUTED } from "../../../theme/colors";
 import { useIsAdmin } from "../../../utils/access";
 import { deleteFile, fetchStorage, fileUrl, listFiles, makeFolder, moveFile, renameFile, uploadFile } from "../../../utils/files";
@@ -843,7 +840,6 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
           onClose={() => setMenu(null)}
           anchorReference="anchorPosition"
           anchorPosition={{ top: menu.top, left: menu.left }}
-          slotProps={{ paper: { sx: { minWidth: 180, borderRadius: 2, "& .MuiMenuItem-root": { fontSize: "0.875rem" } } } }}
         >
           <MenuItem onClick={fromMenu(openFile)}>
             <ListItemIcon>
@@ -908,40 +904,36 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
 function AskDialog({ ask, folderName, onChange, onCancel, onGo }) {
   const { kind, file, name } = ask;
   const ready = kind === "delete" || (name.trim() !== "" && name.trim() !== file?.name);
+  const what = file?.isDirectory ? "folder" : "file";
+  const about = {
+    folder: { icon: CreateNewFolderOutlinedIcon, title: `New folder in ${folderName}` },
+    rename: { icon: EditIcon, title: `Rename this ${what}` },
+    delete: {
+      danger: true,
+      icon: DeleteIcon,
+      title: `Delete this ${what}?`,
+      detail: `${file?.name} goes for good${file?.isDirectory ? ", with everything in it" : ""}. This can't be undone.`,
+      cancel: "Keep it",
+    },
+  }[kind];
   return (
-    <Dialog open onClose={onCancel} maxWidth="xs" fullWidth>
-      <DialogTitle>
-        {kind === "folder"
-          ? `New folder in ${folderName}`
-          : kind === "rename"
-          ? "Rename"
-          : `Delete ${file.isDirectory ? "folder" : "file"}?`}
-      </DialogTitle>
-      <DialogContent>
-        {kind === "delete" ? (
-          <Typography sx={{ overflowWrap: "anywhere" }}>
-            <b>{file.name}</b> will be deleted. This cannot be undone.
-          </Typography>
-        ) : (
-          <TextField
-            autoFocus
-            margin="dense"
-            label={kind === "folder" ? "Folder name" : "Name"}
-            fullWidth
-            value={name}
-            onChange={(event) => onChange({ ...ask, name: event.target.value })}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && ready) onGo();
-            }}
-          />
-        )}
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onCancel}>Cancel</Button>
-        <Button onClick={onGo} variant="contained" color={kind === "delete" ? "error" : "primary"} disabled={!ready}>
-          {kind === "folder" ? "Create" : kind === "rename" ? "Rename" : "Delete"}
-        </Button>
-      </DialogActions>
-    </Dialog>
+    <Prompt
+      {...about}
+      onClose={onCancel}
+      go={kind === "folder" ? "Create" : kind === "rename" ? "Rename" : "Delete"}
+      onGo={onGo}
+      ready={ready}
+    >
+      {kind === "delete" ? null : (
+        <TextField
+          autoFocus
+          size="small"
+          label={kind === "folder" ? "Folder name" : "Name"}
+          fullWidth
+          value={name}
+          onChange={(event) => onChange({ ...ask, name: event.target.value })}
+        />
+      )}
+    </Prompt>
   );
 }
