@@ -28,6 +28,8 @@ const SIZES = {
   torrentDownloads: { width: 500, height: 580 },
   videoConversions: { width: 500, height: 580 },
   logs: { width: 860, height: 540 },
+  // Room for 80 columns and 24 rows, with some to spare.
+  terminal: { width: 780, height: 520 },
   settings: { width: 760, height: 680 },
   systemInfo: { width: 560, about: 560 },
 };

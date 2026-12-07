@@ -10,6 +10,7 @@ import MovieIcon from "@mui/icons-material/Movie";
 import QueryStatsIcon from "@mui/icons-material/QueryStats";
 import SearchIcon from "@mui/icons-material/Search";
 import SettingsIcon from "@mui/icons-material/Settings";
+import TerminalIcon from "@mui/icons-material/Terminal";
 import VideoLibraryIcon from "@mui/icons-material/VideoLibrary";
 
 // id is the toolbar button's name, which the saved button order uses.
@@ -67,6 +68,14 @@ export const APPS = [
     module: { type: "videoConversions", name: "Video Conversions" },
   },
   { id: "logs", title: "Logs", short: "Logs", icon: DescriptionIcon, admin: true, module: { type: "logs", name: "Logs" } },
+  {
+    id: "terminal",
+    title: "Terminal",
+    short: "Terminal",
+    icon: TerminalIcon,
+    admin: true,
+    module: { type: "terminal", name: "Terminal" },
+  },
   {
     id: "system",
     title: "System",

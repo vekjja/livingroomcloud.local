@@ -3,7 +3,7 @@ import { Box, Typography, useMediaQuery } from "@mui/material";
 import WidgetsOutlinedIcon from "@mui/icons-material/WidgetsOutlined";
 import { KEEPS_PLAYING, appFor } from "../apps";
 import { useIsAdmin } from "../../utils/access";
-import { announceWindows, subscribeModuleToggle } from "./moduleFocus";
+import { announceWindows, sendModuleHome, subscribeModuleToggle } from "./moduleFocus";
 import { TITLE_BAR_CONTROLS, WindowContext } from "./windowContext";
 import {
   GAP,
@@ -45,6 +45,9 @@ const VIEWS = {
   torrentDownloads: view(() => import(/* webpackChunkName: "files" */ "./torrents/TorrentDownloadsModule")),
   videoConversions: view(() => import(/* webpackChunkName: "files" */ "./conversions/VideoConversionsModule")),
   logs: view(() => import(/* webpackChunkName: "device" */ "./logs/LogsModule")),
+  // On its own: the terminal is as big as the rest of these together, and
+  // not everybody opens one.
+  terminal: view(() => import(/* webpackChunkName: "terminal" */ "./terminal/TerminalModule")),
   systemInfo: view(() => import(/* webpackChunkName: "device" */ "./systemInfo/SystemInfoModule")),
   settings: view(() => import(/* webpackChunkName: "device" */ "./settings/SettingsModule")),
 };
@@ -230,15 +233,17 @@ export default function Modules({
 
   // A press on an app's toolbar button, or an app asking for another one.
   // "toggle" works as a taskbar does: open it, bring it to the front, or
-  // minimize it when it is already in front. "open" never minimizes.
+  // minimize it when it is already in front. On a phone, where it cannot be
+  // minimized, it goes back to its first page. "open" never minimizes.
   const activate = useCallback(
     (target, mode) => {
       const now = nowRef.current;
       const existing = now.modules.find(
         (module) => module.type === target.type && (target.info == null || module.info === target.info)
       );
-      if (existing && mode === "toggle" && !now.phone && topWindow(allowed(now.modules, now.isAdmin), now.used) === existing.key) {
-        minimize(existing.key);
+      if (existing && mode === "toggle" && topWindow(allowed(now.modules, now.isAdmin), now.used) === existing.key) {
+        if (now.phone) sendModuleHome(existing.type);
+        else minimize(existing.key);
         return;
       }
       let key = existing?.key;
@@ -287,7 +292,9 @@ export default function Modules({
   // better to do, so that opening one is instant.
   useEffect(() => {
     if (!deviceOnline) return undefined;
-    const preload = () => Object.values(VIEWS).forEach((View) => View.preload().catch(() => {}));
+    // Not the terminal, which is large and which most people never open.
+    const preload = () =>
+      Object.entries(VIEWS).forEach(([type, View]) => type !== "terminal" && View.preload().catch(() => {}));
     if (!window.requestIdleCallback) {
       const timer = setTimeout(preload, 2000);
       return () => clearTimeout(timer);
@@ -359,6 +366,7 @@ export default function Modules({
   // What each app is given besides its own window.
   const given = {
     musicPlayer: { onClose: close, onPlaybackChange: onMusicPlaybackChange },
+    terminal: { onClose: close },
     moviePlayer: { onClose: close, onUpdate: update, onOpenLibrary: openLibrary, onPlaybackChange: onVideoPlaybackChange },
     videoLibrary: { onPlay: openPlayer },
     systemInfo: { deviceInfo, deviceName: config?.deviceName },

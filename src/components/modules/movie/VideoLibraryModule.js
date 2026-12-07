@@ -16,7 +16,7 @@ import { useTvStatus, useVideoOutput } from "../../../utils/tv";
 import { useEvent } from "../../../utils/useEvent";
 import { liveVideos, refreshVideoGroup } from "../../../utils/videoLibrary";
 import { clearWatchPosition } from "../../../utils/watchProgress";
-import { requestModuleOpen } from "../moduleFocus";
+import { onModuleHome, requestModuleOpen } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
 import { ContinueCard, EpisodeRow, GridSkeleton, PosterCard, librarySx } from "./LibraryCards";
 import ShowPage, { chipLook } from "./ShowPage";
@@ -91,6 +91,17 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
   useEffect(() => {
     scrollRef.current.scrollTop = 0;
   }, [openShow]);
+
+  // Home is the shelves, from the top, with nothing searched for.
+  useEffect(
+    () =>
+      onModuleHome("videoLibrary", () => {
+        setOpenShow("");
+        setSearch("");
+        scrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
+      }),
+    [setOpenShow, setSearch]
+  );
 
   // The cards are only drawn again when they change, so each kind is given
   // one handler that stays.

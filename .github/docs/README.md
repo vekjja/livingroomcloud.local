@@ -7,7 +7,7 @@ How Living Room Cloud works, how to set it up, and how to work on it. The
 
 | Page | What it covers |
 | --- | --- |
-| [The dashboard](dashboard.md) | Windows on a computer, tabs on a phone, and the download and conversion queues. |
+| [The dashboard](dashboard.md) | Windows on a computer, tabs on a phone, the download and conversion queues, files, and the terminal. |
 | [Install on a Raspberry Pi](install.md) | Provisioning a Pi, deploying a build, and how Wi-Fi is handled at startup. |
 | [Passwords](passwords.md) | The admin and viewer passwords, sign-in tokens, and lockouts. |
 | [Videos](videos.md) | How the library names, plays, and converts videos. |

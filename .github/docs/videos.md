@@ -9,6 +9,10 @@ Names are ones every drive accepts. A title such as "Lion 2: The Movie" is
 filed as "Lion 2 - The Movie", because exFAT and NTFS, which most USB drives
 use, refuse a colon and a few other characters in a file name.
 
+The library is in alphabetical order by the first word that is not "the",
+"a" or "an", so "The Matrix" is under M. Next and Previous in the player
+follow the same order.
+
 ## What plays where
 
 A browser plays MP4 with H.264 or HEVC video and AAC or MP3 sound. A

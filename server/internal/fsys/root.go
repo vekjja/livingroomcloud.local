@@ -8,9 +8,11 @@
 // so a setting can name a library without knowing where its folder is.
 // Whatever comes back is always the real path.
 //
-// Names that start with "." are not listed and cannot be opened. That keeps
-// the server's own settings, which hold the sign-in password, and files such
-// as SSH keys out of reach of the dashboard.
+// Names that start with "." are not listed and cannot be opened, unless the
+// request is an admin's and asks for them (see Access). Even then the
+// server's own settings, which hold the sign-in password, and the places
+// keys and passwords are kept, such as .ssh, stay out of reach of the
+// dashboard.
 package fsys
 
 import (
@@ -22,6 +24,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // Library is one media folder, such as Music or Videos.
@@ -42,6 +45,9 @@ type Volume struct {
 // Roots are the media libraries and the disks the dashboard may open.
 type Roots struct {
 	Libraries []Library
+	// Secret is files and folders that are never listed or opened, whatever
+	// their names: the server's own settings and data.
+	Secret []string
 
 	volMu   sync.Mutex
 	volumes []Volume
@@ -56,6 +62,39 @@ type Entry struct {
 	// Modified is when the file last changed, in Unix milliseconds.
 	Modified int64 `json:"modified,omitempty"`
 	Home     bool  `json:"home,omitempty"`
+	// Hidden marks a name that starts with ".".
+	Hidden bool `json:"hidden,omitempty"`
+}
+
+// Access is the roots as one request may use them. The zero value of Hidden
+// is what everybody gets: no name that starts with ".".
+type Access struct {
+	roots  *Roots
+	Hidden bool
+}
+
+// Plain is the roots without hidden names.
+func (r *Roots) Plain() Access { return Access{roots: r} }
+
+// WithHidden is the roots with names that start with ".", for an admin who
+// asked to see them. What secretNames and Secret list stays out.
+func (r *Roots) WithHidden() Access { return Access{roots: r, Hidden: true} }
+
+// secretNames are where keys, passwords and tokens are kept. No request
+// reaches them, at any depth, hidden names or not.
+var secretNames = map[string]bool{
+	".ssh":                    true,
+	".gnupg":                  true,
+	".aws":                    true,
+	".kube":                   true,
+	".docker":                 true,
+	".netrc":                  true,
+	".pgpass":                 true,
+	".git-credentials":        true,
+	".password-store":         true,
+	".livingroom":             true,
+	".livingroomcloud.config": true,
+	"livingroomcloud.config":  true,
 }
 
 // CodeError carries a stable code the dashboard knows how to show.
@@ -122,7 +161,11 @@ func (r *Roots) Volumes() []Volume {
 }
 
 // Resolve turns a path from the dashboard into a real path it may use.
-func (r *Roots) Resolve(p string) (string, error) {
+func (r *Roots) Resolve(p string) (string, error) { return r.Plain().Resolve(p) }
+
+// Resolve turns a path from the dashboard into a real path it may use.
+func (a Access) Resolve(p string) (string, error) {
+	r := a.roots
 	p, err := clean(p)
 	if err != nil {
 		return "", err
@@ -141,7 +184,7 @@ func (r *Roots) Resolve(p string) (string, error) {
 		root = filepath.Clean(lib.Path)
 		full = filepath.Join(root, filepath.FromSlash(rest))
 	}
-	if hidden(root, full) {
+	if a.shut(root, full) {
 		return "", code("invalid_path")
 	}
 	return full, nil
@@ -162,19 +205,24 @@ func (r *Roots) rootOf(full string) (string, bool) {
 	return "", false
 }
 
-func (r *Roots) allowed(full string) bool {
-	_, ok := r.rootOf(full)
-	return ok
-}
-
-// hidden reports a name that starts with "." anywhere below root.
-func hidden(root, full string) bool {
+// shut reports a path this access may not use: one with a hidden name
+// anywhere below root, unless hidden names were asked for, and one that is
+// secret in any case.
+func (a Access) shut(root, full string) bool {
 	rel, err := filepath.Rel(root, full)
 	if err != nil {
 		return true
 	}
 	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		if strings.HasPrefix(part, ".") && part != "." {
+		if part == "." {
+			continue
+		}
+		if secretNames[part] || (!a.Hidden && strings.HasPrefix(part, ".")) {
+			return true
+		}
+	}
+	for _, secret := range a.roots.Secret {
+		if secret != "" && contains(secret, full) {
 			return true
 		}
 	}
@@ -227,7 +275,12 @@ func (r *Roots) protected(full string) bool {
 
 // List returns the folder at p. "/" lists the disks.
 // A folder that does not exist yet is an empty list.
-func (r *Roots) List(p string) ([]Entry, error) {
+func (r *Roots) List(p string) ([]Entry, error) { return r.Plain().List(p) }
+
+// List returns the folder at p. "/" lists the disks.
+// A folder that does not exist yet is an empty list.
+func (a Access) List(p string) ([]Entry, error) {
+	r := a.roots
 	p, err := clean(p)
 	if err != nil {
 		return nil, err
@@ -235,10 +288,11 @@ func (r *Roots) List(p string) ([]Entry, error) {
 	if p == "/" {
 		return r.listDisks(), nil
 	}
-	full, err := r.Resolve(p)
+	full, err := a.Resolve(p)
 	if err != nil {
 		return nil, err
 	}
+	root, _ := r.rootOf(full)
 	st, err := os.Stat(full)
 	if errors.Is(err, os.ErrNotExist) {
 		return []Entry{}, nil
@@ -256,14 +310,14 @@ func (r *Roots) List(p string) ([]Entry, error) {
 	out := make([]Entry, 0, len(dirents))
 	for _, d := range dirents {
 		name := d.Name()
-		if strings.HasPrefix(name, ".") {
+		target := filepath.Join(full, name)
+		if a.shut(root, target) {
 			continue
 		}
 		info, err := d.Info()
 		if err != nil {
 			continue
 		}
-		target := filepath.Join(full, name)
 		isDir := d.IsDir()
 		size := info.Size()
 		modified := info.ModTime()
@@ -271,7 +325,10 @@ func (r *Roots) List(p string) ([]Entry, error) {
 			// A link is shown as what it points to, and only when that is
 			// somewhere the dashboard may go.
 			resolved, err := filepath.EvalSymlinks(target)
-			if err != nil || !r.allowed(resolved) {
+			if err != nil {
+				continue
+			}
+			if to, ok := r.rootOf(resolved); !ok || a.shut(to, resolved) {
 				continue
 			}
 			st, err := os.Stat(resolved)
@@ -291,6 +348,7 @@ func (r *Roots) List(p string) ([]Entry, error) {
 			IsDirectory: isDir,
 			Size:        size,
 			Modified:    modified.UnixMilli(),
+			Hidden:      strings.HasPrefix(name, "."),
 		})
 	}
 	sort.Sort(&byName{entries: out, lower: lowered(out, func(e Entry) string { return e.Name }), foldersFirst: true})
@@ -419,11 +477,14 @@ func hasExt(name string, exts []string) bool {
 }
 
 // Mkdir creates one folder inside dir.
-func (r *Roots) Mkdir(dir, name string) error {
-	if !validName(name) {
+func (r *Roots) Mkdir(dir, name string) error { return r.Plain().Mkdir(dir, name) }
+
+// Mkdir creates one folder inside dir.
+func (a Access) Mkdir(dir, name string) error {
+	if !a.ValidName(name) {
 		return code("invalid_name")
 	}
-	parent, err := r.Resolve(dir)
+	parent, err := a.Resolve(dir)
 	if err != nil {
 		return err
 	}
@@ -434,30 +495,92 @@ func (r *Roots) Mkdir(dir, name string) error {
 }
 
 // Rename changes the name of the file or folder at p. It stays in its folder.
-func (r *Roots) Rename(p, newName string) error {
-	if !validName(newName) {
+func (r *Roots) Rename(p, newName string) error { return r.Plain().Rename(p, newName) }
+
+// Rename changes the name of the file or folder at p. It stays in its folder.
+func (a Access) Rename(p, newName string) error {
+	if !a.ValidName(newName) {
 		return code("invalid_name")
 	}
-	full, err := r.Resolve(p)
+	full, err := a.Resolve(p)
 	if err != nil {
 		return err
 	}
-	if r.protected(full) {
+	if a.roots.protected(full) {
 		return code("protected")
 	}
-	if err := os.Rename(full, filepath.Join(filepath.Dir(full), newName)); err != nil {
+	target := filepath.Join(filepath.Dir(full), newName)
+	if taken(full, target) {
+		return code("exists")
+	}
+	if err := os.Rename(full, target); err != nil {
 		return code("write_failed")
 	}
 	return nil
 }
 
-// Delete removes the file or folder at p.
-func (r *Roots) Delete(p string) error {
-	full, err := r.Resolve(p)
+// Move puts the file or folder at p into the folder dir, under the name it
+// has. Nothing there is replaced, and a folder does not go into itself.
+// Moving to another disk would be a copy, which this does not do.
+func (a Access) Move(p, dir string) error {
+	full, err := a.Resolve(p)
 	if err != nil {
 		return err
 	}
-	if r.protected(full) {
+	if a.roots.protected(full) {
+		return code("protected")
+	}
+	if _, err := os.Lstat(full); err != nil {
+		return code("file_open_failed")
+	}
+	dest, err := a.Resolve(dir)
+	if err != nil {
+		return err
+	}
+	if st, err := os.Stat(dest); err != nil || !st.IsDir() {
+		return code("invalid_path")
+	}
+	if filepath.Dir(full) == dest {
+		return nil
+	}
+	if contains(full, dest) {
+		return code("into_itself")
+	}
+	target := filepath.Join(dest, filepath.Base(full))
+	if taken(full, target) {
+		return code("exists")
+	}
+	if err := os.Rename(full, target); err != nil {
+		if errors.Is(err, syscall.EXDEV) {
+			return code("other_disk")
+		}
+		return code("write_failed")
+	}
+	return nil
+}
+
+// taken reports that target is the name of something other than from. A
+// disk that does not tell capitals apart says a file is there when only its
+// case is being changed, and that is the same file.
+func taken(from, target string) bool {
+	there, err := os.Lstat(target)
+	if err != nil {
+		return false
+	}
+	here, err := os.Lstat(from)
+	return err != nil || !os.SameFile(here, there)
+}
+
+// Delete removes the file or folder at p.
+func (r *Roots) Delete(p string) error { return r.Plain().Delete(p) }
+
+// Delete removes the file or folder at p.
+func (a Access) Delete(p string) error {
+	full, err := a.Resolve(p)
+	if err != nil {
+		return err
+	}
+	if a.roots.protected(full) {
 		return code("protected")
 	}
 	st, err := os.Lstat(full)
@@ -489,16 +612,17 @@ func clean(p string) (string, error) {
 	return path.Clean(p), nil
 }
 
-// validName is a name a person may give a file: not hidden, and one path segment.
-func validName(name string) bool {
-	if name == "" || strings.HasPrefix(name, ".") {
+// ValidName is a name a person may give a file: one path segment, and not
+// hidden unless this access has hidden names. A secret name is never one.
+func (a Access) ValidName(name string) bool {
+	if name == "" || name == "." || name == ".." || secretNames[name] {
+		return false
+	}
+	if strings.HasPrefix(name, ".") && !a.Hidden {
 		return false
 	}
 	return !strings.ContainsAny(name, "/\\\x00")
 }
-
-// ValidName reports whether name may be used for a new file or folder.
-func ValidName(name string) bool { return validName(name) }
 
 func contains(root, target string) bool {
 	root = filepath.Clean(root)

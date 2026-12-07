@@ -337,7 +337,9 @@ function App() {
     <ThemeColorsProvider>
       <Box
         sx={{
-          height: "100dvh",
+          // The terminal makes the page shorter while a phone's keyboard is
+          // up, so that what is typed into stays in view above it.
+          height: "var(--app-height, 100dvh)",
           minHeight: 0,
           display: "flex",
           flexDirection: "column",
