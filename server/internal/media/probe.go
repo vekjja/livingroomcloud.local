@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -39,9 +40,7 @@ func Probe(path string) (Info, error) {
 	if st.IsDir() {
 		return Info{}, os.ErrInvalid
 	}
-	head := make([]byte, 64*1024)
-	n, _ := f.ReadAt(head, 0)
-	track := probePath(path, head[:n], st.Size(), st.ModTime().UnixNano())
+	track := probePath(path, f, st.Size(), st.ModTime().UnixNano())
 	return Info{
 		Size:       st.Size(),
 		DurationMs: track.DurationMs,
@@ -54,39 +53,49 @@ type trackInfo struct {
 	DurationMs int64
 	Bitrate    int64
 	SampleRate int64
-	DataStart  int64
-	ByteRate   int64
 }
 
 var mpeg1Layer3 = [16]int64{0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0}
 var mpeg1Rate = [4]int64{44100, 48000, 32000, 0}
 
-var probeCache struct {
+// probeCache is what was read from each song, by path. The size and the
+// modified time say whether the file is still the one that was read: a
+// song that is replaced takes the place of its old entry.
+var probeCache = struct {
 	sync.Mutex
-	m map[string]trackInfo
+	m map[string]probed
+}{m: map[string]probed{}}
+
+type probed struct {
+	size, mod int64
+	info      trackInfo
 }
 
-func init() {
-	probeCache.m = map[string]trackInfo{}
-}
-
-func probePath(path string, head []byte, size int64, mod int64) trackInfo {
-	key := path + ":" + strconv.FormatInt(mod, 10) + ":" + strconv.FormatInt(size, 10)
+// probePath answers from the cache when it can. The start of the file is
+// only read for a song that has not been seen, and only for the two kinds
+// that are read here.
+func probePath(path string, f io.ReaderAt, size int64, mod int64) trackInfo {
 	probeCache.Lock()
-	if info, ok := probeCache.m[key]; ok {
-		probeCache.Unlock()
-		return info
-	}
+	known, ok := probeCache.m[path]
 	probeCache.Unlock()
+	if ok && known.size == size && known.mod == mod {
+		return known.info
+	}
 
-	info := probeHead(path, head, size)
+	var info trackInfo
+	switch strings.ToLower(extOf(path)) {
+	case ".wav", ".mp3":
+		head := make([]byte, 64*1024)
+		n, _ := f.ReadAt(head, 0)
+		info = probeHead(path, head[:n], size)
+	}
 	if info.DurationMs == 0 {
 		if ff, ok := probeFF(path); ok {
 			info = ff
 		}
 	}
 	probeCache.Lock()
-	probeCache.m[key] = info
+	probeCache.m[path] = probed{size: size, mod: mod, info: info}
 	probeCache.Unlock()
 	return info
 }
@@ -129,8 +138,6 @@ func parseWAV(data []byte) trackInfo {
 				DurationMs: dur,
 				SampleRate: int64(sampleRate),
 				Bitrate:    int64(byteRate) * 8,
-				DataStart:  int64(off),
-				ByteRate:   int64(byteRate),
 			}
 		}
 		if off+sz > len(data) {
@@ -184,7 +191,6 @@ func parseMP3(data []byte, size int64) trackInfo {
 			DurationMs: audio * 8 * 1000 / br,
 			Bitrate:    br,
 			SampleRate: mpeg1Rate[srIdx],
-			DataStart:  int64(i),
 		}
 	}
 	return trackInfo{}

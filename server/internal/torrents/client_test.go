@@ -62,7 +62,7 @@ func TestSearchAndAdd(t *testing.T) {
 	if added != dir {
 		t.Fatalf("save path = %q", added)
 	}
-	items, err := c.Downloads(context.Background(), dir)
+	items, err := c.Downloads(context.Background())
 	if err != nil || len(items) != 1 || items[0].Name != "Courage" || items[0].Progress != 0.4 || items[0].Speed != 5 || items[0].ETA != 90 {
 		t.Fatalf("downloads = %+v %v", items, err)
 	}
@@ -226,7 +226,7 @@ func TestQueueRemovesFinishedAndKeepsOrder(t *testing.T) {
 	defer srv.Close()
 
 	c := New(srv.URL, "admin", "secret")
-	items, err := c.Downloads(context.Background(), dir)
+	items, err := c.Downloads(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestFinishedTorrentDropsTheIncompleteSuffix(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := New(srv.URL, "admin", "secret").Downloads(context.Background(), dir); err != nil {
+	if _, err := New(srv.URL, "admin", "secret").Downloads(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dst); err != nil {
@@ -374,7 +374,7 @@ func TestStageListsFilesAndBeginsTheOnesChosen(t *testing.T) {
 	if staged.Hash != hash || len(staged.Files) != 2 || staged.Files[1].Name != "Show/keep.mkv" {
 		t.Fatalf("staged = %+v", staged)
 	}
-	queued, err := c.Downloads(context.Background(), dir)
+	queued, err := c.Downloads(context.Background())
 	if err != nil || len(queued) != 0 {
 		t.Fatalf("staged torrent listed: %+v %v", queued, err)
 	}
@@ -572,7 +572,7 @@ func TestStopDeletesFilesAndKeepsTheTorrent(t *testing.T) {
 	if !strings.Contains(joined, "/api/v2/torrents/stop:abc") || !strings.Contains(joined, "stopped") || strings.Contains(joined, "/api/v2/torrents/delete") {
 		t.Fatalf("actions = %s", joined)
 	}
-	items, err := c.Downloads(context.Background(), dir)
+	items, err := c.Downloads(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -612,7 +612,7 @@ func TestPriorityMovesQueuedAheadOfPaused(t *testing.T) {
 	if strings.Join(tops, ",") != "paused,queued" {
 		t.Fatalf("top = %v", tops)
 	}
-	items, err := c.Downloads(context.Background(), t.TempDir())
+	items, err := c.Downloads(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,7 +680,7 @@ func TestMovingToTheTopStartsIt(t *testing.T) {
 		t.Fatalf("start reached the wrong download: %s", joined)
 	}
 	actions = nil
-	if _, err := c.Downloads(context.Background(), t.TempDir()); err != nil {
+	if _, err := c.Downloads(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	joined = strings.Join(actions, ",")
@@ -831,7 +831,7 @@ func TestStartingAHeldBackDownloadShowsItRunning(t *testing.T) {
 
 	running := func(c *Client) map[string]bool {
 		t.Helper()
-		list, err := c.Downloads(context.Background(), "")
+		list, err := c.Downloads(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -861,7 +861,7 @@ func TestStartingAHeldBackDownloadShowsItRunning(t *testing.T) {
 	if err := again.Pause(context.Background(), "held"); err != nil {
 		t.Fatal(err)
 	}
-	list, err := again.Downloads(context.Background(), "")
+	list, err := again.Downloads(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1004,7 +1004,7 @@ func TestMoveBeforePutsADownloadWhereItWasDropped(t *testing.T) {
 	c := New(srv.URL, "admin", "secret")
 	ctx := context.Background()
 	queue := func() string {
-		items, err := c.Downloads(ctx, t.TempDir())
+		items, err := c.Downloads(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

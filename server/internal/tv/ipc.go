@@ -112,8 +112,6 @@ func (c *conn) shut() {
 	close(c.done)
 }
 
-func (c *conn) close() { c.shut() }
-
 // take returns the events that have arrived since the last call.
 func (c *conn) take() []message {
 	c.mu.Lock()
@@ -141,7 +139,7 @@ func (c *conn) call(ctx context.Context, args ...any) (json.RawMessage, error) {
 		c.mu.Unlock()
 	}
 
-	line, err := json.Marshal(map[string]any{"command": args, "request_id": id})
+	line, err := json.Marshal(command{Command: args, RequestID: id})
 	if err != nil {
 		forget()
 		return nil, err
@@ -170,16 +168,9 @@ func (c *conn) call(ctx context.Context, args ...any) (json.RawMessage, error) {
 	}
 }
 
-// get reads one property into out.
-func (c *conn) get(ctx context.Context, name string, out any) error {
-	data, err := c.call(ctx, "get_property", name)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, out)
-}
-
-func (c *conn) set(ctx context.Context, name string, value any) error {
-	_, err := c.call(ctx, "set_property", name, value)
-	return err
+// command is one line sent to mpv. The fields are in the order a map with
+// these two keys is written, so the bytes are what they always were.
+type command struct {
+	Command   []any `json:"command"`
+	RequestID int64 `json:"request_id"`
 }

@@ -3,6 +3,7 @@ package fsys
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -218,5 +219,36 @@ func TestListRecursiveIncludesNestedAudio(t *testing.T) {
 	empty, err := r.ListRecursive(filepath.Join(music, "nope"), nil)
 	if err != nil || empty == nil || len(empty) != 0 {
 		t.Fatalf("missing folder = %#v %v", empty, err)
+	}
+}
+
+// Listings are sorted without regard to case, folders first in a folder.
+func TestListingsSortWithoutRegardToCase(t *testing.T) {
+	r, _, music, _ := machine(t)
+	for _, name := range []string{"banana.mp3", "Apple.mp3", "cherry.MP3", "apple 2.mp3", "Zed/one.mp3", "alpha/Two.mp3", "alpha/one.mp3"} {
+		write(t, filepath.Join(music, filepath.FromSlash(name)), "x")
+	}
+	listed, err := r.List(music)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range listed {
+		names = append(names, e.Name)
+	}
+	if got, want := strings.Join(names, "|"), "alpha|Zed|apple 2.mp3|Apple.mp3|banana.mp3|cherry.MP3"; got != want {
+		t.Fatalf("folder = %s, want %s", got, want)
+	}
+	all, err := r.ListRecursive(music, []string{".mp3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names = names[:0]
+	for _, e := range all {
+		rel, _ := filepath.Rel(music, e.Path)
+		names = append(names, filepath.ToSlash(rel))
+	}
+	if got, want := strings.Join(names, "|"), "alpha/one.mp3|alpha/Two.mp3|apple 2.mp3|Apple.mp3|banana.mp3|cherry.MP3|Zed/one.mp3"; got != want {
+		t.Fatalf("every song = %s, want %s", got, want)
 	}
 }

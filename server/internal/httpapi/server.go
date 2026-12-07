@@ -179,7 +179,7 @@ func New(layout Layout) (*Server, error) {
 	return s, nil
 }
 
-// Close stops a running conversion so ffmpeg does not outlive the server.
+// maintainTorrents keeps the download queue in order while the server runs.
 func (s *Server) maintainTorrents(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
@@ -198,6 +198,7 @@ func (s *Server) maintainTorrents(ctx context.Context) {
 	}
 }
 
+// Close stops a running conversion so ffmpeg does not outlive the server.
 func (s *Server) Close() {
 	s.stop()
 	<-s.stopped
@@ -477,7 +478,8 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("⚙️ config saved", "keys", len(patch))
 	if storageChanged && s.Videos != nil {
-		slog.Info("💽 storage chosen", "downloads", s.storageChoice().Downloads, "videos", s.storageChoice().Videos)
+		choice := s.storageChoice()
+		slog.Info("💽 storage chosen", "downloads", choice.Downloads, "videos", choice.Videos)
 		s.Videos.Wake()
 	}
 	writeJSON(w, http.StatusOK, s.Config.Public())
@@ -554,12 +556,9 @@ func (s *Server) role(r *http.Request) (string, bool) {
 // authed lets anyone in who may use the dashboard: an admin or a viewer.
 func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := s.role(r); !ok {
-			slog.Warn("🔑 unauthorized", "path", r.URL.Path, "client", clientIP(r))
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-			return
+		if _, ok := s.signedIn(w, r); ok {
+			next(w, r)
 		}
-		next(w, r)
 	}
 }
 
@@ -567,14 +566,29 @@ func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 // settings, its files and library, downloads, updates, and switching it
 // off. A viewer may watch and listen, here and on the TV.
 func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
-	return s.authed(func(w http.ResponseWriter, r *http.Request) {
-		if role, _ := s.role(r); role != auth.Admin {
+	return func(w http.ResponseWriter, r *http.Request) {
+		role, ok := s.signedIn(w, r)
+		if !ok {
+			return
+		}
+		if role != auth.Admin {
 			slog.Warn("🔑 not an admin", "path", r.URL.Path, "client", clientIP(r))
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Only an admin can do that"})
 			return
 		}
 		next(w, r)
-	})
+	}
+}
+
+// signedIn checks the token once and answers 401 itself when it is not
+// good. It returns the role the request has.
+func (s *Server) signedIn(w http.ResponseWriter, r *http.Request) (string, bool) {
+	role, ok := s.role(r)
+	if !ok {
+		slog.Warn("🔑 unauthorized", "path", r.URL.Path, "client", clientIP(r))
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+	}
+	return role, ok
 }
 
 func (s *Server) recover(next http.Handler) http.Handler {
@@ -662,16 +676,28 @@ func writePolledJSON(w http.ResponseWriter, r *http.Request, v any) {
 		return
 	}
 	if len(body) >= 1024 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-		var packed bytes.Buffer
-		zw := gzip.NewWriter(&packed)
-		if _, err := zw.Write(body); err == nil && zw.Close() == nil {
+		packed := packers.Get().(*packer)
+		defer packers.Put(packed)
+		packed.out.Reset()
+		packed.zw.Reset(&packed.out)
+		if _, err := packed.zw.Write(body); err == nil && packed.zw.Close() == nil {
 			h.Set("Content-Encoding", "gzip")
-			body = packed.Bytes()
+			body = packed.out.Bytes()
 		}
 	}
 	h.Set("Content-Length", strconv.Itoa(len(body)))
 	_, _ = w.Write(body)
 }
+
+// A gzip writer carries several hundred kilobytes of working memory.
+// Making one for every poll was most of what a poll allocated, so they are
+// kept and used again.
+type packer struct {
+	out bytes.Buffer
+	zw  *gzip.Writer
+}
+
+var packers = sync.Pool{New: func() any { return &packer{zw: gzip.NewWriter(io.Discard)} }}
 
 func tagMatches(header, tag string) bool {
 	want := strings.TrimPrefix(tag, "W/")
@@ -697,7 +723,7 @@ func openLog(path string) error {
 	opts := &slog.HandlerOptions{Level: slog.LevelDebug}
 	file := &logFile{path: path, max: logRotateBytes, f: f}
 	stderr := emojiHandler{Handler: slog.NewTextHandler(os.Stderr, opts)}
-	disk := rotatingJSON{file: file, inner: slog.NewJSONHandler(f, opts)}
+	disk := rotatingJSON{file: file, inner: slog.NewJSONHandler(file, opts)}
 	slog.SetDefault(slog.New(multiHandler{stderr, disk}))
 	return nil
 }

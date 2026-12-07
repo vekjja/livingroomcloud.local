@@ -22,6 +22,12 @@ func (s *Server) dashboard() http.Handler {
 		rel := strings.TrimPrefix(clean, "/")
 		full := filepath.Join(root, filepath.FromSlash(rel))
 		if st, err := os.Stat(full); err == nil && !st.IsDir() {
+			// The build puts a hash of each file's contents in its name
+			// under static/. A changed file has a new name, so a browser
+			// never needs to ask whether the one it holds is current.
+			if strings.HasPrefix(rel, "static/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
 			files.ServeHTTP(w, r)
 			return
 		}

@@ -293,13 +293,40 @@ func (r *Roots) List(p string) ([]Entry, error) {
 			Modified:    modified.UnixMilli(),
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].IsDirectory != out[j].IsDirectory {
-			return out[i].IsDirectory
-		}
-		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
-	})
+	sort.Sort(&byName{entries: out, lower: lowered(out, func(e Entry) string { return e.Name }), foldersFirst: true})
 	return out, nil
+}
+
+// byName sorts a listing without regard to case. The lower-case names are
+// made once for the whole listing. Making them inside the comparison meant
+// two new strings each time two entries were compared, which for a music
+// library of a few thousand songs was over a hundred thousand of them.
+type byName struct {
+	entries      []Entry
+	lower        []string
+	foldersFirst bool
+}
+
+func lowered(entries []Entry, of func(Entry) string) []string {
+	lower := make([]string, len(entries))
+	for i, e := range entries {
+		lower[i] = strings.ToLower(of(e))
+	}
+	return lower
+}
+
+func (b *byName) Len() int { return len(b.entries) }
+
+func (b *byName) Less(i, j int) bool {
+	if b.foldersFirst && b.entries[i].IsDirectory != b.entries[j].IsDirectory {
+		return b.entries[i].IsDirectory
+	}
+	return b.lower[i] < b.lower[j]
+}
+
+func (b *byName) Swap(i, j int) {
+	b.entries[i], b.entries[j] = b.entries[j], b.entries[i]
+	b.lower[i], b.lower[j] = b.lower[j], b.lower[i]
 }
 
 func (r *Roots) listDisks() []Entry {
@@ -377,9 +404,7 @@ func (r *Roots) ListRecursive(p string, exts []string) ([]Entry, error) {
 	if err != nil {
 		return nil, code("file_open_failed")
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return strings.ToLower(out[i].Path) < strings.ToLower(out[j].Path)
-	})
+	sort.Sort(&byName{entries: out, lower: lowered(out, func(e Entry) string { return e.Path })})
 	return out, nil
 }
 

@@ -156,3 +156,39 @@ func TestTheViewerPassword(t *testing.T) {
 		t.Fatal("the instruction to remove it was stored")
 	}
 }
+
+// The readers that do not copy the settings must say what the copy says.
+func TestReadingOneSettingMatchesTheWhole(t *testing.T) {
+	s, _ := openStore(t)
+	if err := s.Merge(map[string]any{
+		"deviceName": "Den",
+		"storage":    map[string]any{"downloads": "/media/Drive", "videos": "", "other": 7},
+		"auth":       map[string]any{"enabled": true, "password": "secret", "viewerPassword": "popcorn"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	whole := s.Get()
+	if got, _ := whole["deviceName"].(string); s.Text("deviceName") != got || got != "Den" {
+		t.Fatalf("deviceName = %q, the whole says %q", s.Text("deviceName"), got)
+	}
+	if s.Text("missing") != "" || s.Text("storage") != "" {
+		t.Fatal("a setting that is not text read as text")
+	}
+	storage := s.Texts("storage")
+	if len(storage) != 2 || storage["downloads"] != "/media/Drive" || storage["videos"] != "" {
+		t.Fatalf("storage = %#v", storage)
+	}
+	if len(s.Texts("missing")) != 0 || len(s.Texts("deviceName")) != 0 {
+		t.Fatal("a group that is not there has values")
+	}
+	// What is handed out is a copy.
+	storage["downloads"] = "changed"
+	if s.Texts("storage")["downloads"] != "/media/Drive" {
+		t.Fatal("changing the answer changed the settings")
+	}
+	auth, _ := whole["auth"].(map[string]any)
+	required, admin, viewer := s.Auth()
+	if required != auth["enabled"] || admin != auth["password"] || viewer != auth["viewerPassword"] {
+		t.Fatalf("auth = %v %q %q, the whole says %#v", required, admin, viewer, auth)
+	}
+}

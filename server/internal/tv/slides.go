@@ -91,12 +91,16 @@ func (p *Player) slideshow() Slideshow {
 // An empty folder goes back to the one wallpaper, or the logo.
 func (p *Player) SetSlideshow(ctx context.Context, next Slideshow) error {
 	next = next.clean()
+	// The pictures are found once: to see that there are some, and to be
+	// the list that is shown from.
+	var found []string
+	var foundAt time.Time
 	if next.Folder != "" {
 		dir, err := p.slideFolder(next.Folder)
 		if err != nil {
 			return Problem("That folder cannot be opened")
 		}
-		if len(listPictures(dir)) == 0 {
+		if found, foundAt = listPictures(dir), time.Now(); len(found) == 0 {
 			return Problem("There are no pictures in that folder")
 		}
 	}
@@ -113,7 +117,7 @@ func (p *Player) SetSlideshow(ctx context.Context, next Slideshow) error {
 	}
 	p.mu.Lock()
 	p.slides.set = next
-	p.slides.list, p.slides.listed, p.slides.current = nil, time.Time{}, ""
+	p.slides.list, p.slides.listed, p.slides.current = found, foundAt, ""
 	p.mu.Unlock()
 	slog.Info("📺 TV pictures", "folder", next.Folder, "shuffle", next.Shuffle, "every", next.Every, "random", next.Random)
 	p.ShowPicture(ctx)
@@ -167,8 +171,23 @@ func listPictures(dir string) []string {
 		}
 		return nil
 	})
-	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i]) < strings.ToLower(out[j]) })
+	// Sorted without regard to case, on names made lower-case once and not
+	// again for every two that are compared.
+	lower := make([]string, len(out))
+	for i, path := range out {
+		lower[i] = strings.ToLower(path)
+	}
+	sort.Sort(&byLower{paths: out, lower: lower})
 	return out
+}
+
+type byLower struct{ paths, lower []string }
+
+func (b *byLower) Len() int           { return len(b.paths) }
+func (b *byLower) Less(i, j int) bool { return b.lower[i] < b.lower[j] }
+func (b *byLower) Swap(i, j int) {
+	b.paths[i], b.paths[j] = b.paths[j], b.paths[i]
+	b.lower[i], b.lower[j] = b.lower[j], b.lower[i]
 }
 
 // slidePictures is the folder's pictures, read again now and then.
@@ -189,7 +208,11 @@ func (p *Player) slidePictures() []string {
 		list = listPictures(dir)
 	}
 	p.mu.Lock()
-	p.slides.list, p.slides.listed = list, time.Now()
+	// Another folder may have been chosen while this one was read. Its
+	// list is not replaced by this one.
+	if p.slides.set.Folder == set.Folder {
+		p.slides.list, p.slides.listed = list, time.Now()
+	}
 	p.mu.Unlock()
 	return list
 }

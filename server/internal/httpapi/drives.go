@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"livingroom.cloud/server/internal/system"
 	"livingroom.cloud/server/internal/videos"
@@ -40,11 +41,8 @@ type storageChoice struct {
 }
 
 func (s *Server) storageChoice() storageChoice {
-	storage, _ := s.Config.Get()["storage"].(map[string]any)
-	var c storageChoice
-	c.Downloads, _ = storage["downloads"].(string)
-	c.Videos, _ = storage["videos"].(string)
-	return c
+	storage := s.Config.Texts("storage")
+	return storageChoice{Downloads: storage["downloads"], Videos: storage["videos"]}
 }
 
 // usbDrives is the USB drives that are plugged in and mounted.
@@ -122,7 +120,9 @@ func (s *Server) drivePlaces() videos.Places {
 // downloads, or "" when none is picked or it is not plugged in.
 func (s *Server) driveDownloadDir() string {
 	choice := s.storageChoice()
-	if !driveMounted(s.usbDrives(), choice.Downloads) {
+	// The download list asks this on every poll. With no drive picked,
+	// which is the usual case, the disks are not looked for at all.
+	if choice.Downloads == "" || !driveMounted(s.usbDrives(), choice.Downloads) {
 		return ""
 	}
 	return filepath.Join(choice.Downloads, driveFolder, driveDownloads)
@@ -139,13 +139,10 @@ func (s *Server) onDriveFolder(full string) bool {
 	return false
 }
 
+// contains reports whether target is root or below it.
 func contains(root, target string) bool {
 	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(target))
-	return err == nil && rel != ".." && !startsWithParent(rel)
-}
-
-func startsWithParent(rel string) bool {
-	return len(rel) >= 3 && rel[:3] == ".."+string(filepath.Separator)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // errDriveGone is a drive picked in the settings that is not plugged in.
@@ -202,21 +199,21 @@ func (s *Server) listDrives(w http.ResponseWriter, _ *http.Request) {
 		Free     uint64 `json:"free"`
 		Writable bool   `json:"writable"`
 	}
-	drives := s.usbDrives()
-	out := make([]driveInfo, 0, len(drives))
-	for _, d := range drives {
-		out = append(out, driveInfo{
-			Name: d.Name, Mount: d.Mount, Total: d.Total, Used: d.Used, Free: d.Free,
-			Writable: writable(d.Mount),
-		})
-	}
-	choice := s.storageChoice()
+	// One look at the disks answers both: the drives, and this device.
+	out := []driveInfo{}
 	var device map[string]uint64
 	for _, d := range s.Disks() {
+		if d.USB && d.Mount != "" {
+			out = append(out, driveInfo{
+				Name: d.Name, Mount: d.Mount, Total: d.Total, Used: d.Used, Free: d.Free,
+				Writable: writable(d.Mount),
+			})
+		}
 		if d.Home {
 			device = map[string]uint64{"total": d.Total, "used": d.Used, "free": d.Free}
 		}
 	}
+	choice := s.storageChoice()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"drives":    out,
 		"device":    device,
