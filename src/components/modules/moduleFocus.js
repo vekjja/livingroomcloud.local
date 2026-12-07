@@ -31,6 +31,23 @@ export function subscribeModuleToggle(fn) {
   return () => listeners.delete(fn);
 }
 
+// On a phone an app fills the screen, so there is nothing to minimize. A press
+// on the tab of the app that is already showing takes it back to where it
+// starts, as the tabs of a phone's own apps do.
+const homes = new Set();
+
+/** sendModuleHome tells the app of this type to go back to its first page. */
+export function sendModuleHome(type) {
+  homes.forEach((home) => home.type === type && home.go());
+}
+
+/** onModuleHome calls `go` when the app of this type is sent home. It returns a function that stops that. */
+export function onModuleHome(type, go) {
+  const home = { type, go };
+  homes.add(home);
+  return () => homes.delete(home);
+}
+
 // What the dashboard shows right now: the type and info of the window in
 // front, and whether this is a phone, where one app fills the screen.
 const windows = createStore({ frontType: "", frontInfo: "", phone: false });

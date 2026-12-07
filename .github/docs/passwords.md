@@ -9,6 +9,9 @@ can use the dashboard. There are two:
   switching the Pi off are hidden from them, and the Pi turns those requests
   away.
 
+The [terminal](dashboard.md#terminal) is for an admin. Without a password
+that is everyone on the network, and the dashboard warns before it opens one.
+
 Every request then needs the token a sign-in returns, which lasts a day and
 stops working when its password changes.
 

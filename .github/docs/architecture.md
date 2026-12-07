@@ -46,7 +46,8 @@ flowchart LR
 
 ## How the dashboard talks to the server
 
-The dashboard talks to the server over plain HTTP and nothing else. Songs and
+The dashboard talks to the server over plain HTTP, and over one WebSocket
+for the [terminal](dashboard.md#terminal). Songs and
 films are ordinary files read with Range requests, so the browser does the
 buffering and the seeking, keeps a song playing when a phone locks, and
 resumes a download that was cut off. An upload is one request that the server
@@ -55,7 +56,9 @@ writes straight to disk.
 A file is named by its real path on the Pi, such as
 `/home/livingroomcloud/Videos/Film.mp4`; `/Music` and `/Videos` also work as
 short names for the two libraries. Only the disks the file browser shows and
-the libraries can be reached, and names that start with a dot cannot.
+the libraries can be reached. Names that start with a dot cannot, unless an
+admin asks for hidden files, and the server's own settings and the folders
+keys are kept in, such as `.ssh`, cannot be reached at all.
 
 ## Wi-Fi
 

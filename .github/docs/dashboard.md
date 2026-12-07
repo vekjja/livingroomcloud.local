@@ -1,8 +1,8 @@
 # The dashboard
 
 The dashboard is where everything is opened: the video library and player,
-music, files, torrent search, downloads, conversions, logs, the system
-monitor, and settings. Each of these is an app. It works like a desktop on a
+music, files, torrent search, downloads, conversions, logs, a terminal, the
+system monitor, and settings. Each of these is an app. It works like a desktop on a
 computer and like an app on a phone.
 
 ## On a computer
@@ -34,6 +34,10 @@ with **Library**, **Player**, **Music**, and **Files**, and **More** for the
 rest. A player keeps playing when another app is opened, and its tab shows
 that it is. There are no windows to arrange.
 
+Pressing the tab of the app that is already showing takes it back to where it
+starts. In the library that is the shelves, from the top, with the search
+cleared.
+
 **More** shows every app in one grid. Hold a tile and drag it to rearrange
 them: the top row of the grid is the tab bar. A phone and a computer each keep
 their own order.
@@ -44,8 +48,8 @@ Each row in **Downloads** and in **Conversions** has a grip at its left edge.
 Drag it to move the row to another place in line.
 
 One download runs at a time, so **Downloads** has one button at the top that
-pauses and resumes it, beside the count and the speed, which stay in view
-while the list scrolls. With nothing running or paused, the button starts the
+pauses and resumes it, beside the download speed, which stay in view while
+the list scrolls. With nothing running or paused, the button starts the
 first download in line. Starting a download holds the others back until it
 is paused, stopped, or done, and it is still the one that runs after the
 device restarts. A download that got part of the way and is not downloading
@@ -61,6 +65,58 @@ that is still downloading, or is only being filed in the library under its
 name, is not in it. A video that could not be filed is shown below the
 conversions, with the reason and a button to try again. The library shows at
 its top how many videos are converting, which opens Conversions.
+
+## Files
+
+**Files** opens at the list of disks: the Pi's own, and any USB drive that is
+plugged in. A file or folder is moved by dragging it onto a folder in the
+list or onto one of the folders in the path above it, or with **Move to…** in
+its menu, which also works on a phone. Things are moved within one disk, and
+nothing that is already there is replaced.
+
+The eye button shows hidden files, the ones whose names start with a dot, so
+that what a computer or a camera left on a drive can be cleared away. It is
+there for an admin, and each browser remembers its own setting. The places
+where keys and passwords are kept, such as `.ssh` and the server's own
+settings, are never shown or opened, with the button on or off.
+
+## Terminal
+
+**Terminal** is a shell on the Pi, for an admin. It runs as the account the
+server runs as, without `sudo`.
+
+- **It is safest behind a password.** Without **Settings › Security › Require
+  password**, everyone on the network is an admin, and the terminal gives
+  each of them a shell. The dashboard says so before it opens one, and
+  **Proceed anyway** goes on. It then only opens at the device's local
+  address, such as `livingroom.local` or its IP number, so that a website
+  cannot pose as the dashboard.
+- **It is for the home network.** It is not offered through
+  [remote access](remote-access.md).
+- **The shell outlives the window.** A phone that locks, a page that is
+  loaded again, or a connection that drops comes back to the same shell and
+  to what it printed in the meantime. A shell that nobody has come back to
+  for 15 minutes is ended, and so is one whose window is closed. Four can run
+  at once.
+
+Ctrl+C stops what is running, and copies instead when text is selected. On a
+phone a row of extra keys sits under the terminal: Esc, Tab, Ctrl, Alt, the
+arrows, and Ctrl+C on a key of its own. Dragging a finger up or down goes
+through what was printed, dragging sideways moves the cursor, and a pinch
+changes the size of the text. The keyboard button in the title bar shows the
+same keys on a computer, and the menu beside it has copy, paste, and
+**Keys and gestures**. **Fit 80 columns** in that menu makes the text the
+size at which the window holds 80 columns and 24 rows, which programs such as
+`btop` need.
+
+The terminal's font is FiraMono Nerd Font Mono, which comes with the
+dashboard, so the icons of a prompt such as oh-my-posh or starship show on
+every device, with or without the font installed and with or without the
+internet.
+
+The server speaks HTTP, so what is typed in the terminal crosses the network
+unencrypted, as a [password](passwords.md) does. Do not type secrets into it
+on a network you do not trust.
 
 ## While the TV plays
 

@@ -64,3 +64,8 @@ textarea {
     animation: none;
   }
 }
+
+/* While a phone's keyboard is up for the terminal, the tabs make room for it. */
+html[data-keyboard-up] nav[aria-label="Apps"] {
+  display: none;
+}

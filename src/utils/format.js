@@ -38,5 +38,15 @@ export function formatUptime(seconds) {
  */
 export const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
+// "The Office" is under O. A title that is only an article keeps it.
+const withoutArticle = (title) => title.replace(/^\s*(?:the|an|a)\s+(?=\S)/i, "");
+
+/**
+ * Sorts titles as a library does, by the first word that is not "the", "a" or
+ * "an". Two that are the same apart from that, such as "The Office" and
+ * "Office", are still told apart, so that their episodes do not mix.
+ */
+export const compareTitles = (a, b) => compareNames(withoutArticle(a), withoutArticle(b)) || compareNames(a, b);
+
 /** "1 file" or "3 files". */
 export const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;

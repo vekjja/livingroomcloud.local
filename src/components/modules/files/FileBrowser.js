@@ -25,6 +25,7 @@ import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
 import CreateNewFolderOutlinedIcon from "@mui/icons-material/CreateNewFolderOutlined";
 import DeleteIcon from "@mui/icons-material/Delete";
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
+import DriveFileMoveRoundedIcon from "@mui/icons-material/DriveFileMoveRounded";
 import EditIcon from "@mui/icons-material/Edit";
 import FolderOpenRoundedIcon from "@mui/icons-material/FolderOpenRounded";
 import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
@@ -34,16 +35,24 @@ import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
 import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
 import UploadRoundedIcon from "@mui/icons-material/UploadRounded";
+import VisibilityOffRoundedIcon from "@mui/icons-material/VisibilityOffRounded";
+import VisibilityRoundedIcon from "@mui/icons-material/VisibilityRounded";
 import { EmptyState, SearchField, labelSx, pillSx, primaryPillSx, scrollbarSx } from "../../common/controls";
 import { MUTED } from "../../../theme/colors";
 import { useIsAdmin } from "../../../utils/access";
-import { deleteFile, fetchStorage, fileUrl, listFiles, makeFolder, renameFile, uploadFile } from "../../../utils/files";
+import { deleteFile, fetchStorage, fileUrl, listFiles, makeFolder, moveFile, renameFile, uploadFile } from "../../../utils/files";
 import { bytesToHumanReadable, compareNames, plural } from "../../../utils/format";
 import { notify } from "../../../utils/notify";
+import { safeGetItem, safeSetItem } from "../../../utils/storage";
 import { fileKind } from "./fileKinds";
+// The two files name each other. Each only uses the other while it draws.
+import FolderPicker from "./FolderPicker";
 
 // "/" is the list of disks.
 const ROOT = "/";
+
+// Whether files whose names start with a dot are shown, in this browser.
+const HIDDEN_KEY = "livingroom.files.showHidden";
 
 // Today shows the time. Any other day shows the date.
 function formatModified(ms) {
@@ -60,9 +69,9 @@ function formatModified(ms) {
 // The browser loads a file straight from the server: a new tab shows it, and
 // a download goes to disk as it arrives. Nothing is held in memory, so a film
 // is no different from a text file.
-function follow(file, download) {
+function follow(file, download, hidden) {
   const link = document.createElement("a");
-  link.href = fileUrl(file.path, { download });
+  link.href = fileUrl(file.path, { download, hidden });
   if (download) link.download = file.name;
   else {
     link.target = "_blank";
@@ -75,6 +84,14 @@ function follow(file, download) {
 
 const WIDE = "@container files (max-width: 640px)";
 const NARROW = "@container files (max-width: 420px)";
+
+// A folder that something dragged over it would be moved into.
+const dropHereSx = {
+  outline: "2px solid",
+  outlineColor: (theme) => theme.palette.primary.main,
+  outlineOffset: -2,
+  backgroundColor: (theme) => alpha(theme.palette.primary.main, 0.14),
+};
 
 // The look of the rows, for the list that holds them. A folder can have
 // thousands, so the styles are made once here and not by each of them.
@@ -99,6 +116,11 @@ const rowsSx = {
     "&:hover": { backgroundColor: "rgba(255,255,255,0.06)" },
     "&:focus-visible": { outline: "2px solid", outlineColor: (theme) => theme.palette.primary.main, outlineOffset: -2 },
     "&.inert": { cursor: "default", opacity: 0.45, backgroundColor: "transparent" },
+    // A hidden file stands back a little, as it does on a computer.
+    "&.dotted .file-name": { opacity: 0.6 },
+    // The row that is being dragged, and the folder it would go into.
+    "&.dragging": { opacity: 0.4 },
+    "&.drop-here": dropHereSx,
   },
   "& .file-name": { display: "flex", alignItems: "center", gap: "10px", minWidth: 0, fontSize: "0.875rem", lineHeight: 1.35 },
   "& .file-name div": { minWidth: 0 },
@@ -120,7 +142,9 @@ const rowsSx = {
   "& .file-name .file-sub": { display: "none", fontSize: "0.75rem", color: MUTED, [NARROW]: { display: "block" } },
 };
 
-const FileRow = memo(function FileRow({ file, disk, picking, onOpen, onMenu }) {
+// `movable` lets the row be dragged into a folder. A folder says, in
+// data-drop, where something dropped on it goes.
+const FileRow = memo(function FileRow({ file, disk, picking, movable, onOpen, onMenu }) {
   const folder = file.isDirectory;
   // In the folder chooser a file is only there to show what the folder holds.
   const inert = picking && !folder;
@@ -129,7 +153,10 @@ const FileRow = memo(function FileRow({ file, disk, picking, onOpen, onMenu }) {
   const size = folder ? "—" : bytesToHumanReadable(file.size);
   return (
     <div
-      className={inert ? "file-row inert" : "file-row"}
+      className={`file-row${inert ? " inert" : ""}${file.hidden ? " dotted" : ""}`}
+      draggable={movable || undefined}
+      data-path={file.path}
+      data-drop={folder && !disk ? file.path : undefined}
       onClick={inert ? undefined : () => onOpen(file)}
       onContextMenu={(event) => onMenu(event, file)}
       {...(inert
@@ -196,15 +223,22 @@ function crumbsOf(path, disk) {
 
 const hasFiles = (event) => Array.from(event.dataTransfer?.types || []).includes("Files");
 
+const parentOf = (path) => path.slice(0, path.lastIndexOf("/")) || ROOT;
+const baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
+
 /**
  * The file browser. Given onPickFolder it becomes a folder chooser: folders
  * open, files are shown but do nothing, and a button hands back the folder
- * that is open. startPath is the folder the chooser opens at.
+ * that is open. startPath is the folder the chooser opens at, and pickVerb
+ * what its button says before the folder's name.
  */
-export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, startPath = "" }) {
+export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, startPath = "", pickVerb = "Use" }) {
   const picking = Boolean(onPickFolder);
   // A viewer may open and download files, and change nothing.
   const canChange = useIsAdmin();
+  // Hidden files are an admin's to see, and the chooser has no use for them.
+  const [wantsHidden, setWantsHidden] = useState(() => safeGetItem(HIDDEN_KEY) === "1");
+  const showHidden = wantsHidden && canChange && !picking;
 
   const [disks, setDisks] = useState([]);
   // The folder that is open, and what is in it.
@@ -221,60 +255,73 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
   const [menu, setMenu] = useState(null);
   // What is being asked: { kind: "folder" | "rename" | "delete", file, name }, or null.
   const [ask, setAsk] = useState(null);
+  // The file a folder is being chosen for, to move it there.
+  const [moving, setMoving] = useState(null);
 
   const dragDepthRef = useRef(0);
   const uploadRef = useRef(null);
   const asked = useRef(0);
   const pathRef = useRef("");
+  // The row that is being dragged, and the folder it is over.
+  const draggedRef = useRef(null);
+  const overRef = useRef(null);
 
   // Leaving the browser stops an upload.
   useEffect(() => () => uploadRef.current?.cancel(), []);
 
   // open shows a folder, and answers whether it could. A later one that was
   // asked for meanwhile is the one to show.
-  const open = useCallback(async (next) => {
-    asked.current += 1;
-    const turn = asked.current;
-    setLoading(true);
-    setError("");
-    try {
-      const listed = await listFiles(next);
-      if (turn !== asked.current) return true;
-      if (next === ROOT) setDisks(listed.files.filter((file) => file.isDirectory));
-      pathRef.current = next;
-      setFolder({ path: next, files: listed.files });
-      fetchStorage(next).then(
-        (space) => turn === asked.current && setStorage(space),
-        () => {}
-      );
-      return true;
-    } catch (err) {
-      if (turn === asked.current) {
-        setError(err.status === 0 ? "Cannot reach the server. Check your connection." : `Could not open the folder: ${err.message}`);
+  const open = useCallback(
+    async (next) => {
+      asked.current += 1;
+      const turn = asked.current;
+      setLoading(true);
+      setError("");
+      try {
+        const listed = await listFiles(next, showHidden);
+        if (turn !== asked.current) return true;
+        if (next === ROOT) setDisks(listed.files.filter((file) => file.isDirectory));
+        pathRef.current = next;
+        setFolder({ path: next, files: listed.files });
+        fetchStorage(next, showHidden).then(
+          (space) => turn === asked.current && setStorage(space),
+          () => {}
+        );
+        return true;
+      } catch (err) {
+        if (turn === asked.current) {
+          setError(err.status === 0 ? "Cannot reach the server. Check your connection." : `Could not open the folder: ${err.message}`);
+        }
+        return false;
+      } finally {
+        if (turn === asked.current) setLoading(false);
       }
-      return false;
-    } finally {
-      if (turn === asked.current) setLoading(false);
-    }
-  }, []);
+    },
+    [showHidden]
+  );
 
-  // It opens at the folder it was left in when the device comes back, the one
-  // it was given, or Home. One of the first two may be gone.
+  // It opens at the folder it was left in when the device comes back, or the
+  // one it was given. Either may be gone. Otherwise it starts at the disks,
+  // which is where a USB drive that was just plugged in is found.
   useEffect(() => {
     if (!deviceOnline) return;
     listFiles(ROOT).then(
       async ({ files: listed }) => {
         setDisks(listed.filter((file) => file.isDirectory));
-        const home = listed.find((file) => file.home && file.path)?.path;
-        for (const place of [pathRef.current, startPath, home]) {
+        for (const place of [pathRef.current, startPath]) {
           // eslint-disable-next-line no-await-in-loop
-          if (place && (await open(place))) return;
+          if (place && place !== ROOT && (await open(place))) return;
         }
         open(ROOT);
       },
       () => open(ROOT)
     );
   }, [deviceOnline, startPath, open]);
+
+  const toggleHidden = () => {
+    safeSetItem(HIDDEN_KEY, wantsHidden ? "0" : "1");
+    setWantsHidden(!wantsHidden);
+  };
 
   const atRoot = path === ROOT;
   const busy = loading || Boolean(upload);
@@ -285,9 +332,9 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
   const openFile = useCallback(
     (file) => {
       if (file.isDirectory) open(file.path);
-      else follow(file, false);
+      else follow(file, false, showHidden);
     },
-    [open]
+    [open, showHidden]
   );
 
   const openMenu = useCallback(
@@ -311,9 +358,9 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
     setAsk(null);
     setError("");
     try {
-      if (kind === "folder") await makeFolder(path, name);
-      if (kind === "rename") await renameFile(file.path, name);
-      if (kind === "delete") await deleteFile(file.path);
+      if (kind === "folder") await makeFolder(path, name, showHidden);
+      if (kind === "rename") await renameFile(file.path, name, showHidden);
+      if (kind === "delete") await deleteFile(file.path, showHidden);
       const done = { folder: `Created folder ${name}`, rename: `Renamed to ${name}`, delete: `Deleted ${file?.name}` };
       notify(done[kind], { severity: "success" });
       open(path);
@@ -322,6 +369,72 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
       setError(`Could not ${what[kind]}: ${err.message}`);
     }
   };
+
+  // moveInto puts a file or folder into another folder of the same disk.
+  const moveInto = async (file, folder) => {
+    if (!file || folder === parentOf(file.path)) return;
+    setError("");
+    try {
+      await moveFile(file.path, folder, showHidden);
+      notify(`Moved ${file.name} to ${baseName(folder)}`, { severity: "success" });
+    } catch (err) {
+      setError(`Could not move ${file.name}: ${err.message}`);
+    }
+    open(pathRef.current);
+  };
+
+  // A row is dragged onto a folder in the list, or onto one of the folders
+  // above this one in the path, and lands in it. These are on the whole
+  // browser, so that they hear about both. Where the row may be dropped is
+  // marked on the element itself: the list does not have to be drawn again
+  // for every folder the pointer crosses.
+  const canMove = canChange && !picking && path !== ROOT;
+  const mark = (target) => {
+    if (overRef.current === target) return;
+    overRef.current?.classList.remove("drop-here");
+    target?.classList.add("drop-here");
+    overRef.current = target;
+  };
+  // The folder under the pointer that the dragged row could go into: not
+  // itself, and not the folder it is already in.
+  const landing = (event) => {
+    const dragged = draggedRef.current;
+    const target = dragged ? event.target.closest?.("[data-drop]") : null;
+    if (!target) return null;
+    const folder = target.dataset.drop;
+    return folder === dragged.path || folder === parentOf(dragged.path) ? null : target;
+  };
+  const moveHandlers = canMove
+    ? {
+        onDragStart: (event) => {
+          const row = event.target.closest?.(".file-row[data-path]");
+          const file = row && files.find((item) => item.path === row.dataset.path);
+          if (!file) return;
+          draggedRef.current = file;
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", file.name);
+          row.classList.add("dragging");
+        },
+        onDragOver: (event) => {
+          const target = landing(event);
+          mark(target);
+          if (!target) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+        },
+        onDrop: (event) => {
+          const target = landing(event);
+          if (!target) return;
+          event.preventDefault();
+          moveInto(draggedRef.current, target.dataset.drop);
+        },
+        onDragEnd: (event) => {
+          event.target.classList?.remove("dragging");
+          mark(null);
+          draggedRef.current = null;
+        },
+      }
+    : null;
 
   // Files go up one at a time, in the order they were picked or dropped.
   const uploadFiles = async (list) => {
@@ -337,7 +450,7 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
       for (const file of list) {
         const label = list.length > 1 ? `${file.name} (${done + 1} of ${list.length})` : file.name;
         setUpload({ label, percent: 0 });
-        uploadRef.current = uploadFile(path, file, (percent) => setUpload({ label, percent }));
+        uploadRef.current = uploadFile(path, file, (percent) => setUpload({ label, percent }), showHidden);
         // eslint-disable-next-line no-await-in-loop
         await uploadRef.current.done;
         done += 1;
@@ -434,6 +547,7 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
 
   return (
     <Box
+      {...moveHandlers}
       sx={{
         flex: 1,
         display: "flex",
@@ -479,7 +593,11 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
                   onClick={() => open(crumb.path)}
                   disabled={last}
                   aria-current={last ? "page" : undefined}
+                  // What is dragged here goes into that folder. The disks
+                  // themselves are not a folder.
+                  data-drop={last || index === 0 ? undefined : crumb.path}
                   sx={{
+                    "&.drop-here": dropHereSx,
                     flex: "0 0 auto",
                     gap: 0.5,
                     px: 0.75,
@@ -548,6 +666,19 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
             />
           </Button>
         )}
+        {canChange && !picking ? (
+          <Tooltip title={showHidden ? "Hide hidden files" : "Show hidden files"}>
+            <IconButton
+              aria-label="Show hidden files"
+              aria-pressed={showHidden}
+              size="small"
+              onClick={toggleHidden}
+              sx={{ color: showHidden ? "primary.main" : MUTED }}
+            >
+              {showHidden ? <VisibilityRoundedIcon fontSize="small" /> : <VisibilityOffRoundedIcon fontSize="small" />}
+            </IconButton>
+          </Tooltip>
+        ) : null}
         {picking ? null : (
           <Tooltip title="Refresh">
             <span>
@@ -611,7 +742,15 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
             />
           ) : (
             shown.map((file) => (
-              <FileRow key={file.path} file={file} disk={atRoot} picking={picking} onOpen={openFile} onMenu={openMenu} />
+              <FileRow
+                key={file.path}
+                file={file}
+                disk={atRoot}
+                picking={picking}
+                movable={canMove}
+                onOpen={openFile}
+                onMenu={openMenu}
+              />
             ))
           )}
         </Box>
@@ -657,7 +796,11 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
       ) : null}
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flex: "0 0 auto", minHeight: 20, fontSize: "0.75rem", color: MUTED }}>
         <Typography noWrap sx={{ fontSize: "inherit", flex: "1 1 auto", minWidth: 0 }}>
-          {loading ? "Loading…" : [countLabel || (atRoot ? "" : "Empty"), query ? "filtered" : ""].filter(Boolean).join(" · ")}
+          {loading
+            ? "Loading…"
+            : [countLabel || (atRoot ? "" : "Empty"), query ? "filtered" : "", showHidden ? "showing hidden files" : ""]
+                .filter(Boolean)
+                .join(" · ")}
         </Typography>
         {storage.total > 0 ? (
           <>
@@ -688,7 +831,7 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
             sx={{ ...primaryPillSx, maxWidth: "70%" }}
           >
             <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-              {atRoot ? "Open a folder" : `Use ${folderName}`}
+              {atRoot ? "Open a folder" : `${pickVerb} ${folderName}`}
             </Box>
           </Button>
         </Box>
@@ -709,7 +852,7 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
             Open
           </MenuItem>
           {menu.file.isDirectory ? null : (
-            <MenuItem onClick={fromMenu((file) => follow(file, true))}>
+            <MenuItem onClick={fromMenu((file) => follow(file, true, showHidden))}>
               <ListItemIcon>
                 <DownloadRoundedIcon fontSize="small" />
               </ListItemIcon>
@@ -725,6 +868,14 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
             </MenuItem>
           ) : null}
           {canChange ? (
+            <MenuItem onClick={fromMenu(setMoving)}>
+              <ListItemIcon>
+                <DriveFileMoveRoundedIcon fontSize="small" />
+              </ListItemIcon>
+              Move to…
+            </MenuItem>
+          ) : null}
+          {canChange ? (
             <MenuItem onClick={fromMenu((file) => setAsk({ kind: "delete", file, name: file.name }))} sx={{ color: "error.main" }}>
               <ListItemIcon sx={{ color: "error.main" }}>
                 <DeleteIcon fontSize="small" />
@@ -736,6 +887,18 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
       ) : null}
 
       {ask ? <AskDialog ask={ask} folderName={folderName} onChange={setAsk} onCancel={() => setAsk(null)} onGo={finish} /> : null}
+      {moving ? (
+        <FolderPicker
+          title={`Move ${moving.name}`}
+          pickVerb="Move to"
+          startPath={path}
+          onClose={() => setMoving(null)}
+          onPick={(folder) => {
+            setMoving(null);
+            moveInto(moving, folder.path);
+          }}
+        />
+      ) : null}
     </Box>
   );
 }

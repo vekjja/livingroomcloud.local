@@ -15,7 +15,7 @@ import ChoiceMenu from "../../common/ChoiceMenu";
 import { EmptyState, SearchField, primaryPillSx, scrollbarSx } from "../../common/controls";
 import { QualityTags } from "../../common/QueueRow";
 import { MUTED } from "../../../theme/colors";
-import { bytesToHumanReadable, compareNames } from "../../../utils/format";
+import { bytesToHumanReadable, compareTitles } from "../../../utils/format";
 import { useLive, usePoll } from "../../../utils/live";
 import { releaseName } from "../../../utils/releaseName";
 import { safeGetItem, safeSetItem } from "../../../utils/storage";
@@ -37,7 +37,7 @@ const COMPARE = {
   seeders: bySeeders,
   largest: (a, b) => (b.size || 0) - (a.size || 0),
   smallest: (a, b) => (a.size || 0) - (b.size || 0),
-  name: (a, b) => compareNames(a.parsed.title, b.parsed.title) || bySeeders(a, b),
+  name: (a, b) => compareTitles(a.parsed.title, b.parsed.title) || bySeeders(a, b),
 };
 
 function readRecent() {
