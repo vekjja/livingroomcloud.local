@@ -108,3 +108,52 @@ func TestAVideoWhosePictureNoBrowserPlaysIsNotRepackaged(t *testing.T) {
 		t.Fatalf("Repackage = %v, %d bytes", err, out.Len())
 	}
 }
+
+// An AV1 picture is one a conversion would redo, because not every phone
+// and laptop can decode it. Those that can get it repackaged as it is.
+func TestAnAV1PictureIsRepackagedAsItIs(t *testing.T) {
+	needFFmpeg(t)
+	root, shelf := t.TempDir(), t.TempDir()
+	path := filepath.Join(shelf, "Show S01", "Show S01E01.mkv")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// AV1 with Opus sound, 10-bit, as many small releases are made.
+	out, err := exec.Command("ffmpeg", "-v", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=4",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+		"-c:v", "libsvtav1", "-preset", "12", "-pix_fmt", "yuv420p10le", "-g", "24",
+		"-c:a", "libopus", "-ac", "2", path).CombinedOutput()
+	if err != nil {
+		t.Skipf("this ffmpeg cannot make an AV1 sample: %v %s", err, out)
+	}
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.OnDemand = true
+	ctx := context.Background()
+	lib.scan(ctx)
+	const virtual = "/Videos/Show S01/Show S01E01.mkv"
+	tracks, err := lib.Tracks(ctx, virtual)
+	if err != nil || !tracks.Repackage || tracks.Video == nil || tracks.Video.Codec != "av1" || !tracks.Video.TenBit {
+		t.Fatalf("tracks = %+v (video %+v), %v", tracks, tracks.Video, err)
+	}
+	var sent bytes.Buffer
+	if err := lib.Repackage(ctx, virtual, 0, -1, &sent, nil); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "out.mp4")
+	if err := os.WriteFile(file, sent.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := probeFile(ctx, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Video == nil || p.Video.Codec != "av1" || len(p.Audios) != 1 || p.Audios[0].Codec != "aac" {
+		t.Fatalf("repackaged = %+v", p)
+	}
+	// It is still one a conversion would redo, for the browsers that cannot.
+	if playableVideo(p.Video) {
+		t.Fatal("AV1 is now counted as a picture every browser plays")
+	}
+}
