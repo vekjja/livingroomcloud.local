@@ -264,7 +264,7 @@ func (l *Library) pairShelf() shelfPairs {
 	var others []string
 	for _, shelf := range l.shelves() {
 		_ = filepath.WalkDir(shelf, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !extensions[strings.ToLower(filepath.Ext(path))] {
+			if err != nil || d.IsDir() || !isVideo(d.Name()) {
 				return nil
 			}
 			if strings.EqualFold(filepath.Ext(path), ".mp4") && !keptStem(path) {

@@ -1,27 +1,8 @@
 // The music on the device: every song with what its tags say, and what the
 // household made of them: liked songs, playlists and what was played last.
 
-import { apiJson, apiRequest, mediaUrl } from "./api";
-import { createLive } from "./live";
-
-// polled keeps one answer current. Each request carries the tag of the
-// answer already in hand, and the server answers 304 with no body while
-// nothing has changed. The same answer is then the same object, which
-// renders nothing. Everybody shares it and must not change it.
-function polled(path, what) {
-  let known = null;
-  return createLive(async () => {
-    const res = await apiRequest(path, {
-      timeoutMs: 30000,
-      headers: known?.tag ? { "If-None-Match": known.tag } : undefined,
-    });
-    if (res.status !== 304 || !known) {
-      if (!res.ok) throw new Error(`Could not read ${what} (${res.status})`);
-      known = { tag: res.headers.get("ETag") || "", body: await res.json() };
-    }
-    return known.body;
-  });
-}
+import { apiJson, mediaUrl } from "./api";
+import { polled } from "./polled";
 
 /** The songs: { root, songs, looked, reading, found, read }. */
 export const liveSongs = polled("/api/music", "the music");
@@ -49,3 +30,18 @@ export const deletePlaylist = (id) => change("playlists/delete", { id });
 /** addToPlaylist answers with how many of the songs were not on it yet. */
 export const addToPlaylist = (id, songs) => change("playlists/add", { id, songs }).then((answer) => answer.added || 0);
 export const removeFromPlaylist = (id, song) => change("playlists/remove", { id, song });
+/** arrangePlaylist puts the songs of a playlist in the order of `songs`, which are paths. */
+export const arrangePlaylist = (id, songs) => change("playlists/arrange", { id, songs });
+
+// A change to the songs themselves is followed by a look at them too.
+async function changeSongs(path, json, fallback) {
+  // Deleting a big album from a slow drive takes a while.
+  const answer = await apiJson(`/api/music/${path}`, { json, fallback, timeoutMs: 0 });
+  await Promise.all([liveSongs.refresh(), liveKept.refresh()]).catch(() => {});
+  return answer;
+}
+
+/** renameSongs puts right what songs are called. `to` is { title, artist, album, year }, of which what is empty stays. */
+export const renameSongs = (songs, to) => changeSongs("rename", { songs, ...to }, "Could not change the names");
+/** deleteSongs deletes the files for good. It answers with how many. */
+export const deleteSongs = (songs) => changeSongs("delete", { songs }, "Could not delete the music").then((answer) => answer.deleted || 0);

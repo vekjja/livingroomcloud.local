@@ -29,6 +29,9 @@ type Record struct {
 	Plot         string
 	Genre        string
 	Runtime      string
+	Show         ShowInfo
+	// LookedUp is when this was last asked for, and zero when it never was.
+	LookedUp time.Time
 }
 
 // Catalog stores movie records. Save is safe to call when Postgres is down:
@@ -141,9 +144,14 @@ func (p *Postgres) Save(ctx context.Context, rec Record) error {
 		slog.Warn("🗄️ movie catalog unavailable", "err", err)
 		return err
 	}
+	var lookedUp *time.Time
+	if !rec.LookedUp.IsZero() {
+		lookedUp = &rec.LookedUp
+	}
 	_, err := p.pool.Exec(ctx, `
-		INSERT INTO movies (path, title, year, season, episode, episode_to, episode_title, imdb_id, rating, poster, plot, genre, runtime)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		INSERT INTO movies (path, title, year, season, episode, episode_to, episode_title, imdb_id, rating, poster, plot, genre, runtime,
+			show_imdb_id, show_rating, show_plot, looked_up)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		ON CONFLICT (path) DO UPDATE SET
 			title = EXCLUDED.title,
 			year = EXCLUDED.year,
@@ -156,8 +164,13 @@ func (p *Postgres) Save(ctx context.Context, rec Record) error {
 			poster = EXCLUDED.poster,
 			plot = EXCLUDED.plot,
 			genre = EXCLUDED.genre,
-			runtime = EXCLUDED.runtime
-	`, rec.Path, rec.Title, rec.Year, rec.Season, rec.Episode, rec.EpisodeTo, rec.EpisodeTitle, rec.IMDbID, rec.Rating, rec.Poster, rec.Plot, rec.Genre, rec.Runtime)
+			runtime = EXCLUDED.runtime,
+			show_imdb_id = EXCLUDED.show_imdb_id,
+			show_rating = EXCLUDED.show_rating,
+			show_plot = EXCLUDED.show_plot,
+			looked_up = EXCLUDED.looked_up
+	`, rec.Path, rec.Title, rec.Year, rec.Season, rec.Episode, rec.EpisodeTo, rec.EpisodeTitle, rec.IMDbID, rec.Rating, rec.Poster, rec.Plot, rec.Genre, rec.Runtime,
+		rec.Show.IMDbID, rec.Show.Rating, rec.Show.Plot, lookedUp)
 	if err != nil {
 		slog.Warn("🗄️ could not save the movie", "path", rec.Path, "err", err)
 		return err
@@ -171,7 +184,8 @@ func (p *Postgres) Load(ctx context.Context) (map[string]Record, error) {
 		return nil, err
 	}
 	rows, err := p.pool.Query(ctx, `
-		SELECT path, title, year, season, episode, episode_to, episode_title, imdb_id, rating, poster, plot, genre, runtime
+		SELECT path, title, year, season, episode, episode_to, episode_title, imdb_id, rating, poster, plot, genre, runtime,
+			show_imdb_id, show_rating, show_plot, looked_up
 		FROM movies`)
 	if err != nil {
 		return nil, err
@@ -180,8 +194,13 @@ func (p *Postgres) Load(ctx context.Context) (map[string]Record, error) {
 	out := map[string]Record{}
 	for rows.Next() {
 		var rec Record
-		if err := rows.Scan(&rec.Path, &rec.Title, &rec.Year, &rec.Season, &rec.Episode, &rec.EpisodeTo, &rec.EpisodeTitle, &rec.IMDbID, &rec.Rating, &rec.Poster, &rec.Plot, &rec.Genre, &rec.Runtime); err != nil {
+		var lookedUp *time.Time
+		if err := rows.Scan(&rec.Path, &rec.Title, &rec.Year, &rec.Season, &rec.Episode, &rec.EpisodeTo, &rec.EpisodeTitle, &rec.IMDbID, &rec.Rating, &rec.Poster, &rec.Plot, &rec.Genre, &rec.Runtime,
+			&rec.Show.IMDbID, &rec.Show.Rating, &rec.Show.Plot, &lookedUp); err != nil {
 			return nil, err
+		}
+		if lookedUp != nil {
+			rec.LookedUp = *lookedUp
 		}
 		out[rec.Path] = rec
 	}
@@ -440,6 +459,10 @@ func (p *Postgres) connect(ctx context.Context) error {
 		ALTER TABLE movies ADD COLUMN IF NOT EXISTS episode_to int NOT NULL DEFAULT 0;
 		ALTER TABLE movies ADD COLUMN IF NOT EXISTS episode_title text NOT NULL DEFAULT '';
 		ALTER TABLE movies ADD COLUMN IF NOT EXISTS rating text NOT NULL DEFAULT '';
+		ALTER TABLE movies ADD COLUMN IF NOT EXISTS show_imdb_id text NOT NULL DEFAULT '';
+		ALTER TABLE movies ADD COLUMN IF NOT EXISTS show_rating text NOT NULL DEFAULT '';
+		ALTER TABLE movies ADD COLUMN IF NOT EXISTS show_plot text NOT NULL DEFAULT '';
+		ALTER TABLE movies ADD COLUMN IF NOT EXISTS looked_up timestamptz;
 	`); err != nil {
 		pool.Close()
 		return err

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchAudioInfo, fileUrl } from "../../../utils/files";
+import { soundLevel } from "../../../utils/sound";
 
-const START_VOLUME = 0.7;
 const SILENT = { track: null, playing: false, paused: false, duration: 0, info: null };
 
 /**
@@ -16,7 +16,6 @@ const SILENT = { track: null, playing: false, paused: false, duration: 0, info: 
  */
 export function useAudio(time, { onEnded, onFailed }) {
   const [state, setState] = useState(SILENT);
-  const [volume, setVolume] = useState(START_VOLUME);
   const [casting, setCasting] = useState(false);
   const audioRef = useRef(null);
   const change = (next) => setState((now) => ({ ...now, ...next }));
@@ -32,7 +31,13 @@ export function useAudio(time, { onEnded, onFailed }) {
   useEffect(() => {
     const audio = new Audio();
     audioRef.current = audio;
-    audio.volume = START_VOLUME;
+    const hear = () => {
+      const { volume, muted } = soundLevel.get();
+      audio.volume = volume;
+      audio.muted = muted;
+    };
+    hear();
+    const unhear = soundLevel.subscribe(hear);
     audio.preload = "auto";
     audio.playsInline = true;
 
@@ -68,6 +73,7 @@ export function useAudio(time, { onEnded, onFailed }) {
 
     return () => {
       turn.current += 1;
+      unhear();
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
@@ -78,7 +84,6 @@ export function useAudio(time, { onEnded, onFailed }) {
 
   return {
     ...state,
-    volume,
     casting,
 
     // This runs inside the tap that chose the song, which is what lets a
@@ -129,15 +134,16 @@ export function useAudio(time, { onEnded, onFailed }) {
       time.set(0);
       change({ playing: false, paused: false });
     },
+    /** forget stops, and does not keep the song. */
+    forget() {
+      this.stop();
+      setState(SILENT);
+    },
     seek(seconds) {
       if (!loaded()) return;
       const target = Math.max(0, Math.min(seconds, state.duration || seconds));
       audioRef.current.currentTime = target;
       time.set(target);
-    },
-    setVolume(level) {
-      audioRef.current.volume = level;
-      setVolume(level);
     },
     /** cast asks which device to play on. It throws when this browser cannot. */
     async cast() {

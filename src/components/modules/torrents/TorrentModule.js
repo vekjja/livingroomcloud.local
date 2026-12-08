@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from "react";
-import { Box, Button, ButtonBase, Chip, LinearProgress, Skeleton, Typography } from "@mui/material";
+import { Box, Button, ButtonBase, Chip, IconButton, LinearProgress, Link, Skeleton, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 import FilterListRoundedIcon from "@mui/icons-material/FilterListRounded";
 import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
@@ -18,7 +19,9 @@ import { MUTED } from "../../../theme/colors";
 import { bytesToHumanReadable, compareTitles } from "../../../utils/format";
 import { useLive, usePoll } from "../../../utils/live";
 import { releaseName } from "../../../utils/releaseName";
+import { useRequest } from "../../../utils/request";
 import { safeGetItem, safeSetItem } from "../../../utils/storage";
+import { torrentSearch } from "../../../utils/suggestions";
 import { liveTorrents, searchTorrents, torrentSearchResults } from "../../../utils/torrents";
 import { useSessionState } from "../moduleSession";
 
@@ -83,6 +86,40 @@ function nameFilter(filter) {
   return (name) => code.test(name);
 }
 
+// What a suggestion that was pressed is about, over the results for it.
+function Sought({ item, onClose }) {
+  const { kind, title, artist, year, season, about, art, link } = item;
+  const tall = kind !== "album" && kind !== "artist";
+  return (
+    <Box sx={{ display: "flex", gap: 1.5, p: 1.25, mb: 1.25, borderRadius: 2, flex: "0 0 auto", bgcolor: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.08)" }}>
+      {art ? (
+        <Box
+          component="img"
+          src={art}
+          alt=""
+          referrerPolicy="no-referrer"
+          sx={{ flex: "0 0 auto", width: tall ? 56 : 72, height: tall ? 84 : 72, objectFit: "cover", borderRadius: "6px", bgcolor: "rgba(255,255,255,0.06)" }}
+        />
+      ) : null}
+      <Box sx={{ minWidth: 0, flex: "1 1 auto" }}>
+        <Typography sx={{ fontSize: "0.9375rem", fontWeight: 700, lineHeight: 1.3 }}>{season ? `${title}, season ${season}` : title}</Typography>
+        <Typography sx={{ fontSize: "0.8125rem", color: MUTED }}>{[artist, year].filter(Boolean).join(" · ")}</Typography>
+        {about ? (
+          <Typography sx={{ mt: 0.25, fontSize: "0.8125rem", lineHeight: 1.45, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{about}</Typography>
+        ) : null}
+        {link ? (
+          <Link href={link} target="_blank" rel="noopener noreferrer" sx={{ fontSize: "0.8125rem", fontWeight: 600, textDecoration: "none", "&:hover": { textDecoration: "underline" } }}>
+            {link.includes("themoviedb.org") ? "Read more on TMDB" : "Listen on Deezer"}
+          </Link>
+        ) : null}
+      </Box>
+      <IconButton size="small" aria-label="Hide this" onClick={onClose} sx={{ alignSelf: "flex-start", m: -0.5 }}>
+        <CloseRoundedIcon fontSize="small" />
+      </IconButton>
+    </Box>
+  );
+}
+
 /** The Torrent Search window. Choosing the files of a result is its second step. */
 export default function TorrentModule({ module, deviceOnline }) {
   const [query, setQuery] = useSessionState("torrents", "query", "");
@@ -92,6 +129,8 @@ export default function TorrentModule({ module, deviceOnline }) {
   const [configured, setConfigured] = useState(true);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(null);
+  // The suggestion that was searched for.
+  const [sought, setSought] = useSessionState("torrents", "sought", null);
   const [sort, setSort] = useSessionState("torrents", "sort", "seeders");
   const [quality, setQuality] = useSessionState("torrents", "quality", "");
   const [sortMenu, setSortMenu] = useState(null);
@@ -126,10 +165,12 @@ export default function TorrentModule({ module, deviceOnline }) {
     });
   };
 
-  const runSearch = async (event, typed) => {
+  const runSearch = async (event, typed, about = null) => {
     event?.preventDefault();
     const text = String(typed ?? query).trim();
     if (!text) return;
+    setSought(about);
+    if (about) setFilter("");
     if (typed != null) setQuery(text);
     remember(text);
     setStarted([]);
@@ -148,7 +189,11 @@ export default function TorrentModule({ module, deviceOnline }) {
     }
   };
 
+  // A suggestion was pressed, in a library or a player.
+  useRequest(torrentSearch, ({ query: text, about }) => runSearch(null, text, about));
+
   const clearSearch = () => {
+    setSought(null);
     setQuery("");
     setSearch(null);
     setError("");
@@ -200,6 +245,7 @@ export default function TorrentModule({ module, deviceOnline }) {
         </Button>
       </Box>
 
+      {sought ? <Sought item={sought} onClose={() => setSought(null)} /> : null}
       {search ? (
         <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 0.75, mb: 1, flex: "0 0 auto" }}>
           <SearchField

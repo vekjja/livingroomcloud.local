@@ -10,6 +10,7 @@ import VideoLibraryOutlinedIcon from "@mui/icons-material/VideoLibraryOutlined";
 import { QualityTags } from "../../common/QueueRow";
 import { labelSx, primaryPillSx, scrollbarSx } from "../../common/controls";
 import { MUTED } from "../../../theme/colors";
+import { fetchDrives } from "../../../utils/drives";
 import { bytesToHumanReadable, compareNames, plural } from "../../../utils/format";
 import { notify } from "../../../utils/notify";
 import { releaseName } from "../../../utils/releaseName";
@@ -18,10 +19,24 @@ import { fileKind } from "../files/fileKinds";
 import FolderPicker from "../files/FolderPicker";
 import { beginTorrent, discardTorrent, stageTorrent } from "../../../utils/torrents";
 
+// `pick` is what the storage settings call the drive for it.
 const places = [
-  { id: "/Videos", label: "Videos", detail: "Movies and shows", Icon: VideoLibraryOutlinedIcon },
-  { id: "/Music", label: "Music", detail: "Songs and albums", Icon: LibraryMusicOutlinedIcon },
+  { id: "/Videos", label: "Videos", detail: "Movies and shows", pick: "downloads", Icon: VideoLibraryOutlinedIcon },
+  { id: "/Music", label: "Music", detail: "Songs and albums", pick: "music", Icon: LibraryMusicOutlinedIcon },
 ];
+
+// The drive a library's downloads go to, as Settings has it, or undefined for
+// the device itself. A drive that is not plugged in is not used.
+const driveFor = (place, storage) => storage?.drives?.find((entry) => entry.mount === storage[place.pick]);
+
+// "Goes on My Passport, which has 120 GB left."
+function roomFor(place, storage) {
+  if (!place || !storage) return "";
+  const drive = driveFor(place, storage);
+  const free = drive ? drive.free : storage.device?.free;
+  const left = free > 0 ? `, which has ${bytesToHumanReadable(free)} left` : "";
+  return `Goes on ${drive ? drive.name : "this device"}${left}.`;
+}
 
 // A folder outside the libraries, picked in the file browser. The last one
 // chosen is kept so it is one tap away next time.
@@ -109,6 +124,14 @@ export function DownloadOptions({ url, name, onClose }) {
   const placeChosen = useRef(false);
   const [other, setOther] = useState(readOtherFolder);
   const [picking, setPicking] = useState(false);
+  const [storage, setStorage] = useState(null);
+  useEffect(() => {
+    let current = true;
+    fetchDrives().then((next) => current && setStorage(next), (err) => console.warn("💽 Could not read the drives:", err.message));
+    return () => {
+      current = false;
+    };
+  }, []);
 
   const select = (list) => setSelected(new Set(list.map((file) => file.index)));
 
@@ -245,12 +268,12 @@ export function DownloadOptions({ url, name, onClose }) {
           display: "grid",
           gridTemplateColumns: "repeat(auto-fit, minmax(132px, 1fr))",
           gap: 1,
-          mb: place === OTHER ? 0.75 : 1.5,
+          mb: 0.75,
           flex: "0 0 auto",
         }}
       >
         {[
-          ...places,
+          ...places.map((item) => ({ ...item, detail: driveFor(item, storage) ? `On ${driveFor(item, storage).name}` : item.detail })),
           {
             id: OTHER,
             label: other?.name || "Other folder",
@@ -303,11 +326,11 @@ export function DownloadOptions({ url, name, onClose }) {
         })}
       </Box>
 
-      {place === OTHER ? (
-        <Typography sx={{ fontSize: "0.75rem", color: MUTED, mb: 1.5, flex: "0 0 auto" }}>
-          Saved as it is. Only Videos and Music are added to the libraries.
-        </Typography>
-      ) : null}
+      <Typography sx={{ fontSize: "0.75rem", color: MUTED, mb: 1.5, minHeight: 18, flex: "0 0 auto" }}>
+        {place === OTHER
+          ? "Saved as it is. Only Videos and Music are added to the libraries."
+          : roomFor(places.find((item) => item.id === place), storage)}
+      </Typography>
       {picking ? (
         <FolderPicker
           title="Save to another folder"

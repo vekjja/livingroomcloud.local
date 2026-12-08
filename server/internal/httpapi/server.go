@@ -28,8 +28,10 @@ import (
 	"livingroom.cloud/server/internal/fsys"
 	"livingroom.cloud/server/internal/music"
 	"livingroom.cloud/server/internal/remote"
+	"livingroom.cloud/server/internal/suggest"
 	"livingroom.cloud/server/internal/system"
 	"livingroom.cloud/server/internal/terminal"
+	"livingroom.cloud/server/internal/tmdb"
 	"livingroom.cloud/server/internal/torrents"
 	"livingroom.cloud/server/internal/tv"
 	"livingroom.cloud/server/internal/update"
@@ -59,7 +61,10 @@ type Server struct {
 	Host   *system.Host
 	Videos *videos.Library
 	// Music is the catalog of the music folder, with its playlists.
-	Music    *music.Library
+	Music *music.Library
+	// Suggest finds what to watch and to play next. It is nil on a device
+	// that is set not to.
+	Suggest  *suggest.Finder
 	Torrents *torrents.Client
 	Updates  *update.Manager
 	// Remote keeps the connection that makes the dashboard reachable from
@@ -81,6 +86,15 @@ type Server struct {
 	// Tests replace it.
 	USBPower func() system.USBPower
 
+	// moves is what is being moved to a USB drive.
+	moves mover
+
+	// writableAt is the drives that could be written to.
+	writableMu sync.Mutex
+	writableAt map[string]bool
+
+	// life ends when the server stops.
+	life        context.Context
 	stop        context.CancelFunc
 	stopped     chan struct{}
 	restart     chan struct{}
@@ -130,13 +144,17 @@ func New(layout Layout) (*Server, error) {
 	if abs, err := filepath.Abs(musicRoot); err == nil {
 		musicRoot = abs
 	}
+	titles := tmdb.New(layout.TMDBToken)
+	if titles == nil {
+		slog.Info("🎨 there is no token for The Movie Database, so new videos get no posters or plots", "setting", "tmdbToken")
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	s := &Server{
 		Config:    store,
 		Files:     roots,
 		Data:      dataAbs,
 		Host:      &system.Host{},
-		Videos:    newVideoLibrary(videoRoot, layout.videoVirtual(), dataAbs, layout),
+		Videos:    newVideoLibrary(videoRoot, layout.videoVirtual(), dataAbs, layout.Database, titles),
 		Music:     music.Open(musicRoot, filepath.Join(dataAbs, "music")),
 		Torrents:  torrents.New(layout.QbitURL, layout.QbitUser, layout.QbitPassword),
 		Terminals: terminal.NewManager(),
@@ -146,11 +164,18 @@ func New(layout Layout) (*Server, error) {
 		PowerOff:  powerOffHost,
 		Disks:     func() []system.Disk { return system.Discover(system.Home()) },
 		USBPower:  system.ReadUSBPower,
+		life:      ctx,
 		stop:      stop,
 		stopped:   make(chan struct{}),
 		restart:   make(chan struct{}),
 	}
 	s.Music.Lookup = layout.MusicLookup
+	if layout.Suggestions {
+		s.Suggest = suggest.Open(filepath.Join(dataAbs, "suggestions.json"))
+		s.Suggest.Watched = s.watchedTitles
+		s.Suggest.Listened = s.Music.Listened
+		s.Suggest.Titles = titles
+	}
 	s.Updates = newUpdates(layout, dataAbs, dash, s.requestRestart)
 	s.Auth = auth.New(func() auth.Passwords {
 		required, admin, downloader, viewer := store.Auth()
@@ -178,6 +203,7 @@ func New(layout Layout) (*Server, error) {
 		// Download folders and video shelves on USB drives.
 		s.Videos.Drives = s.drivePlaces
 	}
+	s.Music.Drives = s.driveMusicDirs
 	s.TV = s.newTV(layout)
 	if s.Torrents != nil && s.Videos != nil {
 		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
@@ -249,7 +275,7 @@ func videoShelf(data string) string {
 	return videosDir
 }
 
-func newVideoLibrary(root, virtual, data string, layout Layout) *videos.Library {
+func newVideoLibrary(root, virtual, data, dsn string, titles *tmdb.Client) *videos.Library {
 	lib := videos.New(root, virtual, filepath.Join(data, "converted"))
 	lib.Shelf = videoShelf(data)
 	// A video stays in the folder it was downloaded into. The shelf holds
@@ -258,11 +284,10 @@ func newVideoLibrary(root, virtual, data string, layout Layout) *videos.Library 
 	// A video a browser cannot play stays as it arrived until a browser
 	// asks for it. LIVINGROOM_CONVERT=always converts each one on arrival.
 	lib.OnDemand = !strings.EqualFold(strings.TrimSpace(os.Getenv("LIVINGROOM_CONVERT")), "always")
-	dsn := layout.Database
 	if dsn == "" {
 		dsn = defaultMovieDSN()
 	}
-	lib.UseServices(dsn, layout.OMDBKey)
+	lib.UseServices(dsn, titles)
 	return lib
 }
 
@@ -309,6 +334,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stream", s.authed(s.stream))
 	mux.HandleFunc("GET /api/audio/info", s.authed(s.audioInfo))
 	s.musicRoutes(mux)
+	s.suggestRoutes(mux)
+	s.moveRoutes(mux)
 	mux.HandleFunc("GET /api/videos", s.authed(s.listVideos))
 	mux.HandleFunc("GET /api/videos/stream", s.authed(s.streamVideo))
 	mux.HandleFunc("GET /api/videos/repackage", s.authed(s.repackageVideo))

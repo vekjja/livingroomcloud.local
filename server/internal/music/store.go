@@ -15,7 +15,7 @@ import (
 )
 
 // What a song's tags and names leave out is asked of the iTunes Search API,
-// as OMDb is asked about videos: the album a loose song is from, and the
+// as The Movie Database is asked about videos: the album a loose song is from, and the
 // cover of an album that has none. It needs no key. Apple asks for about
 // twenty questions a minute at most, so they are asked one at a time, with
 // a pause between them, and every answer is kept.
@@ -83,9 +83,9 @@ var (
 	single = regexp.MustCompile(`(?i)\s+-\s+(single|ep)$`)
 )
 
-// plain is a name as it is compared: without what is in brackets, who else
+// Plain is a name as it is compared: without what is in brackets, who else
 // is on it, capitals, punctuation, or a leading "the".
-func plain(name string) string {
+func Plain(name string) string {
 	name = featuring.ReplaceAllString(bracketed.ReplaceAllString(name, " "), "")
 	name = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), "the ")
 	var out strings.Builder
@@ -102,15 +102,15 @@ func plain(name string) string {
 
 // sameArtist is true for the artist, and for the artist with guests.
 func sameArtist(ours, theirs string) bool {
-	a, b := plain(ours), plain(theirs)
+	a, b := Plain(ours), Plain(theirs)
 	return a != "" && (a == b || strings.HasPrefix(b, a))
 }
 
 // songKey and albumKey name a question, so that it is asked once however
 // many songs want its answer.
-func songKey(artist, title string) string { return "song\x00" + plain(artist) + "\x00" + plain(title) }
+func songKey(artist, title string) string { return "song\x00" + Plain(artist) + "\x00" + Plain(title) }
 func albumKey(artist, album string) string {
-	return "album\x00" + plain(artist) + "\x00" + plain(album)
+	return "album\x00" + Plain(artist) + "\x00" + Plain(album)
 }
 
 // wanted names the question a song has for the store, or "" when it has
@@ -189,7 +189,7 @@ func askStore(ctx context.Context, song Song) (Found, error) {
 	for i := range results {
 		result := &results[i]
 		if loose {
-			if !sameArtist(song.Artist, result.Artist) || plain(result.Track) != plain(song.Title) {
+			if !sameArtist(song.Artist, result.Artist) || Plain(result.Track) != Plain(song.Title) {
 				continue
 			}
 			// The album the song is from is better than a collection of
@@ -198,7 +198,7 @@ func askStore(ctx context.Context, song Song) (Found, error) {
 				best = result
 				break
 			}
-		} else if plain(result.Collection) != plain(song.Album) || !sameArtist(albumBy(song), result.Artist) {
+		} else if Plain(result.Collection) != Plain(song.Album) || !sameArtist(albumBy(song), result.Artist) {
 			continue
 		}
 		if best == nil {

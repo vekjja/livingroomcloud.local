@@ -212,7 +212,11 @@ func (p *Player) restart(ctx context.Context, c *conn) {
 	kept := p.snapshot(ctx, c)
 	p.mu.Lock()
 	p.pending = kept
+	playing := p.media != nil
 	p.mu.Unlock()
+	if playing {
+		p.hush(ctx, c)
+	}
 	_, _ = p.do(ctx, c, "quit")
 }
 

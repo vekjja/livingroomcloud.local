@@ -7,6 +7,7 @@ import DownloadingIcon from "@mui/icons-material/Downloading";
 import FolderOpenIcon from "@mui/icons-material/FolderOpen";
 import LibraryMusicIcon from "@mui/icons-material/LibraryMusic";
 import MovieIcon from "@mui/icons-material/Movie";
+import MusicNoteIcon from "@mui/icons-material/MusicNote";
 import QueryStatsIcon from "@mui/icons-material/QueryStats";
 import SearchIcon from "@mui/icons-material/Search";
 import SettingsIcon from "@mui/icons-material/Settings";
@@ -29,17 +30,24 @@ export const APPS = [
   {
     id: "library",
     title: "Video Library",
-    short: "Library",
+    short: "Videos",
     icon: VideoLibraryIcon,
     module: { type: "videoLibrary", name: "Video Library" },
   },
   {
+    id: "musicPlayer",
+    title: "Music Player",
+    short: "Music Player",
+    icon: MusicNoteIcon,
+    activity: "music",
+    module: { type: "musicPlayer", name: "Music Player" },
+  },
+  {
     id: "music",
-    title: "Music",
+    title: "Music Library",
     short: "Music",
     icon: LibraryMusicIcon,
-    activity: "music",
-    module: { type: "musicPlayer", name: "Music" },
+    module: { type: "musicLibrary", name: "Music Library" },
   },
   { id: "files", title: "Files", short: "Files", icon: FolderOpenIcon, module: { type: "files", name: "Files" } },
   {
@@ -103,6 +111,13 @@ export function appFor(type, info) {
   return APPS.find((app) => app.module.type === type && (app.module.info == null || info == null || app.module.info === info)) || null;
 }
 
-// Apps that keep going out of sight: a song or a film carries on while
-// another app is in front, so on a phone these are kept, not closed.
-export const KEEPS_PLAYING = new Set(["musicPlayer", "moviePlayer"]);
+/**
+ * The two players, and the library each plays from. One of them has something
+ * on at a time. On a phone they are one tab, and lie over the app they were
+ * opened from.
+ */
+export const PLAYERS = { moviePlayer: "videoLibrary", musicPlayer: "musicLibrary" };
+
+// What a phone keeps while another app is in front. The film carries on, and a
+// library is where it was left. The music is not in its player's hands.
+export const KEPT_ON_PHONE = new Set(["moviePlayer", "videoLibrary", "musicLibrary"]);

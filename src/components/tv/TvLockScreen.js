@@ -1,5 +1,6 @@
 /**
- * The TV's remote on a phone's lock screen.
+ * The TV's remote on a phone's lock screen, and on a computer in the window it
+ * was popped out to.
  *
  * While the TV plays and nothing plays in this browser, the phone's own
  * media controls show what is on the TV, and their buttons steer it: on the
@@ -8,13 +9,14 @@
  *
  * A phone shows those controls only for a page that is playing something,
  * so the page plays a sound with nothing in it for as long as the TV plays.
- * That is also why this is for phones and tablets only: on a computer the
- * same sound would take the media keys away from whatever else is playing.
+ * That is also why a computer only has this while the remote is popped out: the
+ * same sound takes the media keys away from whatever else is playing. The
+ * buttons on that window come from the same place as those keys.
  */
 
 import { useEffect, useRef } from "react";
 import { tvSession } from "../modules/movie/mediaSession";
-import { onTvPress, tvControl, useTvStatus } from "../../utils/tv";
+import { onTvPress, remoteOut, tvControl, useTvStatus } from "../../utils/tv";
 import { playQuietSound, unlockQuietSound } from "./quietSound";
 import { useTvMedia } from "./tvMedia";
 
@@ -37,7 +39,8 @@ export default function TvLockScreen({ localPlaying }) {
   const phone = useRef(handheld()).current;
 
   const onTv = Boolean(status?.available && status.kind);
-  const active = phone && onTv && !localPlaying;
+  const poppedOut = remoteOut.use();
+  const active = (phone || poppedOut) && onTv && !localPlaying;
   const paused = Boolean(status?.paused);
   const duration = Number(status?.duration) || 0;
   const position = Number(status?.position) || 0;

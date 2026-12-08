@@ -39,6 +39,9 @@ type Song struct {
 	// the artist's, for a song the store was asked about.
 	Link       string `json:"link,omitempty"`
 	ArtistLink string `json:"artistLink,omitempty"`
+	// Was is the path the song had before it was moved to a drive, for a
+	// dashboard that still has it in its queue.
+	Was string `json:"was,omitempty"`
 }
 
 // Types are the kinds of file that count as songs.

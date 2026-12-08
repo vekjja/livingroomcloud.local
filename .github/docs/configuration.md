@@ -9,7 +9,7 @@ use another file. Every setting is optional.
   "listen": ":8080",
   "music": "~/Music",
   "videos": "~/Videos",
-  "omdbKey": ""
+  "tmdbToken": ""
 }
 ```
 
@@ -22,8 +22,9 @@ use another file. Every setting is optional.
 | `dashboard` | `~/Dashboard`, or `build/` in a checkout | Folder holding the built dashboard. |
 | `log` | `livingroom.log` in the data folder | Log file. |
 | `database` | the local `livingroomcloud` database | PostgreSQL connection string for the library catalog. |
-| `omdbKey` | none | OMDb API key for posters and descriptions. |
+| `tmdbToken` | none | Read access token of an account at [The Movie Database](https://www.themoviedb.org/settings/api), which posters, plots, ratings, and the suggestions for films and shows come from. It is free for use at home. Provisioning takes it from `tmdb_token` under `secrets` in [`host_vars`](../../ansible/playbooks/host_vars/livingroomcloud.yml), which is encrypted with Ansible Vault. |
 | `musicLookup` | `true` | Ask the iTunes Search API for the albums and covers that songs do not say themselves. `false` keeps the names of your music on the device. |
+| `suggestions` | `true` | Ask The Movie Database and Deezer what is like the things you watch and play. `false` keeps those names on the device. See [Suggestions](suggestions.md). |
 | `qbitUrl`, `qbitUser`, `qbitPassword` | none | Where qBittorrent's WebUI is and how to sign in. |
 | `updateRepo` | `vekjja/livingroomcloud.local` | GitHub repository releases come from, as `owner/name`. Provisioning sets it from `update_repo` in [`group_vars/all.yml`](../../ansible/playbooks/group_vars/all.yml), which [system upgrades](updates.md#system-upgrades) use as well. |
 | `updateToken` | none | GitHub token with read access. Needed only for a private repository. System upgrades need a public one. |

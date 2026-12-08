@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -35,6 +36,23 @@ type fakeMPV struct {
 	stayDown bool
 	// spawns counts the times it has been started again since.
 	spawns int
+	// cut is the files that were taken off while they were heard, and not
+	// paused first.
+	cut []string
+}
+
+// takeOff notes whether the file that goes away was still heard.
+func (f *fakeMPV) takeOff() {
+	if file := f.current(); file != "" && f.props["pause"] != true {
+		f.cut = append(f.cut, file)
+	}
+}
+
+// heardUntilCut reports whether a file was cut off.
+func (f *fakeMPV) heardUntilCut(file string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Contains(f.cut, file)
 }
 
 // freshProps is what mpv starts with.
@@ -287,6 +305,7 @@ func (f *fakeMPV) run(nc net.Conn, args []any) (any, string) {
 			f.change("playlist-count", float64(len(f.playlist)))
 			break
 		}
+		f.takeOff()
 		if f.current() != "" {
 			f.emit(map[string]any{"event": "end-file", "reason": "stop"})
 		}
@@ -328,12 +347,14 @@ func (f *fakeMPV) run(nc net.Conn, args []any) (any, string) {
 		}
 		f.props["time-pos"] = args[1]
 	case "stop":
+		f.takeOff()
 		if f.current() != "" {
 			f.emit(map[string]any{"event": "end-file", "reason": "stop"})
 		}
 		f.open(-1)
 	case "quit":
 		f.quits++
+		f.takeOff()
 		go f.respawn()
 	case "vf":
 		f.props["vf"] = text(2)

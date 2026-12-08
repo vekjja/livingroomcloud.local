@@ -38,6 +38,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"livingroom.cloud/server/internal/carry"
+	"livingroom.cloud/server/internal/tmdb"
 )
 
 const (
@@ -153,12 +156,18 @@ type Item struct {
 	// Resume is the saved watch position in seconds. Nil means this response
 	// did not look it up, so the player asks on its own.
 	Resume *int `json:"resume,omitempty"`
-	// WatchedAt is when the resume point was last saved, in Unix
-	// milliseconds. Zero or absent means it has not been watched.
+	// WatchedAt is when it was last watched, in Unix milliseconds: when the
+	// resume point was saved, or the end was reached. Zero or absent means it
+	// has not been.
 	WatchedAt int64 `json:"watchedAt,omitempty"`
 	// Watched says the video was watched to its end at some time. It has no
 	// resume point then, unless it was started again since.
 	Watched bool `json:"watched,omitempty"`
+	// OnDrive says the video is on a USB drive and not on the device.
+	OnDrive bool `json:"onDrive,omitempty"`
+	// Show is what is known about the show. It is on the first episode of
+	// each show only, to keep the list short.
+	Show *ShowInfo `json:"show,omitempty"`
 }
 
 type entry struct {
@@ -173,13 +182,17 @@ type entry struct {
 	legacy      string
 	moveOnly    bool
 	info        MovieInfo
-	probe       probe
-	started     time.Time
-	proc        *os.Process
-	limit       *cpuLimit
-	part        string
-	held        bool
-	waiting     bool
+	// show is what is known about the show an episode is of, and lookedUp
+	// when all that is known was asked for.
+	show     ShowInfo
+	lookedUp time.Time
+	probe    probe
+	started  time.Time
+	proc     *os.Process
+	limit    *cpuLimit
+	part     string
+	held     bool
+	waiting  bool
 	// hardware: the running encode uses the encoder chip.
 	// software: the chip failed on this video, so it is not tried again.
 	hardware  bool
@@ -220,8 +233,12 @@ type Library struct {
 	// Those files are moved into the library instead of converting again.
 	Cache   string
 	Catalog Catalog
-	// Find asks OMDb for the title and poster. Nil skips the lookup.
-	Find Lookup
+	// Find asks for the title, the plot and the poster, FindNumber for a film
+	// whose number at IMDb is known, and Seasons for the posters of a show's
+	// seasons. Nil skips the lookup.
+	Find       Lookup
+	FindNumber func(ctx context.Context, number string) (MovieInfo, bool)
+	Seasons    SeasonArt
 	// Settle is how long a file's size and modified time must stay the same
 	// before it counts as fully copied or downloaded.
 	Settle time.Duration
@@ -250,10 +267,15 @@ type Library struct {
 	placesMu sync.Mutex
 	places   Places
 
-	mu          sync.Mutex
-	entries     map[string]*entry
-	wake        chan struct{}
-	posterTried map[string]bool
+	// scanning is held by a scan, and by whoever puts a file in another
+	// place than a scan would look for it.
+	scanning sync.Mutex
+
+	mu      sync.Mutex
+	entries map[string]*entry
+	wake    chan struct{}
+	// tried is what was asked for or made without a result, and when.
+	tried map[string]time.Time
 	// life is Run's context. Work that outlasts one request stops with it.
 	life         context.Context
 	tracksPruned time.Time
@@ -265,13 +287,14 @@ type Library struct {
 	notes map[string]string
 }
 
-// UseServices connects the movie catalog and OMDb when the values are set.
-func (l *Library) UseServices(dsn, omdbKey string) {
+// UseServices connects the movie catalog and The Movie Database. Either can
+// be left out.
+func (l *Library) UseServices(dsn string, db *tmdb.Client) {
 	if dsn != "" {
 		l.Catalog = &Postgres{DSN: dsn}
 	}
-	if omdbKey != "" {
-		l.Find = omdbLookup(omdbKey)
+	if db != nil {
+		l.Find, l.FindNumber, l.Seasons = lookupIn(db), numberIn(db), seasonArtIn(db)
 	}
 }
 
@@ -334,13 +357,21 @@ type art struct {
 func (l *Library) Items() []Item {
 	l.mu.Lock()
 	items := make([]Item, 0, len(l.entries))
+	about, asked := map[string]*ShowInfo{}, map[string]time.Time{}
+	places := l.currentPlaces()
 	for _, e := range l.entries {
 		item := e.Item
 		// With OnDemand nothing is converted unless it is asked for, and a
 		// conversion that was asked for and failed leaves its video ready.
 		// So a failed video there is one that could not be filed.
 		item.Filing = e.moveOnly || (l.OnDemand && e.Status == Failed)
+		item.OnDrive = places.onDrive(e.full)
 		items = append(items, item)
+		// One that was asked about later knows better.
+		if e.Season > 0 && e.show != (ShowInfo{}) && (about[e.Title] == nil || e.lookedUp.After(asked[e.Title])) {
+			show := e.show
+			about[e.Title], asked[e.Title] = &show, e.lookedUp
+		}
 	}
 	l.mu.Unlock()
 
@@ -384,6 +415,12 @@ func (l *Library) Items() []Item {
 	// The same library must list in the same order every time. The dashboard
 	// compares one answer with the next, and Next and Previous follow it.
 	sort.Sort(&byPath{items: items, lower: lowerPaths(items)})
+	for i := range items {
+		if item := &items[i]; item.Season > 0 && about[item.Title] != nil {
+			item.Show = about[item.Title]
+			delete(about, item.Title)
+		}
+	}
 	return items
 }
 
@@ -750,11 +787,8 @@ func (l *Library) retitleCovers(oldTitle, newTitle string) {
 func (l *Library) clearArtTried(title string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.posterTried == nil {
-		return
-	}
-	delete(l.posterTried, "show:"+strings.ToLower(title))
-	delete(l.posterTried, "seasons:"+strings.ToLower(title))
+	delete(l.tried, "show:"+strings.ToLower(title))
+	delete(l.tried, "seasons:"+strings.ToLower(title))
 }
 
 // Rename changes the title shown in the library and the file name on disk.
@@ -858,11 +892,8 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 		return "", fs.ErrNotExist
 	}
 	full, original := e.full, e.original
-	rec := Record{
-		Path: e.Path, Title: rel.Title, Year: rel.Year,
-		Season: e.Season, Episode: e.Episode, EpisodeTo: e.EpisodeTo, EpisodeTitle: rel.EpisodeTitle,
-		IMDbID: e.IMDbID, Rating: e.Rating, Poster: e.Poster, Plot: e.Plot, Genre: e.Genre, Runtime: e.Runtime,
-	}
+	rec := e.record(e.Path)
+	rec.Title, rec.Year, rec.EpisodeTitle = rel.Title, rel.Year, rel.EpisodeTitle
 	l.mu.Unlock()
 
 	ext := filepath.Ext(full)
@@ -884,21 +915,7 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 	}
 	next := l.virtualOf(dest)
 	if info != nil {
-		if info.IMDbID != "" {
-			rec.IMDbID = info.IMDbID
-		}
-		if info.Rating != "" {
-			rec.Rating = info.Rating
-		}
-		if info.Plot != "" {
-			rec.Plot = info.Plot
-		}
-		if info.Genre != "" {
-			rec.Genre = info.Genre
-		}
-		if info.Runtime != "" {
-			rec.Runtime = info.Runtime
-		}
+		rec.take(*info)
 		if info.EpisodeTitle != "" && rel.Season > 0 {
 			rec.EpisodeTitle = info.EpisodeTitle
 		}
@@ -936,13 +953,11 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 	current.setOriginal(original)
 	current.Name = filepath.Base(dest)
 	current.applyRelease(rel)
-	current.IMDbID, current.Rating, current.Plot = rec.IMDbID, rec.Rating, rec.Plot
-	current.Genre, current.Runtime, current.Poster = rec.Genre, rec.Runtime, rec.Poster
+	current.describe(rec)
+	current.Poster = rec.Poster
 	l.entries[next] = current
-	if l.posterTried != nil {
-		delete(l.posterTried, "meta:"+virtual)
-		delete(l.posterTried, "meta:"+next)
-	}
+	delete(l.tried, "meta:"+virtual)
+	delete(l.tried, "meta:"+next)
 	l.mu.Unlock()
 
 	if l.Catalog != nil {
@@ -1477,7 +1492,11 @@ func (l *Library) Run(ctx context.Context) {
 		}
 		// What was just filed or converted changes which videos are waiting.
 		l.saveNotes()
-		l.catalogOne(ctx)
+		for range lookupsInARow {
+			if !l.catalogOne(ctx) {
+				break
+			}
+		}
 		l.saveNextPoster(ctx)
 		l.fixOnePoster(ctx)
 		l.saveOneSeasonArt(ctx)
@@ -1535,7 +1554,7 @@ func (l *Library) sweepParts(root string) {
 			return nil
 		}
 		name := d.Name()
-		if strings.HasPrefix(name, ".") && (strings.HasSuffix(name, ".mp4.part") || strings.HasSuffix(name, ".part.jpg")) {
+		if strings.HasPrefix(name, ".") && (strings.HasSuffix(name, ".mp4.part") || strings.HasSuffix(name, ".part.jpg")) || carry.Leftover(path) {
 			if err := os.Remove(path); err == nil {
 				slog.Info("🧹 removed unfinished file", "file", path)
 			}
@@ -1550,6 +1569,8 @@ func (l *Library) scan(ctx context.Context) {
 		size                 int64
 		mod                  time.Time
 	}
+	l.scanning.Lock()
+	defer l.scanning.Unlock()
 	var files []found
 	var leftovers []string
 	l.refreshPlaces()
@@ -1840,34 +1861,35 @@ func (l *Library) applyCatalog(ctx context.Context) {
 		if rec.Runtime != "" {
 			e.Runtime = rec.Runtime
 		}
+		e.show, e.lookedUp = rec.Show, rec.LookedUp
 		if rec.Poster != "" && (e.Poster == "" || sharedPoster(e.Poster) && !sharedPoster(rec.Poster)) {
 			e.Poster = rec.Poster
 		}
 	}
 }
 
-// catalogOne asks OMDb about one ready video that is not in Postgres yet and
-// saves the result. One video per pass keeps a slow lookup from holding up
-// conversion.
-func (l *Library) catalogOne(ctx context.Context) {
+// catalogOne looks up one ready video that is not in Postgres yet and saves
+// the result. One video at a time keeps a slow lookup from holding up
+// conversion. It answers whether there may be more to do.
+func (l *Library) catalogOne(ctx context.Context) bool {
 	if l.Catalog == nil || ctx.Err() != nil {
-		return
+		return false
 	}
 	rows, err := l.Catalog.Load(ctx)
 	if err != nil {
 		slog.Warn("🗄️ could not read the movie catalog", "err", err)
-		return
+		return false
 	}
 	if l.repairParsedRelease(ctx, rows) {
-		return
+		return true
 	}
 	if l.Find == nil {
-		return
+		return false
 	}
 	l.mu.Lock()
 	var pick *entry
 	for _, e := range l.entries {
-		if e.Status != Ready {
+		if e.Status != Ready || l.wasTried("look:"+e.Path) {
 			continue
 		}
 		if _, ok := rows[e.Path]; ok {
@@ -1881,14 +1903,16 @@ func (l *Library) catalogOne(ctx context.Context) {
 	}
 	l.mu.Unlock()
 	if pick == nil {
-		l.fillOneRating(ctx, rows)
-		return
+		return l.fillOneRating(ctx, rows)
 	}
-	l.identify(ctx, pick)
+	l.markTried("look:" + pick.Path)
+	rel := l.identify(ctx, pick)
 	if pick.info.Title == "" && pick.IMDbID == "" {
-		return
+		return true
 	}
+	l.joinShow(pick, pick.show.IMDbID, &rel)
 	l.remember(ctx, pick)
+	return true
 }
 
 // repairParsedRelease renames one ready video whose file is an episode but
@@ -1897,7 +1921,7 @@ func (l *Library) repairParsedRelease(ctx context.Context, rows map[string]Recor
 	l.mu.Lock()
 	var pick *entry
 	for _, e := range l.entries {
-		if e.Status != Ready || e.full == "" || l.posterTried["name:"+e.Path] {
+		if e.Status != Ready || e.full == "" || l.wasTried("name:"+e.Path) {
 			continue
 		}
 		row, ok := rows[e.Path]
@@ -1915,7 +1939,7 @@ func (l *Library) repairParsedRelease(ctx context.Context, rows map[string]Recor
 	if pick == nil {
 		return false
 	}
-	l.markPosterTried("name:" + pick.Path)
+	l.markTried("name:" + pick.Path)
 	rel := l.identify(ctx, pick)
 	var info *MovieInfo
 	if pick.info.Title != "" || pick.info.IMDbID != "" {
@@ -1927,32 +1951,31 @@ func (l *Library) repairParsedRelease(ctx context.Context, rows map[string]Recor
 	return true
 }
 
-// fillOneRating stores the plot, IMDb page, and movie poster for one ready
-// video the catalog already has without them. A move into the library skips
-// transcoding, and a miss on the raw release name used to leave that row
-// empty. One lookup per pass stays out of the way of conversion.
-func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
+// fillOneRating looks up one ready video the catalog already has: one whose
+// plot, rating or IMDb page is missing, a film without a poster, or one that
+// was last asked about long ago. It answers whether there was one.
+func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) bool {
 	if l.Find == nil || len(rows) == 0 {
-		return
+		return false
 	}
-	// A video is picked when its row is missing something, or when it is a
-	// film without a poster of its own. The first is known from the row. The
-	// second means looking at a file, which waits until the lock is let go.
+	// Whether a video is due is known from its row. Whether a film has a
+	// poster means looking at a file, which waits until the lock is let go.
 	type film struct {
 		e   *entry
 		row Record
 		art string
 	}
 	var films []film
+	now := time.Now()
 	l.mu.Lock()
 	var pick *entry
 	var rec Record
 	for _, e := range l.entries {
 		row, ok := rows[e.Path]
-		if !ok || e.Status != Ready || e.Title == "" || l.posterTried["meta:"+e.Path] {
+		if !ok || e.Status != Ready || e.Title == "" || l.wasTried("meta:"+e.Path) {
 			continue
 		}
-		if row.Rating == "" || row.Plot == "" || row.IMDbID == "" {
+		if row.due(now) {
 			pick, rec = e, row
 			break
 		}
@@ -1970,9 +1993,9 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 		}
 	}
 	if pick == nil {
-		return
+		return false
 	}
-	l.markPosterTried("meta:" + pick.Path)
+	l.markTried("meta:" + pick.Path)
 	title, year := cleanTitle(pick.Title)
 	if title == "" {
 		title = pick.Title
@@ -1987,39 +2010,35 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 			episode = pick.Episode
 		}
 	}
-	info, ok := l.Find(ctx, title, year, season, episode)
+	var info MovieInfo
+	ok := false
+	if season == 0 && rec.IMDbID != "" && l.FindNumber != nil {
+		info, ok = l.FindNumber(ctx, rec.IMDbID)
+	}
 	if !ok {
-		return
+		info, ok = l.Find(ctx, title, year, season, episode)
 	}
-	if info.Title != "" {
-		rec.Title = info.Title
+	if !ok {
+		return true
 	}
-	if info.Year > 0 {
-		rec.Year = info.Year
+	// A video that only was due again keeps its name: somebody may have
+	// given it that name here.
+	if rec.missing() {
+		if info.Title != "" {
+			rel := release{Title: info.Title, Season: pick.Season}
+			l.joinShow(pick, info.Show.IMDbID, &rel)
+			rec.Title = rel.Title
+		}
+		if info.Year > 0 {
+			rec.Year = info.Year
+		}
+		if info.EpisodeTitle != "" && pick.Season > 0 {
+			rec.EpisodeTitle = info.EpisodeTitle
+		}
 	}
-	if info.EpisodeTitle != "" && pick.Season > 0 {
-		rec.EpisodeTitle = info.EpisodeTitle
-	}
-	if info.Rating != "" {
-		rec.Rating = info.Rating
-	} else if rec.Rating == "" {
-		rec.Rating = "N/A"
-	}
-	if info.Plot != "" {
-		rec.Plot = info.Plot
-	}
-	if info.IMDbID != "" {
-		rec.IMDbID = info.IMDbID
-	}
-	if info.Genre != "" {
-		rec.Genre = info.Genre
-	}
-	if info.Runtime != "" {
-		rec.Runtime = info.Runtime
-	}
+	rec.take(info)
 	poster := ""
-	if pick.Season == 0 && info.Poster != "" {
-		art := posterBeside(pick.full)
+	if art := posterBeside(pick.full); pick.Season == 0 && info.Poster != "" && (!fileExists(art) || wideImage(art)) {
 		if err := downloadPoster(ctx, info.Poster, art); err != nil {
 			slog.Warn("🎨 could not download the poster", "title", title, "err", err)
 		} else {
@@ -2029,33 +2048,18 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) {
 		}
 	}
 	if err := l.Catalog.Save(ctx, rec); err != nil {
-		return
+		return true
 	}
 	l.mu.Lock()
 	if current, ok := l.entries[pick.Path]; ok {
-		current.Title = rec.Title
-		current.Year = rec.Year
-		current.Rating = rec.Rating
-		if rec.EpisodeTitle != "" {
-			current.EpisodeTitle = rec.EpisodeTitle
-		}
-		if rec.Plot != "" {
-			current.Plot = rec.Plot
-		}
-		if rec.IMDbID != "" {
-			current.IMDbID = rec.IMDbID
-		}
-		if rec.Genre != "" {
-			current.Genre = rec.Genre
-		}
-		if rec.Runtime != "" {
-			current.Runtime = rec.Runtime
-		}
+		current.Title, current.Year, current.EpisodeTitle = rec.Title, rec.Year, rec.EpisodeTitle
+		current.describe(rec)
 		if poster != "" {
 			current.Poster = poster
 		}
 	}
 	l.mu.Unlock()
+	return true
 }
 
 // fixOnePoster gives each episode its own frame when several videos are showing
@@ -2103,19 +2107,19 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 		if video.season > 0 {
 			cover = l.showCoverPath(video.title)
 		}
-		// A unique file can still be the series poster: OMDb often serves that
-		// art from a different address, so the bytes do not match the cover.
+		// A unique file can still be the series poster: that art is often served
+		// from a different address, so the bytes do not match the cover.
 		if sum != "" && shared[sum] < 2 && !folderArt[sum] && !samePicture(dest, cover) {
 			continue
 		}
 		l.mu.Lock()
-		tried := l.posterTried[video.path]
+		tried := l.wasTried(video.path)
 		l.mu.Unlock()
 		if tried {
 			continue
 		}
 		if err := captureFrame(ctx, video.full, dest, cover); err != nil {
-			l.markPosterTried(video.path)
+			l.markTried(video.path)
 			slog.Warn("🎨 could not capture a thumbnail", "path", video.path, "err", err)
 			continue
 		}
@@ -2150,7 +2154,7 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 		}
 		key := "show:" + strings.ToLower(video.title)
 		l.mu.Lock()
-		tried := l.posterTried[key]
+		tried := l.wasTried(key)
 		l.mu.Unlock()
 		if tried {
 			continue
@@ -2161,14 +2165,14 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 			poster = info.Poster
 		}
 		if !ok || poster == "" {
-			l.markPosterTried(key)
+			l.markTried(key)
 			continue
 		}
 		if err := downloadPoster(ctx, poster, cover); err != nil {
 			slog.Warn("🎨 could not download the show poster", "title", video.title, "err", err)
 			continue
 		}
-		l.markPosterTried(key)
+		l.markTried(key)
 		slog.Info("🎨 poster saved", "path", l.showPosterVirtual(video.title))
 	}
 }
@@ -2192,7 +2196,7 @@ func (l *Library) scanShelf() {
 // another shelf keeps that video.
 func (l *Library) scanOneShelf(shelf string, notes map[string]note, originals shelfPairs) {
 	_ = filepath.WalkDir(shelf, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !extensions[strings.ToLower(filepath.Ext(path))] {
+		if err != nil || d.IsDir() || !isVideo(d.Name()) {
 			return nil
 		}
 		// The file a video arrived as, kept beside its MP4, is that video's
@@ -2368,6 +2372,7 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 	}
 	if e.proc == nil && !e.asked {
 		rel := l.identify(ctx, e)
+		l.joinShow(e, e.show.IMDbID, &rel)
 		if l.wasRemoved(e) {
 			return
 		}
@@ -2587,7 +2592,7 @@ func releaseOf(full string) release {
 	return parent
 }
 
-// identify asks OMDb and copies the result onto the video. The returned
+// identify asks about a video and copies the result onto it. The returned
 // release is what the saved file is named from. A series lookup keeps the
 // show title; a single episode also gets its episode title.
 func (l *Library) identify(ctx context.Context, e *entry) release {
@@ -2618,6 +2623,7 @@ func (l *Library) identify(ctx context.Context, e *entry) release {
 				rel.EpisodeTitle = info.EpisodeTitle
 			}
 			e.IMDbID, e.Rating, e.Plot, e.Genre, e.Runtime = info.IMDbID, info.Rating, info.Plot, info.Genre, info.Runtime
+			e.show, e.lookedUp = info.Show, time.Now()
 			slog.Info("🎨 found the movie", "title", info.Title, "year", info.Year, "imdb", info.IMDbID)
 		}
 	}
@@ -2640,7 +2646,7 @@ func (l *Library) remember(ctx context.Context, e *entry) {
 		file = e.full
 	}
 	if e.Season > 0 {
-		l.ensureSeasonArt(ctx, e.Title, []int{e.Season})
+		l.ensureSeasonArt(ctx, e.Title, e.Year, []int{e.Season})
 	}
 	if e.Season > 0 && e.info.ShowPoster != "" {
 		if cover := l.showCoverPath(e.Title); cover != "" {
@@ -2680,11 +2686,7 @@ func (l *Library) remember(ctx context.Context, e *entry) {
 	if l.Catalog == nil {
 		return
 	}
-	if err := l.Catalog.Save(ctx, Record{
-		Path: l.virtualOf(file), Title: e.Title, Year: e.Year,
-		Season: e.Season, Episode: e.Episode, EpisodeTo: e.EpisodeTo, EpisodeTitle: e.EpisodeTitle,
-		IMDbID: e.IMDbID, Rating: e.Rating, Poster: e.Poster, Plot: e.Plot, Genre: e.Genre, Runtime: e.Runtime,
-	}); err != nil {
+	if err := l.Catalog.Save(ctx, e.record(l.virtualOf(file))); err != nil {
 		slog.Warn("🗄️ movie was saved on disk but not in the catalog", "path", file, "err", err)
 	}
 }
@@ -2723,13 +2725,20 @@ func (l *Library) removeDownload(original string) {
 	}
 }
 
+// isVideo reports whether a file with this name is a video. A hidden one is
+// not: on a drive that was in a Mac, every "Film.mp4" has a "._Film.mp4" beside
+// it that only holds what the Mac noted about it.
+func isVideo(name string) bool {
+	return extensions[strings.ToLower(filepath.Ext(name))] && !strings.HasPrefix(name, ".")
+}
+
 func directoryHasVideo(dir string) bool {
 	found := false
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
-		if extensions[strings.ToLower(filepath.Ext(path))] && !isSample(d.Name()) {
+		if isVideo(d.Name()) && !isSample(d.Name()) {
 			found = true
 			return fs.SkipAll
 		}
@@ -2866,7 +2875,7 @@ func (l *Library) saveOneShowPoster(ctx context.Context) bool {
 		}
 		looked[e.Title] = true
 		key := "show:" + strings.ToLower(e.Title)
-		if l.posterTried[key] || !l.coverMissing(l.showCoverPath(e.Title)) {
+		if l.wasTried(key) || !l.coverMissing(l.showCoverPath(e.Title)) {
 			continue
 		}
 		pick = e
@@ -2884,14 +2893,14 @@ func (l *Library) saveOneShowPoster(ctx context.Context) bool {
 	}
 	cover := l.showCoverPath(pick.Title)
 	if !ok || poster == "" || cover == "" {
-		l.markPosterTried(key)
+		l.markTried(key)
 		return true
 	}
 	if err := downloadPoster(ctx, poster, cover); err != nil {
 		slog.Warn("🎨 could not download the show poster", "title", pick.Title, "err", err)
 		return true
 	}
-	l.markPosterTried(key)
+	l.markTried(key)
 	slog.Info("🎨 poster saved", "path", l.showPosterVirtual(pick.Title))
 	return true
 }
@@ -2907,7 +2916,7 @@ func (l *Library) saveOneEpisodePoster(ctx context.Context) {
 		if e.Status != Ready || e.Season <= 0 || e.Episode <= 0 || e.Title == "" || e.full == "" {
 			continue
 		}
-		if !l.posterTried["eposter:"+e.Path] {
+		if !l.wasTried("eposter:" + e.Path) {
 			episodes = append(episodes, episode{e, posterBeside(e.full)})
 		}
 	}
@@ -2927,7 +2936,7 @@ func (l *Library) saveOneEpisodePoster(ctx context.Context) {
 	key := "eposter:" + pick.Path
 	info, ok := l.Find(ctx, pick.Title, pick.Year, pick.Season, pick.Episode)
 	if !ok || info.Poster == "" {
-		l.markPosterTried(key)
+		l.markTried(key)
 		return
 	}
 	art := posterBeside(pick.full)
@@ -2941,7 +2950,7 @@ func (l *Library) saveOneEpisodePoster(ctx context.Context) {
 		current.Poster = virtual
 	}
 	l.mu.Unlock()
-	l.markPosterTried(key)
+	l.markTried(key)
 	slog.Info("🎨 poster saved", "path", virtual)
 }
 
@@ -2963,7 +2972,7 @@ func (l *Library) storeSeriesArt(ctx context.Context, video string, rel release,
 	if force {
 		l.clearArtTried(rel.Title)
 	}
-	l.ensureSeasonArt(ctx, rel.Title, []int{rel.Season})
+	l.ensureSeasonArt(ctx, rel.Title, rel.Year, []int{rel.Season})
 	if info.Poster == "" {
 		return
 	}
@@ -3004,19 +3013,20 @@ func (l *Library) saveOneSeasonArt(ctx context.Context) {
 		return
 	}
 	l.mu.Lock()
-	seasons := map[string][]int{}
+	seasons, years := map[string][]int{}, map[string]int{}
 	var title string
 	for _, e := range l.entries {
 		if e.Status != Ready || e.Season <= 0 || e.Title == "" {
 			continue
 		}
+		years[e.Title] = max(years[e.Title], e.Year)
 		// One entry for each season, not one for each episode in it.
 		if !slices.Contains(seasons[e.Title], e.Season) {
 			seasons[e.Title] = append(seasons[e.Title], e.Season)
 		}
 	}
 	for name, list := range seasons {
-		if l.posterTried["seasons:"+strings.ToLower(name)] {
+		if l.wasTried("seasons:" + strings.ToLower(name)) {
 			continue
 		}
 		missing := false
@@ -3037,12 +3047,12 @@ func (l *Library) saveOneSeasonArt(ctx context.Context) {
 	if title == "" {
 		return
 	}
-	l.ensureSeasonArt(ctx, title, seasons[title])
+	l.ensureSeasonArt(ctx, title, years[title], seasons[title])
 }
 
-func (l *Library) ensureSeasonArt(ctx context.Context, title string, seasons []int) {
+func (l *Library) ensureSeasonArt(ctx context.Context, title string, year int, seasons []int) {
 	title = strings.TrimSpace(title)
-	if title == "" || l.Shelf == "" {
+	if title == "" || l.Shelf == "" || l.Seasons == nil {
 		return
 	}
 	var need []int
@@ -3064,16 +3074,16 @@ func (l *Library) ensureSeasonArt(ctx context.Context, title string, seasons []i
 	}
 	key := "seasons:" + strings.ToLower(title)
 	l.mu.Lock()
-	tried := l.posterTried[key]
+	tried := l.wasTried(key)
 	l.mu.Unlock()
 	if tried {
 		return
 	}
-	images, ok := seasonImages(ctx, title)
+	images, ok := l.Seasons(ctx, title, year)
 	if !ok {
 		return
 	}
-	l.markPosterTried(key)
+	l.markTried(key)
 	for _, season := range need {
 		picture := images[season]
 		if picture == "" {
@@ -3109,15 +3119,6 @@ func (l *Library) imageStamp(virtual string) int64 {
 	// Milliseconds, so a picture replaced right after it was saved still
 	// gets a new one.
 	return info.ModTime().UnixMilli()
-}
-
-func (l *Library) markPosterTried(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.posterTried == nil {
-		l.posterTried = map[string]bool{}
-	}
-	l.posterTried[key] = true
 }
 
 func coverFileName(title string) string {
@@ -3224,7 +3225,7 @@ func (l *Library) sharesFolder(video string) bool {
 		if entry.IsDir() {
 			continue
 		}
-		if extensions[strings.ToLower(filepath.Ext(entry.Name()))] {
+		if isVideo(entry.Name()) {
 			count++
 			if count > 1 {
 				return true

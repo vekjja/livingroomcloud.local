@@ -80,7 +80,7 @@ export function mediaDescription(file) {
   return { title: dotted(code, file.episodeTitle), subtitle: title, album: `Season ${Number(file.season)}`, artwork };
 }
 
-// Lengths, in seconds. The total is the probed duration, else OMDb's "30 min".
+// Lengths, in seconds. The total is the probed duration, else the "30 min" it was looked up with.
 function totalSeconds(file) {
   const duration = Number(file?.duration) || 0;
   if (duration > 0) return duration;
@@ -177,7 +177,9 @@ function makeShow(title, files) {
     seasons.get(season).push(file);
   });
   const first = (value) => episodes.map(value).find(Boolean) || "";
-  const about = episodes.find((file) => shownRating(file) || file.genre || Number(file.year) > 0) || episodes[0];
+  // An episode has a rating and a page at IMDb of its own. What is known about
+  // the show is on one of them.
+  const about = first((file) => file.show) || {};
   return {
     kind: "show",
     key: `show:${title}`,
@@ -188,8 +190,9 @@ function makeShow(title, files) {
     art: first(coverArt) || first(seasonArt) || first(ownArt),
     year: Number(first((file) => Number(file.year) > 0 && file.year)) || 0,
     rating: shownRating(about),
-    genre: String(about.genre || "").trim(),
+    genre: String(first((file) => file.genre)).trim(),
     imdbId: about.imdbId || "",
+    plot: about.plot || "",
     // The episode it was left at.
     current: episodes.filter(resumeSeconds).sort(byLastWatched)[0] || null,
   };

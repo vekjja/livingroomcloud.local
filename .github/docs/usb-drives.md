@@ -6,19 +6,48 @@ drives work. On FAT, exFAT, and NTFS the server's account owns everything; a
 new, empty Linux-formatted drive is handed to that account. The EFI partition
 a Mac or a PC puts on a drive is not mounted.
 
-## Downloads and videos on a drive
+## Videos and music on a drive
 
-**Settings › Storage** lists the drives and picks one for downloads. Videos
-stay in the folder they were downloaded to, and the library lists them from
-there. On a drive everything goes in a `Living Room Cloud` folder, with
-`Downloads` in it, and the rest of the drive is left alone. A `Videos` folder
-beside it holds what an earlier version saved there.
+**Settings › Storage** lists the drives and picks one for videos and one for
+music. Until a place for music is picked, it goes where videos go. Everything
+stays in the folder it was downloaded to, and the libraries list it from there.
+On a drive it all goes in a `Living Room Cloud` folder, with `Downloads` for
+videos and `Music` in it, and the rest of the drive is left alone. A `Videos`
+folder beside them holds what was [moved there](#moving-to-a-drive).
 
-- The video library lists those folders on every drive that has them while
-  the drive is plugged in.
+- The libraries list those folders on every drive that has them while the
+  drive is plugged in. To bring music along on a drive, put it in
+  `Living Room Cloud/Music`.
 - With the chosen drive unplugged, new downloads go to the SD card until it
   is back.
-- Videos already saved are not moved.
+- What is already saved stays where it is, until you move it.
+- Choosing the files of a download says which drive they go to, and how much
+  room is left there.
+
+## Moving to a drive
+
+An admin can move what is on the SD card to a drive that is plugged in:
+
+- one film or episode, from the button with three dots,
+- a season or a show, from its menu,
+- a song, an album, or an artist, from its menu in Music,
+- or everything, with the button beside the search in either library. In the
+  video library that is all of the shows or the movies when one of those is
+  picked.
+
+It asks which drive, and says when there is not enough room. Moving goes on in
+the background, also with the dashboard closed, and the library shows how far it
+is. What moves can be played meanwhile, and stays as it was in the library: where
+you left off, what was watched, posters, likes, playlists, and names. Subtitles
+and covers go along.
+
+Each thing is copied in full before it is deleted from the device. Stopping
+half-way, pulling the drive out, or a power cut leaves it on the device. What is
+downloading, being converted, or playing on the TV has to finish first.
+
+Videos go to `Living Room Cloud/Videos` on the drive, in the folders they were
+in, and songs to `Living Room Cloud/Music`. With the drive unplugged they are
+not in the library, and are back when it is.
 
 ## Power
 

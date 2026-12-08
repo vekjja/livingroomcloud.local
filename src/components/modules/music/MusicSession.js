@@ -1,23 +1,28 @@
-// The music that plays belongs to the dashboard and not to the Music window,
-// so a song carries on when the window is closed. The window shows it, and
-// while no window is in view a small player docked at the bottom does.
+// The music that plays belongs to the dashboard and not to a window, so a song
+// carries on when the music player is closed. That window shows it, and while
+// it is not in view a small player does.
 
-import React, { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { createStore, useLive } from "../../../utils/live";
 import { coverUrl, likeSong, liveKept, liveSongs, notePlayed } from "../../../utils/musicLibrary";
 import { notify } from "../../../utils/notify";
-import { soundPlayer, takeSound } from "../../../utils/sound";
+import { setVolume, soundPlayer, takeSound, toggleMute } from "../../../utils/sound";
 import { tvControl, tvPlay, useTvStatus } from "../../../utils/tv";
 import { useEvent } from "../../../utils/useEvent";
+import { requestModuleClose } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
-import { bindMediaSession, describeMedia, setMediaPosition, setMediaState } from "../movie/mediaSession";
-import { readKept, readSongs } from "./musicModel";
+import { musicSession } from "../movie/mediaSession";
+import { readKept, readSongs, shuffled, whatFollows } from "./musicModel";
 import { useAudio } from "./useAudio";
 import { useQueue } from "./useQueue";
 
-// "all" goes round the list. "one" plays the same song again, and "off" stops
-// after the last song.
-const REPEAT_NEXT = { all: "one", one: "off", off: "all" };
+// "off" goes on with the next album or artist when a list is through. "all"
+// plays the list again, and "one" the same song.
+const REPEAT_NEXT = { off: "all", all: "one", one: "off" };
+
+// The TV is given what follows along with a list, as it plays on by itself.
+// This many songs are enough for a day.
+const TV_SONGS = 300;
 
 const EVERYTHING = { kind: "songs", key: "all", label: "All songs" };
 
@@ -44,9 +49,9 @@ function encodingLabel(info) {
   return parts.join(" · ");
 }
 
-// The docked player is drawn with the pieces of the Music window, which are
+// The small player is drawn with the pieces of the Music window, which are
 // only fetched once there is music.
-const MusicDockHost = lazy(() => import(/* webpackChunkName: "media" */ "./MusicDockHost"));
+const MusicMini = lazy(() => import(/* webpackChunkName: "media" */ "./MusicMini"));
 
 const MusicContext = createContext(null);
 
@@ -54,12 +59,12 @@ const MusicContext = createContext(null);
 export const useMusic = () => useContext(MusicContext);
 
 /**
- * useMusicWindow tells the session that a Music window is open, and whether
- * it is in view. The docked player stays away while one is.
+ * useMusicWindow tells the session that a window with the music is in view,
+ * and whether it is the player. The small player stays away while that is.
  */
-export function useMusicWindow(inView) {
+export function useMusicWindow(inView, isPlayer) {
   const { attend } = useMusic();
-  useEffect(() => attend(inView), [attend, inView]);
+  useEffect(() => (inView ? attend(isPlayer) : undefined), [attend, inView, isPlayer]);
 }
 
 /**
@@ -74,17 +79,17 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
   const [failed, setFailed] = useState(false);
   const [keptRaw, setKeptRaw] = useState(null);
   const [shuffle, setShuffle] = useSessionState("music", "shuffle", false);
-  const [repeat, setRepeat] = useSessionState("music", "repeat", "all");
+  const [repeat, setRepeat] = useSessionState("music", "repeat", "off");
   const [sendingToTv, setSendingToTv] = useState(false);
   // Hearts that were pressed and are on their way to the device, by path.
   const [wishes, setWishes] = useState({});
-  // How many Music windows are open, and how many of them are in view.
-  const [windows, setWindows] = useState({ open: 0, shown: 0 });
-  const loudRef = useRef(0);
+  // How many windows are in view that show the music, and how many of them are
+  // the player.
+  const [windows, setWindows] = useState({ all: 0, players: 0 });
   const time = useMemo(() => createStore(0), []);
 
-  const attend = useCallback((inView) => {
-    const count = (by) => setWindows((now) => ({ open: now.open + by, shown: now.shown + (inView ? by : 0) }));
+  const attend = useCallback((isPlayer) => {
+    const count = (by) => setWindows((now) => ({ all: now.all + by, players: now.players + (isPlayer ? by : 0) }));
     count(1);
     return () => count(-1);
   }, []);
@@ -95,9 +100,9 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
   });
 
   // The library is kept current while somebody looks at it, and while a
-  // song plays, which the queue and the docked player need it for. A first
+  // song plays, which the queue and the small player need it for. A first
   // reading of a big folder takes a while, and shows as it goes.
-  const wanted = deviceOnline && (windows.open > 0 || audio.playing);
+  const wanted = deviceOnline && (windows.all > 0 || audio.playing);
   const reading = !listed?.looked || listed.reading;
   useLive(liveSongs, {
     every: reading ? 2000 : 15000,
@@ -121,8 +126,9 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     return paths;
   }, [kept, wishes]);
 
-  const queue = useQueue(audio, time, library.byPath, shuffle, repeat);
-  const { duration, volume, casting } = audio;
+  const follow = (source, last) => whatFollows(library, kept, source, last);
+  const queue = useQueue(audio, time, library.byPath, shuffle, repeat, follow);
+  const { duration, casting } = audio;
   const playing = audio.playing && !audio.paused;
   // The song as the library has it now, which knows more than when it was started.
   const song = audio.track ? library.byPath.get(audio.track.path) || audio.track : null;
@@ -131,9 +137,13 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     onPlaybackChange({ isPlaying: audio.playing, isPaused: audio.paused });
   }, [audio.playing, audio.paused, onPlaybackChange]);
 
-  // A video that starts stops the music, and music that starts holds the video.
-  const hush = useEvent(() => audio.stop());
-  useEffect(() => (audio.playing ? soundPlayer("music", hush) : undefined), [audio.playing, hush]);
+  // A video that starts ends the music, and music that starts ends the video.
+  // The window goes too, as there is one player at a time.
+  const end = useEvent(() => {
+    audio.stop();
+    requestModuleClose({ type: "musicPlayer" });
+  });
+  useEffect(() => (audio.playing ? soundPlayer("music", end) : undefined), [audio.playing, end]);
   useEffect(() => {
     if (playing) takeSound("music");
   }, [playing]);
@@ -181,19 +191,35 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     setSendingToTv(true);
     try {
       await tvPlay({ kind: "music", index: 0, position: 0, shuffle: false, repeat, ...request });
+      // It goes on there. What was held here is not in the way any more.
+      audio.stop();
     } catch (err) {
       notify(err.message, { severity: "error", title: "TV" });
     } finally {
       setSendingToTv(false);
     }
   };
+  // A list for the TV with the ones that follow it. They are mixed here and
+  // not there, so that a shuffled album is over before the next one starts.
+  const withRest = (paths, source, mixed) => {
+    const out = [...paths];
+    let from = source;
+    while (repeat === "off" && out.length < TV_SONGS) {
+      const next = follow(from, library.byPath.get(out[out.length - 1]));
+      const songs = (next?.songs || []).map((entry) => entry.path);
+      if (!songs.some((path) => !out.includes(path))) break;
+      out.push(...(mixed ? shuffled(songs) : songs));
+      from = next.source;
+    }
+    return out;
+  };
   // What plays here goes on there, from the song and the place it is at.
   const playOnTv = () => {
     const rest = queue.rest();
     setTvSource(queue.source);
     if (!rest.length) return sendToTv({ paths: library.songs.map((entry) => entry.path), shuffle });
-    const same = audio.playing && rest[0] === audio.track?.path;
-    return sendToTv({ paths: rest, position: same ? time.get() : 0 });
+    const same = audio.playing && rest[0] === song?.path;
+    return sendToTv({ paths: repeat === "off" ? withRest(queue.left(), queue.source, shuffle) : rest, position: same ? time.get() : 0 });
   };
 
   // play starts a list of songs: here, or on the TV while the TV plays
@@ -202,12 +228,15 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
   // shuffle on for it.
   const play = useEvent((songs, index, source, mixed = false) => {
     if (!songs.length) return;
-    const shuffled = mixed || shuffle;
+    const random = mixed || shuffle;
     if (mixed) setShuffle(true);
-    const first = index >= 0 ? index : shuffled ? Math.floor(Math.random() * songs.length) : 0;
+    const first = index >= 0 ? index : random ? Math.floor(Math.random() * songs.length) : 0;
     if (onTv) {
       setTvSource(source);
-      sendToTv({ paths: songs.map((entry) => entry.path), index: first, shuffle: shuffled });
+      const paths = songs.map((entry) => entry.path);
+      if (repeat !== "off") sendToTv({ paths, index: first, shuffle: random });
+      else if (random) sendToTv({ paths: withRest([paths[first], ...shuffled(paths.filter((_, at) => at !== first))], source, true) });
+      else sendToTv({ paths: withRest(paths, source, false), index: first });
       return;
     }
     queue.playList(songs, first, source);
@@ -241,7 +270,6 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     hasSongs: library.songs.length > 0,
     duration,
     time,
-    volume,
     casting,
     shuffle,
     repeat,
@@ -251,15 +279,14 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     source: queue.source,
     detail: [casting ? "Casting" : "", encodingLabel(audio.info)].filter(Boolean).join(" · "),
     toggle,
+    // Everything there is, in any order.
+    surprise: () => play(library.songs, -1, EVERYTHING, true),
     skip: queue.skip,
     previous: queue.previous,
     seek: audio.seek,
     stop: audio.stop,
-    setVolume: audio.setVolume,
-    toggleMute: () => {
-      if (volume > 0) loudRef.current = volume;
-      audio.setVolume(volume > 0 ? 0 : loudRef.current || 0.7);
-    },
+    setVolume,
+    toggleMute,
     toggleShuffle: () => {
       setShuffle(!shuffle);
       queue.mix(!shuffle);
@@ -286,21 +313,16 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     ["play", "pause", "nexttrack", "previoustrack", "seekto", "stop"].forEach((action) => {
       handlers[action] = (detail) => keys(action, detail);
     });
-    const unbind = bindMediaSession(handlers);
-    return () => {
-      unbind();
-      describeMedia(null);
-      setMediaState("none");
-      setMediaPosition(0, 0);
-    };
+    musicSession.bind(handlers);
+    return musicSession.clear;
   }, [chosen, keys]);
   useEffect(() => {
-    if (song) describeMedia({ title: song.title, subtitle: song.artist, album: song.album || "", artwork: coverUrl(song.cover) });
+    if (song) musicSession.describe({ title: song.title, subtitle: song.artist, album: song.album || "", artwork: coverUrl(song.cover) });
   }, [song]);
   useEffect(() => {
     if (!chosen) return;
-    setMediaState(audio.playing ? (audio.paused ? "paused" : "playing") : "none");
-    setMediaPosition(audio.playing ? duration : 0, time.get());
+    musicSession.state(audio.playing ? (audio.paused ? "paused" : "playing") : "none");
+    musicSession.position(audio.playing ? duration : 0, time.get());
   }, [chosen, audio.playing, audio.paused, duration, time]);
 
   const music = {
@@ -318,19 +340,19 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     now,
     sendToTv,
     attend,
-    // No Music window shows what plays, so the docked player does.
-    unattended: windows.shown === 0,
+    // The music player is not in view, so the small one is.
+    unattended: windows.players === 0,
   };
   return <MusicContext.Provider value={music}>{children}</MusicContext.Provider>;
 }
 
-/** MusicDockGate is where the docked player goes. Nothing is there until a song is on. */
+/** MusicDockGate is where the small player goes. Nothing is there until a song is on. */
 export function MusicDockGate() {
   const { player, unattended } = useMusic();
   if (!player.on || !unattended) return null;
   return (
     <Suspense fallback={null}>
-      <MusicDockHost />
+      <MusicMini />
     </Suspense>
   );
 }

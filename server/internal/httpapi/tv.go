@@ -26,6 +26,11 @@ func (s *Server) newTV(layout Layout) *tv.Player {
 		State:    filepath.Join(s.Data, "tv", "playing.json"),
 		Resolve:  s.tvFile,
 		Progress: s.tvProgress,
+		Heard: func(path string) {
+			if err := s.Music.NotePlayed(path); err != nil {
+				slog.Debug("📺 could not record the song the TV played", "path", path, "err", err)
+			}
+		},
 	}
 	splash, err := tv.WriteSplash(filepath.Join(s.Data, "tv"))
 	if err != nil {

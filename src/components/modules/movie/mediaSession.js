@@ -1,12 +1,15 @@
 // The Media Session tells the system what is playing and takes its
 // controls: the keyboard's media keys, a headset's buttons, the lock screen,
-// and the browser's own media panel. Without it those show the page's name
-// and can do no more than play and pause.
+// the browser's own media panel, and the buttons on its picture-in-picture
+// window. Without it those show the page's name and can do no more than play
+// and pause.
 //
-// A page has one of these, and two things want it. The video player
-// describes the video it plays in the browser. While the TV plays and
-// nothing plays here, the TV's remote takes it over, and what the video
-// player says in the meantime is kept and put back when the TV lets go.
+// A page has one of these, and three things want it. The video player and the
+// music say at any time what they have, and the one whose sound it is, or was
+// last, is shown. While the TV plays and nothing plays here, the TV's remote
+// takes it over.
+
+import { lastSound } from "../../../utils/sound";
 
 const ACTIONS = ["play", "pause", "stop", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"];
 
@@ -18,13 +21,13 @@ function blank() {
   return { handlers: {}, info: null, state: "none", duration: 0, position: 0, rate: 1 };
 }
 
-// What the page's own player has said.
-const page = blank();
+// What each of the two has said.
+const said = { video: blank(), music: blank() };
 // What the TV's remote says, while it holds the controls.
 let over = null;
 
 function shown() {
-  return over || page;
+  return over || said[lastSound.get()];
 }
 
 function applyHandlers() {
@@ -88,70 +91,41 @@ function applyAll() {
   applyPosition();
 }
 
-// One set of calls for each of the two. `own` is the layer they write to.
+lastSound.subscribe(() => {
+  if (!over) applyAll();
+});
+
+// One set of calls for each of the three. `own` is the layer they write to.
 function controlsFor(own) {
-  const live = () => shown() === own();
+  const write = (change, apply) => {
+    const layer = own();
+    if (!layer) return;
+    Object.assign(layer, change);
+    if (shown() === layer) apply();
+  };
   return {
     // `handlers` maps an action name to a function. A missing one removes
     // that control.
-    bind(handlers) {
-      const layer = own();
-      if (!layer) return;
-      layer.handlers = handlers || {};
-      if (live()) applyHandlers();
-    },
+    bind: (handlers) => write({ handlers: handlers || {} }, applyHandlers),
     // The title, a second line, and the picture.
-    describe(info) {
-      const layer = own();
-      if (!layer) return;
-      layer.info = info?.title ? info : null;
-      if (live()) applyInfo();
-    },
+    describe: (info) => write({ info: info?.title ? info : null }, applyInfo),
     // "playing", "paused", or "none".
-    state(state) {
-      const layer = own();
-      if (!layer) return;
-      layer.state = state;
-      if (live()) applyState();
-    },
+    state: (state) => write({ state }, applyState),
     // The system draws its own progress bar and works the time out between
     // calls, so one call a second is plenty.
-    position(duration, position, rate = 1) {
-      const layer = own();
-      if (!layer) return;
-      layer.duration = duration;
-      layer.position = position;
-      layer.rate = rate;
-      if (live()) applyPosition();
-    },
+    position: (duration, position, rate = 1) => write({ duration, position, rate }, applyPosition),
+    // It has nothing on any more.
+    clear: () => write(blank(), applyAll),
   };
 }
 
-const pageControls = controlsFor(() => page);
-const tvControls = controlsFor(() => over);
-
-// bindMediaSession connects the page's own player. The returned function
-// takes its controls away again.
-export function bindMediaSession(handlers) {
-  pageControls.bind(handlers);
-  return () => pageControls.bind({});
-}
-
-export function describeMedia(info) {
-  pageControls.describe(info);
-}
-
-export function setMediaState(state) {
-  pageControls.state(state);
-}
-
-export function setMediaPosition(duration, position) {
-  pageControls.position(duration, position);
-}
+export const videoSession = controlsFor(() => said.video);
+export const musicSession = controlsFor(() => said.music);
 
 // tvSession is the same for the TV's remote. Between hold() and release()
 // the system's controls are the TV's.
 export const tvSession = {
+  ...controlsFor(() => over),
   hold() {
     if (over) return;
     over = blank();
@@ -162,8 +136,4 @@ export const tvSession = {
     over = null;
     applyAll();
   },
-  bind: tvControls.bind,
-  describe: tvControls.describe,
-  state: tvControls.state,
-  position: tvControls.position,
 };
