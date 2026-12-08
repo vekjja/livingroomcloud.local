@@ -56,9 +56,24 @@ type Found struct {
 	// Link is the album's page in the store, and ArtistLink the artist's.
 	Link       string `json:"link,omitempty"`
 	ArtistLink string `json:"artistLink,omitempty"`
+	// Songs says that an album was looked for among the songs too.
+	Songs bool `json:"songs,omitempty"`
 }
 
 func (f Found) hit() bool { return f.Link != "" || f.Art != "" || f.Album != "" }
+
+// due says whether the question called key is to be asked again. One that
+// found nothing is, after a while. An album that was not looked for among
+// the songs is at once, as that finds albums the first search does not.
+func (f Found) due(key string) bool {
+	if f.hit() {
+		return false
+	}
+	if strings.HasPrefix(key, albumKeys) && !f.Songs {
+		return true
+	}
+	return time.Since(time.UnixMilli(f.Asked)) > askAgainAfter
+}
 
 type storeResult struct {
 	Kind           string `json:"wrapperType"`
@@ -110,8 +125,11 @@ func sameArtist(ours, theirs string) bool {
 // many songs want its answer.
 func songKey(artist, title string) string { return "song\x00" + Plain(artist) + "\x00" + Plain(title) }
 func albumKey(artist, album string) string {
-	return "album\x00" + Plain(artist) + "\x00" + Plain(album)
+	return albumKeys + Plain(artist) + "\x00" + Plain(album)
 }
+
+// albumKeys is what the name of every question about an album starts with.
+const albumKeys = "album\x00"
 
 // wanted names the question a song has for the store, or "" when it has
 // none: a song that is from no album wants to know which, and a song of an
@@ -186,33 +204,22 @@ func askStore(ctx context.Context, song Song) (Found, error) {
 		return found, err
 	}
 	var best *storeResult
-	for i := range results {
-		result := &results[i]
-		if loose {
-			if !sameArtist(song.Artist, result.Artist) || Plain(result.Track) != Plain(song.Title) {
-				continue
-			}
-			// The album the song is from is better than a collection of
-			// several artists, or the song sold by itself.
-			if result.CollectionBy == "" && !single.MatchString(result.Collection) {
-				best = result
-				break
-			}
-		} else if Plain(result.Collection) != Plain(song.Album) || !sameArtist(albumBy(song), result.Artist) {
-			continue
+	if loose {
+		best = songAmong(results, song)
+	} else if best = albumAmong(results, song); best == nil {
+		// The store sells albums that its search for albums leaves out. The
+		// songs of such an album are found, and say the same about it.
+		time.Sleep(storePace)
+		if results, err = searchStore(ctx, term, "song"); err != nil {
+			return found, err
 		}
-		if best == nil {
-			best = result
-		}
-		if !loose {
-			break
-		}
+		best, found.Songs = albumAmong(results, song), true
 	}
 	if best == nil {
 		return found, nil
 	}
 	found.Art = strings.Replace(best.Art, "100x100bb", artSide, 1)
-	found.Link, found.ArtistLink = best.Link, best.ArtistLink
+	found.Link, found.ArtistLink = albumPage(best.Link), best.ArtistLink
 	found.Genre = clean(best.Genre)
 	if len(best.Released) >= 4 {
 		fmt.Sscanf(best.Released[:4], "%d", &found.Year)
@@ -229,6 +236,51 @@ func askStore(ctx context.Context, song Song) (Found, error) {
 		}
 	}
 	return found, nil
+}
+
+// songAmong picks the result that is the song, or nil. The album the song is
+// from is better than a collection of several artists, or the song sold by
+// itself.
+func songAmong(results []storeResult, song Song) *storeResult {
+	var best *storeResult
+	for i := range results {
+		result := &results[i]
+		if !sameArtist(song.Artist, result.Artist) || Plain(result.Track) != Plain(song.Title) {
+			continue
+		}
+		if result.CollectionBy == "" && !single.MatchString(result.Collection) {
+			return result
+		}
+		if best == nil {
+			best = result
+		}
+	}
+	return best
+}
+
+// albumAmong picks the first result that is the song's album, or a song of
+// that album, or nil.
+func albumAmong(results []storeResult, song Song) *storeResult {
+	for i := range results {
+		result := &results[i]
+		if Plain(result.Collection) == Plain(song.Album) && sameArtist(albumBy(song), result.Artist) {
+			return result
+		}
+	}
+	return nil
+}
+
+// albumPage is the address of an album's page. The one that comes with a
+// song has the page open at that song, which i names.
+func albumPage(link string) string {
+	address, err := url.Parse(link)
+	if err != nil {
+		return link
+	}
+	q := address.Query()
+	q.Del("i")
+	address.RawQuery = q.Encode()
+	return address.String()
 }
 
 func searchStore(ctx context.Context, term, entity string) ([]storeResult, error) {

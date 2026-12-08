@@ -93,6 +93,10 @@ the list it is in from that song. The shuffle button beside the search plays
 all your music in random order, or an album, an artist or a playlist at random
 when one of those is being looked at.
 
+An album on several discs is one album. Its page lists the songs disc by disc,
+and it plays from one disc into the next. Discs that are named as albums of
+their own, such as `Gold [CD1]` and `Gold [CD2]`, are put together.
+
 **Music does not stop at the end of a list.** After an album comes the
 artist's next one, by year, after the last of those the next artist, and after
 a playlist the next playlist. The queue says what comes then. Repeat plays the

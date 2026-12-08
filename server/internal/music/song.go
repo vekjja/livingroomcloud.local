@@ -144,6 +144,48 @@ var (
 	encoding    = regexp.MustCompile(`(?i)\b(flac|mp3|aac|alac|ogg|opus|wav|320|256|192|v0|v2|kbps|cbr|vbr|web|vinyl|lossless|24bit|16bit|cue|log)\b`)
 )
 
+var (
+	// The disc at the end of an album's name: "Gold [CD1]", "Gold (Disc 2 of
+	// 3)", "Gold - CD 2".
+	discBoxed = regexp.MustCompile(`(?i)\s*[(\[{]\s*(?:disc|disk|cd)\s*(\d{1,2})(?:\s*(?:of|/)\s*\d{1,2})?\s*[)\]}]$`)
+	discSaid  = regexp.MustCompile(`(?i)(?:\s*[,:-]\s*|\s+)(?:disc|disk|cd)\s*(\d{1,2})(?:\s*(?:of|/)\s*\d{1,2})?$`)
+	// Or only its number, as in "OK Computer (2)".
+	discBare = regexp.MustCompile(`\s*[(\[{](\d{1,2})[)\]}]$`)
+	// The folder of one disc of an album: "CD1", "Disc 2", "CD 1 - Dawn To Dusk".
+	discFolder = regexp.MustCompile(`(?i)^(?:disc|disk|cd)[\s._-]*(\d{1,2})(?:\D.*)?$`)
+)
+
+// onDisc answers with the song under the name of its whole album. The discs
+// of one album are often named as if each were an album, and would be listed
+// as that many. A number alone may also be part of the name, so it is taken
+// for the disc only when the song says the same.
+func onDisc(song Song) Song {
+	if song.Album == "" {
+		return song
+	}
+	// Any other name has no disc at its end, and most are other names.
+	if strings.IndexByte("0123456789)]}", song.Album[len(song.Album)-1]) >= 0 {
+		for _, form := range []*regexp.Regexp{discBoxed, discSaid, discBare} {
+			m := form.FindStringSubmatchIndex(song.Album)
+			if m == nil || m[0] == 0 {
+				continue
+			}
+			disc := number(song.Album[m[2]:m[3]])
+			if disc == 0 || (form == discBare && disc != song.Disc) {
+				continue
+			}
+			song.Album, song.Disc = song.Album[:m[0]], disc
+			break
+		}
+	}
+	if song.Disc == 0 {
+		if m := discFolder.FindStringSubmatch(filepath.Base(filepath.Dir(song.Path))); m != nil {
+			song.Disc = number(m[1])
+		}
+	}
+	return song
+}
+
 func number(digits string) int {
 	n := 0
 	for _, digit := range digits {
@@ -259,6 +301,15 @@ func fromName(rel string) Song {
 		}
 	}
 
+	// The folder of one disc is in the folder of the album.
+	if len(folders) > 1 {
+		if m := discFolder.FindStringSubmatch(folders[len(folders)-1]); m != nil {
+			folders = folders[:len(folders)-1]
+			if named.Disc == 0 {
+				named.Disc = number(m[1])
+			}
+		}
+	}
 	var folderArtist, folderAlbum, above string
 	if len(folders) > 0 {
 		var year int

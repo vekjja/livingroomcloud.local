@@ -6,12 +6,14 @@
 import React, { memo, useState } from "react";
 import { Skeleton } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import { labelSx } from "../../common/controls";
 import { DOWNLOAD } from "../../common/DownloadGlyph";
 import { SortableQueue, SortableQueueItem } from "../../common/QueueRow";
 import { plural } from "../../../utils/format";
 import { coverUrl } from "../../../utils/musicLibrary";
 import { useEvent } from "../../../utils/useEvent";
-import { songLength } from "./musicModel";
+import { dotted } from "../movie/libraryModel";
+import { discsOf, playTime, songLength } from "./musicModel";
 import { Equalizer, initials, trackHue } from "./musicUi";
 
 // Touch screens have no hover, so what shows on hover stays visible there.
@@ -192,6 +194,17 @@ export const musicSx = {
     borderRadius: "6px",
     textAlign: "left",
     "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 },
+  },
+  // An album on several discs has a heading for each.
+  "& .mu-disc": {
+    ...labelSx,
+    display: "flex",
+    alignItems: "baseline",
+    gap: "10px",
+    m: 0,
+    p: "18px 8px 6px",
+    fontSize: "0.75rem",
+    "& span": { fontWeight: 500, letterSpacing: 0, textTransform: "none", color: "text.secondary" },
   },
   "& .song-no": { ...middle, flex: "0 0 auto", width: 24, fontSize: "0.875rem", color: "text.secondary", fontVariantNumeric: "tabular-nums" },
   "& .song-art": { position: "relative", flex: "0 0 auto", width: 40, height: 40 },
@@ -378,7 +391,7 @@ export function NewPlaylistCard({ onPress }) {
   );
 }
 
-const SongRow = memo(function SongRow({ song, index, on, moving, liked, numbered, grip, onPlay, onLike, onMenu }) {
+const SongRow = memo(function SongRow({ song, index, number, on, moving, liked, grip, onPlay, onLike, onMenu }) {
   return (
     <div className={on ? "song on" : "song"}>
       {grip}
@@ -389,8 +402,8 @@ const SongRow = memo(function SongRow({ song, index, on, moving, liked, numbered
         aria-label={`Play ${song.title} by ${song.artist}`}
         onClick={() => onPlay(index)}
       >
-        {numbered ? (
-          <span className="song-no">{on ? <Equalizer moving={moving} size={14} /> : index + 1}</span>
+        {number ? (
+          <span className="song-no">{on ? <Equalizer moving={moving} size={14} /> : number}</span>
         ) : (
           <span className="song-art">
             <Cover cover={song.cover} info={song} small />
@@ -405,7 +418,7 @@ const SongRow = memo(function SongRow({ song, index, on, moving, liked, numbered
           <span className="song-title">{song.title}</span>
           <span className="song-artist">{song.artist}</span>
         </span>
-        {numbered ? null : <span className="song-album">{song.album}</span>}
+        {number ? null : <span className="song-album">{song.album}</span>}
       </button>
       <button
         type="button"
@@ -429,7 +442,7 @@ const SongRow = memo(function SongRow({ song, index, on, moving, liked, numbered
  * @param {Object} props
  * @param {Object[]} props.songs
  * @param {Object} props.source - What the list is, for whoever plays it: { kind, key, label }.
- * @param {boolean} [props.numbered] - An album: a number in place of each cover.
+ * @param {boolean} [props.numbered] - An album: a number in place of each cover, and a heading for each disc unless the first is all there is.
  * @param {string} props.current - The path of the song that is on.
  * @param {boolean} props.moving - It is playing, and not held.
  * @param {Set<string>} props.liked - The paths of the liked songs.
@@ -441,12 +454,12 @@ const SongRow = memo(function SongRow({ song, index, on, moving, liked, numbered
 export const SongList = memo(function SongList({ songs, source, numbered, current, moving, liked, onPlay, onLike, onMenu, onArrange }) {
   const play = useEvent((index) => onPlay(songs, index, source));
   const menu = useEvent((event, song) => onMenu(event, song, source));
-  const row = (song, index, grip) => (
+  const row = (song, index, grip, number) => (
     <SongRow
       key={song.path}
       song={song}
       index={index}
-      numbered={numbered}
+      number={number}
       grip={grip}
       on={song.path === current}
       moving={moving && song.path === current}
@@ -456,6 +469,19 @@ export const SongList = memo(function SongList({ songs, source, numbered, curren
       onMenu={menu}
     />
   );
+  if (numbered) {
+    const discs = discsOf(songs);
+    return discs.map(({ disc, from, songs: list }) => (
+      <div key={disc}>
+        {discs.length > 1 || disc > 1 ? (
+          <h3 className="mu-disc">
+            Disc {disc} <span>{dotted(plural(list.length, "song"), playTime(list))}</span>
+          </h3>
+        ) : null}
+        {list.map((song, at) => row(song, from + at, null, at + 1))}
+      </div>
+    ));
+  }
   if (!onArrange) return <div>{songs.map((song, index) => row(song, index))}</div>;
   const paths = songs.map((song) => song.path);
   return (

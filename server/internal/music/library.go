@@ -358,12 +358,18 @@ func (l *Library) keepCatalog() {
 	}
 }
 
-// shown is the songs as they are listed: sorted, each with the names that
-// were put right and what the store knew of what it leaves out. l.mu is held.
+// named is a song under the names it goes by: the album without the disc,
+// and what was put right by hand, which holds whatever it is. l.mu is held.
+func (l *Library) named(song Song) Song {
+	return l.edits[song.Path].with(onDisc(song))
+}
+
+// shown is the songs as they are listed: sorted, each with the names it goes
+// by and what the store knew of what it leaves out. l.mu is held.
 func (l *Library) shown(songs map[string]Song) []Song {
 	list := sorted(songs)
 	for i, song := range list {
-		song = l.edits[song.Path].with(song)
+		song = l.named(song)
 		if key := wanted(song); key != "" {
 			song = l.answers[key].with(song)
 		}
@@ -391,15 +397,14 @@ func (l *Library) ask() {
 		var key string
 		var about Song
 		for _, song := range l.songs {
-			song = l.edits[song.Path].with(song)
+			song = l.named(song)
 			want := wanted(song)
 			if want == "" {
 				continue
 			}
 			// The smallest of them, so that the order is always the same.
 			known, ok := l.answers[want]
-			due := !ok || (!known.hit() && time.Since(time.UnixMilli(known.Asked)) > askAgainAfter)
-			if due && (key == "" || want < key) {
+			if (!ok || known.due(want)) && (key == "" || want < key) {
 				key, about = want, song
 			}
 		}

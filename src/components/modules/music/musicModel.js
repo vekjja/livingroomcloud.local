@@ -7,7 +7,9 @@ import { compareNames, compareTitles } from "../../../utils/format";
 export const UNKNOWN = "Unknown artist";
 const VARIOUS = /^various( artists)?$/i;
 
-const folderOf = (path) => path.slice(0, path.lastIndexOf("/"));
+// The folder of the song's album, which each disc may have a folder in.
+const DISC_FOLDER = /(.)\/(?:disc|disk|cd)[\s._-]*\d{1,2}(?:\D[^/]*)?$/i;
+const folderOf = (path) => path.slice(0, path.lastIndexOf("/")).replace(DISC_FOLDER, "$1");
 
 // A song as the server sent it stays the same object for as long as the
 // server says the same about it, so a row that shows it has nothing to draw.
@@ -34,7 +36,9 @@ function keep(raw) {
   return { text, song };
 }
 
-const inAlbumOrder = (a, b) => (a.disc || 1) - (b.disc || 1) || (a.track || 0) - (b.track || 0) || compareNames(a.path, b.path);
+const discOf = (song) => song.disc || 1;
+
+const inAlbumOrder = (a, b) => discOf(a) - discOf(b) || (a.track || 0) - (b.track || 0) || compareNames(a.path, b.path);
 
 const sum = (songs) => songs.reduce((total, song) => total + (song.durationMs || 0), 0);
 
@@ -155,6 +159,17 @@ export function readKept(kept, library) {
     }),
     recent: recent.map((played) => library.byPath.get(played.path)).filter(Boolean),
   };
+}
+
+/** The discs of an album, of its songs in order: { disc, from, songs }, where `from` is the place of its first song on the album. */
+export function discsOf(songs) {
+  const discs = [];
+  songs.forEach((song, from) => {
+    const last = discs[discs.length - 1];
+    if (last?.disc === discOf(song)) last.songs.push(song);
+    else discs.push({ disc: discOf(song), from, songs: [song] });
+  });
+  return discs;
 }
 
 /** The albums that arrived last, the latest first. */
