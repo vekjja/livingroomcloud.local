@@ -1,34 +1,6 @@
-# The server's settings and the systemd units around it. The server itself
-# arrives with a deploy, or with an update from a published release.
-
-- name: Create living room directories
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: directory
-    mode: "0755"
-  loop:
-    - "{{ livingroomcloud.data_dir }}"
-    - "{{ livingroomcloud.dashboard_dir }}"
-    - "{{ livingroomcloud.server_dir }}"
-
-- name: Install the server config
-  ansible.builtin.copy:
-    dest: "{{ livingroomcloud.server_dir }}/livingroomcloud.config"
-    mode: "0644"
-    content: |
-      {
-        "listen": "{{ livingroomcloud.listen }}",
-        "music": "{{ livingroomcloud.music }}",
-        "videos": "{{ livingroomcloud.videos }}",
-        "dashboard": "{{ livingroomcloud.dashboard_dir }}",
-        "data": "{{ livingroomcloud.data_dir }}",
-        "log": "{{ livingroomcloud.log }}",
-        "database": "{{ livingroomcloud.database }}",
-        "omdbKey": "{{ livingroomcloud.omdb_key }}",
-        "qbitUrl": "{{ livingroomcloud.qbit_url }}",
-        "qbitUser": "{{ livingroomcloud.qbit_user }}",
-        "qbitPassword": "{{ livingroomcloud.qbit_password }}"
-      }
+# The systemd units around the server. Its settings are in settings.yml, and the
+# server itself arrives with a deploy, or with an update from a published
+# release.
 
 - name: Install the systemd unit
   tags: [deploy]
@@ -45,16 +17,16 @@
       Wants=postgresql.service
 
       [Service]
-      User={{ ansible_facts.user_id }}
-      Group={{ ansible_facts.user_id }}
+      User={{ device_account }}
+      Group={{ device_account }}
       # /run/livingroom holds what must not outlive a restart of the
       # machine, such as the note that the server started the access point.
       RuntimeDirectory=livingroom
       RuntimeDirectoryPreserve=yes
       # The video group may open the Pi 4 and Zero 2 W H.264 encoder chip.
       SupplementaryGroups=video
-      WorkingDirectory={{ livingroomcloud.server_dir | replace('~', ansible_facts.user_dir) }}
-      ExecStart={{ livingroomcloud.server_dir | replace('~', ansible_facts.user_dir) }}/livingroom
+      WorkingDirectory={{ livingroomcloud.server_dir | replace('~', device_home) }}
+      ExecStart={{ livingroomcloud.server_dir | replace('~', device_home) }}/livingroom
       Restart=on-failure
       RestartSec=2
       # The server may listen on port 80, and has no other privilege. sudo
@@ -133,9 +105,11 @@
       ExecStart=/usr/bin/systemctl --no-block poweroff
 
 # The server runs without root. This lets its account start those three
-# units, and nothing else, so "Update" in the dashboard can run apt, and
-# "Restart" and "Shut down" can reboot the machine and power it off.
-- name: Allow the app to start a system update, a restart, or a shutdown
+# units and the one for a system upgrade, and nothing else, so "Update" in the
+# dashboard can run apt, and "Restart" and "Shut down" can reboot the machine
+# and power it off. The only thing the server gets to say about an upgrade is
+# which release it is to, as the part of the unit's name after the "@".
+- name: Allow the app to start an update, an upgrade, a restart, or a shutdown
   become: true
   ansible.builtin.copy:
     dest: /etc/polkit-1/rules.d/50-livingroom-update.rules
@@ -145,10 +119,12 @@
     content: |
       polkit.addRule(function(action, subject) {
           var units = ["livingroom-system-update.service", "livingroom-reboot.service", "livingroom-poweroff.service"];
+          var upgrade = /^livingroom-upgrade@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?\.service$/;
+          var unit = action.lookup("unit");
           if (action.id == "org.freedesktop.systemd1.manage-units" &&
-              units.indexOf(action.lookup("unit")) >= 0 &&
+              (units.indexOf(unit) >= 0 || upgrade.test(unit)) &&
               action.lookup("verb") == "start" &&
-              subject.user == "{{ ansible_facts.user_id }}") {
+              subject.user == "{{ device_account }}") {
               return polkit.Result.YES;
           }
       });
@@ -163,6 +139,6 @@
 # A server that is not installed yet, or not running, is left as it is.
 - name: Restart Living Room Cloud after a unit change
   become: true
-  when: livingroom_unit.changed
+  when: livingroom_unit is changed
   ansible.builtin.command: systemctl try-restart livingroom
   changed_when: true

@@ -9,6 +9,7 @@ every other Pi offers it within twelve hours.
 - [Cut a release](#cut-a-release)
 - [Write the release notes](#write-the-release-notes)
 - [Choose the version](#choose-the-version)
+- [System upgrades](#system-upgrades)
 - [Releases that involve livingroom.cloud](#releases-that-involve-livingroomcloud)
 - [Pre-releases](#pre-releases)
 - [Hotfixes](#hotfixes)
@@ -57,9 +58,11 @@ every pull request and for every push to `dev` and `main`.
 3. **Write the release notes** as the description. See
    [Write the release notes](#write-the-release-notes).
 
-4. **Wait for the checks.** "Test and build" builds the bundles. "Plan" reads
-   the title and fails when the version is malformed, already released, or not
-   newer than the latest release. Its summary says what merging will publish.
+4. **Wait for the checks.** "Test and build" builds the bundles, and its
+   summary says whether the release brings a
+   [system upgrade](#system-upgrades). "Plan" reads the title and fails when the
+   version is malformed, already released, or not newer than the latest release.
+   Its summary says what merging will publish.
 
 5. **Merge with a merge commit**, not a squash:
 
@@ -134,13 +137,52 @@ Versions follow [semantic versioning](https://semver.org).
 | --- | --- |
 | `v0.2.1` | A fix. |
 | `v0.3.0` | A new feature. |
-| `v1.0.0` | A change that needs work on the device, such as running `pnpm provision` again. |
+| `v1.0.0` | A change somebody has to do something for that a [system upgrade](#system-upgrades) cannot, such as writing the card again. |
 | `v0.3.0-rc.1` | A pre-release. It is published, but never offered to a device. |
 
 A build that is not a release is named after the last release and its distance
 from it. Three commits after `v0.2.0`, [`scripts/version.sh`](../scripts/version.sh)
 prints `0.2.0+3.gabc1234`. A device running that build is not offered `0.2.0`,
 and is offered `0.2.1`.
+
+## System upgrades
+
+A release that changes the steps in
+[`ansible/playbooks/upgrade.yml`](../ansible/playbooks/upgrade.yml), or a role
+they use, brings a system upgrade. Each device installs the app, restarts into
+it, and then runs those steps on itself.
+[Updates](docs/updates.md#system-upgrades) has what happens on the device.
+
+**Nothing has to be switched on, and there is no number to raise.**
+[`scripts/system-version.sh`](../scripts/system-version.sh) compares the steps
+with those of the releases before, and the build stamps the answer into the
+server. When 0.17.0 changes the system and 0.18.0 only the app, both are built
+for the system of 0.17.0, and a device that has it does nothing for 0.18.0. One
+that comes straight from 0.16.0 gets the upgrade with 0.18.0.
+
+What to keep in mind when a step changes:
+
+- **The app is there first.** The new server runs on the old system for a few
+  minutes, and for longer on a device that cannot reach GitHub. Write it to do
+  without the new part until that arrives.
+- **The steps run by themselves on a device somebody is using.** The top of
+  `upgrade.yml` has what that asks of them. The build fails on a module that a
+  device does not have.
+- **`ansible/device/upgrade.sh` stays where it is.** The helper on every device
+  starts an upgrade there.
+- **The steps run as root on every device that installs the release.** Keep who
+  can push tags to the repository as short a list as who may do that.
+
+To try an upgrade before it is released, push a [pre-release](#pre-releases) tag
+and run it on a test device that was provisioned:
+
+```sh
+sudo systemctl start livingroom-upgrade@0.17.0-rc.1
+journalctl -fu livingroom-upgrade@0.17.0-rc.1
+```
+
+The release itself is then newer than its pre-release, so the test device gets
+the upgrade like every other.
 
 ## Releases that involve livingroom.cloud
 

@@ -1,0 +1,32 @@
+# The server's folders and its settings. The passwords are in the settings, so
+# this is only for provisioning, and an upgrade does not touch them.
+
+- name: Create living room directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ livingroomcloud.data_dir }}"
+    - "{{ livingroomcloud.dashboard_dir }}"
+    - "{{ livingroomcloud.server_dir }}"
+
+- name: Install the server config
+  ansible.builtin.copy:
+    dest: "{{ livingroomcloud.server_dir }}/livingroomcloud.config"
+    mode: "0644"
+    content: |
+      {
+        "listen": "{{ livingroomcloud.listen }}",
+        "music": "{{ livingroomcloud.music }}",
+        "videos": "{{ livingroomcloud.videos }}",
+        "dashboard": "{{ livingroomcloud.dashboard_dir }}",
+        "data": "{{ livingroomcloud.data_dir }}",
+        "log": "{{ livingroomcloud.log }}",
+        "database": "{{ livingroomcloud.database }}",
+        "updateRepo": "{{ update_repo }}",
+        "omdbKey": "{{ secrets.omdb_key }}",
+        "qbitUrl": "{{ livingroomcloud.qbit_url }}",
+        "qbitUser": "{{ livingroomcloud.qbit_user }}",
+        "qbitPassword": "{{ secrets.qbit_password }}"
+      }

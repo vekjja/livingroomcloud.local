@@ -29,18 +29,21 @@ const (
 
 // Status is what the dashboard shows about updates.
 type Status struct {
-	Current    string       `json:"current"`
-	Latest     *Release     `json:"latest,omitempty"`
-	Available  bool         `json:"available"`
-	CanInstall bool         `json:"canInstall"`
-	Blocked    string       `json:"blocked,omitempty"`
-	CheckedAt  *time.Time   `json:"checkedAt,omitempty"`
-	Checking   bool         `json:"checking"`
-	CheckError string       `json:"checkError,omitempty"`
-	Phase      string       `json:"phase"`
-	Progress   float64      `json:"progress"`
-	Error      string       `json:"error,omitempty"`
-	System     SystemStatus `json:"system"`
+	Current    string     `json:"current"`
+	Latest     *Release   `json:"latest,omitempty"`
+	Available  bool       `json:"available"`
+	CanInstall bool       `json:"canInstall"`
+	Blocked    string     `json:"blocked,omitempty"`
+	CheckedAt  *time.Time `json:"checkedAt,omitempty"`
+	Checking   bool       `json:"checking"`
+	CheckError string     `json:"checkError,omitempty"`
+	Phase      string     `json:"phase"`
+	Progress   float64    `json:"progress"`
+	Error      string     `json:"error,omitempty"`
+	// System is the operating system's packages, and Upgrade the system
+	// around the server as a release needs it.
+	System  SystemStatus  `json:"system"`
+	Upgrade UpgradeStatus `json:"upgrade"`
 }
 
 // Manager checks for releases and installs them.
@@ -60,8 +63,9 @@ type Manager struct {
 	// Restart ends this process so the new binary starts.
 	Restart func()
 	// Smoke runs a freshly unpacked binary and returns the version it prints.
-	Smoke  func(ctx context.Context, exe string) (string, error)
-	System *System
+	Smoke   func(ctx context.Context, exe string) (string, error)
+	System  *System
+	Upgrade *Upgrade
 	// Spread is how long a device may wait after hearing about a release
 	// before it looks. Each waits a random part of it, so they do not all
 	// ask GitHub at the same moment. Zero means NudgeSpread.
@@ -161,6 +165,10 @@ func (m *Manager) save() {
 
 // Status is a copy of the current state.
 func (m *Manager) Status() Status {
+	var upgrade UpgradeStatus
+	if m.Upgrade != nil {
+		upgrade = m.Upgrade.Status()
+	}
 	m.mu.Lock()
 	m.load()
 	st := Status{
@@ -175,13 +183,17 @@ func (m *Manager) Status() Status {
 		latest := *m.saved.Latest
 		st.Latest = &latest
 		st.Available = Newer(latest.Version, m.Current)
+		if st.Available && behind(upgrade.Installed, latest.System) {
+			upgrade.Next = latest.System
+		}
 	}
 	if !m.saved.CheckedAt.IsZero() {
 		at := m.saved.CheckedAt
 		st.CheckedAt = &at
 	}
-	st.Blocked = m.blocked(st.Latest)
+	st.Blocked = m.blocked(st.Latest, upgrade.Running)
 	st.CanInstall = st.Available && st.Blocked == ""
+	st.Upgrade = upgrade
 	m.mu.Unlock()
 	if m.System != nil {
 		st.System = m.System.Status()
@@ -190,7 +202,7 @@ func (m *Manager) Status() Status {
 }
 
 // blocked says why a release cannot be installed from the dashboard.
-func (m *Manager) blocked(latest *Release) string {
+func (m *Manager) blocked(latest *Release, upgrading bool) string {
 	switch {
 	case m.Source == nil:
 		return "Updates are not set up on this server."
@@ -200,6 +212,9 @@ func (m *Manager) blocked(latest *Release) string {
 		return "This server does not know where it is installed."
 	case latest != nil && (latest.Bundle == nil || latest.Sums == nil):
 		return fmt.Sprintf("Version %s has no build for this machine (%s/%s).", latest.Version, m.Source.OS, m.Source.Arch)
+	case upgrading:
+		// It may restart the server, which would cut an install short.
+		return Sentence(errUpgrading)
 	}
 	return ""
 }

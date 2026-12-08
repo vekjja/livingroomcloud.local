@@ -50,5 +50,3 @@ shuts down. These tasks are tagged `usb`:
 ```sh
 cd ansible && ansible-playbook playbooks/provision.yml --tags usb
 ```
-
-A device updated from the dashboard needs this once; a new install has it.

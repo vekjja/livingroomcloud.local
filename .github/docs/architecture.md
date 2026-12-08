@@ -40,7 +40,7 @@ flowchart LR
 | --- | --- |
 | [`server/`](../../server) | The server. Go, standard library HTTP, one binary. |
 | [`src/`](../../src) | The dashboard. React 19 and Material UI. |
-| [`ansible/`](../../ansible) | Provisioning for a fresh Raspberry Pi OS install: packages, Wi-Fi, PostgreSQL, qBittorrent, firewall, the TV player, USB drives, and the systemd units. |
+| [`ansible/`](../../ansible) | Provisioning for a fresh Raspberry Pi OS install: packages, Wi-Fi, PostgreSQL, qBittorrent, firewall, the TV player, USB drives, and the systemd units. Most of it is also the [system upgrade](updates.md#system-upgrades) a device runs on itself. |
 | [`scripts/`](../../scripts) | Build helpers, including the release bundle. |
 | [`.github/workflows/`](../workflows) | The build and release pipelines. |
 
@@ -69,6 +69,8 @@ shares an access point when none can be joined. See
 ## Privileges
 
 The server runs without root. What needs root is done by small units that
-provisioning installs, which the server's account may start and nothing else:
+provisioning installs. The server's account may start these and nothing else:
 restarting and shutting down the machine, [system package
-updates](updates.md#system-packages), and mounting [USB drives](usb-drives.md).
+updates](updates.md#system-packages), and [system
+upgrades](updates.md#how-it-gets-to-be-root). systemd mounts [USB
+drives](usb-drives.md) without being asked.

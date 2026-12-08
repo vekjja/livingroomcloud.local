@@ -1,0 +1,3 @@
+# The device, as it sees itself: what a system upgrade runs on.
+[remote]
+localhost ansible_connection=local

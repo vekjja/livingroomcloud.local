@@ -2,6 +2,7 @@
 # outlives a restart.
 
 - name: Set the hostname to {{ livingroomcloud.hostname }}
+  when: provisioning
   become: true
   ansible.builtin.hostname:
     name: "{{ livingroomcloud.hostname }}"

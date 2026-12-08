@@ -1,6 +1,6 @@
 - name: Create the qBittorrent directories
   ansible.builtin.file:
-    path: "{{ ansible_facts.user_dir }}/{{ item }}"
+    path: "{{ device_home }}/{{ item }}"
     state: directory
     mode: "0755"
   loop:
@@ -10,7 +10,7 @@
 - name: Install qBittorrent search plugins
   ansible.builtin.get_url:
     url: "https://raw.githubusercontent.com/qbittorrent/search-plugins/master/nova3/engines/{{ item }}"
-    dest: "{{ ansible_facts.user_dir }}/.local/share/qBittorrent/nova3/engines/{{ item }}"
+    dest: "{{ device_home }}/.local/share/qBittorrent/nova3/engines/{{ item }}"
     mode: "0644"
   loop: "{{ livingroomcloud.qbit_search_plugins }}"
   register: qbittorrent_plugins
@@ -29,7 +29,7 @@
         key = hashlib.pbkdf2_hmac("sha512", password, salt, 100000, 64)
         print("@ByteArray(" + base64.b64encode(salt).decode() + ":" + base64.b64encode(key).decode() + ")")
   environment:
-    QBIT_PASSWORD: "{{ livingroomcloud.qbit_password }}"
+    QBIT_PASSWORD: "{{ secrets.qbit_password }}"
   register: qbittorrent_password_hash
   changed_when: false
   no_log: true
@@ -40,7 +40,7 @@
 # directory already keeps other accounts out.
 - name: Configure qBittorrent
   ansible.builtin.ini_file:
-    path: "{{ ansible_facts.user_dir }}/.config/qBittorrent/qBittorrent.conf"
+    path: "{{ device_home }}/.config/qBittorrent/qBittorrent.conf"
     section: "{{ item.section }}"
     option: "{{ item.option }}"
     value: "{{ item.value }}"
@@ -53,7 +53,7 @@
     - { section: Preferences, option: 'WebUI\Username', value: "{{ livingroomcloud.qbit_user }}" }
     - { section: Preferences, option: 'WebUI\Password_PBKDF2', value: '"{{ qbittorrent_password_hash.stdout }}"' }
     - { section: Preferences, option: 'WebUI\LocalHostAuth', value: "false" }
-    - { section: Preferences, option: 'Session\DefaultSavePath', value: "{{ livingroomcloud.videos | replace('~', ansible_facts.user_dir) }}" }
+    - { section: Preferences, option: 'Session\DefaultSavePath', value: "{{ livingroomcloud.videos | replace('~', device_home) }}" }
     - { section: BitTorrent, option: 'Session\QueueingSystemEnabled', value: "true" }
     - { section: BitTorrent, option: 'Session\MaxActiveDownloads', value: "1" }
     - { section: BitTorrent, option: 'Session\MaxActiveUploads', value: "0" }
@@ -70,6 +70,6 @@
 - name: Start qBittorrent
   become: true
   ansible.builtin.systemd:
-    name: "qbittorrent-nox@{{ ansible_facts.user_id }}"
+    name: "qbittorrent-nox@{{ device_account }}"
     enabled: true
     state: "{{ 'restarted' if (qbittorrent_plugins.changed or qbittorrent_settings.changed) else 'started' }}"

@@ -12,9 +12,10 @@ pnpm provision    # install and configure everything the server needs
 pnpm deploy       # build this checkout and install it on the Pi
 ```
 
-After the first deploy the Pi keeps itself up to date from published releases
-(see [Updates](updates.md)). `pnpm deploy` remains the way to put an
-unreleased build on a device.
+After the first deploy the Pi keeps itself up to date from published releases,
+and its system too (see [Updates](updates.md)). `pnpm deploy` remains the way to
+put an unreleased build on a device, and `pnpm provision` the way to change what
+is in `host_vars`.
 
 `pnpm provision` works through the list below from the top, so a new Pi that
 stops part way has the most important parts, and running it again carries on
@@ -33,11 +34,18 @@ Each part has a tag, so it can be applied again on its own, for example
 | 5 | `access-point` | The Wi-Fi the device shares when it cannot join a network, and the server's permission to manage Wi-Fi. |
 | 6 | `usb` | Mounting USB drives as they are plugged in. See [USB drives](usb-drives.md). |
 | 7 | `database` | Postgres, for the video library. |
-| 8 | `downloads` | qBittorrent. |
-| 9 | `server` | The server's settings and systemd units. |
-| 10 | `tv` | Playing on a TV plugged into HDMI, and the boot splash (`splash` for the splash alone). See [TV](tv.md). |
-| 11 | `shell` | zsh and dotfiles for the server's account and for root. |
-| 12 | `deploy` | Building this checkout and installing it. |
+| 8 | `tv` | Playing on a TV plugged into HDMI, and the boot splash (`splash` for the splash alone). See [TV](tv.md). |
+| 9 | `upgrade` | How the Pi upgrades its own system from here on. See [System upgrades](updates.md#system-upgrades). |
+| 10 | `server` | The server's systemd units and its settings. |
+| 11 | `downloads` | qBittorrent. |
+| 12 | `shell` | zsh and dotfiles for the server's account and for root. |
+| 13 | `deploy` | Building this checkout and installing it. |
+
+Parts 2 to 10 are in
+[`playbooks/upgrade.yml`](../../ansible/playbooks/upgrade.yml), which the Pi also
+runs by itself when a release changes them. The rest, the server's settings
+among it, needs a secret or is about this one device, and only ever runs from a
+computer.
 
 Two tags cover several parts: `config` is everything but `deploy`, which is
 what `pnpm provision` runs, and `network` is `link`, `firewall`, and

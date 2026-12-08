@@ -10,11 +10,16 @@
 #    5. access-point  the Wi-Fi the device shares when it cannot join one
 #    6. usb           USB drives, mounted as they are plugged in
 #    7. database      Postgres, for the video library
-#    8. downloads     qBittorrent
-#    9. server        the server's settings and systemd units
-#   10. tv            playing on a TV plugged into HDMI, and the boot splash
-#   11. shell         a comfortable shell for whoever logs in
-#   12. deploy        build this checkout and install it
+#    8. tv            playing on a TV plugged into HDMI, and the boot splash
+#    9. upgrade       how the device upgrades its own system from here on
+#   10. server        the server's systemd units and its settings
+#   11. downloads     qBittorrent
+#   12. shell         a comfortable shell for whoever logs in
+#   13. deploy        build this checkout and install it
+#
+# Parts 2 to 10 are upgrade.yml, which a device also runs by itself when a
+# release changes them. What is in this file needs a secret, or is about this
+# one device, and only ever runs from a computer.
 #
 # Each part has its name as a tag. "config" is every part but deploy, which
 # is what "pnpm provision" runs, "network" is link, firewall, and access-point
@@ -23,7 +28,7 @@
 #
 #   ansible-playbook playbooks/provision.yml --tags usb
 
-- name: Set up a Living Room Cloud device
+- name: Connect a Living Room Cloud device
   hosts: remote
   gather_facts: true
   # The parts need the account and the network device. Leaving the hardware
@@ -39,63 +44,26 @@
         name: wifi
         tasks_from: link
 
-    # The parts that need a package carry this step's tags too, so a part
-    # applied by itself still finds what it needs.
-    - name: Install the packages
-      tags: [config, packages, firewall, usb, database, downloads, tv, splash, shell]
-      ansible.builtin.import_role:
-        name: packages
+- name: Set up its system
+  ansible.builtin.import_playbook: upgrade.yml
+  vars:
+    provisioning: true
 
-    - name: Name the device and keep its log
-      tags: [config, system]
+- name: Set up what is this device's own
+  hosts: remote
+  gather_facts: false
+
+  tasks:
+    - name: Set up the server's settings
+      tags: [config, server]
       ansible.builtin.import_role:
         name: livingroomcloud
-        tasks_from: system
-
-    - name: Set up the firewall
-      tags: [config, network, firewall]
-      ansible.builtin.import_role:
-        name: ufw
-
-    - name: Set up the access point
-      tags: [config, network, access-point]
-      ansible.builtin.import_role:
-        name: wifi
-        tasks_from: access-point
-
-    - name: Mount USB drives
-      tags: [config, usb]
-      ansible.builtin.import_role:
-        name: livingroomcloud
-        tasks_from: usb
-
-    - name: Set up the database
-      tags: [config, database]
-      ansible.builtin.import_role:
-        name: postgres
+        tasks_from: settings
 
     - name: Set up downloads
       tags: [config, downloads]
       ansible.builtin.import_role:
         name: qbittorrent
-
-    - name: Set up the server
-      tags: [config, server]
-      ansible.builtin.import_role:
-        name: livingroomcloud
-        tasks_from: server
-
-    - name: Set up the TV
-      tags: [config, tv]
-      ansible.builtin.import_role:
-        name: livingroomcloud
-        tasks_from: tv
-
-    - name: Set up the boot splash
-      tags: [config, tv, splash]
-      ansible.builtin.import_role:
-        name: livingroomcloud
-        tasks_from: splash
 
     - name: Set up the shell
       tags: [config, shell]
