@@ -170,6 +170,8 @@ What to keep in mind when a step changes:
   device does not have.
 - **`ansible/device/upgrade.sh` stays where it is.** The helper on every device
   starts an upgrade there.
+- **The steps run as root on every device that installs the release.** Keep who
+  can push tags to the repository as short a list as who may do that.
 
 To try an upgrade before it is released, push a [pre-release](#pre-releases) tag
 and run it on a test device that was provisioned:

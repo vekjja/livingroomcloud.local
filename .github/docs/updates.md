@@ -113,6 +113,9 @@ older than the system it has, takes the steps from that version's tag on
 GitHub, and reads what they have to know about the device in
 `/etc/livingroom/device.yml`, where only root can write.
 
+Whoever can publish a release can therefore change the system of every device
+that installs it, not only the app.
+
 ### Looking closer
 
 On the Pi:
