@@ -1,6 +1,7 @@
 # Install on a Raspberry Pi
 
-Works on a **Pi 5**, a **Pi 4**, or a **Pi Zero 2 W** running Raspberry Pi OS.
+Works on a **Pi 5**, a **Pi 4**, or a **Pi Zero 2 W** with a freshly written
+Raspberry Pi OS.
 
 Provisioning runs from your computer with Ansible. Put the Pi's address in
 `ansible/.ansible/hosts` and the SSH details in `ansible/.ansible/ssh.config`,
@@ -15,15 +16,54 @@ After the first deploy the Pi keeps itself up to date from published releases
 (see [Updates](updates.md)). `pnpm deploy` remains the way to put an
 unreleased build on a device.
 
-Provisioning is split into tags, so one part can be applied again on its own,
-for example `cd ansible && ansible-playbook playbooks/provision.yml --tags usb`.
+`pnpm provision` works through the list below from the top, so a new Pi that
+stops part way has the most important parts, and running it again carries on
+from there. To do the whole list and the deploy in one go, run
+`cd ansible && ansible-playbook playbooks/provision.yml` with no tags.
 
-| Tag | What it sets up |
-| --- | --- |
-| `config` | Everything below, plus the server's settings and systemd units. |
-| `usb` | Mounting USB drives as they are plugged in. See [USB drives](usb-drives.md). |
-| `journal` | Keeping the system log across restarts, up to 64 MB. |
-| `deploy` | Building this checkout and installing it. |
+Each part has a tag, so it can be applied again on its own, for example
+`cd ansible && ansible-playbook playbooks/provision.yml --tags usb`.
+
+| Order | Tag | What it sets up |
+| --- | --- | --- |
+| 1 | `link` | A fast, steady link to the network. See [The network comes first](#the-network-comes-first). |
+| 2 | `packages` | Everything the device needs from apt, in one install. |
+| 3 | `system` | The device's name, `sudo` asking for the password in each terminal, and the system log kept across restarts, up to 64 MB (`journal` for the log alone). |
+| 4 | `firewall` | A firewall that lets in only what the device serves. |
+| 5 | `access-point` | The Wi-Fi the device shares when it cannot join a network, and the server's permission to manage Wi-Fi. |
+| 6 | `usb` | Mounting USB drives as they are plugged in. See [USB drives](usb-drives.md). |
+| 7 | `database` | Postgres, for the video library. |
+| 8 | `downloads` | qBittorrent. |
+| 9 | `server` | The server's settings and systemd units. |
+| 10 | `tv` | Playing on a TV plugged into HDMI. See [TV](tv.md). |
+| 11 | `shell` | zsh and dotfiles for the server's account and for root. |
+| 12 | `deploy` | Building this checkout and installing it. |
+
+Two tags cover several parts: `config` is everything but `deploy`, which is
+what `pnpm provision` runs, and `network` is `link`, `firewall`, and
+`access-point`.
+
+## The network comes first
+
+Everything after the first step is a download, so provisioning starts by
+making the link as good as it can be:
+
+- **No sleeping.** The radio's power saving is turned off. It adds delay to
+  every packet and can drop a busy link.
+- **The best access point.** The radio moves to a 5 GHz access point with a
+  good signal, or else to the strongest one of its network. Many routers give
+  their 5 GHz band a name of its own, such as `home` and `home-5G`: the Pi
+  follows the router to that name with the password it already has, and saves
+  it ahead of the first one. A move that does not work is undone.
+- **A patient apt.** Downloads that stall or drop are tried again, and the
+  install carries on from where it stopped.
+
+Then it checks that the Pi can reach the package servers, and stops with a
+plain message if it cannot.
+
+To leave the radio where it is, add `--skip-tags link`. To pick again by
+hand, run `sudo livingroom-wifi-best` on the Pi, or
+`livingroom-wifi-best --look` to see what it would do.
 
 ## Wi-Fi at startup
 

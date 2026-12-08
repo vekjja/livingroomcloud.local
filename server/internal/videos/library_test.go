@@ -151,6 +151,44 @@ func TestPausedDownloadStaysOutOfTheConverter(t *testing.T) {
 	}
 }
 
+func TestAFinishedDownloadIsTakenWithoutWaiting(t *testing.T) {
+	root := t.TempDir()
+	episode := filepath.Join(root, "episode.mkv")
+	copied := filepath.Join(root, "copied.mkv")
+	for _, path := range []string{episode, copied} {
+		if err := os.WriteFile(path, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib := New(root, "/Videos", t.TempDir())
+	// Long enough that a file written a moment ago is still being watched.
+	lib.Settle = time.Hour
+	downloading := true
+	lib.Unfinished = func(context.Context) ([]string, error) {
+		if downloading {
+			return []string{episode}, nil
+		}
+		return nil, nil
+	}
+	ctx := context.Background()
+	lib.scan(ctx)
+	if got := statuses(lib); got["/Videos/episode.mkv"] != Copying || got["/Videos/copied.mkv"] != Copying {
+		t.Fatalf("while downloading = %v", got)
+	}
+
+	// The download client lets go of the episode. That is word enough that
+	// it is whole. A file copied in by hand is still watched.
+	downloading = false
+	lib.scan(ctx)
+	got := statuses(lib)
+	if got["/Videos/episode.mkv"] == Copying {
+		t.Fatalf("the finished download is still being watched: %v", got)
+	}
+	if got["/Videos/copied.mkv"] != Copying {
+		t.Fatalf("a file nobody vouched for was taken at once: %v", got)
+	}
+}
+
 func TestPathHeldMatchesATorrentFolder(t *testing.T) {
 	held := map[string]struct{}{"/Videos/Show": {}}
 	if !pathHeld("/Videos/Show/episode.mkv", held) {

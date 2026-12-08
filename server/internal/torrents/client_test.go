@@ -2,8 +2,10 @@ package torrents
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -902,7 +904,6 @@ func TestUnfinishedPathsKeepsPausedFiles(t *testing.T) {
 	}
 	want := map[string]bool{
 		filepath.Join("/Videos", "Show", "episode.mkv"): true,
-		filepath.Clean("/Videos/Show"):                  true,
 	}
 	if len(paths) != len(want) {
 		t.Fatalf("paths = %v", paths)
@@ -1074,5 +1075,334 @@ func TestFilesListsEachFileWithItsProgress(t *testing.T) {
 	}
 	if !files[2].Skipped {
 		t.Fatalf("a file left out of the download is not marked: %+v", files[2])
+	}
+}
+
+// fakeSeason is a qBittorrent with one download of three files: two episodes
+// and a text file that was left out.
+type fakeSeason struct {
+	t    *testing.T
+	mu   sync.Mutex
+	save string
+	// state, tags and the files' progress and priority are what the test
+	// sets up and what the client changes.
+	state    string
+	tags     []string
+	progress []float64
+	priority []int
+	calls    []string
+}
+
+func (f *fakeSeason) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_ = r.ParseForm()
+	path := strings.TrimPrefix(r.URL.Path, "/api/v2/")
+	switch path {
+	case "auth/login":
+		http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+		_, _ = io.WriteString(w, "Ok.")
+	case "app/setPreferences":
+		_, _ = io.WriteString(w, "Ok.")
+	case "torrents/info":
+		// As qBittorrent does, progress and size are over the files that
+		// are still wanted.
+		sizes := []int64{1000, 3000, 10}
+		var size int64
+		var got float64
+		for i := range sizes {
+			if f.priority[i] > 0 {
+				size += sizes[i]
+				got += f.progress[i] * float64(sizes[i])
+			}
+		}
+		progress := 0.0
+		if size > 0 {
+			progress = got / float64(size)
+		}
+		// 100 bytes a second, and the time left for what is wanted now.
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"hash": "abc", "name": "Show S01", "state": f.state, "progress": progress, "size": size,
+			"dlspeed": 100, "eta": int64(float64(size)-got) / 100,
+			"tags": strings.Join(f.tags, ", "), "save_path": f.save, "content_path": filepath.Join(f.save, "Show S01"),
+		}})
+	case "torrents/files":
+		names := []string{"Show S01/Show.S01E01.mkv", "Show S01/Show.S01E02.mkv", "Show S01/notes.txt"}
+		sizes := []int64{1000, 3000, 10}
+		var files []map[string]any
+		for i, name := range names {
+			files = append(files, map[string]any{"index": i, "name": name, "size": sizes[i], "progress": f.progress[i], "priority": f.priority[i]})
+		}
+		_ = json.NewEncoder(w).Encode(files)
+	case "torrents/filePrio":
+		for _, id := range strings.Split(r.Form.Get("id"), "|") {
+			index, _ := strconv.Atoi(id)
+			f.priority[index], _ = strconv.Atoi(r.Form.Get("priority"))
+		}
+		f.calls = append(f.calls, "filePrio "+r.Form.Get("id")+"="+r.Form.Get("priority"))
+	case "torrents/addTags":
+		f.tags = append(f.tags, strings.Split(r.Form.Get("tags"), ",")...)
+	case "torrents/removeTags":
+		drop := map[string]bool{}
+		for _, tag := range strings.Split(r.Form.Get("tags"), ",") {
+			drop[tag] = true
+		}
+		var kept []string
+		for _, tag := range f.tags {
+			if !drop[tag] {
+				kept = append(kept, tag)
+			}
+		}
+		f.tags = kept
+	case "torrents/recheck":
+		// A second look at the disk: a file that is gone is no longer held.
+		for i, name := range []string{"Show S01/Show.S01E01.mkv", "Show S01/Show.S01E02.mkv"} {
+			if _, err := os.Stat(filepath.Join(f.save, name)); err != nil && f.priority[i] == 0 {
+				f.progress[i] = 0
+			}
+		}
+		f.calls = append(f.calls, "recheck")
+	case "torrents/delete":
+		f.calls = append(f.calls, "delete")
+	case "torrents/start", "torrents/resume", "torrents/stop", "torrents/pause":
+		f.calls = append(f.calls, strings.TrimPrefix(path, "torrents/"))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *fakeSeason) called(what string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, call := range f.calls {
+		if call == what {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAFinishedEpisodeGoesToTheLibraryWhileTheRestDownload(t *testing.T) {
+	season := &fakeSeason{
+		t: t, save: t.TempDir(), state: "downloading",
+		progress: []float64{1, 0.25, 0}, priority: []int{1, 1, 0},
+	}
+	first := filepath.Join(season.save, "Show S01", "Show.S01E01.mkv")
+	second := filepath.Join(season.save, "Show S01", "Show.S01E02.mkv")
+	if err := os.MkdirAll(filepath.Dir(first), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{first, second} {
+		if err := os.WriteFile(path, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(season.serve))
+	defer srv.Close()
+	client := New(srv.URL, "admin", "secret")
+	ctx := context.Background()
+
+	// Before the queue is looked after, qBittorrent holds both episodes.
+	held, err := client.UnfinishedPaths(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 2 {
+		t.Fatalf("held = %v, want both episodes", held)
+	}
+
+	if err := client.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if season.called("filePrio 0=0") != 1 {
+		t.Fatalf("the finished episode was not let go: %v", season.calls)
+	}
+	held, err = client.UnfinishedPaths(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 1 || held[0] != second {
+		t.Fatalf("held = %v, want only the episode still downloading", held)
+	}
+	if season.called("recheck") != 0 {
+		t.Fatalf("qBittorrent looked at the disk again before the library took the file: %v", season.calls)
+	}
+
+	// The library moves the first episode away.
+	if err := os.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if season.called("recheck") != 1 {
+		t.Fatalf("qBittorrent was not told the file had gone: %v", season.calls)
+	}
+	// Once is enough: nothing asks again for a file that was already dealt with.
+	if err := client.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if season.called("recheck") != 1 || season.called("filePrio 0=0") != 1 {
+		t.Fatalf("the same file was handed over twice: %v", season.calls)
+	}
+
+	files, err := client.Files(ctx, "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !files[0].Saved || files[0].Progress != 1 || files[0].Skipped {
+		t.Fatalf("the episode in the library reads as %+v", files[0])
+	}
+	if files[1].Saved || files[1].Progress != 0.25 || !files[2].Skipped {
+		t.Fatalf("files = %+v", files)
+	}
+
+	// One of 4000 bytes is in the library, and a quarter of the other 3000
+	// has arrived.
+	list, err := client.Downloads(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Size != 4000 || math.Abs(list[0].Progress-1750.0/4000) > 1e-9 {
+		t.Fatalf("download = %+v", list)
+	}
+}
+
+func TestTheLastEpisodeFinishesTheDownloadAsAWhole(t *testing.T) {
+	season := &fakeSeason{
+		t: t, save: t.TempDir(), state: "downloading",
+		progress: []float64{1, 0.9, 0}, priority: []int{0, 1, 0}, tags: []string{"taken-0"},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(season.serve))
+	defer srv.Close()
+	client := New(srv.URL, "admin", "secret")
+	if err := client.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range season.calls {
+		if strings.HasPrefix(call, "filePrio") {
+			t.Fatalf("a file was let go with no other left to download: %v", season.calls)
+		}
+	}
+}
+
+func TestFilesOfADownloadTakeTurns(t *testing.T) {
+	season := &fakeSeason{
+		t: t, save: t.TempDir(), state: "downloading",
+		progress: []float64{0, 0, 0}, priority: []int{1, 1, 1},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(season.serve))
+	defer srv.Close()
+	client := New(srv.URL, "admin", "secret")
+	ctx := context.Background()
+	second := filepath.Join(season.save, "Show S01", "Show.S01E02.mkv")
+	notes := filepath.Join(season.save, "Show S01", "notes.txt")
+
+	// Only the first episode is wanted, and the notes, which are small
+	// enough to come along with it. The second episode waits.
+	if err := client.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(season.priority); got != "[1 0 1]" {
+		t.Fatalf("priorities = %s, want the first episode and the notes", got)
+	}
+	files, err := client.Files(ctx, "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files[0].Waiting || !files[1].Waiting || files[1].Skipped || files[2].Waiting {
+		t.Fatalf("files = %+v", files)
+	}
+	held, err := client.UnfinishedPaths(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 3 {
+		t.Fatalf("held = %v, want the two files downloading and the one waiting", held)
+	}
+
+	// The card is for the whole download: all 4010 bytes, and the time all
+	// of them take, though qBittorrent counts only the 1010 wanted now.
+	list, err := client.Downloads(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Size != 4010 || list[0].Progress != 0 || list[0].ETA != 40 {
+		t.Fatalf("download = %+v", list)
+	}
+
+	// The first episode arrives. To qBittorrent everything it was asked for
+	// is there, but the download is not over.
+	season.mu.Lock()
+	season.progress[0], season.state = 1, "stalledUP"
+	season.mu.Unlock()
+	if list, err = client.Downloads(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || season.called("delete") != 0 {
+		t.Fatalf("a download with files still waiting was taken for finished: %+v %v", list, season.calls)
+	}
+	if got := fmt.Sprint(season.priority); got != "[0 1 1]" {
+		t.Fatalf("priorities = %s, want the second file started and the first let go", got)
+	}
+	held, err = client.UnfinishedPaths(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{second: true, notes: true}
+	if len(held) != 2 || !want[held[0]] || !want[held[1]] {
+		t.Fatalf("held = %v, want the second episode and the notes", held)
+	}
+
+	// 1000 of 4010 bytes are done and nothing of the second file yet.
+	season.mu.Lock()
+	season.state = "downloading"
+	season.mu.Unlock()
+	if list, err = client.Downloads(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Size != 4010 || math.Abs(list[0].Progress-1000.0/4010) > 1e-9 {
+		t.Fatalf("download = %+v", list)
+	}
+	// The time left is for all 3010 bytes still to come, not for one file.
+	if list[0].ETA != 30 {
+		t.Fatalf("time left = %d seconds, want 30", list[0].ETA)
+	}
+
+	// The second arrives and is let go, with the notes still to come.
+	season.mu.Lock()
+	season.progress[1] = 1
+	season.mu.Unlock()
+	if err := client.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(season.priority); got != "[0 0 1]" {
+		t.Fatalf("priorities = %s, want the second episode let go", got)
+	}
+	// With the last one done nothing is waiting, and the download is over.
+	season.mu.Lock()
+	season.progress[2], season.state = 1, "stalledUP"
+	season.mu.Unlock()
+	if err := client.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if season.called("delete") != 1 {
+		t.Fatalf("the finished download was not removed: %v", season.calls)
+	}
+}
+
+func TestEpisodeTenComesAfterEpisodeNine(t *testing.T) {
+	names := []string{"Show/E10.mkv", "Show/E2.mkv", "Show/E09.mkv", "Show/e1.mkv"}
+	var files []fileState
+	for i, name := range names {
+		files = append(files, fileState{Index: i, Name: name, Wanted: true})
+	}
+	var got []string
+	for _, file := range inOrder(files) {
+		got = append(got, filepath.Base(file.Name))
+	}
+	if fmt.Sprint(got) != "[e1.mkv E2.mkv E09.mkv E10.mkv]" {
+		t.Fatalf("order = %v", got)
 	}
 }

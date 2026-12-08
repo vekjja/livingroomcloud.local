@@ -172,6 +172,8 @@ func New(layout Layout) (*Server, error) {
 	s.TV = s.newTV(layout)
 	if s.Torrents != nil && s.Videos != nil {
 		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
+		// A finished download is looked at now, not at the next scan.
+		s.Torrents.Released = s.Videos.Wake
 	}
 	go func() {
 		defer close(s.stopped)

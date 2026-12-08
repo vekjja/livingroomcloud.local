@@ -94,7 +94,17 @@ function fileLabel(path) {
 function FileLine({ file }) {
   const done = file.progress >= 1;
   const percent = Math.floor(Math.max(0, Math.min(1, file.progress || 0)) * 100);
-  const state = file.skipped && !done ? "Left out" : done ? "Done" : `${percent}%`;
+  // Videos download one at a time. One that has finished is in the library
+  // while the rest carry on, and the ones behind it wait for their turn.
+  const state = file.saved
+    ? "In your library"
+    : file.waiting && !done
+      ? "Up next"
+      : file.skipped && !done
+        ? "Left out"
+        : done
+          ? "Done"
+          : `${percent}%`;
   return (
     <Box sx={{ py: 0.75, opacity: file.skipped && !done ? 0.5 : 1 }}>
       <Box sx={{ display: "flex", alignItems: "baseline", gap: 1 }}>

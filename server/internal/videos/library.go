@@ -163,20 +163,23 @@ type Item struct {
 
 type entry struct {
 	Item
-	full     string
-	stamp    string
-	since    time.Time
-	target   string
-	legacy   string
-	moveOnly bool
-	info     MovieInfo
-	probe    probe
-	started  time.Time
-	proc     *os.Process
-	limit    *cpuLimit
-	part     string
-	held     bool
-	waiting  bool
+	full  string
+	stamp string
+	since time.Time
+	// downloading marks a file a download still had when it was last looked
+	// at.
+	downloading bool
+	target      string
+	legacy      string
+	moveOnly    bool
+	info        MovieInfo
+	probe       probe
+	started     time.Time
+	proc        *os.Process
+	limit       *cpuLimit
+	part        string
+	held        bool
+	waiting     bool
 	// hardware: the running encode uses the encoder chip.
 	// software: the chip failed on this video, so it is not tried again.
 	hardware  bool
@@ -1670,6 +1673,8 @@ func (l *Library) scan(ctx context.Context) {
 				full:  f.full,
 				stamp: f.stamp,
 				since: time.Now(),
+
+				downloading: true,
 			}
 			l.mu.Unlock()
 			continue
@@ -1677,6 +1682,9 @@ func (l *Library) scan(ctx context.Context) {
 		if ok && old.stamp == f.stamp && old.Status != Copying {
 			continue
 		}
+		// A file a download held until now is finished on the download
+		// client's word, which is better than watching it for a while.
+		released := ok && old.downloading
 
 		// A file still being copied or downloaded keeps changing size or
 		// modified time. Wait until it has been still for Settle. Files that
@@ -1688,7 +1696,7 @@ func (l *Library) scan(ctx context.Context) {
 		case !l.scanned:
 			since = time.Time{}
 		}
-		if time.Since(f.mod) < l.Settle || time.Since(since) < l.Settle {
+		if !released && (time.Since(f.mod) < l.Settle || time.Since(since) < l.Settle) {
 			if !ok || old.Status != Copying {
 				slog.Info("📥 video still copying; waiting for it to finish", "path", f.virtual, "size", f.size)
 			}
@@ -1702,7 +1710,10 @@ func (l *Library) scan(ctx context.Context) {
 			l.mu.Unlock()
 			continue
 		}
-		if ok && old.Status == Copying {
+		switch {
+		case released:
+			slog.Info("📥 video download finished", "path", f.virtual, "size", f.size)
+		case ok && old.Status == Copying:
 			slog.Info("📥 video copy finished", "path", f.virtual, "size", f.size)
 		}
 
@@ -2667,7 +2678,9 @@ func (l *Library) remember(ctx context.Context, e *entry) {
 }
 
 // removeDownload deletes the source file, then any download folder that no
-// longer contains a video. The library root is never removed.
+// longer contains a video. The library root is never removed, and neither is
+// a folder a download is still filling: one episode of a season can be in
+// the library while the next has not started.
 func (l *Library) removeDownload(original string) {
 	if _, err := os.Stat(original); err == nil {
 		if err := os.Remove(original); err != nil {
@@ -2686,7 +2699,7 @@ func (l *Library) removeDownload(original string) {
 		if dir == root || !strings.HasPrefix(dir, root+string(os.PathSeparator)) {
 			return
 		}
-		if directoryHasVideo(dir) {
+		if directoryHasVideo(dir) || l.downloadingInto(dir) {
 			return
 		}
 		if err := os.RemoveAll(dir); err != nil {
@@ -3660,6 +3673,29 @@ func (l *Library) blocked(held map[string]struct{}, holdErr error, full string) 
 		return true
 	}
 	return pathHeld(full, held)
+}
+
+// downloadingInto reports whether a download still holds a file under dir,
+// and also when that could not be checked.
+func (l *Library) downloadingInto(dir string) bool {
+	if l.Unfinished == nil {
+		return false
+	}
+	ctx := l.life
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	held, err := l.downloadHold(ctx)
+	if err != nil {
+		return true
+	}
+	under := filepath.Clean(dir) + string(filepath.Separator)
+	for path := range held {
+		if strings.HasPrefix(path, under) {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *Library) stillDownloading(ctx context.Context, full string) bool {

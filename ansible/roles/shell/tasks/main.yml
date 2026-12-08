@@ -1,40 +1,46 @@
+# A comfortable shell for whoever logs in over SSH or opens the dashboard's
+# terminal, and the same one for root, so "sudo -s" feels like home. The
+# device runs without any of this, which is why it comes last.
+
 - name: Create Unix Directories
+  become: true
+  become_user: "{{ item.0 }}"
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ item.1 }}"
     state: directory
     mode: '0755'
-  loop: "{{ unix_directories }}"
+  loop: "{{ shell_accounts | product(unix_directories) }}"
 
 - name: Change the default shell to zsh
   become: true
   ansible.builtin.user:
-    name: "{{ ansible_facts['user_id'] }}"
+    name: "{{ item }}"
     shell: /bin/zsh
+  loop: "{{ shell_accounts }}"
 
 - name: Install Oh My Zsh
+  become: true
+  become_user: "{{ item }}"
   ansible.builtin.shell:
     cmd: unset ZSH && sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" --keep-zshrc
-    creates: "{{ ansible_facts['env']['HOME'] }}/.oh-my-zsh"
+    creates: "~{{ item }}/.oh-my-zsh"
+  loop: "{{ shell_accounts }}"
 
-- name: Ensure unzip is installed (Required for Oh My Posh)
-  become: true
-  ansible.builtin.package:
-    name: unzip
-    state: present
-
-- name: Ensure ~/.local/bin exists (Oh My Posh install target)
-  ansible.builtin.file:
-    path: "{{ ansible_facts['env']['HOME'] }}/.local/bin"
-    state: directory
-    mode: "0755"
-
-- name: Download Oh My Posh Install Script
-  ansible.builtin.get_url:
-    url: https://ohmyposh.dev/install.sh
-    dest: /tmp/install-oh-my-posh.sh
-    mode: '0755'
-
+# One copy in /usr/local/bin serves both accounts.
 - name: Install Oh My Posh
-  ansible.builtin.command:
-    cmd: bash /tmp/install-oh-my-posh.sh
-    creates: "{{ ansible_facts['env']['HOME'] }}/.local/bin/oh-my-posh"
+  become: true
+  ansible.builtin.shell:
+    cmd: set -o pipefail && curl -fsSL https://ohmyposh.dev/install.sh | bash -s -- -d /usr/local/bin
+    executable: /bin/bash
+    creates: /usr/local/bin/oh-my-posh
+
+- name: Copy the dotfiles
+  become: true
+  become_user: "{{ item.0 }}"
+  ansible.builtin.copy:
+    src: "{{ inventory_dir }}/../assets/{{ item.1.src }}"
+    dest: "{{ item.1.dest }}"
+    mode: "0644"
+  loop: "{{ shell_accounts | product(files.user) }}"
+  loop_control:
+    label: "{{ item.0 }}: {{ item.1.dest }}"

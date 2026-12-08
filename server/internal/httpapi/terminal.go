@@ -38,8 +38,10 @@ import (
 //     device, so the terminal only answers at an address such a website
 //     cannot have: see localAddress.
 //
-// The shell runs as the user the server runs as. The service is started
-// with NoNewPrivileges, so sudo does not work in it, and that is meant.
+// The shell runs as the user the server runs as, and sudo works in it with
+// that user's password, as it does over SSH. A device set up before that was
+// allowed starts the service with NoNewPrivileges, which keeps sudo from
+// running: canSudo tells the dashboard, and it says so.
 
 // How long a new connection has to say who it is.
 const terminalHello = 10 * time.Second
@@ -307,8 +309,8 @@ func hostName() string {
 	return strings.TrimSuffix(name, ".local")
 }
 
-// canSudo reports whether a program started by this server could become
-// root. The service on a device is set up so that none can.
+// canSudo reports whether sudo can run in a shell started by this server.
+// It cannot where the service was started with NoNewPrivileges.
 func canSudo() bool {
 	status, err := os.ReadFile("/proc/self/status")
 	if err != nil {

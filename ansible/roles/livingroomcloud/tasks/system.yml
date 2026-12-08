@@ -1,0 +1,58 @@
+# The name the device answers to, a sudo that asks each time, and a log that
+# outlives a restart.
+
+- name: Set the hostname to {{ livingroomcloud.hostname }}
+  become: true
+  ansible.builtin.hostname:
+    name: "{{ livingroomcloud.hostname }}"
+
+# Raspberry Pi OS lets one sudo password stand for every session of an
+# account for 15 minutes. The dashboard's terminal is such a session, so this
+# asks in each terminal by itself. The file's name puts it after the one it
+# overrides.
+- name: Ask for the sudo password in each terminal
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/50-livingroom-sudo
+    owner: root
+    group: root
+    mode: "0440"
+    validate: visudo -cf %s
+    content: |
+      # Written by "pnpm provision". Overrides 010_global-tty.
+      Defaults timestamp_type=tty
+
+# Raspberry Pi OS keeps the system log in memory only, to spare the SD card,
+# so whatever went wrong before a restart is gone after it. A device with no
+# screen needs that log, so it is kept on disk, at most 64 MB of it.
+- name: Create the log settings directory
+  tags: [journal]
+  become: true
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Keep the system log across restarts
+  tags: [journal]
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/50-livingroom-persistent.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Overrides 40-rpi-volatile-storage.conf. Written by "pnpm provision".
+      [Journal]
+      Storage=persistent
+      SystemMaxUse=64M
+  register: livingroom_journal
+
+- name: Start keeping the log on disk
+  tags: [journal]
+  become: true
+  when: livingroom_journal.changed
+  ansible.builtin.shell: systemctl restart systemd-journald && journalctl --flush
+  changed_when: true

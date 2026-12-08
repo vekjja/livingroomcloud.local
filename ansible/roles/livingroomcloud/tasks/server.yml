@@ -1,11 +1,7 @@
-- name: Set the hostname to {{ livingroomcloud.hostname }}
-  tags: [config]
-  become: true
-  ansible.builtin.hostname:
-    name: "{{ livingroomcloud.hostname }}"
+# The server's settings and the systemd units around it. The server itself
+# arrives with a deploy, or with an update from a published release.
 
 - name: Create living room directories
-  tags: [config]
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
@@ -16,7 +12,6 @@
     - "{{ livingroomcloud.server_dir }}"
 
 - name: Install the server config
-  tags: [config]
   ansible.builtin.copy:
     dest: "{{ livingroomcloud.server_dir }}/livingroomcloud.config"
     mode: "0644"
@@ -36,7 +31,7 @@
       }
 
 - name: Install the systemd unit
-  tags: [config, deploy]
+  tags: [deploy]
   become: true
   ansible.builtin.copy:
     dest: /etc/systemd/system/livingroom.service
@@ -62,9 +57,11 @@
       ExecStart={{ livingroomcloud.server_dir | replace('~', ansible_facts.user_dir) }}/livingroom
       Restart=on-failure
       RestartSec=2
+      # The server may listen on port 80, and has no other privilege. sudo
+      # is left working for the dashboard's terminal, which only an admin on
+      # the device's own network can open, and which asks for the account's
+      # password as it does over SSH.
       AmbientCapabilities=CAP_NET_BIND_SERVICE
-      CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-      NoNewPrivileges=true
       CPUAccounting=true
       Delegate=cpu
 
@@ -72,43 +69,7 @@
       WantedBy=multi-user.target
   register: livingroom_unit
 
-# Raspberry Pi OS keeps the system log in memory only, to spare the SD card,
-# so whatever went wrong before a restart is gone after it. A device with no
-# screen needs that log, so it is kept on disk, at most 64 MB of it.
-- name: Create the log settings directory
-  tags: [config, journal]
-  become: true
-  ansible.builtin.file:
-    path: /etc/systemd/journald.conf.d
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-
-- name: Keep the system log across restarts
-  tags: [config, journal]
-  become: true
-  ansible.builtin.copy:
-    dest: /etc/systemd/journald.conf.d/50-livingroom-persistent.conf
-    owner: root
-    group: root
-    mode: "0644"
-    content: |
-      # Overrides 40-rpi-volatile-storage.conf. Written by "pnpm provision".
-      [Journal]
-      Storage=persistent
-      SystemMaxUse=64M
-  register: livingroom_journal
-
-- name: Start keeping the log on disk
-  tags: [config, journal]
-  become: true
-  when: livingroom_journal.changed
-  ansible.builtin.shell: systemctl restart systemd-journald && journalctl --flush
-  changed_when: true
-
 - name: Install the system update helper
-  tags: [config]
   become: true
   ansible.builtin.copy:
     src: livingroom-system-update.sh
@@ -118,7 +79,6 @@
     mode: "0755"
 
 - name: Install the system update unit
-  tags: [config]
   become: true
   ansible.builtin.copy:
     dest: /etc/systemd/system/livingroom-system-update.service
@@ -139,7 +99,6 @@
 # "Restart" in the dashboard starts this unit. The short wait lets the
 # server answer the dashboard before the machine goes down.
 - name: Install the restart unit
-  tags: [config]
   become: true
   ansible.builtin.copy:
     dest: /etc/systemd/system/livingroom-reboot.service
@@ -158,7 +117,6 @@
 # "Shut down" in the dashboard starts this unit. systemd stops every service
 # in order, writes the disks out, and powers the machine off.
 - name: Install the shutdown unit
-  tags: [config]
   become: true
   ansible.builtin.copy:
     dest: /etc/systemd/system/livingroom-poweroff.service
@@ -178,7 +136,6 @@
 # units, and nothing else, so "Update" in the dashboard can run apt, and
 # "Restart" and "Shut down" can reboot the machine and power it off.
 - name: Allow the app to start a system update, a restart, or a shutdown
-  tags: [config]
   become: true
   ansible.builtin.copy:
     dest: /etc/polkit-1/rules.d/50-livingroom-update.rules
@@ -195,156 +152,17 @@
               return polkit.Result.YES;
           }
       });
-  register: livingroom_update_rule
-
-- name: Reload PolicyKit
-  tags: [config]
-  become: true
-  when: livingroom_update_rule.changed
-  ansible.builtin.systemd:
-    name: polkit.service
-    state: restarted
-  failed_when: false
-
-- name: Check for the Living Room Cloud server
-  tags: [config]
-  ansible.builtin.stat:
-    path: "{{ livingroomcloud.server_dir | replace('~', ansible_facts.user_dir) }}/livingroom"
-  register: livingroom_binary
 
 - name: Enable Living Room Cloud
-  tags: [config]
   become: true
   ansible.builtin.systemd:
     name: livingroom
     enabled: true
     daemon_reload: true
 
+# A server that is not installed yet, or not running, is left as it is.
 - name: Restart Living Room Cloud after a unit change
-  tags: [config]
   become: true
-  when: livingroom_unit.changed and livingroom_binary.stat.exists
-  ansible.builtin.systemd:
-    name: livingroom
-    state: restarted
-
-- name: Set up the TV
-  tags: [config]
-  ansible.builtin.import_tasks: tv.yml
-
-- name: Mount USB drives
-  tags: [config, usb]
-  ansible.builtin.import_tasks: usb.yml
-
-- name: Read the version from git
-  tags: [deploy]
-  delegate_to: localhost
-  ansible.builtin.command:
-    cmd: sh scripts/version.sh
-    chdir: "{{ playbook_dir }}/../.."
-  register: livingroom_version
-  changed_when: false
-
-- name: Build the dashboard locally
-  tags: [deploy]
-  delegate_to: localhost
-  ansible.builtin.command:
-    cmd: pnpm build
-    chdir: "{{ playbook_dir }}/../.."
-  environment:
-    REACT_APP_VERSION: "{{ livingroom_version.stdout }}"
+  when: livingroom_unit.changed
+  ansible.builtin.command: systemctl try-restart livingroom
   changed_when: true
-
-- name: Create the local release directory
-  tags: [deploy]
-  delegate_to: localhost
-  ansible.builtin.file:
-    path: "{{ playbook_dir }}/../.dist"
-    state: directory
-    mode: "0755"
-
-- name: Build the server locally
-  tags: [deploy]
-  delegate_to: localhost
-  ansible.builtin.command:
-    argv:
-      - go
-      - build
-      - -trimpath
-      - -ldflags=-s -w -X=livingroom.cloud/server/internal/system.Version={{ livingroom_version.stdout }}
-      - -o
-      - "{{ playbook_dir }}/../.dist/livingroom"
-      - ./cmd/livingroom
-    chdir: "{{ playbook_dir }}/../../server"
-  environment:
-    CGO_ENABLED: "0"
-    GOOS: linux
-    GOARCH: "{{ livingroomcloud.arch }}"
-  changed_when: true
-
-- name: Pack the dashboard
-  tags: [deploy]
-  delegate_to: localhost
-  ansible.builtin.command:
-    argv:
-      - tar
-      - -C
-      - "{{ playbook_dir }}/../../build"
-      - -czf
-      - "{{ playbook_dir }}/../.dist/dashboard.tar.gz"
-      - .
-  environment:
-    COPYFILE_DISABLE: "1"
-  changed_when: true
-
-- name: Pack the server
-  tags: [deploy]
-  delegate_to: localhost
-  ansible.builtin.command:
-    argv:
-      - tar
-      - -C
-      - "{{ playbook_dir }}/../.dist"
-      - -czf
-      - "{{ playbook_dir }}/../.dist/livingroom.tar.gz"
-      - livingroom
-  environment:
-    COPYFILE_DISABLE: "1"
-  changed_when: true
-
-- name: Check whether Living Room Cloud is running
-  tags: [deploy]
-  become: true
-  ansible.builtin.command: systemctl is-active livingroom
-  register: livingroom_active
-  changed_when: false
-  failed_when: false
-
-- name: Stop Living Room Cloud before copying files
-  tags: [deploy]
-  become: true
-  when: livingroom_active.rc == 0
-  ansible.builtin.systemd:
-    name: livingroom
-    state: stopped
-
-- name: Install the dashboard
-  tags: [deploy]
-  ansible.builtin.unarchive:
-    src: "{{ playbook_dir }}/../.dist/dashboard.tar.gz"
-    dest: "{{ livingroomcloud.dashboard_dir }}/"
-
-- name: Install the server
-  tags: [deploy]
-  ansible.builtin.unarchive:
-    src: "{{ playbook_dir }}/../.dist/livingroom.tar.gz"
-    dest: "{{ livingroomcloud.server_dir }}/"
-    mode: "0755"
-
-- name: Restart Living Room Cloud
-  tags: [deploy]
-  become: true
-  ansible.builtin.systemd:
-    name: livingroom
-    state: restarted
-    daemon_reload: true
