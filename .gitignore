@@ -22,6 +22,7 @@
 
 # misc
 .DS_Store
+__pycache__/
 
 # local device config; may contain API keys
 /public/config.json
