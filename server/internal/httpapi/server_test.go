@@ -591,6 +591,7 @@ func TestAdminAndViewer(t *testing.T) {
 		{http.MethodPost, "/api/restart", ""},
 		{http.MethodPost, "/api/shutdown", ""},
 		{http.MethodPost, "/api/update/install", ""},
+		{http.MethodPost, "/api/update/upgrade", ""},
 		{http.MethodPost, "/api/tv/wallpaper/reset", ""},
 		{http.MethodGet, "/api/remote/guests", ""},
 	}

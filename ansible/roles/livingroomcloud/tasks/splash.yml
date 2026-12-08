@@ -13,12 +13,14 @@
     # package, which puts its own back each time it is updated. A diversion
     # tells the package manager to keep its copies under another name.
     - name: Keep system updates from putting the welcome picture back
-      community.general.dpkg_divert:
-        path: "/usr/share/plymouth/themes/pix/{{ item }}"
-        rename: true
+      ansible.builtin.command: dpkg-divert --local --rename --add /usr/share/plymouth/themes/pix/{{ item }}
       loop:
         - splash.png
         - pix.script
+      environment:
+        LC_ALL: C
+      register: livingroom_boot_diversion
+      changed_when: "'Leaving' not in livingroom_boot_diversion.stdout"
 
     - name: Install the boot screen
       ansible.builtin.copy:

@@ -24,8 +24,14 @@ let loading = false;
 let restartSince = 0;
 let restartWarned = false;
 
+// A server that was just updated starts the system upgrade that comes with
+// the new version a few seconds later. Keep asking, so it shows right away.
+function upgradeUnderWay(upgrade) {
+  return Boolean(upgrade && (upgrade.running || (upgrade.available && upgrade.needed && !upgrade.error)));
+}
+
 function busy(next) {
-  return Boolean(next && (next.checking || next.phase || next.system?.running));
+  return Boolean(next && (next.checking || next.phase || next.system?.running || upgradeUnderWay(next.upgrade)));
 }
 
 function schedule() {
@@ -104,6 +110,11 @@ export function installUpdate() {
 /** Run apt update and apt upgrade on the device. */
 export function startSystemUpdate() {
   return post("/api/update/system", "Could not start the system update.");
+}
+
+/** Bring the system around the app up to this version, without waiting for the device to try again. */
+export function startSystemUpgrade() {
+  return post("/api/update/upgrade", "Could not start the system upgrade.");
 }
 
 /** "Later" on the popup: do not ask about this version again in this browser. */

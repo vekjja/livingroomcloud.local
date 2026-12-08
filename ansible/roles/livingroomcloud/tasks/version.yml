@@ -1,0 +1,24 @@
+# Which release the system on the device is from. The server compares it with
+# the one it was built for, and starts an upgrade when it is behind.
+
+# An upgrade is told which release it is. A checkout on a computer is not, so
+# git says.
+- name: Read the system's version from git
+  when: system_version is not defined
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    cmd: sh scripts/system-version.sh
+    chdir: "{{ playbook_dir }}/../.."
+  register: livingroom_system_version
+  changed_when: false
+  check_mode: false
+
+- name: Note which release the system is from
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/livingroom/system-version
+    content: "{{ system_version | default(livingroom_system_version.stdout) }}\n"
+    owner: root
+    group: root
+    mode: "0644"

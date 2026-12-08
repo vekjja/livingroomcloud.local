@@ -1,0 +1,109 @@
+# Brings the system under Living Room Cloud up to this release: the packages,
+# the systemd units, and the settings around the app.
+#
+# It runs in two places:
+#
+#   on the device     by itself, after an update of the app that was built for
+#                     a newer system. See ansible/device/upgrade.sh.
+#   from a computer   as the middle of provision.yml, so a device that was just
+#                     set up has all that an upgrade would give it.
+#
+# On the device it changes a system somebody is using, with nobody looking on.
+# So a step in here
+#
+#   - needs no secret. Those are in host_vars, and a device cannot read them.
+#   - uses the modules of ansible.builtin. A device has no other collection.
+#   - leaves alone what its owner may have changed: the name of the device, its
+#     networks and passwords, a firewall that was turned off. A step for one
+#     of those has "when: provisioning", or its place in provision.yml.
+#   - can run again at any time, also when the power went out half way.
+#
+# A release that changes one of these steps has a system upgrade, and one that
+# does not, has none. scripts/system-version.sh works that out.
+
+- name: Bring the system up to this release
+  hosts: remote
+  gather_facts: false
+  vars:
+    # provision.yml says true.
+    provisioning: false
+
+  tasks:
+    # The parts that need a package carry this step's tags too, so a part
+    # applied by itself still finds what it needs.
+    - name: Install the packages
+      tags: [config, packages, firewall, usb, database, downloads, tv, splash, upgrade, shell]
+      ansible.builtin.import_role:
+        name: packages
+
+    - name: Name the device and keep its log
+      tags: [config, system]
+      ansible.builtin.import_role:
+        name: livingroomcloud
+        tasks_from: system
+
+    - name: Set up the firewall
+      tags: [config, network, firewall]
+      ansible.builtin.import_role:
+        name: ufw
+
+    - name: Set up the access point
+      tags: [config, network, access-point]
+      ansible.builtin.import_role:
+        name: wifi
+        tasks_from: access-point
+
+    - name: Mount USB drives
+      tags: [config, usb]
+      ansible.builtin.import_role:
+        name: livingroomcloud
+        tasks_from: usb
+
+    - name: Set up the database
+      tags: [config, database]
+      ansible.builtin.import_role:
+        name: postgres
+
+    # For the TV's settings, and for the device's notes about itself.
+    - name: Create the settings directory
+      tags: [config, tv, upgrade]
+      become: true
+      ansible.builtin.file:
+        path: /etc/livingroom
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Set up the TV
+      tags: [config, tv]
+      ansible.builtin.import_role:
+        name: livingroomcloud
+        tasks_from: tv
+
+    - name: Set up the boot splash
+      tags: [config, tv, splash]
+      ansible.builtin.import_role:
+        name: livingroomcloud
+        tasks_from: splash
+
+    - name: Set up system upgrades
+      tags: [config, upgrade]
+      ansible.builtin.import_role:
+        name: livingroomcloud
+        tasks_from: upgrade
+
+    # Close to the end, because it may restart the server.
+    - name: Set up the server
+      tags: [config, server]
+      ansible.builtin.import_role:
+        name: livingroomcloud
+        tasks_from: server
+
+    # The very last, and only after all of the above: a device that was cut
+    # short is still behind, and starts over.
+    - name: Note which release the system is from
+      tags: [config]
+      ansible.builtin.import_role:
+        name: livingroomcloud
+        tasks_from: version

@@ -6,7 +6,7 @@
   ansible.builtin.shell:
     cmd: |
       set -e
-      user="{{ ansible_facts.user_id }}"
+      user="{{ device_account }}"
       as_postgres() { runuser -u postgres -- "$@"; }
       as_postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${user}'" | grep -q 1 || { as_postgres createuser --no-superuser "${user}"; echo created; }
       as_postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='livingroomcloud'" | grep -q 1 || { as_postgres createdb -O "${user}" livingroomcloud; echo created; }

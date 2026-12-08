@@ -1,11 +1,13 @@
 /**
- * Updates for the app and for the operating system underneath it.
+ * Updates for the app, for the system it stands on, and for the packages of
+ * the operating system.
  * Shown in Settings under About, and inside the popup that announces a release.
  */
 
 import React, { useState } from "react";
 import { Box, Button, CircularProgress, LinearProgress, Typography } from "@mui/material";
 import CloudDownloadRoundedIcon from "@mui/icons-material/CloudDownloadRounded";
+import HandymanRoundedIcon from "@mui/icons-material/HandymanRounded";
 import Inventory2RoundedIcon from "@mui/icons-material/Inventory2Rounded";
 import { MUTED } from "../../theme/colors";
 import { pillSx, primaryPillSx, scrollbarSx } from "../common/controls";
@@ -16,6 +18,7 @@ import {
   installUpdate,
   releaseNoteLines,
   startSystemUpdate,
+  startSystemUpgrade,
   timeAgo,
   useUpdateStatus,
 } from "../../utils/update";
@@ -27,6 +30,11 @@ const INSTALL_STEPS = {
   verifying: "Checking the download",
   installing: "Installing",
   restarting: "Restarting",
+};
+
+const UPGRADE_STEPS = {
+  downloading: "Fetching the upgrade",
+  installing: "Upgrading the system",
 };
 
 const SYSTEM_STEPS = {
@@ -101,6 +109,19 @@ function appDetail(status) {
   return parts.join(" · ");
 }
 
+// Most versions only change the app. Now and then one needs something new from
+// the system it stands on, and the device sees to that by itself.
+function upgradeDetail(upgrade) {
+  if (!upgrade.available) {
+    return "This version likes a newer system. Run pnpm provision once more from your computer, and from then on your device takes care of that itself";
+  }
+  if (upgrade.running) return `Getting it ready for version ${upgrade.wanted}. You can carry on meanwhile`;
+  if (upgrade.needed) return upgrade.error ? "The upgrade hasn't worked out yet" : `An upgrade for version ${upgrade.wanted} is about to start`;
+  if (upgrade.next) return `Gets an upgrade along with version ${upgrade.next}`;
+  if (upgrade.phase === "done" && upgrade.finishedAt) return `Upgraded for version ${upgrade.installed} · ${timeAgo(upgrade.finishedAt)}`;
+  return upgrade.installed ? `Up to date · last upgraded for version ${upgrade.installed}` : "Up to date";
+}
+
 function systemDetail(system) {
   if (!system) return "";
   if (!system.available) return "Provision this device again to turn on system updates";
@@ -122,6 +143,7 @@ export default function UpdatePanel({ installButton = true }) {
   const status = useUpdateStatus();
   const [starting, setStarting] = useState("");
   const system = status?.system;
+  const upgrade = status?.upgrade;
   const installing = Boolean(status?.phase);
 
   const run = (name, action) => async () => {
@@ -178,13 +200,39 @@ export default function UpdatePanel({ installButton = true }) {
       {status?.error && !installing ? <SettingsNote tone="error">{status.error}</SettingsNote> : null}
       {status?.checkError && !checking ? <SettingsNote tone="error">{status.checkError}</SettingsNote> : null}
 
+      {upgrade && (upgrade.available || upgrade.needed) ? (
+        <SettingsRow icon={<HandymanRoundedIcon />} label="System" detail={upgradeDetail(upgrade)}>
+          {upgrade.available && upgrade.needed && upgrade.error && !upgrade.running ? (
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={run("upgrade", startSystemUpgrade)}
+              disabled={Boolean(starting) || installing || Boolean(system?.running)}
+              sx={quietSx}
+            >
+              Try again
+            </Button>
+          ) : null}
+        </SettingsRow>
+      ) : null}
+      {upgrade?.running ? (
+        <ProgressRow
+          label={UPGRADE_STEPS[upgrade.phase] || "Upgrading the system"}
+          value={upgrade.phase === "installing" ? upgrade.progress : undefined}
+          detail={upgrade.detail}
+        />
+      ) : null}
+      {upgrade?.needed && upgrade.error && !upgrade.running ? (
+        <SettingsNote tone="error">{upgrade.error} Your device tries again by itself in a while.</SettingsNote>
+      ) : null}
+
       <SettingsRow icon={<Inventory2RoundedIcon />} label="System packages" detail={systemDetail(system)}>
         {system?.available && !system.running ? (
           <Button
             variant="outlined"
             size="small"
             onClick={run("system", startSystemUpdate)}
-            disabled={Boolean(starting) || installing}
+            disabled={Boolean(starting) || installing || Boolean(upgrade?.running)}
             sx={quietSx}
           >
             Update

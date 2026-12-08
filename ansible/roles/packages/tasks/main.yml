@@ -21,6 +21,20 @@
       Acquire::http::Timeout "30";
       Acquire::https::Timeout "30";
 
+# When the power goes out during an install, apt refuses to do anything until
+# what it left behind is finished. It is tried again while another apt, such as
+# an update from the dashboard, is at work.
+- name: Finish an install that was cut short
+  become: true
+  ansible.builtin.command: dpkg --force-confdef --force-confold --configure -a
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  register: packages_unfinished
+  changed_when: packages_unfinished.stdout | length > 0
+  until: packages_unfinished is succeeded
+  retries: 10
+  delay: 30
+
 # apt keeps what it has already downloaded, so another try carries on from
 # where the last one stopped.
 - name: Install every package the device needs
@@ -31,6 +45,7 @@
     install_recommends: false
     update_cache: true
     cache_valid_time: 3600
+    lock_timeout: 300
   register: packages_install
   until: packages_install is succeeded
   retries: 3

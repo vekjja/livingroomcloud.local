@@ -33,7 +33,7 @@
           [Service]
           Type=oneshot
           RemainAfterExit=yes
-          Environment=LIVINGROOM_USER={{ ansible_facts.user_id }}
+          Environment=LIVINGROOM_USER={{ device_account }}
           ExecStart=/usr/local/sbin/livingroom-usb mount %i
           ExecStop=/usr/local/sbin/livingroom-usb unmount %i
           TimeoutSec=2min

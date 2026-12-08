@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -38,7 +39,16 @@ type Release struct {
 	PublishedAt time.Time `json:"publishedAt"`
 	Bundle      *Asset    `json:"bundle,omitempty"`
 	Sums        *Asset    `json:"sums,omitempty"`
+	// System is the release whose system this one was made for. It is empty
+	// when the release does not say.
+	System string `json:"system,omitempty"`
 }
+
+// systemMark is the line in the notes that says which system a release was
+// made for. The release workflow adds it, as a comment nobody gets to see. It
+// only serves to say beforehand that an update will take longer: what decides
+// is the server that was installed.
+var systemMark = regexp.MustCompile(`<!--\s*system:\s*([0-9A-Za-z.+-]+)\s*-->`)
 
 // Source reads releases from GitHub.
 type Source struct {
@@ -127,6 +137,9 @@ func (s *Source) Latest(ctx context.Context) (Release, error) {
 		Notes:       clip(strings.TrimSpace(body.Body), 8<<10),
 		URL:         body.HTMLURL,
 		PublishedAt: body.PublishedAt,
+	}
+	if mark := systemMark.FindStringSubmatch(body.Body); mark != nil {
+		rel.System = mark[1]
 	}
 	suffix := BundleSuffix(s.OS, s.Arch)
 	for _, a := range body.Assets {

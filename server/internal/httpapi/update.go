@@ -26,6 +26,7 @@ func newUpdates(layout Layout, data, dashboard string, restart func()) *update.M
 		Restart:   restart,
 		Smoke:     update.RunVersion,
 		System:    update.NewSystem(),
+		Upgrade:   update.NewUpgrade(),
 		// systemd sets this for every service it starts. Without a
 		// supervisor, exiting to restart would just stop the server.
 		Supervised: os.Getenv("INVOCATION_ID") != "",
@@ -79,8 +80,20 @@ func (s *Server) updateInstall(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, s.Updates.Status())
 }
 
+// updateSystem upgrades the operating system's packages.
 func (s *Server) updateSystem(w http.ResponseWriter, r *http.Request) {
-	if err := s.Updates.System.Start(r.Context()); err != nil {
+	if err := s.Updates.StartSystem(r.Context()); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": update.Sentence(err)})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, s.Updates.Status())
+}
+
+// updateUpgrade brings the system around the server up to what it was built
+// for. The server does that by itself. This is for somebody who does not want
+// to wait until it tries again.
+func (s *Server) updateUpgrade(w http.ResponseWriter, r *http.Request) {
+	if err := s.Updates.StartUpgrade(r.Context()); err != nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": update.Sentence(err)})
 		return
 	}

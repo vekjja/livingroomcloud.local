@@ -13,7 +13,10 @@
     group: root
     mode: "0644"
 
+# The server changes the profile when somebody gives the access point a
+# password in Settings, so an upgrade does not write it again.
 - name: Install the access point profile
+  when: provisioning
   become: true
   ansible.builtin.template:
     src: livingroom-ap.nmconnection.j2
@@ -25,6 +28,6 @@
 
 - name: Load the access point profile
   become: true
-  when: wifi_ap_profile.changed
+  when: wifi_ap_profile is changed
   ansible.builtin.command: nmcli connection reload
   changed_when: true
