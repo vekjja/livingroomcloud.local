@@ -37,10 +37,10 @@ export default function TvRemote() {
 }
 
 // Which window has the rest of the controls.
-function windowFor(status) {
-  const music = status.kind === "music";
-  return { openLabel: `Open the ${music ? "music" : "video"} player`, onOpen: () => requestModuleOpen({ type: music ? "musicPlayer" : "moviePlayer" }) };
-}
+const windowFor = (status) => ({
+  openLabel: "Open the player",
+  onOpen: () => requestModuleOpen({ type: status.kind === "music" ? "musicPlayer" : "moviePlayer" }),
+});
 
 function DockedRemote({ status, shown }) {
   const tv = useTvPlayer(status);

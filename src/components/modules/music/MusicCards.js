@@ -167,23 +167,6 @@ export const musicSx = {
   "& .mu-new .mu-none": { bgcolor: "rgba(255, 255, 255, 0.06)", color: "primary.main", fontSize: "44cqw" },
 
   // The tiles on top: what was played last, to get back to in one press.
-  "& .mu-quick": { display: "grid", gap: 1, gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
-  "& .mu-tile": {
-    position: "relative",
-    minWidth: 0,
-    borderRadius: 1,
-    overflow: "hidden",
-    bgcolor: "rgba(255, 255, 255, 0.07)",
-    transition: "background-color 160ms ease",
-    "&:hover": { bgcolor: "rgba(255, 255, 255, 0.14)" },
-    "& .mu-press": { display: "flex", alignItems: "center", gap: 1.25, borderRadius: 1, "&:focus-visible": { outlineOffset: -2 } },
-    "& .mu-art": { flex: "0 0 auto", width: 52, borderRadius: 0, boxShadow: "none" },
-    "& .mu-art.round": { m: "4px", width: 44 },
-    // The button is beside the name, or over it when it only shows on hover.
-    "& .mu-name": { ...lines(2), flex: "1 1 auto", minWidth: 0, pr: "50px", fontSize: "0.8125rem", fontWeight: 700, lineHeight: 1.25 },
-    "& .mu-go": { position: "absolute", top: "50%", right: 8, mt: "-18px", width: 36, height: 36, fontSize: 24 },
-  },
-
   // The rows of songs.
   "& .song": {
     display: "flex",
@@ -238,14 +221,10 @@ export const musicSx = {
   },
 
   [ROOMY]: {
-    "& .mu-quick": { gridTemplateColumns: "repeat(3, minmax(0, 1fr))" },
-    "& .mu-tile .mu-art": { width: 60 },
-    "& .mu-tile .mu-art.round": { width: 52 },
-    "& .mu-tile .mu-name": { fontSize: "0.875rem" },
     "& .song-album": { display: "block" },
     ...grid(150),
   },
-  [WIDE]: { "& .mu-quick": { gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }, ...grid(172) },
+  [WIDE]: grid(172),
   [NARROW]: {
     ...grid(104),
     "& .mu-grid, & .mu-row": { columnGap: 1.5 },
@@ -255,9 +234,8 @@ export const musicSx = {
   },
   // With a mouse the buttons show once they are needed.
   [HOVER]: {
-    "& .mu-tile .mu-name": { pr: 1 },
-    "& .mu-card .mu-go, & .mu-tile .mu-go": { opacity: 0, transform: "translateY(6px)" },
-    "& .mu-card:hover .mu-go, & .mu-card:focus-within .mu-go, & .mu-tile:hover .mu-go, & .mu-tile:focus-within .mu-go": { opacity: 1, transform: "none" },
+    "& .mu-card .mu-go": { opacity: 0, transform: "translateY(6px)" },
+    "& .mu-card:hover .mu-go, & .mu-card:focus-within .mu-go": { opacity: 1, transform: "none" },
     "& .mu-go:hover": { transform: "scale(1.06) !important" },
     "& .mu-menu": { opacity: 0, transition: "opacity 160ms ease" },
     "& .mu-card:hover .mu-menu, & .mu-card:focus-within .mu-menu": { opacity: 1 },
@@ -399,24 +377,6 @@ export function NewPlaylistCard({ onPress }) {
     </div>
   );
 }
-
-/** The same in the tiles on top, which are small and quick to press. */
-export const QuickTile = memo(function QuickTile({ item, onOpen, onPlay }) {
-  const name = nameOf(item);
-  return (
-    <div className="mu-tile">
-      <button type="button" className="mu-press" aria-label={`Open ${name}`} onClick={() => onOpen(item)}>
-        <ItemArt item={item} small />
-        <span className="mu-name">{name}</span>
-      </button>
-      {item.songs.length ? (
-        <button type="button" className="mu-go" aria-label={`Play ${name}`} onClick={() => onPlay(item)}>
-          {PLAY}
-        </button>
-      ) : null}
-    </div>
-  );
-});
 
 const SongRow = memo(function SongRow({ song, index, on, moving, liked, numbered, grip, onPlay, onLike, onMenu }) {
   return (

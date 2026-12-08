@@ -9,7 +9,6 @@ import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import Replay10RoundedIcon from "@mui/icons-material/Replay10Rounded";
 import ReplayRoundedIcon from "@mui/icons-material/ReplayRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
-import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
 import { labelSx, pillSx, primaryPillSx } from "../../common/controls";
 import { changesSentence, keepsOriginal } from "../../../utils/videoLibrary";
 import { librarySx } from "./LibraryCards";
@@ -61,19 +60,6 @@ function Center({ sx, ...props }) {
 }
 
 /** There is no video. The whole picture opens the library, so the button is only drawn. */
-export function NothingPlaying() {
-  return (
-    <Center>
-      <VideoLibraryRoundedIcon sx={{ fontSize: 44, color: "rgba(255,255,255,0.45)" }} />
-      <Typography sx={{ ...mainSx, fontSize: "1rem" }}>Nothing playing</Typography>
-      <Typography sx={hintSx}>Pick something from your library</Typography>
-      <Box sx={{ mt: 0.5, px: 2, py: 0.75, borderRadius: 5, bgcolor: "primary.main", color: "#000", fontSize: "0.875rem", fontWeight: 700 }}>
-        Open library
-      </Box>
-    </Center>
-  );
-}
-
 export function PlayerError({ children }) {
   return (
     <Center>

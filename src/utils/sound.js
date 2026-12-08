@@ -39,6 +39,9 @@ export function takeSound(name) {
 /** useSoundOwner is the player that has something on, or "". */
 export const useSoundOwner = owner.use;
 
+/** The same for what is not a component. */
+export const soundOwner = owner.get;
+
 const VOLUME_KEY = "livingroom.volume";
 const START_VOLUME = 0.7;
 

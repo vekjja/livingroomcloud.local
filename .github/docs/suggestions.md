@@ -3,16 +3,12 @@
 The video library and Music suggest what is next, from what was watched and
 played on the device.
 
-- In the video library, **You might like** is films, shows, and seasons that are
-  not on the device.
-- In the music library, **You might like** is what is on the device and has not
-  been played lately, and **Not here yet** is what is not.
-
-Pressing something that is not on the device opens Torrent Search with it already
-searched for, and from a result you pick the files and where they go. The cross
-on a card takes that suggestion away for good. Only an admin and a downloader get
-these, and only when the device can download. Use it for what you have the right
-to download.
+**You might like** on the first page of each library is what is not on the device:
+films, shows, and seasons in one, and albums in the other. Pressing one opens
+Torrent Search with it already searched for, and from a result you pick the files
+and where they go. The cross on a card takes that suggestion away for good. Only
+an admin and a downloader get these, and only when the device can download. Use
+it for what you have the right to download.
 
 When the last episode on the device was watched and there is another season,
 that season comes first.
@@ -40,8 +36,7 @@ answer is kept for a month.
 
 What is alike is put in order by how similar it is, whether the kind is the
 same, how well known and how well liked it is, and how many of the things you
-watched or played lead to it. Without the internet, the music library still has
-what is on the device and of the kinds you play.
+watched or played lead to it.
 
 ## What is sent
 

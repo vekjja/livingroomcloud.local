@@ -6,8 +6,7 @@ import DescriptionIcon from "@mui/icons-material/Description";
 import DownloadingIcon from "@mui/icons-material/Downloading";
 import FolderOpenIcon from "@mui/icons-material/FolderOpen";
 import LibraryMusicIcon from "@mui/icons-material/LibraryMusic";
-import MovieIcon from "@mui/icons-material/Movie";
-import MusicNoteIcon from "@mui/icons-material/MusicNote";
+import PlayCircleIcon from "@mui/icons-material/PlayCircle";
 import QueryStatsIcon from "@mui/icons-material/QueryStats";
 import SearchIcon from "@mui/icons-material/Search";
 import SettingsIcon from "@mui/icons-material/Settings";
@@ -21,11 +20,13 @@ import VideoLibraryIcon from "@mui/icons-material/VideoLibrary";
 export const APPS = [
   {
     id: "player",
-    title: "Video Player",
+    title: "Player",
     short: "Player",
-    icon: MovieIcon,
-    activity: "video",
-    module: { type: "moviePlayer", name: "Video Player" },
+    icon: PlayCircleIcon,
+    activity: "player",
+    // Its window is one of PLAYERS, whichever has something on.
+    players: true,
+    module: { type: "moviePlayer", name: "Player" },
   },
   {
     id: "library",
@@ -33,14 +34,6 @@ export const APPS = [
     short: "Videos",
     icon: VideoLibraryIcon,
     module: { type: "videoLibrary", name: "Video Library" },
-  },
-  {
-    id: "musicPlayer",
-    title: "Music Player",
-    short: "Music Player",
-    icon: MusicNoteIcon,
-    activity: "music",
-    module: { type: "musicPlayer", name: "Music Player" },
   },
   {
     id: "music",
@@ -101,22 +94,25 @@ export const APPS = [
   },
 ];
 
+/**
+ * The player of videos and the player of music, and the library each plays
+ * from. One has something on at a time, so they are one app with one window,
+ * which holds the one that is needed. On a phone it lies over the app it was
+ * opened from.
+ */
+export const PLAYERS = { moviePlayer: "videoLibrary", musicPlayer: "musicLibrary" };
+
+const ofType = (app, type) => app.module.type === type || Boolean(app.players && PLAYERS[type]);
+
 /** isApp says whether a dashboard module is this app's window. */
 export function isApp(app, module) {
-  return Boolean(module) && module.type === app.module.type && (app.module.info == null || module.info === app.module.info);
+  return Boolean(module) && ofType(app, module.type) && (app.module.info == null || module.info === app.module.info);
 }
 
 /** appFor finds the app a module type belongs to. */
 export function appFor(type, info) {
-  return APPS.find((app) => app.module.type === type && (app.module.info == null || info == null || app.module.info === info)) || null;
+  return APPS.find((app) => ofType(app, type) && (app.module.info == null || info == null || app.module.info === info)) || null;
 }
-
-/**
- * The two players, and the library each plays from. One of them has something
- * on at a time. On a phone they are one tab, and lie over the app they were
- * opened from.
- */
-export const PLAYERS = { moviePlayer: "videoLibrary", musicPlayer: "musicLibrary" };
 
 // What a phone keeps while another app is in front. The film carries on, and a
 // library is where it was left. The music is not in its player's hands.

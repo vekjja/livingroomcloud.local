@@ -2,11 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Drawer, Paper, Stack, Typography, useMediaQuery } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
-import PlayCircleRoundedIcon from "@mui/icons-material/PlayCircleRounded";
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { APPS, PLAYERS, isApp } from "../apps";
+import { APPS, isApp } from "../apps";
 import { requestModuleToggle, useWindows } from "../modules/moduleFocus";
 import ToolbarButton from "./ToolbarButton";
 import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
@@ -55,17 +54,13 @@ function ordered(apps, order, last) {
   return out;
 }
 
-// A phone has one tab for both players, as one has something on at a time.
-const onPhone = (apps) =>
-  apps.filter((app) => app.id !== "musicPlayer").map((app) => (app.id === "player" ? { ...app, title: "Player", icon: PlayCircleRoundedIcon, both: true } : app));
-
 const busiest = (...activities) => ["processing", "paused"].find((activity) => activities.includes(activity)) || "";
 
-// What the TV does for the color of a player's button: "video playing",
+// What the TV does for the color of the player's button: "video playing",
 // "music paused", or "" for nothing.
 const tvMedia = (tv) => (tv?.available && tv.kind ? `${tv.kind} ${tv.paused ? "paused" : "playing"}` : "");
 
-// What plays on the TV counts for a player's button as much as what plays
+// What plays on the TV counts for the player's button as much as what plays
 // in this browser. `kind` is "video" or "music".
 function playerActivity(tv, kind, playback) {
   const [onTv, state] = tv.split(" ");
@@ -219,8 +214,7 @@ export default function SettingsButtonBar({
   const downloads = useDownloadActivity(deviceOnline && canDownload);
   const conversions = useConversionActivity(deviceOnline && isAdmin);
   const activities = {
-    video: deviceOnline ? playerActivity(tv, "video", videoPlayback) : "",
-    music: deviceOnline ? playerActivity(tv, "music", musicPlayback) : "",
+    player: deviceOnline ? busiest(playerActivity(tv, "video", videoPlayback), playerActivity(tv, "music", musicPlayback)) : "",
     downloads,
     conversions,
   };
@@ -230,7 +224,7 @@ export default function SettingsButtonBar({
   const [order, setOrder] = useState(() => loadOrder(ORDER_KEY));
   const bar = useMemo(() => ordered(apps, order), [apps, order]);
   const [phoneOrder, setPhoneOrder] = useState(() => loadOrder(PHONE_ORDER_KEY, PHONE_START));
-  const phoneBar = useMemo(() => ordered(onPhone(apps), phoneOrder, true), [apps, phoneOrder]);
+  const phoneBar = useMemo(() => ordered(apps, phoneOrder, true), [apps, phoneOrder]);
 
   // A button was dragged to another's place.
   const drop = (key, shown, setOrderOf) => ({ active, over }) => {
@@ -243,16 +237,22 @@ export default function SettingsButtonBar({
     safeSetItem(key, JSON.stringify(next));
   };
 
+  // The window of an app, the one in view when there is another.
+  const windowOf = (app) => {
+    const all = modules.filter((item) => isApp(app, item));
+    return all.find((item) => !item.minimized) || all[0];
+  };
+
   // The player that has something on, here or else on the TV.
   const playing = useSoundOwner() || tv.split(" ")[0];
+  const playerType = () => {
+    if (playing) return playing === "music" ? "musicPlayer" : "moviePlayer";
+    return windowOf(APPS.find((app) => app.players))?.type || (lastSound.get() === "music" ? "musicPlayer" : "moviePlayer");
+  };
 
   // What the button shows about its app's window.
   const stateOf = (app) => {
-    if (app.both) {
-      const front = Boolean(PLAYERS[windows.frontType]);
-      return { open: Boolean(playing), shown: front, front, activity: busiest(activities.video, activities.music) };
-    }
-    const module = modules.find((item) => isApp(app, item));
+    const module = windowOf(app);
     const shown = Boolean(module) && !module.minimized;
     return {
       open: Boolean(module),
@@ -262,10 +262,7 @@ export default function SettingsButtonBar({
     };
   };
 
-  const press = (app) => {
-    if (app.both) requestModuleToggle({ type: (playing || lastSound.get()) === "music" ? "musicPlayer" : "moviePlayer" });
-    else requestModuleToggle(app.module);
-  };
+  const press = (app) => requestModuleToggle(app.players ? { ...app.module, type: playerType() } : app.module);
 
   // A long press picks a button up to move it. A plain press still clicks.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { delay: 250, tolerance: 6 } }));

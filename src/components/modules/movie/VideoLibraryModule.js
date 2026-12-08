@@ -478,7 +478,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
         <Box
           ref={tops.ref}
           onScroll={tops.onScroll}
-          sx={{ ...librarySx, ...scrollbarSx, flex: "1 1 auto", minHeight: 0, pr: 0.5, overflowY: "auto", overflowX: "hidden", touchAction: "pan-y", overscrollBehavior: "contain" }}
+          sx={{ ...librarySx, ...scrollbarSx, flex: "1 1 auto", minHeight: 0, pr: 1.5, mr: -1.25, overflowY: "auto", overflowX: "hidden", touchAction: "pan-y", overscrollBehavior: "contain" }}
         >
           {body}
         </Box>

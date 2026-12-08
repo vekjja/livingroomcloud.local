@@ -3,6 +3,7 @@ import { Box, Typography, useMediaQuery } from "@mui/material";
 import WidgetsOutlinedIcon from "@mui/icons-material/WidgetsOutlined";
 import { KEPT_ON_PHONE, PLAYERS, appFor } from "../apps";
 import { useCanDownload, useIsAdmin, useMayOpen } from "../../utils/access";
+import { soundOwner } from "../../utils/sound";
 import { MOVE_THRESHOLD, followPointer, swallowClick } from "../common/pointer";
 import { announceWindows, sendModuleHome, subscribeModuleToggle } from "./moduleFocus";
 import { TITLE_BAR_CONTROLS, WindowContext } from "./windowContext";
@@ -73,6 +74,12 @@ function topWindow(modules, used) {
 
 // A desktop leaves out the apps its person may not use.
 const allowed = (modules, mayOpen) => modules.filter((module) => mayOpen(appFor(module.type, module.info)));
+
+// Where a window is, for the one that takes its place.
+const placeOf = ({ x, y, size, width, height, ...module }) => ({ x, y, size, width, height, maximized: Boolean(module.minimized ? module.restoreMaximized : module.maximized) });
+
+// A film ends when its window goes. The music is not in its window's hands.
+const endsWithWindow = (module) => module.type === "moviePlayer" && soundOwner() === "video";
 
 // On a phone, opening an app puts the others away: some are kept out of sight,
 // and the rest are closed.
@@ -214,7 +221,9 @@ export default function Modules({
   // "toggle" works as a taskbar does: open it, bring it to the front, or
   // minimize it when it is already in front. On a phone, where it cannot be
   // minimized, it goes back to its first page. "open" never minimizes, and
-  // "close" only closes.
+  // "close" only closes. The players share one window: the one that is asked for
+  // takes the place of the other. "replace" does that for one that is in view
+  // and has nothing on, and leaves it where it is among the other windows.
   const activate = useCallback(
     (target, mode) => {
       const now = nowRef.current;
@@ -230,16 +239,31 @@ export default function Modules({
         else minimize(existing.key);
         return;
       }
+      const other = PLAYERS[target.type] ? now.modules.find((module) => PLAYERS[module.type] && module !== existing) : null;
+      if (mode === "replace" && (!other || other.minimized || endsWithWindow(other))) return;
       let key = existing?.key;
       let next = now.modules;
       if (existing) {
-        if (existing.minimized) next = next.map((module) => (module === existing ? restored(module) : module));
+        const place = other && !other.minimized ? placeOf(other) : null;
+        next = next.map((module) => (module !== existing ? module : place ? { ...restored(module), ...place } : restored(module)));
       } else {
-        key = Math.max(-1, ...next.map((module) => module.key)) + 1;
-        const fresh = withRememberedPlace({ ...appFor(target.type, target.info)?.module, ...target, key });
-        next = [...next, now.phone ? fresh : openingPlace(fresh, next, now.desk)];
+        const made = { ...appFor(target.type, target.info)?.module, ...target };
+        if (other && !endsWithWindow(other)) {
+          key = other.key;
+          next = next.map((module) => (module === other ? { ...made, ...placeOf(other), key } : module));
+        } else {
+          key = Math.max(-1, ...next.map((module) => module.key)) + 1;
+          const fresh = other ? { ...made, ...placeOf(other), key } : withRememberedPlace({ ...made, key });
+          next = [...next, now.phone ? fresh : openingPlace(fresh, next, now.desk)];
+        }
       }
+      // What is left of the other one is in the small player, or nowhere.
+      if (other) next = next.flatMap((module) => (module !== other ? [module] : endsWithWindow(other) ? [minimized(other)] : []));
       if (now.phone) next = putAway(next, key);
+      if (mode === "replace") {
+        commit(next);
+        return;
+      }
       focusRef.current = key;
       bringToFront(key);
       commit(next);

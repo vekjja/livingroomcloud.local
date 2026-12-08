@@ -157,22 +157,6 @@ export function readKept(kept, library) {
   };
 }
 
-/**
- * jumpBackIn is what the songs played last belong to: their albums, or else
- * their artists, each once, the latest first.
- */
-export function jumpBackIn(library, recent, most) {
-  const seen = new Set();
-  const out = [];
-  recent.forEach((song) => {
-    const item = library.byAlbum.get(song.albumKey) || library.byArtist.get(song.by.toLowerCase());
-    if (!item || seen.has(item) || out.length >= most) return;
-    seen.add(item);
-    out.push(item);
-  });
-  return out;
-}
-
 /** The albums that arrived last, the latest first. */
 export const lastAdded = (library, most) => [...library.albums].sort((a, b) => b.added - a.added).slice(0, most);
 

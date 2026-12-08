@@ -1,22 +1,19 @@
 import React, { useContext, useEffect, useRef, useState } from "react";
-import { Box, Button, Typography } from "@mui/material";
-import LibraryMusicRoundedIcon from "@mui/icons-material/LibraryMusicRounded";
+import { Box, Typography } from "@mui/material";
 import QueueMusicRoundedIcon from "@mui/icons-material/QueueMusicRounded";
-import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import Module from "../Module";
 import { MUTED } from "../../../theme/colors";
 import { coverUrl } from "../../../utils/musicLibrary";
 import { notify } from "../../../utils/notify";
 import { canSetVolume, setVolume, soundLevel } from "../../../utils/sound";
 import { tvPress, useTvHost, useTvStatus } from "../../../utils/tv";
-import { labelSx, pillSx, primaryPillSx, scrollbarSx } from "../../common/controls";
+import { labelSx, scrollbarSx } from "../../common/controls";
 import NothingOn from "../../player/NothingOn";
 import { PlayerButton } from "../../player/PlayerControls";
 import PlayerPanel from "../../player/PlayerPanel";
 import { usePlayerKeys } from "../../player/usePlayerKeys";
 import { useTvMedia } from "../../tv/tvMedia";
 import { useTvPlayer } from "../../tv/useTvPlayer";
-import { requestModuleOpen } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
 import { OVER_BAR, WindowContext } from "../windowContext";
 import { Cover, musicSx } from "./MusicCards";
@@ -126,26 +123,6 @@ function TvStage({ status, shown, phone }) {
   );
 }
 
-function Nothing({ player }) {
-  return (
-    <Box sx={{ position: "relative", flex: "1 1 auto", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 1, p: 3, textAlign: "center" }}>
-      <LibraryMusicRoundedIcon sx={{ fontSize: 48, color: "rgba(255, 255, 255, 0.4)" }} />
-      <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700 }}>Nothing playing</Typography>
-      <Typography sx={{ fontSize: "0.875rem", color: MUTED }}>{player.hasSongs ? "Pick something, or let us surprise you." : "Pick something from your music."}</Typography>
-      <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1, mt: 1.5 }}>
-        <Button variant="contained" startIcon={<LibraryMusicRoundedIcon />} onClick={() => requestModuleOpen({ type: "musicLibrary" })} sx={{ ...primaryPillSx, px: 2 }}>
-          Open your music
-        </Button>
-        {player.hasSongs ? (
-          <Button variant="outlined" startIcon={<ShuffleRoundedIcon />} onClick={player.surprise} sx={{ ...pillSx, px: 2, color: "#fff", fontWeight: 600, borderColor: "rgba(255, 255, 255, 0.25)" }}>
-            Shuffle everything
-          </Button>
-        ) : null}
-      </Box>
-    </Box>
-  );
-}
-
 // useQueueShown is whether the queue shows, whether that is beside the player,
 // and the call that changes it. Beside the player it is there until somebody
 // hides it. Over the player it is only there when it was asked for.
@@ -163,7 +140,7 @@ function useQueueShown(ref) {
 }
 
 /**
- * The Music Player window: what plays, its controls, and the queue. The music
+ * The player while it has music: what plays, its controls, and the queue. The music
  * itself belongs to the session, so closing the window leaves it playing. While
  * the TV plays music, this is the TV's remote.
  */
@@ -215,7 +192,7 @@ export default function MusicPlayerModule({ module, deviceOnline }) {
     </PlayerButton>
   );
 
-  let stage = phone ? <NothingOn /> : <Nothing player={player} />;
+  let stage = <NothingOn />;
   if (onTv) stage = <TvStage status={status} shown={shown} phone={phone} />;
   else if (song) {
     stage = (
