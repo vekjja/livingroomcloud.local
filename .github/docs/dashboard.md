@@ -25,7 +25,13 @@ three buttons at its right end minimize it, maximize it, and close it. A
 double click on the title bar also maximizes it and puts it back. Windows
 stay where they were put, at the size they were given, in that browser.
 
-Minimizing a player keeps it playing. Closing it stops it.
+Minimizing a player keeps it playing. Closing the video player stops it.
+Music carries on when its window is closed or minimized: a small player is
+docked at the bottom of the dashboard until the window is back, with the song,
+previous, play, next, **Play on the TV**, and a cross that stops the music.
+
+One of the two plays at a time in a browser: starting a video stops the
+music, and starting a song pauses the video.
 
 ## On a phone
 
@@ -41,6 +47,54 @@ cleared.
 **More** shows every app in one grid. Hold a tile and drag it to rearrange
 them: the top row of the grid is the tab bar. A phone and a computer each keep
 their own order.
+
+## Music
+
+**Music** shows the songs in the music folder as a library: albums with their
+covers, artists, playlists, and every song. A search finds all four. Pressing
+an album, an artist, or a playlist opens its page, and pressing a song plays
+the list it is in from that song.
+
+What a song is called, who it is by, and which album it is from are read from
+its tags, with the cover inside it. A song with no tags is named after its
+file and its folders: `Artist - Title.mp3`, `Artist/Album/01 Title.mp3`, or
+the long names of a download, such as `Artist - Album (1993) [FLAC]/Artist -
+Album - Disc 1 - Track 4 - Title.mp3`. The files themselves are never renamed.
+A song that is downloading joins the library when its own file is complete,
+so an album fills in song by song.
+A picture called `cover`, `folder`, or `front` in a folder is the cover of the
+songs in it that have none of their own. The folder is read the first time
+the app is opened, which takes a while for a large collection, and only new
+and changed files after that.
+
+What is still missing is asked of the
+[iTunes Search API](https://performance-partners.apple.com/search-api), as
+OMDb is asked about videos: the album, year, and genre of a song that names
+no album, and the cover of an album that has none. A song's own tags and
+covers are never replaced. Only the artist with the song's or the album's
+name is sent, a few questions a minute, and each answer is kept on the
+device so it is asked once. An album or artist that was found has an
+**Apple Music** button on its page. `musicLookup` in the
+[configuration](configuration.md) turns this off.
+
+The bar along the bottom is what is playing: shuffle, repeat, the place in
+the song, volume, and **Play on the TV**. On a phone the bar is small, and
+pressing it opens the full view. The system's own controls work too: the
+lock screen, a headset's buttons, and a keyboard's media keys.
+
+- The heart on a song puts it in **Liked Songs**.
+- A song's menu has **Play next**, **Add to the queue**, and **Add to a
+  playlist**. Albums, artists, and playlists have the same menu for all of
+  their songs.
+- **Play on the TV** is on the bar, on the docked player, and in the menu of
+  a song, an album, an artist, or a playlist, when a TV is plugged in.
+  While the TV plays music, what is picked next plays there too, until the
+  TV is stopped.
+- The queue button shows what plays next: first the songs that were asked
+  for, then the rest of the album or playlist.
+
+Liked songs, playlists, and what was played last are kept on the device, one
+set for everybody who uses it. Deleting a playlist never deletes a song.
 
 ## Downloads and conversions
 

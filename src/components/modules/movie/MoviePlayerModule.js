@@ -20,6 +20,7 @@ import TvStage from "../../tv/TvStage";
 import { useCanDownload } from "../../../utils/access";
 import { createStore, useLive } from "../../../utils/live";
 import { notify } from "../../../utils/notify";
+import { soundPlayer, takeSound } from "../../../utils/sound";
 import {
   lastTvVideo,
   onTv,
@@ -1027,6 +1028,16 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     setMediaState(isPlaying ? (isPaused ? "paused" : "playing") : "none");
     onPlaybackChange({ isPlaying, isPaused });
   }, [isPlaying, isPaused, onPlaybackChange]);
+
+  // Music that starts holds the video, and a video that starts stops the music.
+  const quiet = useEvent(() => {
+    if (playerRef.current?.isPlaying()) hold();
+  });
+  useEffect(() => (isPlaying ? soundPlayer("video", quiet) : undefined), [isPlaying, quiet]);
+  const sounding = isPlaying && !isPaused;
+  useEffect(() => {
+    if (sounding) takeSound("video");
+  }, [sounding]);
 
   useEffect(() => {
     const tell = () => setMediaPosition(isPlaying ? duration : 0, clock.get());

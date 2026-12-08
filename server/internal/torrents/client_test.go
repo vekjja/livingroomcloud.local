@@ -915,6 +915,46 @@ func TestUnfinishedPathsKeepsPausedFiles(t *testing.T) {
 	}
 }
 
+// An album arrives song by song. The ones that are whole are not listed,
+// while the torrent they are from still downloads.
+func TestIncompletePathsLeavesOutTheFilesThatAreWhole(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/setPreferences":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[
+				{"hash":"album","name":"Album","progress":0.6,"state":"downloading","save_path":"/Music","content_path":"/Music/Album"},
+				{"hash":"done","name":"Other","progress":1,"state":"uploading","save_path":"/Music","content_path":"/Music/Other"}
+			]`)
+		case "/api/v2/torrents/files":
+			if r.URL.Query().Get("hash") != "album" {
+				t.Errorf("files hash = %s", r.URL.Query().Get("hash"))
+			}
+			_, _ = io.WriteString(w, `[
+				{"index":0,"name":"Album/01 One.mp3","size":10,"progress":1},
+				{"index":1,"name":"Album/02 Two.mp3","size":10,"progress":0.2},
+				{"index":2,"name":"Album/cover.jpg","size":10,"progress":0,"priority":0}
+			]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	paths, err := New(srv.URL, "admin", "secret").IncompletePaths(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join("/Music", "Album", "02 Two.mp3"), filepath.Join("/Music", "Album", "cover.jpg")}
+	if len(paths) != 2 || paths[0] != want[0] || paths[1] != want[1] {
+		t.Fatalf("paths = %v, want %v", paths, want)
+	}
+}
+
 func TestTorrentPageUsesItsMagnet(t *testing.T) {
 	const magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&amp;dn=Bob"
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

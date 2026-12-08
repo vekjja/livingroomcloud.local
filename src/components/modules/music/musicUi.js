@@ -43,7 +43,7 @@ export function trackHue(info) {
   return hueOf(info?.artist || info?.title);
 }
 
-function initials(info) {
+export function initials(info) {
   const source = info?.artist || info?.title || "";
   const words = source.replace(/[^\p{L}\p{N}\s]/gu, "").split(/\s+/).filter(Boolean);
   if (!words.length) return "♪";
