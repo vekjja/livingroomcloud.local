@@ -1,8 +1,11 @@
-// What the person using this dashboard may do: "admin" or "viewer".
+// What the person using this dashboard may do: "admin", "downloader" or
+// "viewer". A viewer watches and listens. A downloader does that and also
+// searches for videos, downloads them, sees what is downloading, and asks
+// for conversions. An admin does everything.
 //
 // The device decides it, from the password they typed or, through
 // livingroom.cloud, from what the device's owner made them. The dashboard
-// only hides what a viewer cannot use; the device turns it away anyway.
+// only hides what a role cannot use; the device turns it away anyway.
 // Until the device has said, the dashboard shows everything.
 
 import { createStore } from "./live";
@@ -10,7 +13,7 @@ import { safeGetItem, safeSetItem } from "./storage";
 
 const ROLE_KEY = "livingroom.role";
 
-const clean = (value) => (value === "viewer" || value === "admin" ? value : null);
+const clean = (value) => (value === "viewer" || value === "downloader" || value === "admin" ? value : null);
 
 const role = createStore(clean(safeGetItem(ROLE_KEY)));
 
@@ -22,5 +25,25 @@ export function setRole(next) {
   role.set(value);
 }
 
-/** useIsAdmin is false for a viewer, and true otherwise. */
-export const useIsAdmin = () => role.use() !== "viewer";
+/** useIsAdmin is false for a viewer and for a downloader, and true otherwise. */
+export const useIsAdmin = () => {
+  const now = role.use();
+  return now !== "viewer" && now !== "downloader";
+};
+
+/** useCanDownload is false for a viewer, and true otherwise. */
+export const useCanDownload = () => role.use() !== "viewer";
+
+/**
+ * useMayOpen answers which apps this person gets: (app) => boolean. An app
+ * marked admin is an admin's, and one marked downloader is also a
+ * downloader's.
+ */
+export const useMayOpen = () => {
+  const now = role.use();
+  return (app) => {
+    if (!app || (!app.admin && !app.downloader)) return true;
+    if (now === "viewer") return false;
+    return now !== "downloader" || Boolean(app.downloader);
+  };
+};

@@ -1,22 +1,11 @@
-- name: Install qBittorrent
-  become: true
-  ansible.builtin.apt:
-    name:
-      - qbittorrent-nox
-      - python3
-    state: present
-
-- name: Create the qBittorrent config directory
+- name: Create the qBittorrent directories
   ansible.builtin.file:
-    path: "{{ ansible_facts.user_dir }}/.config/qBittorrent"
+    path: "{{ ansible_facts.user_dir }}/{{ item }}"
     state: directory
     mode: "0755"
-
-- name: Create the qBittorrent search plugin directory
-  ansible.builtin.file:
-    path: "{{ ansible_facts.user_dir }}/.local/share/qBittorrent/nova3/engines"
-    state: directory
-    mode: "0755"
+  loop:
+    - .config/qBittorrent
+    - .local/share/qBittorrent/nova3/engines
 
 - name: Install qBittorrent search plugins
   ansible.builtin.get_url:
@@ -24,19 +13,7 @@
     dest: "{{ ansible_facts.user_dir }}/.local/share/qBittorrent/nova3/engines/{{ item }}"
     mode: "0644"
   loop: "{{ livingroomcloud.qbit_search_plugins }}"
-  notify: Restart qBittorrent
-
-- name: Leave every installed search plugin available
-  ansible.builtin.ini_file:
-    path: "{{ ansible_facts.user_dir }}/.config/qBittorrent/qBittorrent.conf"
-    owner: "{{ ansible_facts.user_id }}"
-    group: "{{ ansible_facts.user_id }}"
-    mode: "0600"
-    section: SearchEngines
-    option: disabledEngines
-    value: ""
-    no_extra_spaces: true
-  notify: Restart qBittorrent
+  register: qbittorrent_plugins
 
 - name: Hash the qBittorrent WebUI password
   delegate_to: localhost
@@ -53,17 +30,17 @@
         print("@ByteArray(" + base64.b64encode(salt).decode() + ":" + base64.b64encode(key).decode() + ")")
   environment:
     QBIT_PASSWORD: "{{ livingroomcloud.qbit_password }}"
-  register: qbit_password_hash
+  register: qbittorrent_password_hash
   changed_when: false
   no_log: true
-  when: livingroomcloud.qbit_password | length > 0
 
+# Peers are listened for on the interface the device reaches the network
+# through, whatever address it has there. No mode is set on the file:
+# qBittorrent writes it again with its own each time it stops, and the home
+# directory already keeps other accounts out.
 - name: Configure qBittorrent
   ansible.builtin.ini_file:
     path: "{{ ansible_facts.user_dir }}/.config/qBittorrent/qBittorrent.conf"
-    owner: "{{ ansible_facts.user_id }}"
-    group: "{{ ansible_facts.user_id }}"
-    mode: "0600"
     section: "{{ item.section }}"
     option: "{{ item.option }}"
     value: "{{ item.value }}"
@@ -74,6 +51,7 @@
     - { section: Preferences, option: 'WebUI\Address', value: "{{ livingroomcloud.qbit_url | urlsplit('hostname') }}" }
     - { section: Preferences, option: 'WebUI\Port', value: "{{ livingroomcloud.qbit_url | urlsplit('port') }}" }
     - { section: Preferences, option: 'WebUI\Username', value: "{{ livingroomcloud.qbit_user }}" }
+    - { section: Preferences, option: 'WebUI\Password_PBKDF2', value: '"{{ qbittorrent_password_hash.stdout }}"' }
     - { section: Preferences, option: 'WebUI\LocalHostAuth', value: "false" }
     - { section: Preferences, option: 'Session\DefaultSavePath', value: "{{ livingroomcloud.videos | replace('~', ansible_facts.user_dir) }}" }
     - { section: BitTorrent, option: 'Session\QueueingSystemEnabled', value: "true" }
@@ -83,53 +61,15 @@
     - { section: BitTorrent, option: 'Session\GlobalMaxRatio', value: "-1" }
     - { section: BitTorrent, option: 'Session\ShareLimitAction', value: "Stop" }
     - { section: BitTorrent, option: 'Session\AddExtensionToIncompleteFiles', value: "false" }
-  notify: Restart qBittorrent
-
-- name: Listen for peers on the LAN interface
-  ansible.builtin.ini_file:
-    path: "{{ ansible_facts.user_dir }}/.config/qBittorrent/qBittorrent.conf"
-    owner: "{{ ansible_facts.user_id }}"
-    group: "{{ ansible_facts.user_id }}"
-    mode: "0600"
-    section: BitTorrent
-    option: "{{ item.option }}"
-    value: "{{ item.value }}"
-    no_extra_spaces: true
-  loop:
-    - { option: 'Session\Interface', value: "{{ ansible_facts.default_ipv4.interface }}" }
-    - { option: 'Session\InterfaceName', value: "{{ ansible_facts.default_ipv4.interface }}" }
-  when: (ansible_facts.default_ipv4.interface | default('')) | length > 0
-  notify: Restart qBittorrent
-
-- name: Follow the current LAN address
-  ansible.builtin.ini_file:
-    path: "{{ ansible_facts.user_dir }}/.config/qBittorrent/qBittorrent.conf"
-    owner: "{{ ansible_facts.user_id }}"
-    group: "{{ ansible_facts.user_id }}"
-    mode: "0600"
-    section: BitTorrent
-    option: 'Session\InterfaceAddress'
-    state: absent
-    no_extra_spaces: true
-  notify: Restart qBittorrent
-
-- name: Set the qBittorrent WebUI password
-  ansible.builtin.ini_file:
-    path: "{{ ansible_facts.user_dir }}/.config/qBittorrent/qBittorrent.conf"
-    owner: "{{ ansible_facts.user_id }}"
-    group: "{{ ansible_facts.user_id }}"
-    mode: "0600"
-    section: Preferences
-    option: 'WebUI\Password_PBKDF2'
-    value: '"{{ qbit_password_hash.stdout }}"'
-    no_extra_spaces: true
-  when: livingroomcloud.qbit_password | length > 0
-  notify: Restart qBittorrent
+    - { section: BitTorrent, option: 'Session\Interface', value: "{{ ansible_facts.default_ipv4.interface }}" }
+    - { section: BitTorrent, option: 'Session\InterfaceName', value: "{{ ansible_facts.default_ipv4.interface }}" }
+  loop_control:
+    label: "{{ item.option }}"
+  register: qbittorrent_settings
 
 - name: Start qBittorrent
   become: true
   ansible.builtin.systemd:
     name: "qbittorrent-nox@{{ ansible_facts.user_id }}"
     enabled: true
-    state: started
-    daemon_reload: true
+    state: "{{ 'restarted' if (qbittorrent_plugins.changed or qbittorrent_settings.changed) else 'started' }}"

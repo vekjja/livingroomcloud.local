@@ -40,10 +40,6 @@ livingroomcloud:
             3364653736346461320a626566376433333531653230313863383138303832616265653765343363
             3762
 
-packages:
-  - ffmpeg
-  - golang-go
-
 files:
   user:
     - { src: 'dotfiles/.vimrc', dest: '~/.vimrc' }
@@ -69,14 +65,3 @@ firewall_rules:
   - { port: '80', proto: 'tcp', comment: 'HTTP' }
   - { port: '443', proto: 'tcp', comment: 'HTTPS' }
   - { port: '5353', proto: 'udp', comment: 'mDNS' }
-
-  # - { port: '445', proto: 'tcp', comment: 'SMB over TCP' }
-  # - { port: '137', proto: 'udp', comment: 'SMB NetBIOS name' }
-  # - { port: '139', proto: 'tcp', comment: 'SMB NetBIOS session' }
-  # - { port: '138', proto: 'udp', comment: 'SMB NetBIOS datagram' }
-
-smb_shares:
-  - name: shared
-    path: /home/livingroomcloud/Shared
-    comment: Living Room Cloud network share
-

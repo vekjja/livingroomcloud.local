@@ -54,16 +54,24 @@ first download in line. Starting a download holds the others back until it
 is paused, stopped, or done, and it is still the one that runs after the
 device restarts. A download that got part of the way and is not downloading
 now counts as paused. Each download has its own **Stop**, which also deletes
-what has downloaded so far, and **Delete**, which asks first. A stopped
-download has **Start again** in place of Stop.
+what has not finished downloading, and **Delete**, which asks first. Videos
+of that download that already finished stay in the library either way. A
+stopped download has **Start again** in place of Stop.
 
 Press a download to see its files, each with its size and how far along it
 is. Press it again to fold it away.
 
+A download with several videos, such as a season, fetches them one at a time,
+in the order of their names, so episode 1 comes before episode 2. The ones
+behind read **Up next**. Each video is in the library within a few seconds
+of finishing, while the rest carry on: its line then reads **In your
+library**. It stays in the download's folder, where **Files** shows it. Subtitles and other small files come along with
+whichever video is downloading.
+
 **Conversions** lists only videos that were asked to be converted. A video
-that is still downloading, or is only being filed in the library under its
-name, is not in it. A video that could not be filed is shown below the
-conversions, with the reason and a button to try again. The library shows at
+that is still downloading is not in it. A video that could not be added to
+the library is shown below the conversions, with the reason and a button to
+try again. The library shows at
 its top how many videos are converting, which opens Conversions.
 
 ## Files
@@ -83,8 +91,13 @@ settings, are never shown or opened, with the button on or off.
 ## Terminal
 
 **Terminal** is a shell on the Pi, for an admin. It runs as the account the
-server runs as, without `sudo`.
+server runs as.
 
+- **`sudo` works**, with that account's password, as it does over SSH. Each
+  terminal asks for it by itself: a password given in one window, or over
+  SSH, does not open the others. A Pi set up before this was allowed says
+  that `sudo` is switched off when a terminal opens: run `pnpm provision`
+  once to turn it on.
 - **It is safest behind a password.** Without **Settings › Security › Require
   password**, everyone on the network is an admin, and the terminal gives
   each of them a shell. The dashboard says so before it opens one, and

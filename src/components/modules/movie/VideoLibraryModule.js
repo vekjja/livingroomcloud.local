@@ -11,7 +11,7 @@ import TravelExploreRoundedIcon from "@mui/icons-material/TravelExploreRounded";
 import Module from "../Module";
 import { EmptyState, SearchField, labelSx, scrollbarSx } from "../../common/controls";
 import { isConversion } from "../../toolbar/activity";
-import { useIsAdmin } from "../../../utils/access";
+import { useCanDownload, useIsAdmin } from "../../../utils/access";
 import { plural } from "../../../utils/format";
 import { useLive } from "../../../utils/live";
 import { notify } from "../../../utils/notify";
@@ -45,13 +45,26 @@ const shelfSx = { ...labelSx, fontSize: "0.75rem", mb: 1 };
 const tvState = (tv) => (tv?.available ? (tv.kind === "video" ? "video" : "idle") : "");
 
 // GroupMenu is what can be done with a show, or with one season of it.
-function GroupMenu({ menu, onClose, convertible, busy, onRename, onLookUp, onConvert, onDelete }) {
+function GroupMenu({ menu, onClose, admin, convertible, busy, onRename, onLookUp, onConvert, onDelete }) {
   // What it offers stays while it fades out.
   const shown = useRef({ convertible, busy, season: 0 });
   if (menu) shown.current = { convertible, busy, season: menu.target.season };
   const { season } = shown.current;
   const count = shown.current.convertible;
   const held = shown.current.busy;
+  // A downloader may ask for conversions. The rest is an admin's.
+  if (!admin) {
+    return (
+      <Menu anchorEl={menu?.anchor} open={Boolean(menu)} onClose={onClose}>
+        <MenuItem onClick={onConvert} disabled={!count}>
+          <ListItemIcon>
+            <AutorenewRoundedIcon fontSize="small" />
+          </ListItemIcon>
+          {count ? "Convert all episodes" : "Nothing here needs converting"}
+        </MenuItem>
+      </Menu>
+    );
+  }
   return (
     <Menu anchorEl={menu?.anchor} open={Boolean(menu)} onClose={onClose}>
       <MenuItem onClick={onRename} disabled={held}>
@@ -104,8 +117,10 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
   // What is being edited, converted or deleted: { kind, target }.
   const [dialog, setDialog] = useState(null);
   const [updating, setUpdating] = useState(false);
-  // A viewer watches. Renaming, deleting and converting are an admin's.
+  // A viewer watches. A downloader may also ask for conversions. Renaming
+  // and deleting are an admin's.
   const isAdmin = useIsAdmin();
+  const canDownload = useCanDownload();
   const tv = useTvStatus(tvState);
   const output = useVideoOutput();
   const scrollRef = useRef(null);
@@ -297,7 +312,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
         onOpen={openFile}
         onPlay={play}
         onEdit={isAdmin ? edit : undefined}
-        onMenu={isAdmin ? openMenu : undefined}
+        onMenu={canDownload ? openMenu : undefined}
       />
     );
   } else {
@@ -320,7 +335,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
             </Typography>
             <div className="lib-grid">
               {shelf.items.map((item) => (
-                <PosterCard key={item.key} item={item} onOpen={open} onPlay={play} onMenu={isAdmin ? openCardMenu : undefined} />
+                <PosterCard key={item.key} item={item} onOpen={open} onPlay={play} onMenu={isAdmin || (canDownload && !item.file) ? openCardMenu : undefined} />
               ))}
             </div>
           </>
@@ -423,6 +438,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
       </Module>
       <GroupMenu
         menu={menu}
+        admin={isAdmin}
         onClose={() => setMenu(null)}
         convertible={convertible(menu?.target)}
         busy={updating || menuEpisodes(menu?.target).some(inLine)}

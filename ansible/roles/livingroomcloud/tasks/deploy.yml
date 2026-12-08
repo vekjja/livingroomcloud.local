@@ -1,0 +1,97 @@
+# Builds this checkout on the computer running Ansible and installs it.
+
+- name: Read the version from git
+  delegate_to: localhost
+  ansible.builtin.command:
+    cmd: sh scripts/version.sh
+    chdir: "{{ playbook_dir }}/../.."
+  register: livingroom_version
+  changed_when: false
+
+- name: Build the dashboard locally
+  delegate_to: localhost
+  ansible.builtin.command:
+    cmd: pnpm build
+    chdir: "{{ playbook_dir }}/../.."
+  environment:
+    REACT_APP_VERSION: "{{ livingroom_version.stdout }}"
+  changed_when: true
+
+- name: Create the local release directory
+  delegate_to: localhost
+  ansible.builtin.file:
+    path: "{{ playbook_dir }}/../.dist"
+    state: directory
+    mode: "0755"
+
+- name: Build the server locally
+  delegate_to: localhost
+  ansible.builtin.command:
+    argv:
+      - go
+      - build
+      - -trimpath
+      - -ldflags=-s -w -X=livingroom.cloud/server/internal/system.Version={{ livingroom_version.stdout }}
+      - -o
+      - "{{ playbook_dir }}/../.dist/livingroom"
+      - ./cmd/livingroom
+    chdir: "{{ playbook_dir }}/../../server"
+  environment:
+    CGO_ENABLED: "0"
+    GOOS: linux
+    GOARCH: "{{ livingroomcloud.arch }}"
+  changed_when: true
+
+- name: Pack the dashboard
+  delegate_to: localhost
+  ansible.builtin.command:
+    argv:
+      - tar
+      - -C
+      - "{{ playbook_dir }}/../../build"
+      - -czf
+      - "{{ playbook_dir }}/../.dist/dashboard.tar.gz"
+      - .
+  environment:
+    COPYFILE_DISABLE: "1"
+  changed_when: true
+
+- name: Pack the server
+  delegate_to: localhost
+  ansible.builtin.command:
+    argv:
+      - tar
+      - -C
+      - "{{ playbook_dir }}/../.dist"
+      - -czf
+      - "{{ playbook_dir }}/../.dist/livingroom.tar.gz"
+      - livingroom
+  environment:
+    COPYFILE_DISABLE: "1"
+  changed_when: true
+
+# A running server holds its own file open, so it is stopped for the copy.
+# The reload is what lets systemd find the unit on a device's first deploy.
+- name: Stop Living Room Cloud before copying files
+  become: true
+  ansible.builtin.systemd:
+    name: livingroom
+    state: stopped
+    daemon_reload: true
+
+- name: Install the dashboard
+  ansible.builtin.unarchive:
+    src: "{{ playbook_dir }}/../.dist/dashboard.tar.gz"
+    dest: "{{ livingroomcloud.dashboard_dir }}/"
+
+- name: Install the server
+  ansible.builtin.unarchive:
+    src: "{{ playbook_dir }}/../.dist/livingroom.tar.gz"
+    dest: "{{ livingroomcloud.server_dir }}/"
+    mode: "0755"
+
+- name: Start Living Room Cloud
+  become: true
+  ansible.builtin.systemd:
+    name: livingroom
+    state: started

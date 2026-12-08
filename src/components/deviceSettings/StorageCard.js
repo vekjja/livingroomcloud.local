@@ -1,5 +1,5 @@
 /**
- * USB drives: what is plugged in, and where downloads and new videos go.
+ * USB drives: what is plugged in, and where downloads go.
  *
  * A drive is mounted by the device as soon as it is plugged in, and shows
  * up here and in Files. Picking one saves straight away. On a drive the
@@ -13,7 +13,6 @@ import { MenuItem, Select } from "@mui/material";
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 import SdCardRoundedIcon from "@mui/icons-material/SdCardRounded";
 import UsbRoundedIcon from "@mui/icons-material/UsbRounded";
-import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
 import { SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
 import { fetchDrives } from "../../utils/drives";
 import { bytesToHumanReadable } from "../../utils/format";
@@ -144,24 +143,16 @@ export default function StorageCard({ config, onSave }) {
         <PlaceRow
           icon={<DownloadRoundedIcon />}
           label="Downloads"
-          detail={`Where new video downloads land.${away(downloads, "they land")}`}
+          detail={`Where new video downloads land, and where they stay.${away(downloads, "they land")}`}
           value={downloads}
           drives={drives}
           disabled={saving || !state}
           onChange={(mount) => choose("downloads", mount)}
         />
-        <PlaceRow
-          icon={<VideoLibraryRoundedIcon />}
-          label="Saved videos"
-          detail={`Where finished downloads and conversions are kept.${away(videos, "they're kept")}`}
-          value={videos}
-          drives={drives}
-          disabled={saving || !state}
-          onChange={(mount) => choose("videos", mount)}
-        />
         <SettingsNote>
-          On a drive, everything lives in a “Living Room Cloud” folder, and the rest of the drive is left alone. Its
-          videos join the library whenever it's plugged in.
+          Videos stay in the folder they were downloaded to, and show up in your library from there. On a drive,
+          everything lives in a “Living Room Cloud” folder, and the rest of the drive is left alone. Its videos join
+          the library whenever it's plugged in.
         </SettingsNote>
       </SettingsSection>
     </>

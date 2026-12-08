@@ -31,9 +31,10 @@ takes.
   it is linked, **On the couch** under Remote access lets you add other
   people by the address of their Google account. They sign in at
   livingroom.cloud with that account and find your device under **Shared
-  with you**. Each one is a **Viewer**, who can watch and listen, or an
-  **Admin**, who can do what you can from outside; switch it beside their
-  address. **Remove** ends their access at once.
+  with you**. Each one is a **Viewer**, who can watch and listen, a
+  **Downloader**, who can also find and download videos and ask for
+  conversions, or an **Admin**, who can do what you can from outside; switch
+  it beside their address. **Remove** ends their access at once.
 - **Admins change it from anywhere.** The switch, **Unlink**, and the couch
   work at home and through livingroom.cloud, for an admin: you, or a guest
   you made an admin. From outside, turning remote access off or unlinking

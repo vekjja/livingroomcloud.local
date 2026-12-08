@@ -9,19 +9,6 @@
 - name: Mount USB drives
   become: true
   block:
-    # ntfsfix clears the mark Windows leaves on an NTFS drive that was not
-    # ejected, which otherwise keeps it from being written to. The kernel
-    # reads FAT, exFAT, NTFS, and Linux filesystems by itself.
-    - name: Install the drive tools
-      ansible.builtin.apt:
-        name:
-          - exfatprogs
-          - ntfs-3g
-        state: present
-        install_recommends: false
-        update_cache: true
-        cache_valid_time: 3600
-
     - name: Install the USB drive helper
       ansible.builtin.copy:
         src: livingroom-usb.sh
@@ -70,18 +57,8 @@
           ACTION!="remove", SUBSYSTEM=="block", SUBSYSTEMS=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{UDISKS_IGNORE}!="1", ENV{ID_PART_ENTRY_TYPE}!="c12a7328-f81f-11d2-ba4b-00a0c93ec93b", ENV{ID_PART_ENTRY_TYPE}!="0xef", TAG+="systemd", ENV{SYSTEMD_WANTS}+="livingroom-usb@%k.service"
       register: livingroom_usb_rule
 
-    - name: Load the USB drive unit
-      when: livingroom_usb_unit.changed
-      ansible.builtin.systemd:
-        daemon_reload: true
-
-    - name: Load the USB drive rule
-      when: livingroom_usb_rule.changed
-      ansible.builtin.command: udevadm control --reload-rules
-      changed_when: true
-
     # A drive that was plugged in before the rule existed is mounted now.
-    - name: Mount the drives already plugged in
-      when: livingroom_usb_rule.changed or livingroom_usb_unit.changed
-      ansible.builtin.command: udevadm trigger --action=add --subsystem-match=block
+    - name: Load the USB drive unit and rule
+      when: livingroom_usb_unit.changed or livingroom_usb_rule.changed
+      ansible.builtin.shell: systemctl daemon-reload && udevadm control --reload-rules && udevadm trigger --action=add --subsystem-match=block
       changed_when: true

@@ -141,10 +141,18 @@ function RoleSwitch({ value, onChange, disabled, label }) {
       }}
     >
       <ToggleButton value="viewer">Viewer</ToggleButton>
+      <ToggleButton value="downloader">Downloader</ToggleButton>
       <ToggleButton value="admin">Admin</ToggleButton>
     </ToggleButtonGroup>
   );
 }
+
+// What each role may do, in a line.
+const ROLE_DETAIL = {
+  admin: "Admin · can do what you can from outside",
+  downloader: "Downloader · can watch, listen, and find and download videos",
+  viewer: "Viewer · can watch and listen",
+};
 
 // Couch lists the people the owner lets open this dashboard from outside,
 // and adds and removes them. It is shown to an admin, at home or through
@@ -205,7 +213,7 @@ function Couch() {
           key={guest}
           icon={<PersonRoundedIcon />}
           label={guest}
-          detail={roleOf(guest) === "admin" ? "Admin · can do what you can from outside" : "Viewer · can watch and listen"}
+          detail={ROLE_DETAIL[roleOf(guest)] || ROLE_DETAIL.viewer}
         >
           <RoleSwitch
             value={roleOf(guest)}
@@ -242,7 +250,7 @@ function Couch() {
       <SettingsNote>
         {full
           ? `The couch is full! It seats ${couch.max}.`
-          : "Add the email of their Google account. They sign in with it at livingroom.cloud and find this device under \"Shared with you\". Viewers can watch and listen; admins can change things too, so save that seat for people you trust."}
+          : "Add the email of their Google account. They sign in with it at livingroom.cloud and find this device under \"Shared with you\". Viewers can watch and listen; downloaders can also find and download videos; admins can change things too, so save that seat for people you trust."}
       </SettingsNote>
       {error ? <SettingsNote tone="error">{error}</SettingsNote> : null}
     </>

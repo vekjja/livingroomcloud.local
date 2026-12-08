@@ -1,9 +1,11 @@
 /**
  * Password settings. The switch and fields edit a draft; Save sends it.
  *
- * There are two passwords. The admin password lets a person do everything.
- * The viewer password, which is optional, lets a person watch and listen:
- * they cannot change settings, files, or the library, or download.
+ * There are three passwords. The admin password lets a person do
+ * everything. The viewer password, which is optional, lets a person watch
+ * and listen: they cannot change settings, files, or the library, or
+ * download. The downloader password, also optional, adds finding and
+ * downloading videos and asking for conversions to what a viewer may do.
  */
 
 import React, { useEffect, useState } from "react";
@@ -18,6 +20,8 @@ function fromConfig(config) {
   return {
     enabled: Boolean(config?.auth?.enabled),
     password: "",
+    downloaderPassword: "",
+    removeDownloader: false,
     viewerPassword: "",
     removeViewer: false,
   };
@@ -34,21 +38,33 @@ export default function AuthInfoCard({ config, onSave }) {
 
   const saved = fromConfig(config);
   const hasAdmin = Boolean(config?.auth?.passwordSet);
+  const hasDownloader = Boolean(config?.auth?.downloaderPasswordSet);
   const hasViewer = Boolean(config?.auth?.viewerPasswordSet);
   const change = (next) => setDraft((now) => ({ ...now, ...next }));
   const dirty =
     draft.enabled !== saved.enabled ||
-    (draft.enabled && (draft.password !== "" || draft.viewerPassword !== "" || draft.removeViewer));
+    (draft.enabled &&
+      (draft.password !== "" ||
+        draft.downloaderPassword !== "" ||
+        draft.removeDownloader ||
+        draft.viewerPassword !== "" ||
+        draft.removeViewer));
   // Requiring a password needs an admin password: a new one, or the one set.
   const noAdmin = draft.enabled && !draft.password && !hasAdmin;
+  // Each role needs a password of its own, or we could not tell who is who.
   const same = draft.viewerPassword !== "" && draft.viewerPassword === draft.password;
-  const incomplete = noAdmin || same;
+  const sameDownloader =
+    draft.downloaderPassword !== "" &&
+    (draft.downloaderPassword === draft.password || draft.downloaderPassword === draft.viewerPassword);
+  const incomplete = noAdmin || same || sameDownloader;
 
   const save = async () => {
     setSaving(true);
     try {
       const auth = { enabled: draft.enabled };
       if (draft.password) auth.password = draft.password;
+      if (draft.downloaderPassword) auth.downloaderPassword = draft.downloaderPassword;
+      else if (draft.removeDownloader) auth.removeDownloaderPassword = true;
       if (draft.viewerPassword) auth.viewerPassword = draft.viewerPassword;
       else if (draft.removeViewer) auth.removeViewerPassword = true;
       await onSave({ auth });
@@ -57,9 +73,10 @@ export default function AuthInfoCard({ config, onSave }) {
     }
   };
 
+  const others = [hasDownloader ? "downloaders" : "", hasViewer ? "viewers" : ""].filter(Boolean);
   const summary = saved.enabled
-    ? hasViewer
-      ? "On · admins and viewers each have their own"
+    ? others.length
+      ? `On · admins${others.length > 1 ? ", " : " and "}${others.join(" and ")} each have their own`
       : "On · one password for admins"
     : "Off · anyone on your Wi-Fi can walk right in";
 
@@ -88,6 +105,29 @@ export default function AuthInfoCard({ config, onSave }) {
             shown={shown}
             onToggle={() => setShown(!shown)}
           />
+          <PasswordField
+            label={hasDownloader && !draft.removeDownloader ? "New downloader password" : "Downloader password (optional)"}
+            helperText={
+              sameDownloader
+                ? "Pick a password the other two don't use, so we know who's who."
+                : "Downloaders can watch and listen, find and download videos, and ask for conversions."
+            }
+            value={draft.downloaderPassword}
+            onChange={(downloaderPassword) => change({ downloaderPassword, removeDownloader: false })}
+            shown={shown}
+            onToggle={() => setShown(!shown)}
+          />
+          {hasDownloader && !draft.downloaderPassword ? (
+            <Box>
+              <Button
+                size="small"
+                onClick={() => change({ removeDownloader: !draft.removeDownloader })}
+                sx={{ color: draft.removeDownloader ? "text.secondary" : "error.main", px: 0 }}
+              >
+                {draft.removeDownloader ? "Keep the downloader password" : "Remove the downloader password"}
+              </Button>
+            </Box>
+          ) : null}
           <PasswordField
             label={hasViewer && !draft.removeViewer ? "New viewer password" : "Viewer password (optional)"}
             helperText={

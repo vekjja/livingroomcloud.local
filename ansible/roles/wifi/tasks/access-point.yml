@@ -1,0 +1,30 @@
+# The access point the device shares when it cannot join a network, and the
+# permission the server needs to manage Wi-Fi without root.
+#
+# The server watches the Wi-Fi link itself: it lets NetworkManager join the
+# saved networks and starts the access point when none can be joined.
+
+- name: Allow the app to control Wi-Fi
+  become: true
+  ansible.builtin.template:
+    src: livingroom-wifi.rules.j2
+    dest: /etc/polkit-1/rules.d/50-livingroom-wifi.rules
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the access point profile
+  become: true
+  ansible.builtin.template:
+    src: livingroom-ap.nmconnection.j2
+    dest: "/etc/NetworkManager/system-connections/{{ wifi.ap_connection }}.nmconnection"
+    owner: root
+    group: root
+    mode: "0600"
+  register: wifi_ap_profile
+
+- name: Load the access point profile
+  become: true
+  when: wifi_ap_profile.changed
+  ansible.builtin.command: nmcli connection reload
+  changed_when: true

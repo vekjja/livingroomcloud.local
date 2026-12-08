@@ -5,26 +5,13 @@
 # A device with no screen is not changed by this beyond starting without the
 # desktop: the player waits for one to be plugged in.
 #
-# Set "tv: false" under livingroomcloud in host_vars to leave the screen
-# alone. That also undoes the pieces below, apart from the desktop, which
-# "sudo systemctl set-default graphical.target" brings back.
+# Set "tv: false" under livingroomcloud in host_vars to skip all of this and
+# leave the screen alone.
 
 - name: Play on the TV
   when: livingroomcloud.tv | default(true)
   become: true
   block:
-    # kbd has kbd_mode and chvt, which turn the keyboard off. Without the
-    # recommended packages mpv does not pull in a video downloader.
-    - name: Install the TV player
-      ansible.builtin.apt:
-        name:
-          - mpv
-          - kbd
-        state: present
-        install_recommends: false
-        update_cache: true
-        cache_valid_time: 3600
-
     - name: Install the TV launcher
       ansible.builtin.copy:
         src: livingroom-tv.sh
@@ -84,10 +71,6 @@
           {% endfor %}
       register: livingroom_tv_settings
 
-    - name: Read the groups on the device
-      ansible.builtin.getent:
-        database: group
-
     # The player takes the first console, where the login prompt would be.
     # No TTYReset here: it would turn the keyboard back on after the
     # launcher turned it off.
@@ -108,7 +91,7 @@
           Group={{ ansible_facts.user_id }}
           # video and render open the screen and the decoder chips, audio
           # opens the sound card.
-          SupplementaryGroups={{ ['video', 'render', 'audio'] | select('in', ansible_facts.getent_group) | join(' ') }}
+          SupplementaryGroups=video render audio
           # /run/livingroom-tv holds the socket the server talks to mpv on.
           RuntimeDirectory=livingroom-tv
           # /var/lib/livingroom-tv holds the resolution chosen in the
@@ -157,16 +140,11 @@
         name: ctrl-alt-del.target
         masked: true
 
-    - name: Read what the device starts into
-      ansible.builtin.command: systemctl get-default
-      register: livingroom_boot_target
-      changed_when: false
-
     # No desktop means no login screen, and the memory it took is free.
     - name: Start without the desktop
-      when: livingroom_boot_target.stdout | trim != 'multi-user.target'
-      ansible.builtin.command: systemctl set-default multi-user.target
-      changed_when: true
+      ansible.builtin.shell: '[ "$(systemctl get-default)" = multi-user.target ] || { systemctl set-default multi-user.target; echo changed; }'
+      register: livingroom_boot_target
+      changed_when: "'changed' in livingroom_boot_target.stdout"
 
     # The desktop holds the screen while it runs. A system without one has
     # no such unit, and that is fine.
@@ -216,82 +194,9 @@
           ansible.builtin.command: update-initramfs -u -k all
           changed_when: true
 
-    - name: Enable the TV player
+    - name: Start the TV player
       ansible.builtin.systemd:
         name: livingroom-tv
         enabled: true
         daemon_reload: true
-
-    - name: Start the TV player
-      ansible.builtin.systemd:
-        name: livingroom-tv
         state: "{{ 'restarted' if (livingroom_tv_unit.changed or livingroom_tv_launcher.changed or livingroom_tv_settings.changed) else 'started' }}"
-
-- name: Leave the screen alone
-  when: not (livingroomcloud.tv | default(true))
-  become: true
-  block:
-    - name: Check for the TV player
-      ansible.builtin.stat:
-        path: /etc/systemd/system/livingroom-tv.service
-      register: livingroom_tv_installed
-
-    - name: Stop the TV player
-      when: livingroom_tv_installed.stat.exists
-      ansible.builtin.systemd:
-        name: livingroom-tv
-        state: stopped
-        enabled: false
-
-    - name: Remove the TV player
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: absent
-      loop:
-        - /etc/systemd/system/livingroom-tv.service
-        - /usr/local/bin/livingroom-tv
-        - /etc/livingroom/tv.conf
-        - /etc/sysctl.d/90-livingroom-tv.conf
-
-    - name: Turn Ctrl+Alt+Del back on
-      ansible.builtin.systemd:
-        name: ctrl-alt-del.target
-        masked: false
-        daemon_reload: true
-
-    - name: Bring the login prompt back
-      when: livingroom_tv_installed.stat.exists
-      ansible.builtin.command: systemctl start getty@tty1.service
-      changed_when: true
-      failed_when: false
-
-    # The Raspberry Pi OS welcome picture comes back from where the package
-    # manager kept it.
-    - name: Check for the boot picture
-      ansible.builtin.stat:
-        path: /usr/share/plymouth/themes/pix/pix.script.distrib
-      register: livingroom_boot_kept
-
-    - name: Put the Raspberry Pi OS boot picture back
-      when: livingroom_boot_kept.stat.exists
-      block:
-        - name: Remove the boot picture
-          ansible.builtin.file:
-            path: "/usr/share/plymouth/themes/pix/{{ item }}"
-            state: absent
-          loop:
-            - splash.png
-            - pix.script
-
-        - name: Let system updates manage the welcome picture again
-          community.general.dpkg_divert:
-            path: "/usr/share/plymouth/themes/pix/{{ item }}"
-            state: absent
-            rename: true
-          loop:
-            - splash.png
-            - pix.script
-
-        - name: Put the welcome picture in the start-up image
-          ansible.builtin.command: update-initramfs -u -k all
-          changed_when: true

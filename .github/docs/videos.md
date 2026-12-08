@@ -1,13 +1,14 @@
 # Videos
 
-A video goes into the library under a readable name as soon as it has
-arrived, and posters and descriptions come from
-[OMDb](https://www.omdbapi.com/) by that name when an API key is set (see
-[Configuration](configuration.md)). The file itself is left as it arrived.
+A video goes into the library as soon as it has arrived. It stays in the
+folder it was downloaded or copied to, under the name it came with, so
+**Files** shows it where you would look for it. The library reads the title,
+season and episode from that name, and posters and descriptions come from
+[OMDb](https://www.omdbapi.com/) by that title when an API key is set (see
+[Configuration](configuration.md)).
 
-Names are ones every drive accepts. A title such as "Lion 2: The Movie" is
-filed as "Lion 2 - The Movie", because exFAT and NTFS, which most USB drives
-use, refuse a colon and a few other characters in a file name.
+Videos that an earlier version moved into its own library folder stay there
+and are still listed.
 
 The library is in alphabetical order by the first word that is not "the",
 "a" or "an", so "The Matrix" is under M. Next and Previous in the player
@@ -76,9 +77,11 @@ one at a time, first episode first.
   file as it arrives instead.
 - Only a video that was asked for is in the **Conversions** queue. Drag a row
   there by its grip to change the order. See [The dashboard](dashboard.md#downloads-and-conversions).
-- A video that could not be moved into the library, because the disk is full
+- A video that could not be added to the library, because its file is damaged
   for example, is listed there apart from the conversions, with what went
   wrong and a button to try again.
+- A converted video is saved beside the file it was made from, under the same
+  name with `.mp4` at the end.
 
 ## Watching
 

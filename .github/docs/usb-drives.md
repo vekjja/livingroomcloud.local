@@ -8,14 +8,16 @@ a Mac or a PC puts on a drive is not mounted.
 
 ## Downloads and videos on a drive
 
-**Settings › Storage** lists the drives and picks one for downloads and one
-for saved videos. On a drive everything goes in a `Living Room Cloud` folder,
-with `Downloads` and `Videos` in it, and the rest of the drive is left alone.
+**Settings › Storage** lists the drives and picks one for downloads. Videos
+stay in the folder they were downloaded to, and the library lists them from
+there. On a drive everything goes in a `Living Room Cloud` folder, with
+`Downloads` in it, and the rest of the drive is left alone. A `Videos` folder
+beside it holds what an earlier version saved there.
 
 - The video library lists those folders on every drive that has them while
   the drive is plugged in.
-- With the chosen drive unplugged, new downloads and videos go to the SD card
-  until it is back.
+- With the chosen drive unplugged, new downloads go to the SD card until it
+  is back.
 - Videos already saved are not moved.
 
 ## Power

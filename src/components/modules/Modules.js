@@ -2,7 +2,7 @@ import React, { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, u
 import { Box, Typography, useMediaQuery } from "@mui/material";
 import WidgetsOutlinedIcon from "@mui/icons-material/WidgetsOutlined";
 import { KEEPS_PLAYING, appFor } from "../apps";
-import { useIsAdmin } from "../../utils/access";
+import { useCanDownload, useIsAdmin, useMayOpen } from "../../utils/access";
 import { announceWindows, sendModuleHome, subscribeModuleToggle } from "./moduleFocus";
 import { TITLE_BAR_CONTROLS, WindowContext } from "./windowContext";
 import {
@@ -71,8 +71,8 @@ function topWindow(modules, used) {
   return showing.reduce((top, module) => (used.indexOf(module.key) >= used.indexOf(top.key) ? module : top)).key;
 }
 
-// A viewer's desktop leaves out what only an admin may use.
-const allowed = (modules, isAdmin) => (isAdmin ? modules : modules.filter((module) => !appFor(module.type, module.info)?.admin));
+// A desktop leaves out the apps its person may not use.
+const allowed = (modules, mayOpen) => modules.filter((module) => mayOpen(appFor(module.type, module.info)));
 
 // On a phone, opening an app puts the others away: a player is minimized and
 // plays on, and anything else is closed.
@@ -164,6 +164,8 @@ export default function Modules({
 }) {
   const phone = useMediaQuery("(max-width:599.95px)", { noSsr: true });
   const isAdmin = useIsAdmin();
+  const canDownload = useCanDownload();
+  const mayOpen = useMayOpen();
   const boardRef = useRef(null);
   const desk = useDesk(boardRef);
   // The window being resized, and where its edges are now.
@@ -178,7 +180,7 @@ export default function Modules({
   // player forward and the player noting which video it holds. The list here
   // is updated at once, so the second is made from the first's result.
   const nowRef = useRef(null);
-  nowRef.current = { modules, used, phone, desk, isAdmin };
+  nowRef.current = { modules, used, phone, desk, mayOpen };
 
   const commit = useCallback(
     (next) => {
@@ -241,7 +243,7 @@ export default function Modules({
       const existing = now.modules.find(
         (module) => module.type === target.type && (target.info == null || module.info === target.info)
       );
-      if (existing && mode === "toggle" && topWindow(allowed(now.modules, now.isAdmin), now.used) === existing.key) {
+      if (existing && mode === "toggle" && topWindow(allowed(now.modules, now.mayOpen), now.used) === existing.key) {
         if (now.phone) sendModuleHome(existing.type);
         else minimize(existing.key);
         return;
@@ -274,7 +276,8 @@ export default function Modules({
 
   // A phone shows one app. Windows left open side by side on a wider screen
   // are put away behind the one in front.
-  const open = useMemo(() => allowed(modules, isAdmin), [modules, isAdmin]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mayOpen changes only with the role
+  const open = useMemo(() => allowed(modules, mayOpen), [modules, isAdmin, canDownload]);
   const topKey = topWindow(open, used);
   const showing = open.filter((module) => !module.minimized).length;
   useEffect(() => {

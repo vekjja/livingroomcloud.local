@@ -15,7 +15,8 @@ import VideoLibraryIcon from "@mui/icons-material/VideoLibrary";
 
 // id is the toolbar button's name, which the saved button order uses.
 // module is the dashboard module that is the app's window. admin marks what
-// a viewer does not get. activity names whose state colors the button.
+// only an admin gets, and downloader what a downloader gets too. activity
+// names whose state colors the button.
 export const APPS = [
   {
     id: "player",
@@ -46,7 +47,7 @@ export const APPS = [
     title: "Torrent Search",
     short: "Search",
     icon: SearchIcon,
-    admin: true,
+    downloader: true,
     module: { type: "torrents", name: "Torrents" },
   },
   {
@@ -54,7 +55,7 @@ export const APPS = [
     title: "Downloads",
     short: "Downloads",
     icon: DownloadingIcon,
-    admin: true,
+    downloader: true,
     activity: "downloads",
     module: { type: "torrentDownloads", name: "Downloads" },
   },
