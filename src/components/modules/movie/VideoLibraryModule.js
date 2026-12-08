@@ -409,13 +409,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
       <Module
         module={module}
         online={deviceOnline}
-        headerActions={
-          files?.length ? (
-            <Typography component="span" sx={{ fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}>
-              {dotted(series.length && plural(series.length, "show"), movies.length && plural(movies.length, "movie"))}
-            </Typography>
-          ) : null
-        }
+        note={files?.length ? dotted(series.length && plural(series.length, "show"), movies.length && plural(movies.length, "movie")) : ""}
       >
         {files?.length && !on ? (
           <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mb: 2, flex: "0 0 auto" }}>

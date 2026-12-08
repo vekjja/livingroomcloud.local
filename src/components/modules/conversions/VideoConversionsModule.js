@@ -195,13 +195,7 @@ export default function VideoConversionsModule({ module, deviceOnline }) {
       module={module}
       online={deviceOnline}
       playback={activity === "processing" ? "playing" : activity || undefined}
-      headerActions={
-        left ? (
-          <Typography component="span" sx={{ fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}>
-            {left} left
-          </Typography>
-        ) : null
-      }
+      note={left ? `${left} left` : ""}
       bodySx={{ gap: 1 }}
     >
       {error ? (

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Box, Chip, IconButton, Tooltip, Typography } from "@mui/material";
+import { Box, Chip, IconButton, Tooltip } from "@mui/material";
 import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
 import LibraryMusicOutlinedIcon from "@mui/icons-material/LibraryMusicOutlined";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
@@ -249,13 +249,7 @@ export default function MusicLibraryModule({ module, deviceOnline }) {
         module={module}
         online={deviceOnline}
         bodySx={{ containerType: "inline-size", containerName: "music" }}
-        headerActions={
-          hasSongs ? (
-            <Typography component="span" sx={{ fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}>
-              {[plural(library.songs.length, "song"), albums.length ? plural(albums.length, "album") : ""].filter(Boolean).join(" · ")}
-            </Typography>
-          ) : null
-        }
+        note={hasSongs ? [plural(library.songs.length, "song"), albums.length ? plural(albums.length, "album") : ""].filter(Boolean).join(" · ") : ""}
       >
         {hasSongs && !item ? (
           <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mb: 2, flex: "0 0 auto" }}>
