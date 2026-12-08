@@ -80,7 +80,7 @@ jobs:
         run: |
           shellcheck ansible/device/*.sh ansible/roles/*/files/*.sh scripts/*.sh
           echo '{}' > "$RUNNER_TEMP/device.yml"
-          PATH=/usr/bin:/bin LIVINGROOM_VERSION=0.0.0 LIVINGROOM_DEVICE="$RUNNER_TEMP/device.yml" \
+          sudo env PATH=/usr/bin:/bin LIVINGROOM_VERSION=0.0.0 LIVINGROOM_DEVICE="$RUNNER_TEMP/device.yml" \
             sh ansible/device/upgrade.sh --syntax-check
 
       - name: Read which system it is for
