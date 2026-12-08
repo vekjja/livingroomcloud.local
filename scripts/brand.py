@@ -76,7 +76,8 @@ def couch(arm, reach, arm_top, seat, floor, corner, back, back_top, back_corner,
     d += f"H{right - arm - bend}a{bend} {bend} 0 0 0 {bend} {-bend}V{arm_top}a{arm} {arm} 0 0 1 {wide} 0"
     d += f"V{floor - corner}a{corner} {corner} 0 0 1 {-corner} {corner}"
     if feet:
-        for x in (right - 2, left + 18):
+        # They stand on the straight part of the floor, clear of its corners.
+        for x in (right - 8, left + 24):
             d += f"H{x}v6a8 8 0 0 1 -16 0v-6"
     d += f"H{left - arm + corner}a{corner} {corner} 0 0 1 {-corner} {-corner}Z"
 
