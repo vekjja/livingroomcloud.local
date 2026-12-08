@@ -399,7 +399,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
           danger
           icon={DeleteOutlineIcon}
           title="Delete this download?"
-          detail={`${pendingRemove ? titleOf(pendingRemove) : "It"} leaves the list, and what has downloaded so far is deleted too.`}
+          detail={`${pendingRemove ? titleOf(pendingRemove) : "It"} leaves the list, and what hasn't finished downloading is deleted too. Videos that already finished stay in your library.`}
           onClose={() => setPendingRemove(null)}
           cancel="Keep it"
           go="Delete"

@@ -1349,7 +1349,7 @@ func (c *Client) Files(ctx context.Context, hash string) ([]DownloadFile, error)
 			Skipped:  !file.Wanted,
 		}
 		if ready[file.Index] || taken[file.Index] {
-			out.Progress, out.Skipped, out.Saved = 1, false, taken[file.Index]
+			out.Progress, out.Skipped, out.Saved = 1, false, true
 		}
 		if waiting[file.Index] {
 			out.Skipped, out.Waiting = false, true
@@ -1357,6 +1357,21 @@ func (c *Client) Files(ctx context.Context, hash string) ([]DownloadFile, error)
 		files = append(files, out)
 	}
 	return files, nil
+}
+
+// unfinishedNames is the files of a download that are not in the library
+// yet, and whether any of its files are.
+func (c *Client) unfinishedNames(ctx context.Context, qb *qbit, t remoteTorrent) (names []string, kept bool) {
+	files, _ := c.fileStates(ctx, qb, t.Hash)
+	ready, taken, _ := fileMarks(t.Tags)
+	for _, file := range files {
+		if ready[file.Index] || taken[file.Index] {
+			kept = true
+			continue
+		}
+		names = append(names, file.Name)
+	}
+	return names, kept
 }
 
 // fileState is one file of a torrent as qBittorrent has it now.
@@ -1411,9 +1426,10 @@ func (c *Client) fileStates(ctx context.Context, qb *qbit, hash string) ([]fileS
 //   - wait-<n>: file n was chosen and is waiting for its turn. qBittorrent
 //     has been told not to download it yet.
 //   - ready-<n>: file n finished and qBittorrent was told to let go of it.
-//     It is still where it was downloaded, and the library may take it.
-//   - taken-<n>: the library has moved file n away, and qBittorrent has
-//     looked at the disk again, so it no longer believes it holds it.
+//     It stays where it was downloaded, and the library lists it there.
+//   - taken-<n>: file n has since left that place, because it was converted
+//     or deleted, and qBittorrent has looked at the disk again, so it no
+//     longer believes it holds it.
 //
 // Waiting and letting go are both a file priority of 0. The library leaves
 // alone every file that is wanted or waiting: see UnfinishedPaths.
@@ -1657,9 +1673,10 @@ func (c *Client) handOver(ctx context.Context, qb *qbit, list []remoteTorrent) {
 			}
 		}
 
-		// A file the library has moved away is one qBittorrent still thinks
-		// it has, and would try to read. Looking at the disk again sets that
-		// right, and a download that tripped over it meanwhile is started.
+		// A finished file that has since been converted or deleted is one
+		// qBittorrent still thinks it has, and would try to read. Looking
+		// at the disk again sets that right, and a download that tripped
+		// over it meanwhile is started.
 		var gone []int
 		for _, file := range files {
 			if !ready[file.Index] || file.Wanted {
@@ -1687,7 +1704,7 @@ func (c *Client) handOver(ctx context.Context, qb *qbit, list []remoteTorrent) {
 				if (state == "error" || state == "missingFiles") && !c.isStopped(t.Hash, t.Tags) && !c.isParked(t.Hash, t.Tags) {
 					_ = c.postAny(ctx, qb, []string{"torrents/start", "torrents/resume"}, url.Values{"hashes": {t.Hash}})
 				}
-				slog.Info("📚 files are in the library", "download", t.Name, "files", len(gone))
+				slog.Info("🧲 finished files have left the download folder", "download", t.Name, "files", len(gone))
 			}
 		}
 
@@ -2001,12 +2018,14 @@ func (c *Client) Stop(ctx context.Context, hash string) error {
 		slog.Warn("🧲 could not stop torrent", "hash", hash, "err", err)
 		return fmt.Errorf("could not stop the download")
 	}
-	files, _ := c.torrentFiles(ctx, qb, hash)
-	names := make([]string, 0, len(files))
-	for _, file := range files {
-		names = append(names, file.Name)
+	// The videos that finished are in the library, where they were
+	// downloaded to. Only what had not finished is deleted.
+	names, kept := c.unfinishedNames(ctx, qb, *found)
+	content := found.ContentPath
+	if kept {
+		content = ""
 	}
-	removeDownloadedFiles(found.SavePath, found.ContentPath, names)
+	removeDownloadedFiles(found.SavePath, content, names)
 	if _, err := c.form(ctx, qb, http.MethodPost, "torrents/recheck", url.Values{"hashes": {hash}}); err != nil {
 		slog.Warn("🧲 could not recheck the stopped download", "hash", hash, "err", err)
 	}
@@ -2027,9 +2046,27 @@ func (c *Client) Remove(ctx context.Context, hash string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.deleteTorrents(ctx, qb, []string{hash}, true); err != nil {
-		slog.Warn("🧲 could not remove torrent", "hash", hash, "files", true, "err", err)
+	// A download that has given videos to the library leaves those where
+	// they are. qBittorrent would delete every file, so it is told to
+	// delete none, and what had not finished is deleted here.
+	var names []string
+	var found *remoteTorrent
+	kept := false
+	if list, err := c.listTorrents(ctx, qb); err == nil {
+		for i := range list {
+			if strings.EqualFold(strings.TrimSpace(list[i].Hash), hash) {
+				found = &list[i]
+				names, kept = c.unfinishedNames(ctx, qb, list[i])
+				break
+			}
+		}
+	}
+	if err := c.deleteTorrents(ctx, qb, []string{hash}, !kept); err != nil {
+		slog.Warn("🧲 could not remove torrent", "hash", hash, "files", !kept, "err", err)
 		return fmt.Errorf("could not remove the download")
+	}
+	if kept {
+		removeDownloadedFiles(found.SavePath, "", names)
 	}
 	if _, err := c.holdPaused(ctx, qb, "", ""); err != nil {
 		slog.Warn("🧲 could not release the download queue", "err", err)

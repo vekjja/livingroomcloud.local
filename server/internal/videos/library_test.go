@@ -239,6 +239,80 @@ func TestDeletesTheTorrentFolderAfterSaving(t *testing.T) {
 	}
 }
 
+func TestAVideoStaysInTheFolderItWasDownloadedTo(t *testing.T) {
+	needFFmpeg(t)
+	root := t.TempDir()
+	shelf := t.TempDir()
+	dir := filepath.Join(root, "Courage.the.Cowardly.Dog.1999.1080p.WEB-DL")
+	src := filepath.Join(dir, "Courage.the.Cowardly.Dog.1999.1080p.WEB-DL.mkv")
+	makeSample(t, src, false)
+	notes := filepath.Join(dir, "RARBG.txt")
+	if err := os.WriteFile(notes, []byte("tracker"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.InPlace = true
+	lib.OnDemand = true
+	lib.Settle = 0
+	ctx := context.Background()
+	lib.scan(ctx)
+
+	// It is in the library as it arrived, with nothing to move.
+	arrived := "/Videos/Courage.the.Cowardly.Dog.1999.1080p.WEB-DL/Courage.the.Cowardly.Dog.1999.1080p.WEB-DL.mkv"
+	if got := statuses(lib); got[arrived] != Ready {
+		t.Fatalf("statuses = %v", got)
+	}
+	if next := lib.next(); next != nil {
+		t.Fatalf("something was queued for a video that stays where it is: %+v", next.Item)
+	}
+	if _, err := os.Stat(src); err != nil {
+		t.Fatalf("the video left its folder: %v", err)
+	}
+	if found, _ := filepath.Glob(filepath.Join(shelf, "*", "*")); len(found) != 0 {
+		t.Fatalf("the shelf was given %v", found)
+	}
+
+	// A restart finds it there again.
+	again := New(root, "/Videos", t.TempDir())
+	again.Shelf, again.InPlace, again.OnDemand, again.Settle = shelf, true, true, 0
+	again.scan(ctx)
+	if got := statuses(again); got[arrived] != Ready {
+		t.Fatalf("after a restart = %v", got)
+	}
+}
+
+func TestAVideoIsConvertedInTheFolderItWasDownloadedTo(t *testing.T) {
+	needFFmpeg(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "Courage.the.Cowardly.Dog.1999.1080p.WEB-DL")
+	src := filepath.Join(dir, "Courage.the.Cowardly.Dog.1999.1080p.WEB-DL.mkv")
+	makeSample(t, src, false)
+	notes := filepath.Join(dir, "RARBG.txt")
+	if err := os.WriteFile(notes, []byte("tracker"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib := New(root, "/Videos", t.TempDir())
+	lib.Shelf = t.TempDir()
+	lib.InPlace = true
+	lib.Settle = 0
+	ctx := context.Background()
+	lib.scan(ctx)
+	lib.convert(ctx, lib.next())
+
+	// The MP4 is beside where the original was, under the same name.
+	converted := "/Videos/Courage.the.Cowardly.Dog.1999.1080p.WEB-DL/Courage.the.Cowardly.Dog.1999.1080p.WEB-DL.mp4"
+	if got := statuses(lib); got[converted] != Ready {
+		t.Fatalf("items = %+v", lib.Items())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Courage.the.Cowardly.Dog.1999.1080p.WEB-DL.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(notes); err != nil {
+		t.Fatalf("the rest of the download folder was cleared away: %v", err)
+	}
+}
+
 type recordList struct {
 	save  func(Record)
 	del   func(string)

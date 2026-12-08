@@ -236,6 +236,9 @@ func videoShelf(data string) string {
 func newVideoLibrary(root, virtual, data string, layout Layout) *videos.Library {
 	lib := videos.New(root, virtual, filepath.Join(data, "converted"))
 	lib.Shelf = videoShelf(data)
+	// A video stays in the folder it was downloaded into. The shelf holds
+	// the pictures, and the videos an earlier version moved there.
+	lib.InPlace = true
 	// A video a browser cannot play stays as it arrived until a browser
 	// asks for it. LIVINGROOM_CONVERT=always converts each one on arrival.
 	lib.OnDemand = !strings.EqualFold(strings.TrimSpace(os.Getenv("LIVINGROOM_CONVERT")), "always")

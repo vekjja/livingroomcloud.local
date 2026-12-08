@@ -1164,6 +1164,9 @@ func (f *fakeSeason) serve(w http.ResponseWriter, r *http.Request) {
 		f.calls = append(f.calls, "recheck")
 	case "torrents/delete":
 		f.calls = append(f.calls, "delete")
+		if r.Form.Get("deleteFiles") == "true" {
+			f.calls = append(f.calls, "delete with files")
+		}
 	case "torrents/start", "torrents/resume", "torrents/stop", "torrents/pause":
 		f.calls = append(f.calls, strings.TrimPrefix(path, "torrents/"))
 	default:
@@ -1226,10 +1229,18 @@ func TestAFinishedEpisodeGoesToTheLibraryWhileTheRestDownload(t *testing.T) {
 		t.Fatalf("held = %v, want only the episode still downloading", held)
 	}
 	if season.called("recheck") != 0 {
-		t.Fatalf("qBittorrent looked at the disk again before the library took the file: %v", season.calls)
+		t.Fatalf("qBittorrent looked at the disk again with the file still there: %v", season.calls)
+	}
+	// It stays where it is, and reads as in the library from then on.
+	early, err := client.Files(ctx, "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !early[0].Saved || early[0].Progress != 1 || early[1].Saved {
+		t.Fatalf("files = %+v", early)
 	}
 
-	// The library moves the first episode away.
+	// The first episode is converted, and the file it arrived as goes.
 	if err := os.Remove(first); err != nil {
 		t.Fatal(err)
 	}
@@ -1404,5 +1415,36 @@ func TestEpisodeTenComesAfterEpisodeNine(t *testing.T) {
 	}
 	if fmt.Sprint(got) != "[e1.mkv E2.mkv E09.mkv E10.mkv]" {
 		t.Fatalf("order = %v", got)
+	}
+}
+
+func TestDeletingADownloadKeepsTheEpisodesAlreadyInTheLibrary(t *testing.T) {
+	season := &fakeSeason{
+		t: t, save: t.TempDir(), state: "downloading",
+		progress: []float64{1, 0.4, 0}, priority: []int{0, 1, 0}, tags: []string{"ready-0"},
+	}
+	first := filepath.Join(season.save, "Show S01", "Show.S01E01.mkv")
+	second := filepath.Join(season.save, "Show S01", "Show.S01E02.mkv")
+	if err := os.MkdirAll(filepath.Dir(first), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{first, second} {
+		if err := os.WriteFile(path, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(season.serve))
+	defer srv.Close()
+	if err := New(srv.URL, "admin", "secret").Remove(context.Background(), "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if season.called("delete") != 1 || season.called("delete with files") != 0 {
+		t.Fatalf("qBittorrent was asked to delete the files itself: %v", season.calls)
+	}
+	if _, err := os.Stat(first); err != nil {
+		t.Fatalf("the finished episode was deleted with the download: %v", err)
+	}
+	if _, err := os.Stat(second); !os.IsNotExist(err) {
+		t.Fatalf("the unfinished episode was left behind: %v", err)
 	}
 }

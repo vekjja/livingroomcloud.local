@@ -235,6 +235,11 @@ type Library struct {
 	// OnDemand leaves a video a browser cannot play as it arrived, and
 	// converts it when Convert is called for it.
 	OnDemand bool
+	// InPlace leaves a video in the folder it was downloaded or copied
+	// into, under the name it came with, and converts it there. The
+	// download folders are then shelves too. Without it a new video is
+	// moved to the shelf under a readable name.
+	InPlace bool
 	// Drives says which folders on other disks the library uses as well.
 	// A drive can be unplugged at any time, so it is asked before each scan.
 	// Nil means there are none.
@@ -1663,7 +1668,10 @@ func (l *Library) scan(ctx context.Context) {
 		// A paused download stops changing size, so the settle timer alone
 		// would treat a partial file as ready. Hold it until the download
 		// client says it is finished.
-		if !l.onShelf(f.full) && l.blocked(held, holdErr, f.full) {
+		// A video already in the library is not taken out of it because
+		// the download client could not be asked.
+		known := holdErr != nil && ok && old.Status == Ready && old.stamp == f.stamp
+		if (!l.onShelf(f.full) || l.stays(f.full)) && !known && l.blocked(held, holdErr, f.full) {
 			if !ok || old.Status != Copying {
 				slog.Info("📥 video still downloading", "path", f.virtual, "size", f.size)
 			}
@@ -2333,7 +2341,7 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 	if l.wasRemoved(e) {
 		return
 	}
-	if !l.onShelf(e.full) && l.stillDownloading(ctx, e.full) {
+	if (!l.onShelf(e.full) || l.stays(e.full)) && l.stillDownloading(ctx, e.full) {
 		l.mu.Lock()
 		e.Status, e.Progress = Copying, 0
 		e.since = time.Now()
@@ -2537,6 +2545,10 @@ func (e *entry) libraryExt() string {
 
 // destinationAs is destination for a file of another kind, such as ".mkv".
 func (l *Library) destinationAs(full string, rel release, ext string) string {
+	// A video that stays where it arrived keeps its folder and its name.
+	if l.stays(full) {
+		return filepath.Join(filepath.Dir(full), strings.TrimSuffix(filepath.Base(full), filepath.Ext(full))+ext)
+	}
 	// A new video goes to the chosen shelf. One already on a shelf, being
 	// converted or renamed, stays on the shelf it is on.
 	base := l.Root
@@ -3301,7 +3313,30 @@ func (l *Library) shelves() []string {
 	if l.Shelf == "" {
 		return nil
 	}
-	return append([]string{l.Shelf}, l.currentPlaces().Shelves...)
+	shelves := append([]string{l.Shelf}, l.currentPlaces().Shelves...)
+	if l.InPlace {
+		shelves = append(shelves, l.roots()...)
+	}
+	return shelves
+}
+
+// stays reports whether full is a video that is kept where it arrived: one
+// in a download folder, with InPlace.
+func (l *Library) stays(full string) bool {
+	if !l.InPlace || l.Shelf == "" {
+		return false
+	}
+	for _, shelf := range append([]string{l.Shelf}, l.currentPlaces().Shelves...) {
+		if inside(shelf, full) {
+			return false
+		}
+	}
+	for _, root := range l.roots() {
+		if inside(root, full) {
+			return true
+		}
+	}
+	return false
 }
 
 // shelfOf is the shelf that holds full, or "" when none does.
