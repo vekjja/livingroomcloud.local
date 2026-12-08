@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="logo.svg" alt="A couch inside a cloud" width="160" />
+
 # Living Room Cloud
 
 **The cloud behind the couch.**

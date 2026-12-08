@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"livingroom.cloud/server/internal/tv"
@@ -121,6 +122,21 @@ func TestTheTVWallpaper(t *testing.T) {
 	logo := picture()
 	if stamp() != 0 || len(logo) == 0 {
 		t.Fatalf("a new device: wallpaper %d, logo of %d bytes", stamp(), len(logo))
+	}
+
+	// A browser may keep a picture that was chosen. It has to ask for the
+	// logo again, which an update can change under the same address.
+	kept := func(query string) bool {
+		t.Helper()
+		res, err := http.Get(base + "/api/tv/wallpaper" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return strings.Contains(res.Header.Get("Cache-Control"), "immutable")
+	}
+	if kept("") || kept("?v=0") || !kept("?v=1765160000") {
+		t.Fatalf("kept by the browser: logo %v, logo as 0 %v, a chosen picture %v", kept(""), kept("?v=0"), kept("?v=1765160000"))
 	}
 
 	chosen := photo(64, 36)

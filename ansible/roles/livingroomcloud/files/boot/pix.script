@@ -1,0 +1,75 @@
+# What the screen shows while the machine starts and stops: the Living Room
+# Cloud logo, in place of the Raspberry Pi OS welcome picture. Plymouth runs
+# this. The pictures are made by scripts/brand.py.
+#
+# Everything is placed on a screen of 1920 by 1080 and then made to fit. The
+# pictures are twice as large as they are there, which keeps them sharp on a
+# 4K TV. The TV rests on a screen with the logo in the same spot, so the one
+# turns into the other.
+
+screen_width = Window.GetWidth();
+screen_height = Window.GetHeight();
+fit = Math.Min(screen_width / 1920, screen_height / 1080);
+left = (screen_width - 1920 * fit) / 2;
+top = (screen_height - 1080 * fit) / 2;
+
+# The colours at the top and the bottom of the ground, for the moment before
+# it is drawn.
+Window.SetBackgroundTopColor(0.065, 0.117, 0.115);
+Window.SetBackgroundBottomColor(0.053, 0.054, 0.081);
+
+ground = Sprite(Image("ground.png").Scale(screen_width, screen_height));
+ground.SetPosition(0, 0, -100);
+
+# A picture is on the screen for as long as something holds on to what this
+# answers with.
+fun show(name, x, y)
+{
+	local.picture = Image(name);
+	local.fitted = picture.Scale(Math.Int(picture.GetWidth() * fit / 2), Math.Int(picture.GetHeight() * fit / 2));
+	local.sprite = Sprite(fitted);
+	sprite.SetPosition(Math.Int(left + x * fit), Math.Int(top + y * fit), 1);
+	return sprite;
+}
+
+logo = show("splash.png", 560, 250);
+
+mode = Plymouth.GetMode();
+if (mode == "shutdown")
+{
+	words = show("goodbye.png", 760, 756);
+}
+else if (mode == "reboot")
+{
+	words = show("restarting.png", 760, 756);
+}
+else
+{
+	words = show("starting.png", 760, 756);
+
+	# Three dots that light up one after the other, so it is plain to see
+	# that something is going on.
+	for (i = 0; i < 3; i++)
+	{
+		dots[i] = show("dot.png", 918 + i * 34, 846);
+		dots[i].SetOpacity(0.2);
+	}
+
+	# Called 50 times a second. Every other time is smooth enough, and
+	# leaves more of a small Pi for starting up.
+	tick = 0;
+	fun refresh()
+	{
+		tick++;
+		if (tick % 2)
+		{
+			return;
+		}
+		for (i = 0; i < 3; i++)
+		{
+			wave = Math.Sin((tick / 50 - i * 0.2) * Math.Pi * 2 / 1.5);
+			dots[i].SetOpacity(0.2 + 0.8 * Math.Max(0, wave));
+		}
+	}
+	Plymouth.SetRefreshFunction(refresh);
+}
