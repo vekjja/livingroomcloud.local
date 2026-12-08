@@ -216,11 +216,73 @@ func TestNamesOfFiles(t *testing.T) {
 		},
 		"Poe Hello 1995 FLAC+CUE (RLG)/05 Angry Johnny.flac": {Album: "Poe Hello", Title: "Angry Johnny", Track: 5, Year: 1995},
 		"Hello/Hello - 04 - That Day.flac":                   {Album: "Hello", Title: "That Day", Track: 4},
+		// Each disc of an album in a folder of its own.
+		"Artist - Album (1995) [FLAC]/CD2/03 Title.flac":  {Artist: "Artist", Album: "Album", Title: "Title", Track: 3, Disc: 2, Year: 1995},
+		"Artist/Album/Disc 1 - Dawn To Dusk/03 Title.mp3": {Artist: "Artist", Album: "Album", Title: "Title", Track: 3, Disc: 1},
+		"CD1/03 Title.mp3": {Album: "CD1", Title: "Title", Track: 3},
 	} {
 		if got := fromName(filepath.FromSlash(rel)); got != want {
 			t.Errorf("%s: got %+v, want %+v", rel, got, want)
 		}
 	}
+}
+
+func TestTheDiscsOfAnAlbumAreOneAlbum(t *testing.T) {
+	for _, c := range []struct {
+		album, folder string
+		tagged        int
+		want          string
+		disc          int
+	}{
+		{"Gold [CD1]", "CD1", 1, "Gold", 1},
+		{"Gold [CD2]", "CD2", 2, "Gold", 2},
+		{"Gold (Disc 2 of 3)", "Gold", 0, "Gold", 2},
+		{"Gold (Deluxe Edition) (cd 02)", "Gold", 0, "Gold (Deluxe Edition)", 2},
+		{"Gold - Disc 1", "Gold", 0, "Gold", 1},
+		{"Gold, CD 2", "Gold", 0, "Gold", 2},
+		{"Gold CD2", "Gold", 0, "Gold", 2},
+		// Every disc may say that it is the first, as an album of its own.
+		{"Gold [CD2]", "CD2", 1, "Gold", 2},
+		// A number alone is the disc when the song says so too.
+		{"OK Computer (2)", "CD 2", 2, "OK Computer", 2},
+		{"Peter Gabriel (2)", "Peter Gabriel", 1, "Peter Gabriel (2)", 1},
+		{"Peter Gabriel (2)", "Peter Gabriel", 0, "Peter Gabriel (2)", 0},
+		// The folder is asked when nothing else says.
+		{"Mellon Collie", "Disc 3", 0, "Mellon Collie", 3},
+		{"Mellon Collie", "CD3", 1, "Mellon Collie", 1},
+		// These are names of albums.
+		{"1999", "1999", 0, "1999", 0},
+		{"Now 50", "Now 50", 0, "Now 50", 0},
+		{"CD1", "CD1", 0, "CD1", 1},
+		{"Blink-182", "Blink-182", 1, "Blink-182", 1},
+		{"Abcd 2", "Abcd 2", 0, "Abcd 2", 0},
+		{"Bleach (20th Anniversary Edition)", "Bleach", 1, "Bleach (20th Anniversary Edition)", 1},
+		{"this is what ____ feels like (Vol. 1-4)", "JVKE", 1, "this is what ____ feels like (Vol. 1-4)", 1},
+		{"", "CD2", 0, "", 0},
+	} {
+		got := onDisc(Song{Path: filepath.Join("/music", c.folder, "01.flac"), Album: c.album, Disc: c.tagged})
+		if got.Album != c.want || got.Disc != c.disc {
+			t.Errorf("%q in %s, tagged %d: got %q on disc %d, want %q on disc %d", c.album, c.folder, c.tagged, got.Album, got.Disc, c.want, c.disc)
+		}
+	}
+
+	root, data := t.TempDir(), t.TempDir()
+	one, two := filepath.Join(root, "Gold", "CD1", "01.mp3"), filepath.Join(root, "Gold", "CD2", "01.mp3")
+	put(t, one, tagged(t, map[string]string{"TIT2": "Dreams", "TPE1": "The Cranberries", "TALB": "Gold [CD1]"}, 0))
+	put(t, two, tagged(t, map[string]string{"TIT2": "Promises", "TPE1": "The Cranberries", "TALB": "Gold [CD2]"}, 0))
+	l := Open(root, data)
+	songs := looked(l).Songs
+	if a, b := byTitle(t, songs, "Dreams"), byTitle(t, songs, "Promises"); a.Album != "Gold" || b.Album != "Gold" || a.Disc != 1 || b.Disc != 2 {
+		t.Errorf("songs = %+v, %+v", a, b)
+	}
+	// A name that was given by hand is left as it is.
+	if err := l.Rename([]string{two}, Edit{Album: "Gold [CD2]"}); err != nil {
+		t.Fatal(err)
+	}
+	if song := byTitle(t, l.Status().Songs, "Promises"); song.Album != "Gold [CD2]" || song.Disc != 2 {
+		t.Errorf("named by hand: %+v", song)
+	}
+	l.Wait()
 }
 
 // A song that is still downloading has no tags to read yet and stops in the
@@ -416,6 +478,71 @@ func TestAnAlbumWithNoCoverGetsOneFromTheStore(t *testing.T) {
 	}
 	if *asked != 1 {
 		t.Errorf("the store was asked %d times for one album", *asked)
+	}
+}
+
+// The store's search for albums leaves some out that its search for songs
+// finds, such as this one.
+func TestAnAlbumIsLookedForAmongTheSongsToo(t *testing.T) {
+	var asked []string
+	var address string
+	knows := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/art/600x600bb.jpg" {
+			w.Write(picture(t, 700))
+			return
+		}
+		entity := r.URL.Query().Get("entity")
+		asked = append(asked, entity)
+		if entity == "album" || !knows {
+			io.WriteString(w, `{"results": [{"artistName": "The Smashing Pumpkins", "collectionName": "Adore (Remastered)", "artworkUrl100": "ART"}]}`)
+			return
+		}
+		io.WriteString(w, strings.ReplaceAll(`{"results": [
+			{"artistName": "Lullaby Trio", "collectionName": "Mellon Collie and the Infinite Sadness", "trackName": "Zero"},
+			{"artistName": "The Smashing Pumpkins", "collectionName": "Mellon Collie and the Infinite Sadness (Deluxe Edition)", "trackName": "Jellybelly",
+			 "trackNumber": 3, "discNumber": 1, "artworkUrl100": "ART", "releaseDate": "1995-10-24T07:00:00Z", "primaryGenreName": "Hard Rock",
+			 "collectionViewUrl": "https://music.example/mellon?i=721224380&uo=4"}
+		]}`, "ART", address+"/art/100x100bb.jpg"))
+	}))
+	address = server.URL
+	t.Cleanup(server.Close)
+	endpoint, pace := storeEndpoint, storePace
+	storeEndpoint, storePace = server.URL, 0
+	t.Cleanup(func() { storeEndpoint, storePace = endpoint, pace })
+
+	const artist, album = "The Smashing Pumpkins", "Mellon Collie And The Infinite Sadness"
+	root, data := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(root, "CD1", "04 Zero.mp3"), tagged(t, map[string]string{"TIT2": "Zero", "TPE1": artist, "TALB": album, "TRCK": "4"}, 0))
+	// The answer from before the songs were searched. It is recent, and
+	// does not keep the album from being asked about again.
+	if err := writeJSON(filepath.Join(data, "store.json"), map[string]Found{albumKey(artist, album): {Asked: time.Now().UnixMilli()}}); err != nil {
+		t.Fatal(err)
+	}
+	l := Open(root, data)
+	l.Lookup = true
+	song := byTitle(t, looked(l).Songs, "Zero")
+	if song.Cover == "" || song.Genre != "Hard Rock" || song.Year != 1995 || song.Link != "https://music.example/mellon?uo=4" {
+		t.Errorf("song = %+v", song)
+	}
+	// Only the album is taken from the other song.
+	if song.Album != album || song.Track != 4 {
+		t.Errorf("the store changed what the song says: %+v", song)
+	}
+	if strings.Join(asked, " ") != "album song" {
+		t.Errorf("asked = %v", asked)
+	}
+
+	// An album that is in neither search is not asked about over and over.
+	asked, knows = nil, false
+	put(t, filepath.Join(root, "Other.mp3"), tagged(t, map[string]string{"TIT2": "Other", "TPE1": artist, "TALB": "Never Sold"}, 0))
+	looked(l)
+	looked(l)
+	again := Open(root, data)
+	again.Lookup = true
+	looked(again)
+	if strings.Join(asked, " ") != "album song" {
+		t.Errorf("asked about an album nobody sells = %v", asked)
 	}
 }
 
