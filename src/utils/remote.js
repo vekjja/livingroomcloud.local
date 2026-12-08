@@ -15,12 +15,12 @@ export const unlinkRemote = () => apiJson("/api/remote/unlink", { method: "POST"
 
 // The couch: the people the owner lets open this dashboard from
 // livingroom.cloud, by the address of their Google account. It answers
-// { guests, roles, max }, where roles is "admin" or "viewer" for each
+// { guests, roles, max }, where roles is "admin", "downloader" or "viewer" for each
 // address. An admin reads and changes it, at home or through
 // livingroom.cloud.
 export const fetchCouch = () => apiJson("/api/remote/guests", { timeoutMs: 20000 });
 
-// seatGuest adds somebody as an admin or a viewer, or changes the role of
+// seatGuest adds somebody as an admin, a downloader or a viewer, or changes the role of
 // somebody already there.
 export const seatGuest = (email, role = "viewer") =>
   apiJson("/api/remote/guests", { json: { email, role }, timeoutMs: 20000 });

@@ -144,8 +144,8 @@ func New(layout Layout) (*Server, error) {
 	}
 	s.Updates = newUpdates(layout, dataAbs, dash, s.requestRestart)
 	s.Auth = auth.New(func() auth.Passwords {
-		required, admin, viewer := store.Auth()
-		return auth.Passwords{Required: required, Admin: admin, Viewer: viewer}
+		required, admin, downloader, viewer := store.Auth()
+		return auth.Passwords{Required: required, Admin: admin, Downloader: downloader, Viewer: viewer}
 	})
 	s.Remote, err = remote.New(remote.Options{
 		File:    filepath.Join(dataAbs, "remote.json"),
@@ -172,6 +172,8 @@ func New(layout Layout) (*Server, error) {
 	s.TV = s.newTV(layout)
 	if s.Torrents != nil && s.Videos != nil {
 		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
+		// A finished download is looked at now, not at the next scan.
+		s.Torrents.Released = s.Videos.Wake
 	}
 	go func() {
 		defer close(s.stopped)
@@ -234,6 +236,9 @@ func videoShelf(data string) string {
 func newVideoLibrary(root, virtual, data string, layout Layout) *videos.Library {
 	lib := videos.New(root, virtual, filepath.Join(data, "converted"))
 	lib.Shelf = videoShelf(data)
+	// A video stays in the folder it was downloaded into. The shelf holds
+	// the pictures, and the videos an earlier version moved there.
+	lib.InPlace = true
 	// A video a browser cannot play stays as it arrived until a browser
 	// asks for it. LIVINGROOM_CONVERT=always converts each one on arrival.
 	lib.OnDemand = !strings.EqualFold(strings.TrimSpace(os.Getenv("LIVINGROOM_CONVERT")), "always")
@@ -296,7 +301,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/videos/progress", s.authed(s.videoProgress))
 	mux.HandleFunc("POST /api/videos/progress", s.authed(s.videoProgress))
 	mux.HandleFunc("POST /api/videos/audio", s.admin(s.switchVideoAudio))
-	mux.HandleFunc("POST /api/videos/convert", s.admin(s.convertVideo))
+	mux.HandleFunc("POST /api/videos/convert", s.downloader(s.convertVideo))
 	mux.HandleFunc("POST /api/videos/retry", s.admin(s.retryVideo))
 	mux.HandleFunc("POST /api/videos/pause", s.admin(s.pauseVideo))
 	mux.HandleFunc("POST /api/videos/resume", s.admin(s.resumeVideo))
@@ -307,15 +312,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/videos/group/delete", s.admin(s.deleteVideoGroup))
 	mux.HandleFunc("POST /api/videos/group/rename", s.admin(s.renameVideoGroup))
 	mux.HandleFunc("POST /api/videos/group/metadata", s.admin(s.refreshVideoGroup))
-	mux.HandleFunc("POST /api/videos/group/convert", s.admin(s.convertVideoGroup))
-	mux.HandleFunc("GET /api/torrents", s.admin(s.listTorrents))
-	mux.HandleFunc("GET /api/torrents/files", s.admin(s.torrentFiles))
-	mux.HandleFunc("POST /api/torrents/search", s.admin(s.startTorrentSearch))
-	mux.HandleFunc("GET /api/torrents/search", s.admin(s.torrentSearchResults))
-	mux.HandleFunc("POST /api/torrents/stage", s.admin(s.stageTorrent))
-	mux.HandleFunc("POST /api/torrents/begin", s.admin(s.beginTorrent))
-	mux.HandleFunc("POST /api/torrents/discard", s.admin(s.discardTorrent))
-	mux.HandleFunc("POST /api/torrents/add", s.admin(s.addTorrent))
+	mux.HandleFunc("POST /api/videos/group/convert", s.downloader(s.convertVideoGroup))
+	mux.HandleFunc("GET /api/torrents", s.downloader(s.listTorrents))
+	mux.HandleFunc("GET /api/torrents/files", s.downloader(s.torrentFiles))
+	mux.HandleFunc("POST /api/torrents/search", s.downloader(s.startTorrentSearch))
+	mux.HandleFunc("GET /api/torrents/search", s.downloader(s.torrentSearchResults))
+	mux.HandleFunc("POST /api/torrents/stage", s.downloader(s.stageTorrent))
+	mux.HandleFunc("POST /api/torrents/begin", s.downloader(s.beginTorrent))
+	mux.HandleFunc("POST /api/torrents/discard", s.downloader(s.discardTorrent))
+	mux.HandleFunc("POST /api/torrents/add", s.downloader(s.addTorrent))
 	mux.HandleFunc("POST /api/torrents/priority", s.admin(s.prioritizeTorrent))
 	mux.HandleFunc("POST /api/torrents/control", s.admin(s.controlTorrent))
 	mux.HandleFunc("GET /api/update", s.authed(s.updateStatus))
@@ -481,7 +486,7 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, config.ErrSamePassword) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "The viewer password has to differ from the admin password"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Each password has to be different from the others"})
 			return
 		}
 		slog.Error("⚙️ save config failed", "err", err)
@@ -548,8 +553,9 @@ func (s *Server) snapshot() system.Snapshot {
 	return s.Host.Collect()
 }
 
-// role is what the person behind a request may do: auth.Admin or
-// auth.Viewer. Without a password required, everyone here is an admin.
+// role is what the person behind a request may do: auth.Admin,
+// auth.Downloader or auth.Viewer. Without a password required, everyone
+// here is an admin.
 // With one, it is the role of the password their token came from. Through
 // the relay, it is also no more than the role the relay gave them: their
 // device's owner is an admin, and a guest on the couch is what the owner
@@ -565,7 +571,8 @@ func (s *Server) role(r *http.Request) (string, bool) {
 	return role, true
 }
 
-// authed lets anyone in who may use the dashboard: an admin or a viewer.
+// authed lets anyone in who may use the dashboard: an admin, a downloader
+// or a viewer.
 func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.signedIn(w, r); ok {
@@ -574,9 +581,28 @@ func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// downloader lets an admin or a downloader in. It is for finding a video
+// and bringing it in: searching, starting a download, seeing what is
+// downloading, and asking for a conversion. Pausing, stopping and deleting
+// a download stay with an admin.
+func (s *Server) downloader(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		role, ok := s.signedIn(w, r)
+		if !ok {
+			return
+		}
+		if !auth.Can(role, auth.Downloader) {
+			slog.Warn("🔑 not a downloader", "path", r.URL.Path, "client", clientIP(r))
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Only an admin or a downloader can do that"})
+			return
+		}
+		next(w, r)
+	}
+}
+
 // admin lets only an admin in. It is for what changes the device: its
-// settings, its files and library, downloads, updates, and switching it
-// off. A viewer may watch and listen, here and on the TV.
+// settings, its files and library, the download queue, updates, and
+// switching it off. A viewer may watch and listen, here and on the TV.
 func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		role, ok := s.signedIn(w, r)

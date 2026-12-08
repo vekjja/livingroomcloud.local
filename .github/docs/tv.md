@@ -56,9 +56,11 @@ or at random.
 
 Two settings under `livingroomcloud` in
 [`host_vars/livingroomcloud.yml`](../../ansible/playbooks/host_vars/livingroomcloud.yml)
-change this. `tv: false` leaves the screen and the desktop alone.
-`tv_options` lists extra [mpv options](https://mpv.io/manual/stable/#options),
-such as `sub-font-size=60` for larger subtitles. Run `pnpm provision` after
-changing either.
+change this. `tv: false` skips setting up the TV when the Pi is provisioned,
+which leaves the screen and the desktop alone; it does not take the player
+off a Pi that already has it. `tv_options` lists extra
+[mpv options](https://mpv.io/manual/stable/#options), such as
+`sub-font-size=60` for larger subtitles. Run `pnpm provision` after changing
+`tv_options`.
 
 To try playing on the TV without a Pi, see [Development](development.md#playing-on-the-tv).

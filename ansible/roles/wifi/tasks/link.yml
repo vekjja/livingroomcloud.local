@@ -1,0 +1,84 @@
+# The link to the network comes first: every later step downloads through it.
+#
+# A freshly imaged Raspberry Pi OS has two things against it. The radio sleeps
+# between packets to save power. And it stays on the network it was given,
+# which is often the router's 2.4 GHz band with a faster 5 GHz one right
+# beside it. Either can make a large install crawl, or drop it part way.
+
+- name: Tune the Wi-Fi link
+  become: true
+  block:
+    # This takes effect each time the radio joins a network, so a move below
+    # is also what applies it.
+    - name: Keep the Wi-Fi radio awake
+      ansible.builtin.copy:
+        dest: /etc/NetworkManager/conf.d/wifi-powersave.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [connection]
+          wifi.powersave = 2
+      register: wifi_link_powersave
+
+    - name: Apply the Wi-Fi power setting
+      when: wifi_link_powersave.changed
+      ansible.builtin.command: nmcli general reload conf
+      changed_when: true
+
+    - name: Install the access point picker
+      ansible.builtin.copy:
+        src: livingroom-wifi-best.py
+        dest: /usr/local/sbin/livingroom-wifi-best
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Moving the radio drops this connection for a few seconds, so the
+    # picker runs by itself on the device and leaves its answer in a file.
+    - name: Move to the best access point in range
+      vars:
+        wifi_link_answer_file: "/run/livingroom-wifi-best.{{ ansible_facts.date_time.epoch }}.json"
+      block:
+        - name: Start the access point picker
+          ansible.builtin.command: /usr/local/sbin/livingroom-wifi-best --result {{ wifi_link_answer_file }}
+          async: 300
+          poll: 0
+          changed_when: false
+
+        - name: Wait while the radio moves
+          ansible.builtin.wait_for:
+            path: "{{ wifi_link_answer_file }}"
+            timeout: 280
+          ignore_unreachable: true
+          failed_when: false
+
+        - name: Reconnect to the device
+          ansible.builtin.wait_for_connection:
+            timeout: 180
+
+        # The answer is read and cleared away in one go.
+        - name: Read where the radio ended up
+          ansible.builtin.shell: cat {{ wifi_link_answer_file }} && rm -f {{ wifi_link_answer_file }}
+          register: wifi_link_answer
+          changed_when: false
+
+        - name: Say where the radio ended up
+          vars:
+            wifi_link_result: "{{ wifi_link_answer.stdout | from_json }}"
+          ansible.builtin.debug:
+            msg: "{{ wifi_link_result.message }}"
+          changed_when: wifi_link_result.moved
+          failed_when: wifi_link_result.failed | default(false)
+
+# Nothing after this works without the internet, so a device that cannot
+# reach it stops here with one clear message, not part way into an install.
+- name: Reach the package servers
+  ansible.builtin.wait_for:
+    host: "{{ item }}"
+    port: 80
+    timeout: 90
+    msg: "The device cannot reach {{ item }}. Check its network, then run this again."
+  loop:
+    - deb.debian.org
+    - archive.raspberrypi.com

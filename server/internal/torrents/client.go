@@ -10,9 +10,11 @@ import (
 	"encoding/base32"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math"
 	"mime/multipart"
@@ -111,6 +113,15 @@ type Client struct {
 	// order is the queue the user arranged. qBittorrent will not move a
 	// paused torrent past a queued one, so this list is what the view sorts.
 	order map[string]int
+	// extra is the part of each download qBittorrent does not count while
+	// its files take turns. The view adds it back.
+	extra map[string]extraBytes
+	// handMu keeps two passes over the files from running side by side.
+	handMu sync.Mutex
+
+	// Released is called when a download, or a file of one, has finished
+	// and is free for the library to take. Nil means nobody is told.
+	Released func()
 }
 
 func New(host, user, pass string) *Client {
@@ -274,7 +285,7 @@ func (c *Client) holdPausedIn(ctx context.Context, qb *qbit, list []remoteTorren
 	running := false
 	for _, t := range list {
 		hash := strings.ToLower(strings.TrimSpace(t.Hash))
-		if hash == "" || hash == except || hash == holding || hash == chosen || c.isStaged(t.Hash, t.Tags) || c.isStopped(t.Hash, t.Tags) || finished(string(t.State), t.Progress) {
+		if hash == "" || hash == except || hash == holding || hash == chosen || c.isStaged(t.Hash, t.Tags) || c.isStopped(t.Hash, t.Tags) || finishedTorrent(t) {
 			continue
 		}
 		if c.isParked(t.Hash, t.Tags) {
@@ -830,6 +841,10 @@ func (c *Client) Begin(ctx context.Context, hash, dir string, indexes []int) err
 			return fmt.Errorf("could not choose the files")
 		}
 	}
+	// The chosen files download one at a time, first in name order first.
+	if states, err := c.fileStates(ctx, qb, hash); err == nil {
+		c.oneAtATime(ctx, qb, hash, states)
+	}
 	if _, err := c.form(ctx, qb, http.MethodPost, "torrents/setLocation", url.Values{
 		"hashes": {hash}, "location": {dir},
 	}); err != nil {
@@ -960,7 +975,7 @@ func (c *Client) noteChosen(list []remoteTorrent) string {
 	chosen := c.chosenHash()
 	if chosen == "" {
 		for _, t := range list {
-			if !hasTag(t.Tags, chosenTag) || finished(string(t.State), t.Progress) || c.isStopped(t.Hash, t.Tags) || c.isStaged(t.Hash, t.Tags) {
+			if !hasTag(t.Tags, chosenTag) || finishedTorrent(t) || c.isStopped(t.Hash, t.Tags) || c.isStaged(t.Hash, t.Tags) {
 				continue
 			}
 			// One that was paused afterwards is not running any more.
@@ -980,7 +995,7 @@ func (c *Client) noteChosen(list []remoteTorrent) string {
 		if hash != chosen {
 			continue
 		}
-		if finished(string(t.State), t.Progress) || c.isStopped(t.Hash, t.Tags) {
+		if finishedTorrent(t) || c.isStopped(t.Hash, t.Tags) {
 			c.clearChosen(chosen)
 			return ""
 		}
@@ -1020,7 +1035,7 @@ func (c *Client) isParked(hash, tags string) bool {
 func (c *Client) queueLine(list []remoteTorrent) []Download {
 	var out []Download
 	for _, t := range list {
-		if t.Hash == "" || c.isStaged(t.Hash, t.Tags) || finished(string(t.State), t.Progress) {
+		if t.Hash == "" || c.isStaged(t.Hash, t.Tags) || finishedTorrent(t) {
 			continue
 		}
 		state := string(t.State)
@@ -1296,6 +1311,11 @@ type DownloadFile struct {
 	Progress float64 `json:"progress"`
 	// Skipped marks a file that was left out when the download was started.
 	Skipped bool `json:"skipped,omitempty"`
+	// Saved marks a file that finished and is already in the library, while
+	// the rest of the download carries on.
+	Saved bool `json:"saved,omitempty"`
+	// Waiting marks a file whose turn has not come yet.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 // Files lists the files of one download in the order they are in it, each
@@ -1305,32 +1325,427 @@ func (c *Client) Files(ctx context.Context, hash string) ([]DownloadFile, error)
 	if err != nil {
 		return nil, err
 	}
-	body, err := c.form(ctx, qb, http.MethodGet, "torrents/files", url.Values{"hash": {hash}})
+	states, err := c.fileStates(ctx, qb, hash)
 	if err != nil {
 		slog.Warn("🧲 could not list a download's files", "hash", hash, "err", err)
 		return nil, fmt.Errorf("could not list the files")
 	}
+	// The marks are on the torrent. Without them every file still reads as
+	// qBittorrent has it, so a failed read here is not worth an error.
+	var ready, taken, waiting map[int]bool
+	if list, err := c.listTorrents(ctx, qb); err == nil {
+		for _, t := range list {
+			if strings.EqualFold(t.Hash, hash) {
+				ready, taken, waiting = fileMarks(t.Tags)
+				break
+			}
+		}
+	}
+	files := make([]DownloadFile, 0, len(states))
+	for _, file := range states {
+		out := DownloadFile{
+			Name: file.Name, Size: file.Size,
+			Progress: math.Max(0, math.Min(1, file.Progress)),
+			Skipped:  !file.Wanted,
+		}
+		if ready[file.Index] || taken[file.Index] {
+			out.Progress, out.Skipped, out.Saved = 1, false, true
+		}
+		if waiting[file.Index] {
+			out.Skipped, out.Waiting = false, true
+		}
+		files = append(files, out)
+	}
+	return files, nil
+}
+
+// unfinishedNames is the files of a download that are not in the library
+// yet, and whether any of its files are.
+func (c *Client) unfinishedNames(ctx context.Context, qb *qbit, t remoteTorrent) (names []string, kept bool) {
+	files, _ := c.fileStates(ctx, qb, t.Hash)
+	ready, taken, _ := fileMarks(t.Tags)
+	for _, file := range files {
+		if ready[file.Index] || taken[file.Index] {
+			kept = true
+			continue
+		}
+		names = append(names, file.Name)
+	}
+	return names, kept
+}
+
+// fileState is one file of a torrent as qBittorrent has it now.
+type fileState struct {
+	Index    int
+	Name     string
+	Size     int64
+	Progress float64
+	// Wanted is false for a file qBittorrent has been told not to download.
+	Wanted bool
+}
+
+func (c *Client) fileStates(ctx context.Context, qb *qbit, hash string) ([]fileState, error) {
+	body, err := c.form(ctx, qb, http.MethodGet, "torrents/files", url.Values{"hash": {hash}})
+	if err != nil {
+		return nil, err
+	}
 	var parsed []struct {
+		Index    *int    `json:"index"`
 		Name     string  `json:"name"`
 		Size     int64   `json:"size"`
 		Progress float64 `json:"progress"`
-		Priority int     `json:"priority"`
+		Priority *int    `json:"priority"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("could not list the files")
+		return nil, err
 	}
-	files := make([]DownloadFile, 0, len(parsed))
-	for _, file := range parsed {
-		if file.Name == "" {
+	files := make([]fileState, 0, len(parsed))
+	for i, file := range parsed {
+		if strings.TrimSpace(file.Name) == "" {
 			continue
 		}
-		files = append(files, DownloadFile{
-			Name: file.Name, Size: file.Size,
-			Progress: math.Max(0, math.Min(1, file.Progress)),
-			Skipped:  file.Priority == 0,
+		index := i
+		if file.Index != nil {
+			index = *file.Index
+		}
+		files = append(files, fileState{
+			Index: index, Name: file.Name, Size: file.Size, Progress: file.Progress,
+			Wanted: file.Priority == nil || *file.Priority > 0,
 		})
 	}
 	return files, nil
+}
+
+// A download with several videos fetches them one at a time, and gives each
+// one to the library as it finishes, while the rest carry on. qBittorrent
+// has an "in order" setting, but it only leans that way: files still arrive
+// side by side. So only one file is wanted at a time, and three marks on the
+// torrent, kept in qBittorrent so they outlast a restart, say where the
+// others stand:
+//
+//   - wait-<n>: file n was chosen and is waiting for its turn. qBittorrent
+//     has been told not to download it yet.
+//   - ready-<n>: file n finished and qBittorrent was told to let go of it.
+//     It stays where it was downloaded, and the library lists it there.
+//   - taken-<n>: file n has since left that place, because it was converted
+//     or deleted, and qBittorrent has looked at the disk again, so it no
+//     longer believes it holds it.
+//
+// Waiting and letting go are both a file priority of 0. The library leaves
+// alone every file that is wanted or waiting: see UnfinishedPaths.
+const (
+	waitMark  = "wait-"
+	readyMark = "ready-"
+	takenMark = "taken-"
+)
+
+func fileMarks(tags string) (ready, taken, waiting map[int]bool) {
+	ready, taken, waiting = map[int]bool{}, map[int]bool{}, map[int]bool{}
+	for _, tag := range strings.Split(tags, ",") {
+		tag = strings.ToLower(strings.TrimSpace(tag))
+		for mark, set := range map[string]map[int]bool{readyMark: ready, takenMark: taken, waitMark: waiting} {
+			if number, ok := strings.CutPrefix(tag, mark); ok {
+				if n, err := strconv.Atoi(number); err == nil && n >= 0 {
+					set[n] = true
+				}
+			}
+		}
+	}
+	return ready, taken, waiting
+}
+
+func marks(mark string, indexes []int) string {
+	tags := make([]string, 0, len(indexes))
+	for _, index := range indexes {
+		tags = append(tags, mark+strconv.Itoa(index))
+	}
+	return strings.Join(tags, ",")
+}
+
+func fileIDs(indexes []int) string {
+	ids := make([]string, 0, len(indexes))
+	for _, index := range indexes {
+		ids = append(ids, strconv.Itoa(index))
+	}
+	return strings.Join(ids, "|")
+}
+
+// inOrder sorts files the way a person would number them, so that episode 2
+// comes before episode 10.
+func inOrder(files []fileState) []fileState {
+	out := append([]fileState(nil), files...)
+	sort.SliceStable(out, func(i, j int) bool { return naturalLess(out[i].Name, out[j].Name) })
+	return out
+}
+
+func naturalLess(a, b string) bool {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	for a != "" && b != "" {
+		if isDigit(a[0]) && isDigit(b[0]) {
+			i, j := 0, 0
+			for i < len(a) && isDigit(a[i]) {
+				i++
+			}
+			for j < len(b) && isDigit(b[j]) {
+				j++
+			}
+			x, y := strings.TrimLeft(a[:i], "0"), strings.TrimLeft(b[:j], "0")
+			if len(x) != len(y) {
+				return len(x) < len(y)
+			}
+			if x != y {
+				return x < y
+			}
+			a, b = a[i:], b[j:]
+			continue
+		}
+		if a[0] != b[0] {
+			return a[0] < b[0]
+		}
+		a, b = a[1:], b[1:]
+	}
+	return a == "" && b != ""
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// takesTurns reports whether a file is a video. Subtitles, pictures and
+// notes are small, so they arrive alongside whichever video is downloading.
+func takesTurns(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".wmv", ".flv", ".ts", ".m2ts", ".mpg", ".mpeg", ".ogv", ".3gp":
+		return true
+	}
+	return false
+}
+
+// behindTheFirst is the unfinished videos of a download after the first, in
+// the order they will take their turns.
+func behindTheFirst(files []fileState) []int {
+	var later []int
+	first := true
+	for _, file := range inOrder(files) {
+		if !file.Wanted || file.Progress >= 1 || !takesTurns(file.Name) {
+			continue
+		}
+		if first {
+			first = false
+			continue
+		}
+		later = append(later, file.Index)
+	}
+	return later
+}
+
+// oneAtATime leaves the first unfinished video of a download wanted and
+// puts the other videos in line behind it. It returns the ones it put in
+// line.
+func (c *Client) oneAtATime(ctx context.Context, qb *qbit, hash string, files []fileState) []int {
+	later := behindTheFirst(files)
+	if len(later) == 0 {
+		return nil
+	}
+	// The mark goes on first: a file that is neither wanted nor waiting
+	// would look like one that was left out.
+	if _, err := c.form(ctx, qb, http.MethodPost, "torrents/addTags", url.Values{
+		"hashes": {hash}, "tags": {marks(waitMark, later)},
+	}); err != nil {
+		slog.Warn("🧲 could not line up a download's files", "hash", hash, "err", err)
+		return nil
+	}
+	if _, err := c.form(ctx, qb, http.MethodPost, "torrents/filePrio", url.Values{
+		"hash": {hash}, "id": {fileIDs(later)}, "priority": {"0"},
+	}); err != nil {
+		_, _ = c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
+			"hashes": {hash}, "tags": {marks(waitMark, later)},
+		})
+		slog.Warn("🧲 could not line up a download's files", "hash", hash, "err", err)
+		return nil
+	}
+	return later
+}
+
+// handOver keeps a download with several files to one file at a time. It
+// starts the next file when one finishes, lets go of the finished one so the
+// library can take it, and tidies up after the library has.
+func (c *Client) handOver(ctx context.Context, qb *qbit, list []remoteTorrent) {
+	c.handMu.Lock()
+	defer c.handMu.Unlock()
+	extra := map[string]extraBytes{}
+	c.mu.Lock()
+	before := c.extra
+	c.mu.Unlock()
+	for _, t := range list {
+		state := t.State
+		if t.Hash == "" || c.isStaged(t.Hash, t.Tags) || finishedTorrent(t) {
+			continue
+		}
+		hash := strings.ToLower(t.Hash)
+		ready, taken, waiting := fileMarks(t.Tags)
+		running := activeState(state) && state != "metaDL"
+		if !running && len(ready) == 0 && len(waiting) == 0 {
+			// Nothing can have changed. What was counted before still holds.
+			if sum, ok := before[hash]; ok {
+				extra[hash] = sum
+				continue
+			}
+			if len(taken) == 0 {
+				continue
+			}
+		}
+		files, err := c.fileStates(ctx, qb, t.Hash)
+		if err != nil || len(files) < 2 {
+			continue
+		}
+		checking := strings.HasPrefix(state, "checking")
+		wanted := func(index int, on bool) {
+			for i := range files {
+				if files[i].Index == index {
+					files[i].Wanted = on
+				}
+			}
+		}
+
+		// A download that began before files took turns, or was added
+		// without choosing files, is lined up here.
+		if !checking && len(waiting) == 0 {
+			for _, index := range c.oneAtATime(ctx, qb, t.Hash, files) {
+				waiting[index] = true
+				wanted(index, false)
+			}
+		}
+
+		var done []int
+		left, videos := 0, 0
+		for _, file := range files {
+			switch {
+			case !file.Wanted:
+			case file.Progress >= 1:
+				done = append(done, file.Index)
+			default:
+				left++
+				if takesTurns(file.Name) {
+					videos++
+				}
+			}
+		}
+
+		// The video whose turn it was has finished: the next one starts.
+		if videos == 0 && len(waiting) > 0 && !checking {
+			for _, file := range inOrder(files) {
+				if !waiting[file.Index] {
+					continue
+				}
+				if _, err := c.form(ctx, qb, http.MethodPost, "torrents/filePrio", url.Values{
+					"hash": {t.Hash}, "id": {strconv.Itoa(file.Index)}, "priority": {"1"},
+				}); err != nil {
+					slog.Warn("🧲 could not start the next file", "hash", t.Hash, "err", err)
+					break
+				}
+				_, _ = c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
+					"hashes": {t.Hash}, "tags": {waitMark + strconv.Itoa(file.Index)},
+				})
+				delete(waiting, file.Index)
+				wanted(file.Index, true)
+				left++
+				slog.Info("🧲 next file started", "download", t.Name, "file", filepath.Base(file.Name), "waiting", len(waiting))
+				break
+			}
+		}
+
+		// The last file is not let go: the whole download is then finished,
+		// and is removed from qBittorrent as any other.
+		if left > 0 && len(done) > 0 && !checking {
+			_, _ = c.form(ctx, qb, http.MethodPost, "torrents/addTags", url.Values{
+				"hashes": {t.Hash}, "tags": {marks(readyMark, done)},
+			})
+			if _, err := c.form(ctx, qb, http.MethodPost, "torrents/filePrio", url.Values{
+				"hash": {t.Hash}, "id": {fileIDs(done)}, "priority": {"0"},
+			}); err != nil {
+				slog.Warn("🧲 could not let go of a finished file", "hash", t.Hash, "err", err)
+			} else {
+				for _, index := range done {
+					ready[index] = true
+					wanted(index, false)
+				}
+				slog.Info("📥 finished files handed to the library", "download", t.Name, "files", len(done))
+				c.released()
+			}
+		}
+
+		// A finished file that has since been converted or deleted is one
+		// qBittorrent still thinks it has, and would try to read. Looking
+		// at the disk again sets that right, and a download that tripped
+		// over it meanwhile is started.
+		var gone []int
+		for _, file := range files {
+			if !ready[file.Index] || file.Wanted {
+				continue
+			}
+			path := filepath.Join(strings.TrimSpace(t.SavePath), filepath.FromSlash(file.Name))
+			if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+				gone = append(gone, file.Index)
+			}
+		}
+		if len(gone) > 0 {
+			if _, err := c.form(ctx, qb, http.MethodPost, "torrents/recheck", url.Values{"hashes": {t.Hash}}); err != nil {
+				slog.Warn("🧲 could not check a download again", "hash", t.Hash, "err", err)
+			} else {
+				_, _ = c.form(ctx, qb, http.MethodPost, "torrents/addTags", url.Values{
+					"hashes": {t.Hash}, "tags": {marks(takenMark, gone)},
+				})
+				_, _ = c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
+					"hashes": {t.Hash}, "tags": {marks(readyMark, gone)},
+				})
+				for _, index := range gone {
+					delete(ready, index)
+					taken[index] = true
+				}
+				if (state == "error" || state == "missingFiles") && !c.isStopped(t.Hash, t.Tags) && !c.isParked(t.Hash, t.Tags) {
+					_ = c.postAny(ctx, qb, []string{"torrents/start", "torrents/resume"}, url.Values{"hashes": {t.Hash}})
+				}
+				slog.Info("🧲 finished files have left the download folder", "download", t.Name, "files", len(gone))
+			}
+		}
+
+		var sum extraBytes
+		for _, file := range files {
+			switch {
+			case ready[file.Index] || taken[file.Index]:
+				sum.done += file.Size
+			case waiting[file.Index]:
+				sum.waiting += file.Size
+			}
+		}
+		extra[hash] = sum
+	}
+	c.mu.Lock()
+	c.extra = extra
+	c.mu.Unlock()
+}
+
+// extraBytes is the part of a download that qBittorrent does not count while
+// its files take turns: what is already done, and what is still waiting.
+type extraBytes struct {
+	done, waiting int64
+}
+
+// whole gives a download's size, progress and time left over every file
+// chosen for it. qBittorrent counts only the file whose turn it is.
+func (c *Client) whole(t remoteTorrent) (size int64, progress float64, eta int64) {
+	size, progress, eta = t.Size, t.Progress, t.ETA
+	c.mu.Lock()
+	extra := c.extra[strings.ToLower(t.Hash)]
+	c.mu.Unlock()
+	total := extra.done + extra.waiting + size
+	if extra.done+extra.waiting <= 0 || size < 0 || total <= 0 {
+		return size, progress, eta
+	}
+	arrived := float64(extra.done) + progress*float64(size)
+	if t.DlSpeed > 0 {
+		eta = int64((float64(total) - arrived) / float64(t.DlSpeed))
+	}
+	return total, arrived / float64(total), eta
 }
 
 func hexHash(raw string) string {
@@ -1479,7 +1894,7 @@ func (c *Client) startMovedToTop(ctx context.Context, qb *qbit, list []remoteTor
 	c.tagChosen(ctx, qb, hash)
 	for _, t := range list {
 		other := strings.ToLower(strings.TrimSpace(t.Hash))
-		if other == "" || other == hash || c.isStaged(t.Hash, t.Tags) || c.isStopped(t.Hash, t.Tags) || finished(string(t.State), t.Progress) {
+		if other == "" || other == hash || c.isStaged(t.Hash, t.Tags) || c.isStopped(t.Hash, t.Tags) || finishedTorrent(t) {
 			continue
 		}
 		state := string(t.State)
@@ -1603,12 +2018,14 @@ func (c *Client) Stop(ctx context.Context, hash string) error {
 		slog.Warn("🧲 could not stop torrent", "hash", hash, "err", err)
 		return fmt.Errorf("could not stop the download")
 	}
-	files, _ := c.torrentFiles(ctx, qb, hash)
-	names := make([]string, 0, len(files))
-	for _, file := range files {
-		names = append(names, file.Name)
+	// The videos that finished are in the library, where they were
+	// downloaded to. Only what had not finished is deleted.
+	names, kept := c.unfinishedNames(ctx, qb, *found)
+	content := found.ContentPath
+	if kept {
+		content = ""
 	}
-	removeDownloadedFiles(found.SavePath, found.ContentPath, names)
+	removeDownloadedFiles(found.SavePath, content, names)
 	if _, err := c.form(ctx, qb, http.MethodPost, "torrents/recheck", url.Values{"hashes": {hash}}); err != nil {
 		slog.Warn("🧲 could not recheck the stopped download", "hash", hash, "err", err)
 	}
@@ -1629,9 +2046,27 @@ func (c *Client) Remove(ctx context.Context, hash string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.deleteTorrents(ctx, qb, []string{hash}, true); err != nil {
-		slog.Warn("🧲 could not remove torrent", "hash", hash, "files", true, "err", err)
+	// A download that has given videos to the library leaves those where
+	// they are. qBittorrent would delete every file, so it is told to
+	// delete none, and what had not finished is deleted here.
+	var names []string
+	var found *remoteTorrent
+	kept := false
+	if list, err := c.listTorrents(ctx, qb); err == nil {
+		for i := range list {
+			if strings.EqualFold(strings.TrimSpace(list[i].Hash), hash) {
+				found = &list[i]
+				names, kept = c.unfinishedNames(ctx, qb, list[i])
+				break
+			}
+		}
+	}
+	if err := c.deleteTorrents(ctx, qb, []string{hash}, !kept); err != nil {
+		slog.Warn("🧲 could not remove torrent", "hash", hash, "files", !kept, "err", err)
 		return fmt.Errorf("could not remove the download")
+	}
+	if kept {
+		removeDownloadedFiles(found.SavePath, "", names)
 	}
 	if _, err := c.holdPaused(ctx, qb, "", ""); err != nil {
 		slog.Warn("🧲 could not release the download queue", "err", err)
@@ -1651,8 +2086,9 @@ func (c *Client) ready(ctx context.Context, hash string) (*qbit, string, error) 
 	return qb, hash, nil
 }
 
-// Settle removes finished torrents and keeps the one-at-a-time queue.
-// The downloaded files stay where they were saved.
+// Settle removes finished torrents, hands finished files of a download that
+// is still going to the library, and keeps the one-at-a-time queue. The
+// downloaded files stay where they were saved.
 func (c *Client) Settle(ctx context.Context) error {
 	if !c.Configured() {
 		return nil
@@ -1675,6 +2111,7 @@ func (c *Client) Settle(ctx context.Context) error {
 			return err
 		}
 	}
+	c.handOver(ctx, qb, list)
 	_, _, err = c.holdPausedIn(ctx, qb, list, "", "")
 	return err
 }
@@ -1712,6 +2149,7 @@ func (c *Client) Downloads(ctx context.Context) ([]Download, error) {
 			return nil, err
 		}
 	}
+	c.handOver(ctx, qb, list)
 	_, stale, err = c.holdPausedIn(ctx, qb, list, "", "")
 	if err != nil {
 		slog.Warn("🧲 could not hold the queue for a paused download", "err", err)
@@ -1726,14 +2164,15 @@ func (c *Client) Downloads(ctx context.Context) ([]Download, error) {
 	var out []Download
 	for _, t := range list {
 		state := string(t.State)
-		if c.isStaged(t.Hash, t.Tags) || finished(state, t.Progress) {
+		if c.isStaged(t.Hash, t.Tags) || finishedTorrent(t) {
 			continue
 		}
 		stopped := c.isStopped(t.Hash, t.Tags)
 		parked := c.isParked(t.Hash, t.Tags)
+		size, progress, eta := c.whole(t)
 		out = append(out, Download{
-			Hash: t.Hash, Name: t.Name, Progress: t.Progress,
-			State: state, Size: t.Size, Speed: t.DlSpeed, ETA: t.ETA,
+			Hash: t.Hash, Name: t.Name, Progress: progress,
+			State: state, Size: size, Speed: t.DlSpeed, ETA: eta,
 			Priority: t.Priority, Active: activeState(state) && !stopped && !parked,
 			Paused: pausedState(state) && !stopped && !parked, Stopped: stopped,
 		})
@@ -1750,7 +2189,7 @@ func (c *Client) Downloads(ctx context.Context) ([]Download, error) {
 func (c *Client) removeFinished(ctx context.Context, qb *qbit, list []remoteTorrent) (bool, error) {
 	var hashes []string
 	for _, t := range list {
-		if t.Hash != "" && !c.isStaged(t.Hash, t.Tags) && finished(string(t.State), t.Progress) {
+		if t.Hash != "" && !c.isStaged(t.Hash, t.Tags) && finishedTorrent(t) {
 			hashes = append(hashes, t.Hash)
 		}
 	}
@@ -1769,7 +2208,14 @@ func (c *Client) removeFinished(ctx context.Context, qb *qbit, list []remoteTorr
 		slog.Info("📥 download finished", "path", file.dst)
 	}
 	slog.Info("🧲 removed finished torrents", "count", len(hashes))
+	c.released()
 	return true, nil
+}
+
+func (c *Client) released() {
+	if c.Released != nil {
+		c.Released()
+	}
 }
 
 // finishedNames is a completed video that qBittorrent left under its
@@ -1782,7 +2228,7 @@ type finishedName struct {
 func (c *Client) finishedNames(ctx context.Context, qb *qbit, list []remoteTorrent) []finishedName {
 	var out []finishedName
 	for _, t := range list {
-		if t.Hash == "" || c.isStaged(t.Hash, t.Tags) || !finished(string(t.State), t.Progress) {
+		if t.Hash == "" || c.isStaged(t.Hash, t.Tags) || !finishedTorrent(t) {
 			continue
 		}
 		body, err := c.form(ctx, qb, http.MethodGet, "torrents/files", url.Values{"hash": {t.Hash}})
@@ -1815,9 +2261,11 @@ func (c *Client) finishedNames(ctx context.Context, qb *qbit, list []remoteTorre
 	return out
 }
 
-// UnfinishedPaths lists files that still belong to a torrent that has not
-// finished. A paused download is included, because its bytes are on disk but
-// the file is not complete.
+// UnfinishedPaths lists the files qBittorrent still holds for a torrent that
+// has not finished. A paused download is included, because its bytes are on
+// disk but the file is not complete, and so is a file waiting for its turn.
+// A finished file that qBittorrent has let go of is not, so the library
+// takes it while the rest carry on: see handOver.
 func (c *Client) UnfinishedPaths(ctx context.Context) ([]string, error) {
 	if !c.Configured() {
 		return nil, nil
@@ -1832,26 +2280,24 @@ func (c *Client) UnfinishedPaths(ctx context.Context) ([]string, error) {
 	}
 	var paths []string
 	for _, t := range list {
-		if t.Hash == "" || finished(string(t.State), t.Progress) {
+		if t.Hash == "" || finishedTorrent(t) {
 			continue
 		}
 		save := strings.TrimSpace(t.SavePath)
-		files, err := c.torrentFiles(ctx, qb, t.Hash)
+		files, err := c.fileStates(ctx, qb, t.Hash)
 		if err != nil || len(files) == 0 {
+			// Without the list, everything the torrent has is held.
 			if path := strings.TrimSpace(t.ContentPath); path != "" {
 				paths = append(paths, filepath.Clean(path))
 			}
 			continue
 		}
+		_, _, waiting := fileMarks(t.Tags)
 		for _, file := range files {
-			name := strings.TrimSpace(file.Name)
-			if name == "" {
+			if !file.Wanted && !waiting[file.Index] {
 				continue
 			}
-			paths = append(paths, filepath.Clean(filepath.Join(save, filepath.FromSlash(name))))
-		}
-		if path := strings.TrimSpace(t.ContentPath); path != "" {
-			paths = append(paths, filepath.Clean(path))
+			paths = append(paths, filepath.Clean(filepath.Join(save, filepath.FromSlash(file.Name))))
 		}
 	}
 	return paths, nil
@@ -2331,6 +2777,17 @@ func allowedURL(raw string) error {
 	default:
 		return fmt.Errorf("that is not a torrent link")
 	}
+}
+
+// finishedTorrent reports whether everything chosen from a download has
+// arrived. One whose current file is complete but which has files waiting
+// their turn reads as complete to qBittorrent, and is not.
+func finishedTorrent(t remoteTorrent) bool {
+	if !finished(t.State, t.Progress) {
+		return false
+	}
+	_, _, waiting := fileMarks(t.Tags)
+	return len(waiting) == 0
 }
 
 func finished(state string, progress float64) bool {

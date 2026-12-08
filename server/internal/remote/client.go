@@ -559,9 +559,14 @@ func ClientIP(r *http.Request) string {
 }
 
 // headerRole is what the relay says about the person behind a request:
-// "admin" or "viewer". The relay sets it on every request it forwards,
-// over anything the browser sent.
+// "admin" or "viewer". The relay sets it on every request it forwards, over
+// anything the browser sent.
 const headerRole = "X-Livingroom-Remote-Role"
+
+// headerDownloader is "1" beside a role of "viewer" for a downloader. The
+// relay says it this way because a device from before there were
+// downloaders takes a role it does not know for an admin.
+const headerDownloader = "X-Livingroom-Remote-Downloader"
 
 // Role is the role the relay gave the person behind a request that came
 // through it: their device's owner, or a guest on its couch. A request
@@ -573,6 +578,9 @@ func Role(r *http.Request) string {
 		return ""
 	}
 	if strings.EqualFold(strings.TrimSpace(r.Header.Get(headerRole)), "viewer") {
+		if strings.TrimSpace(r.Header.Get(headerDownloader)) == "1" {
+			return "downloader"
+		}
 		return "viewer"
 	}
 	return "admin"

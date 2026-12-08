@@ -1,23 +1,34 @@
 # vim:ft=ansible
 
-nerd_fonts:
-  - "FiraMono"
+# What the device needs from apt beyond what Raspberry Pi OS comes with.
+device_packages:
+  - ffmpeg            # converts videos, and repackages them as they play
+  - postgresql        # the video library
+  - qbittorrent-nox   # downloads
+  - ufw               # the firewall
+  - exfatprogs        # USB drives
+  - ntfs-3g           # ntfsfix, for an NTFS drive Windows did not eject
+  - mpv               # plays on the TV
+  - libgles2          # the player's way into the graphics chip
 
-unix_directories:
-  - ~/.history
-
+# Comforts for whoever logs in over SSH.
 unix_packages:
   - autojump
   - btop
-  - coreutils
-  - curl
   - gdu
   - git
   - jq
   - nethogs
-  - python3
   - ranger
   - tree
   - vim
-  - wget
   - zsh
+
+unix_directories:
+  - ~/.history
+
+# The accounts that get the shell and the dotfiles: the one the server runs
+# as, and root.
+shell_accounts:
+  - "{{ ansible_facts.user_id }}"
+  - root

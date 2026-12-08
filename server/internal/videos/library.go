@@ -163,20 +163,23 @@ type Item struct {
 
 type entry struct {
 	Item
-	full     string
-	stamp    string
-	since    time.Time
-	target   string
-	legacy   string
-	moveOnly bool
-	info     MovieInfo
-	probe    probe
-	started  time.Time
-	proc     *os.Process
-	limit    *cpuLimit
-	part     string
-	held     bool
-	waiting  bool
+	full  string
+	stamp string
+	since time.Time
+	// downloading marks a file a download still had when it was last looked
+	// at.
+	downloading bool
+	target      string
+	legacy      string
+	moveOnly    bool
+	info        MovieInfo
+	probe       probe
+	started     time.Time
+	proc        *os.Process
+	limit       *cpuLimit
+	part        string
+	held        bool
+	waiting     bool
 	// hardware: the running encode uses the encoder chip.
 	// software: the chip failed on this video, so it is not tried again.
 	hardware  bool
@@ -232,6 +235,11 @@ type Library struct {
 	// OnDemand leaves a video a browser cannot play as it arrived, and
 	// converts it when Convert is called for it.
 	OnDemand bool
+	// InPlace leaves a video in the folder it was downloaded or copied
+	// into, under the name it came with, and converts it there. The
+	// download folders are then shelves too. Without it a new video is
+	// moved to the shelf under a readable name.
+	InPlace bool
 	// Drives says which folders on other disks the library uses as well.
 	// A drive can be unplugged at any time, so it is asked before each scan.
 	// Nil means there are none.
@@ -1660,7 +1668,10 @@ func (l *Library) scan(ctx context.Context) {
 		// A paused download stops changing size, so the settle timer alone
 		// would treat a partial file as ready. Hold it until the download
 		// client says it is finished.
-		if !l.onShelf(f.full) && l.blocked(held, holdErr, f.full) {
+		// A video already in the library is not taken out of it because
+		// the download client could not be asked.
+		known := holdErr != nil && ok && old.Status == Ready && old.stamp == f.stamp
+		if (!l.onShelf(f.full) || l.stays(f.full)) && !known && l.blocked(held, holdErr, f.full) {
 			if !ok || old.Status != Copying {
 				slog.Info("📥 video still downloading", "path", f.virtual, "size", f.size)
 			}
@@ -1670,6 +1681,8 @@ func (l *Library) scan(ctx context.Context) {
 				full:  f.full,
 				stamp: f.stamp,
 				since: time.Now(),
+
+				downloading: true,
 			}
 			l.mu.Unlock()
 			continue
@@ -1677,6 +1690,9 @@ func (l *Library) scan(ctx context.Context) {
 		if ok && old.stamp == f.stamp && old.Status != Copying {
 			continue
 		}
+		// A file a download held until now is finished on the download
+		// client's word, which is better than watching it for a while.
+		released := ok && old.downloading
 
 		// A file still being copied or downloaded keeps changing size or
 		// modified time. Wait until it has been still for Settle. Files that
@@ -1688,7 +1704,7 @@ func (l *Library) scan(ctx context.Context) {
 		case !l.scanned:
 			since = time.Time{}
 		}
-		if time.Since(f.mod) < l.Settle || time.Since(since) < l.Settle {
+		if !released && (time.Since(f.mod) < l.Settle || time.Since(since) < l.Settle) {
 			if !ok || old.Status != Copying {
 				slog.Info("📥 video still copying; waiting for it to finish", "path", f.virtual, "size", f.size)
 			}
@@ -1702,7 +1718,10 @@ func (l *Library) scan(ctx context.Context) {
 			l.mu.Unlock()
 			continue
 		}
-		if ok && old.Status == Copying {
+		switch {
+		case released:
+			slog.Info("📥 video download finished", "path", f.virtual, "size", f.size)
+		case ok && old.Status == Copying:
 			slog.Info("📥 video copy finished", "path", f.virtual, "size", f.size)
 		}
 
@@ -2322,7 +2341,7 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 	if l.wasRemoved(e) {
 		return
 	}
-	if !l.onShelf(e.full) && l.stillDownloading(ctx, e.full) {
+	if (!l.onShelf(e.full) || l.stays(e.full)) && l.stillDownloading(ctx, e.full) {
 		l.mu.Lock()
 		e.Status, e.Progress = Copying, 0
 		e.since = time.Now()
@@ -2526,6 +2545,10 @@ func (e *entry) libraryExt() string {
 
 // destinationAs is destination for a file of another kind, such as ".mkv".
 func (l *Library) destinationAs(full string, rel release, ext string) string {
+	// A video that stays where it arrived keeps its folder and its name.
+	if l.stays(full) {
+		return filepath.Join(filepath.Dir(full), strings.TrimSuffix(filepath.Base(full), filepath.Ext(full))+ext)
+	}
 	// A new video goes to the chosen shelf. One already on a shelf, being
 	// converted or renamed, stays on the shelf it is on.
 	base := l.Root
@@ -2667,7 +2690,9 @@ func (l *Library) remember(ctx context.Context, e *entry) {
 }
 
 // removeDownload deletes the source file, then any download folder that no
-// longer contains a video. The library root is never removed.
+// longer contains a video. The library root is never removed, and neither is
+// a folder a download is still filling: one episode of a season can be in
+// the library while the next has not started.
 func (l *Library) removeDownload(original string) {
 	if _, err := os.Stat(original); err == nil {
 		if err := os.Remove(original); err != nil {
@@ -2686,7 +2711,7 @@ func (l *Library) removeDownload(original string) {
 		if dir == root || !strings.HasPrefix(dir, root+string(os.PathSeparator)) {
 			return
 		}
-		if directoryHasVideo(dir) {
+		if directoryHasVideo(dir) || l.downloadingInto(dir) {
 			return
 		}
 		if err := os.RemoveAll(dir); err != nil {
@@ -3288,7 +3313,30 @@ func (l *Library) shelves() []string {
 	if l.Shelf == "" {
 		return nil
 	}
-	return append([]string{l.Shelf}, l.currentPlaces().Shelves...)
+	shelves := append([]string{l.Shelf}, l.currentPlaces().Shelves...)
+	if l.InPlace {
+		shelves = append(shelves, l.roots()...)
+	}
+	return shelves
+}
+
+// stays reports whether full is a video that is kept where it arrived: one
+// in a download folder, with InPlace.
+func (l *Library) stays(full string) bool {
+	if !l.InPlace || l.Shelf == "" {
+		return false
+	}
+	for _, shelf := range append([]string{l.Shelf}, l.currentPlaces().Shelves...) {
+		if inside(shelf, full) {
+			return false
+		}
+	}
+	for _, root := range l.roots() {
+		if inside(root, full) {
+			return true
+		}
+	}
+	return false
 }
 
 // shelfOf is the shelf that holds full, or "" when none does.
@@ -3660,6 +3708,29 @@ func (l *Library) blocked(held map[string]struct{}, holdErr error, full string) 
 		return true
 	}
 	return pathHeld(full, held)
+}
+
+// downloadingInto reports whether a download still holds a file under dir,
+// and also when that could not be checked.
+func (l *Library) downloadingInto(dir string) bool {
+	if l.Unfinished == nil {
+		return false
+	}
+	ctx := l.life
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	held, err := l.downloadHold(ctx)
+	if err != nil {
+		return true
+	}
+	under := filepath.Clean(dir) + string(filepath.Separator)
+	for path := range held {
+		if strings.HasPrefix(path, under) {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *Library) stillDownloading(ctx context.Context, full string) bool {

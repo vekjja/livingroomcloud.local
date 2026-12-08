@@ -18,17 +18,18 @@ import (
 // proof of its key it shows for everything else.
 type Couch struct {
 	Guests []string `json:"guests"`
-	// Roles is "admin" or "viewer" for each address. A site from before
-	// there were roles sends none, and then each guest had the owner's
-	// reach.
+	// Roles is "admin", "downloader" or "viewer" for each address. A site
+	// from before there were roles sends none, and then each guest had the
+	// owner's reach.
 	Roles map[string]string `json:"roles"`
 	Max   int               `json:"max"`
 }
 
 // The roles a guest can have.
 const (
-	GuestAdmin  = "admin"
-	GuestViewer = "viewer"
+	GuestAdmin      = "admin"
+	GuestDownloader = "downloader"
+	GuestViewer     = "viewer"
 )
 
 // Refused is a "no" to a change of the couch, in words for the owner: an
@@ -45,12 +46,12 @@ func (c *Client) GetCouch(ctx context.Context) (Couch, error) {
 	return c.couch(ctx, http.MethodGet, "", "")
 }
 
-// Seat lets the person with this address open the device, as an admin or
-// a viewer. Seating somebody who is already on the couch changes their
-// role. It answers with the couch as it is afterwards.
+// Seat lets the person with this address open the device, as an admin, a
+// downloader or a viewer. Seating somebody who is already on the couch
+// changes their role. It answers with the couch as it is afterwards.
 func (c *Client) Seat(ctx context.Context, email, role string) (Couch, error) {
-	if role != GuestAdmin && role != GuestViewer {
-		return Couch{Guests: []string{}, Roles: map[string]string{}}, &Refused{Message: "A guest is an admin or a viewer"}
+	if role != GuestAdmin && role != GuestDownloader && role != GuestViewer {
+		return Couch{Guests: []string{}, Roles: map[string]string{}}, &Refused{Message: "A guest is an admin, a downloader or a viewer"}
 	}
 	return c.couch(ctx, http.MethodPost, email, role)
 }

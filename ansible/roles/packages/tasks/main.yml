@@ -1,24 +1,37 @@
-- name: Install Common Packages
-  ansible.builtin.package:
-    name: "{{ unix_packages }}"
-    update_cache: true
-    state: present
+# Everything the device needs from apt, in one install: one download and one
+# pass over the disk.
+#
+# The extras apt recommends are left out. For a device with no desktop those
+# are 90 packages of desktop toolkit, graphics drivers for other machines,
+# and speech models, which is much of the wait and of the chance that a
+# download fails.
+
+# The same setting helps the system update started from the dashboard.
+- name: Make apt patient with a slow network
   become: true
-  when:
-    - unix_packages is defined
-    - ansible_facts['os_family'] in ['Debian', 'RedHat']
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/80-livingroom-network
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      // Written by "pnpm provision". A download that stalls or drops is
+      // tried again, not left to fail the whole install.
+      Acquire::Retries "5";
+      Acquire::http::Timeout "30";
+      Acquire::https::Timeout "30";
 
-- name: Install Selected Packages
-  vars:
-    selected_packages: "{{ ((packages | default([])) | reject('equalto', 'k9s') | list) if ansible_facts['os_family'] == 'Debian' else (packages | default([])) }}"
-  ansible.builtin.package:
-    name: "{{ selected_packages }}"
-    update_cache: true
-    state: present
+# apt keeps what it has already downloaded, so another try carries on from
+# where the last one stopped.
+- name: Install every package the device needs
   become: true
-  when:
-    - packages is defined
-    - selected_packages | length > 0
-    - ansible_facts['os_family'] in ['Debian', 'RedHat']
-
-
+  ansible.builtin.apt:
+    name: "{{ device_packages + unix_packages }}"
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+  register: packages_install
+  until: packages_install is succeeded
+  retries: 3
+  delay: 15

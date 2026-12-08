@@ -310,7 +310,7 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
         // A shell that was here before prints again what it printed.
         term.reset();
         if (info.replaced) term.write(note("The shell that was here has ended. This is a new one."));
-        if (!info.resumed && info.sudo === false) term.write(note("Heads up: sudo is switched off in here, to keep the device safe."));
+        if (!info.resumed && info.sudo === false) term.write(note("Heads up: sudo is switched off in here. Running pnpm provision once turns it on."));
         setWho(info);
         setState({ phase: "open" });
         link.resize(term.cols, term.rows);

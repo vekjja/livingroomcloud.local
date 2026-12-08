@@ -39,8 +39,8 @@ func TestPublicNeverHoldsThePassword(t *testing.T) {
 		t.Fatalf("auth = %#v", auth)
 	}
 	// The server itself still has it, and it is on disk for the next start.
-	if enabled, admin, viewer := s.Auth(); !enabled || admin != "correct horse" || viewer != "" {
-		t.Fatalf("stored = %v %q %q", enabled, admin, viewer)
+	if enabled, admin, downloader, viewer := s.Auth(); !enabled || admin != "correct horse" || downloader != "" || viewer != "" {
+		t.Fatalf("stored = %v %q %q %q", enabled, admin, downloader, viewer)
 	}
 	saved, err := os.ReadFile(path)
 	if err != nil || !strings.Contains(string(saved), "correct horse") || strings.Contains(string(saved), "passwordSet") {
@@ -64,7 +64,7 @@ func TestSavingWithoutAPasswordKeepsIt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if enabled, admin, _ := s.Auth(); !enabled || admin != "correct horse" {
+	if enabled, admin, _, _ := s.Auth(); !enabled || admin != "correct horse" {
 		t.Fatalf("stored = %v %q", enabled, admin)
 	}
 	if s.Public()["deviceName"] != "Den" {
@@ -74,7 +74,7 @@ func TestSavingWithoutAPasswordKeepsIt(t *testing.T) {
 	if err := s.Merge(map[string]any{"auth": map[string]any{"password": "battery staple"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, admin, _ := s.Auth(); admin != "battery staple" {
+	if _, admin, _, _ := s.Auth(); admin != "battery staple" {
 		t.Fatalf("password = %q", admin)
 	}
 }
@@ -86,7 +86,7 @@ func TestSignInCannotBeTurnedOnWithoutAPassword(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	// Nothing from a refused save is kept.
-	if enabled, _, _ := s.Auth(); enabled || s.Public()["deviceName"] == "Den" {
+	if enabled, _, _, _ := s.Auth(); enabled || s.Public()["deviceName"] == "Den" {
 		t.Fatalf("a refused save was applied: %#v", s.Public())
 	}
 	if err := s.Merge(map[string]any{"auth": "yes"}); err == nil {
@@ -103,7 +103,7 @@ func TestSignInWithoutAPasswordIsTurnedOffOnLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if enabled, _, _ := s.Auth(); enabled {
+	if enabled, _, _, _ := s.Auth(); enabled {
 		t.Fatal("sign-in is on with nothing to sign in with")
 	}
 }
@@ -131,14 +131,14 @@ func TestTheViewerPassword(t *testing.T) {
 	if _, ok := auth["viewerPassword"]; ok || auth["viewerPasswordSet"] != true {
 		t.Fatalf("the viewer password was handed out, or not reported: %#v", auth)
 	}
-	if _, admin, viewer := s.Auth(); admin != "correct horse" || viewer != "popcorn" {
+	if _, admin, _, viewer := s.Auth(); admin != "correct horse" || viewer != "popcorn" {
 		t.Fatalf("stored = %q %q", admin, viewer)
 	}
 	// What the dashboard sends back keeps both.
 	if err := s.Merge(map[string]any{"auth": authOf(s.Public())}); err != nil {
 		t.Fatal(err)
 	}
-	if _, admin, viewer := s.Auth(); admin != "correct horse" || viewer != "popcorn" {
+	if _, admin, _, viewer := s.Auth(); admin != "correct horse" || viewer != "popcorn" {
 		t.Fatalf("after saving what the dashboard holds = %q %q", admin, viewer)
 	}
 	// The two cannot be the same.
@@ -149,7 +149,7 @@ func TestTheViewerPassword(t *testing.T) {
 	if err := s.Merge(map[string]any{"auth": map[string]any{"removeViewerPassword": true}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, viewer := s.Auth(); viewer != "" || authOf(s.Public())["viewerPasswordSet"] != false {
+	if _, _, _, viewer := s.Auth(); viewer != "" || authOf(s.Public())["viewerPasswordSet"] != false {
 		t.Fatalf("the viewer password was not removed: %q", viewer)
 	}
 	if _, ok := authOf(s.Get())["removeViewerPassword"]; ok {
@@ -187,7 +187,7 @@ func TestReadingOneSettingMatchesTheWhole(t *testing.T) {
 		t.Fatal("changing the answer changed the settings")
 	}
 	auth, _ := whole["auth"].(map[string]any)
-	required, admin, viewer := s.Auth()
+	required, admin, _, viewer := s.Auth()
 	if required != auth["enabled"] || admin != auth["password"] || viewer != auth["viewerPassword"] {
 		t.Fatalf("auth = %v %q %q, the whole says %#v", required, admin, viewer, auth)
 	}

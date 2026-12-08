@@ -17,7 +17,7 @@ import Module from "../Module";
 import { WindowContext } from "../windowContext";
 import ChoiceMenu, { playerMenu } from "../../common/ChoiceMenu";
 import TvStage from "../../tv/TvStage";
-import { useIsAdmin } from "../../../utils/access";
+import { useCanDownload } from "../../../utils/access";
 import { createStore, useLive } from "../../../utils/live";
 import { notify } from "../../../utils/notify";
 import {
@@ -149,7 +149,7 @@ function Clock({ clock, duration }) {
 export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onClose, onOpenLibrary, onPlaybackChange }) {
   const front = useContext(WindowContext).frontKey === module.key;
   // Converting changes the library, so it is an admin's to ask for.
-  const isAdmin = useIsAdmin();
+  const canConvert = useCanDownload();
   const [files, setFiles] = useState(NO_FILES);
   const movies = useMemo(() => inShelfOrder(files), [files]);
   const [current, setCurrent] = useState(null);
@@ -1256,7 +1256,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         <ConvertPanel
           job={job}
           changes={listed.changes || current.changes}
-          onConvert={isAdmin ? askConvert : undefined}
+          onConvert={canConvert ? askConvert : undefined}
           onTv={tvAvailable ? sendToTv : undefined}
           sending={sending}
         />

@@ -19,9 +19,11 @@ WorkingDirectory=/home/livingroomcloud/.livingroom/server
 ExecStart=/home/livingroomcloud/.livingroom/server/livingroom
 Restart=on-failure
 RestartSec=2
+# The server may listen on port 80, and has no other privilege. sudo is left
+# working for the dashboard's terminal, which only an admin on the device's
+# own network can open, and which asks for the account's password as it does
+# over SSH.
 AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-NoNewPrivileges=true
 CPUAccounting=true
 Delegate=cpu
 

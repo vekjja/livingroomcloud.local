@@ -33,6 +33,7 @@ import { EmptyState, labelSx, scrollbarSx } from "../../common/controls";
 import Prompt from "../../common/Prompt";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { useLive, usePoll } from "../../../utils/live";
+import { useIsAdmin } from "../../../utils/access";
 import { controlTorrent, fetchTorrentFiles, liveTorrents, prioritizeTorrent } from "../../../utils/torrents";
 import { downloadPaused, downloadRunning } from "../../toolbar/activity";
 
@@ -94,7 +95,17 @@ function fileLabel(path) {
 function FileLine({ file }) {
   const done = file.progress >= 1;
   const percent = Math.floor(Math.max(0, Math.min(1, file.progress || 0)) * 100);
-  const state = file.skipped && !done ? "Left out" : done ? "Done" : `${percent}%`;
+  // Videos download one at a time. One that has finished is in the library
+  // while the rest carry on, and the ones behind it wait for their turn.
+  const state = file.saved
+    ? "In your library"
+    : file.waiting && !done
+      ? "Up next"
+      : file.skipped && !done
+        ? "Left out"
+        : done
+          ? "Done"
+          : `${percent}%`;
   return (
     <Box sx={{ py: 0.75, opacity: file.skipped && !done ? 0.5 : 1 }}>
       <Box sx={{ display: "flex", alignItems: "baseline", gap: 1 }}>
@@ -198,6 +209,9 @@ function DownloadFiles({ hash, running }) {
 
 /** The Downloads window: what is downloading, and what is in line for it. */
 export default function TorrentDownloadsModule({ module, deviceOnline }) {
+  // A downloader sees what is downloading. Pausing, stopping, deleting and
+  // changing the order are an admin's.
+  const isAdmin = useIsAdmin();
   // Null until the list has been read once, so "No downloads" is only said
   // when that is known.
   const [list, setList] = useState(null);
@@ -293,7 +307,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
             <SummaryBar
               sticky
               action={
-                current ? (
+                current && isAdmin ? (
                   <Tooltip title={currentLabel}>
                     <span>
                       <IconButton
@@ -330,7 +344,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
                   <SortableQueueItem key={item.hash} id={item.hash} label={name.title}>
                     {(grip) => (
                   <QueueRow
-                    grip={listed.length > 1 ? grip : null}
+                    grip={isAdmin && listed.length > 1 ? grip : null}
                     expanded={openHash === item.hash}
                     onToggle={() => setOpenHash((open) => (open === item.hash ? "" : item.hash))}
                     expandLabel="files"
@@ -347,6 +361,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
                         : [item.size ? bytesToHumanReadable(item.size) : ""]
                     }
                     action={
+                      !isAdmin ? null : (
                       <>
                         {item.stopped ? (
                           <QueueAction
@@ -371,6 +386,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
                           onClick={() => setPendingRemove(item)}
                         />
                       </>
+                      )
                     }
                   >
                     <DownloadFiles hash={item.hash} running={running} />
@@ -389,7 +405,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
           danger
           icon={DeleteOutlineIcon}
           title="Delete this download?"
-          detail={`${pendingRemove ? titleOf(pendingRemove) : "It"} leaves the list, and what has downloaded so far is deleted too.`}
+          detail={`${pendingRemove ? titleOf(pendingRemove) : "It"} leaves the list, and what hasn't finished downloading is deleted too. Videos that already finished stay in your library.`}
           onClose={() => setPendingRemove(null)}
           cancel="Keep it"
           go="Delete"
