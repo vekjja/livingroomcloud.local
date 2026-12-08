@@ -297,12 +297,16 @@ func (m *Manager) RunUpgrades(ctx context.Context) {
 		}
 		if running {
 			running = false
-			if st.Needed {
+			if st.Phase == SystemFailed {
 				slog.Warn("🧰 system upgrade failed", "to", u.Wanted, "err", st.Error, "again_in", retry.String())
 				wait, retry = retry, min(2*retry, CheckInterval)
 				continue
 			}
-			slog.Info("🧰 system upgraded", "to", st.Installed)
+			if !st.Needed {
+				slog.Info("🧰 system upgraded", "to", st.Installed)
+			}
+			// Otherwise it was cut short before this server started, and
+			// only looked as if it was still running.
 		}
 		if !st.Needed {
 			return

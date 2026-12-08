@@ -39,6 +39,7 @@ repo="${LIVINGROOM_REPO:-vekjja/livingroomcloud.local}"
 dir=/run/livingroom-upgrade
 status="$dir/status"
 log="$dir/log"
+work=/var/lib/livingroom-upgrade
 installed=/etc/livingroom/system-version
 
 # What the server named goes into an address and a path below, so it is a
@@ -67,12 +68,11 @@ chmod 644 "$status" "$log"
 
 say() { printf '%s\n' "$*" >> "$status"; }
 
-work=""
 # The last line is written however the script ends, so the dashboard never
 # waits on a run that has already stopped.
 finish() {
 	code=$?
-	[ -z "$work" ] || rm -rf "$work"
+	rm -rf "$work"
 	cat "$log"
 	say "done:$code"
 }
@@ -116,8 +116,10 @@ while :; do
 	sleep 20
 done
 
-# On disk, and not in /tmp, which is memory on a device that has little.
-work=$(mktemp -d /var/tmp/livingroom-upgrade.XXXXXX) || fail "There is no room to fetch the upgrade."
+# On disk, and not in /tmp, which is memory on a device that has little. A run
+# that was cut off has left its copy here.
+rm -rf "$work"
+mkdir -m 700 "$work" || fail "There is no room to fetch the upgrade."
 tries=0
 until git -c advice.detachedHead=false clone --depth 1 --branch "v$version" "$url" "$work/release" >> "$log" 2>&1; do
 	rm -rf "$work/release"

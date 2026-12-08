@@ -16,6 +16,9 @@
 #   - leaves alone what its owner may have changed: the name of the device, its
 #     networks and passwords, a firewall that was turned off. A step for one
 #     of those has "when: provisioning", or its place in provision.yml.
+#   - has a default for a value that is new under livingroomcloud, as in
+#     "livingroomcloud.tv | default(true)". A device has the values it was
+#     provisioned with, in /etc/livingroom/device.yml.
 #   - can run again at any time, also when the power went out half way.
 #
 # A release that changes one of these steps has a system upgrade, and one that

@@ -223,6 +223,34 @@ func TestAQuickHelperIsNotTakenForTheLastRun(t *testing.T) {
 	}
 }
 
+// One that was killed has no last word, and for a while it looks as if it is
+// still running. The server that finds it that way starts over, and does not
+// wait as it would after a failure of its own.
+func TestAnUpgradeThatWasKilledIsStartedOver(t *testing.T) {
+	d := newDevice(t, "0.16.0", "0.17.0")
+	d.Retry = time.Hour
+	d.Since = time.Now()
+	d.write(t, d.StatusFile, "phase:installing\ncount:9\ntask:3:a\n")
+	// It has been quiet for almost as long as it may be.
+	at := time.Now().Add(-quietFor + 50*time.Millisecond)
+	if err := os.Chtimes(d.StatusFile, at, at); err != nil {
+		t.Fatal(err)
+	}
+	if st := d.Status(); !st.Running {
+		t.Fatalf("status of one that went quiet a moment ago = %+v", st)
+	}
+	d.run = func() {
+		d.write(t, d.VersionFile, "0.17.0\n")
+		d.write(t, d.StatusFile, "phase:installing\ndone:0\n")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	(&Manager{Upgrade: d.Upgrade}).RunUpgrades(ctx)
+	if started := d.starts(); ctx.Err() != nil || len(started) != 1 {
+		t.Fatalf("started %q, %v", started, ctx.Err())
+	}
+}
+
 // A failure is history once the next server has started, and once somebody has
 // put it right with "pnpm provision".
 func TestAnOldFailureIsForgotten(t *testing.T) {
