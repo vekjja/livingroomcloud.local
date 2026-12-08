@@ -181,3 +181,22 @@ func TestLesser(t *testing.T) {
 		}
 	}
 }
+
+func TestTheLesserOfTwoRoles(t *testing.T) {
+	for _, c := range []struct{ a, b, want string }{
+		{Admin, Admin, Admin},
+		{Admin, Downloader, Downloader},
+		{Downloader, Admin, Downloader},
+		{Downloader, Viewer, Viewer},
+		{Admin, Viewer, Viewer},
+		{Admin, "captain", Viewer},
+		{"", Downloader, Viewer},
+	} {
+		if got := Lesser(c.a, c.b); got != c.want {
+			t.Errorf("Lesser(%q, %q) = %q, want %q", c.a, c.b, got, c.want)
+		}
+	}
+	if !Can(Admin, Downloader) || !Can(Downloader, Downloader) || Can(Viewer, Downloader) || Can(Downloader, Admin) || Can("captain", Downloader) {
+		t.Fatal("a role reached past what it may do")
+	}
+}

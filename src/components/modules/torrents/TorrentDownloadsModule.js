@@ -33,6 +33,7 @@ import { EmptyState, labelSx, scrollbarSx } from "../../common/controls";
 import Prompt from "../../common/Prompt";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { useLive, usePoll } from "../../../utils/live";
+import { useIsAdmin } from "../../../utils/access";
 import { controlTorrent, fetchTorrentFiles, liveTorrents, prioritizeTorrent } from "../../../utils/torrents";
 import { downloadPaused, downloadRunning } from "../../toolbar/activity";
 
@@ -208,6 +209,9 @@ function DownloadFiles({ hash, running }) {
 
 /** The Downloads window: what is downloading, and what is in line for it. */
 export default function TorrentDownloadsModule({ module, deviceOnline }) {
+  // A downloader sees what is downloading. Pausing, stopping, deleting and
+  // changing the order are an admin's.
+  const isAdmin = useIsAdmin();
   // Null until the list has been read once, so "No downloads" is only said
   // when that is known.
   const [list, setList] = useState(null);
@@ -303,7 +307,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
             <SummaryBar
               sticky
               action={
-                current ? (
+                current && isAdmin ? (
                   <Tooltip title={currentLabel}>
                     <span>
                       <IconButton
@@ -340,7 +344,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
                   <SortableQueueItem key={item.hash} id={item.hash} label={name.title}>
                     {(grip) => (
                   <QueueRow
-                    grip={listed.length > 1 ? grip : null}
+                    grip={isAdmin && listed.length > 1 ? grip : null}
                     expanded={openHash === item.hash}
                     onToggle={() => setOpenHash((open) => (open === item.hash ? "" : item.hash))}
                     expandLabel="files"
@@ -357,6 +361,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
                         : [item.size ? bytesToHumanReadable(item.size) : ""]
                     }
                     action={
+                      !isAdmin ? null : (
                       <>
                         {item.stopped ? (
                           <QueueAction
@@ -381,6 +386,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
                           onClick={() => setPendingRemove(item)}
                         />
                       </>
+                      )
                     }
                   >
                     <DownloadFiles hash={item.hash} running={running} />

@@ -40,7 +40,7 @@ function useCountdown() {
   return [left, (seconds) => setUntil(Date.now() + seconds * 1000)];
 }
 
-/** Login is the door: the page behind it opens with the admin's or the viewer's password. */
+/** Login is the door: the page behind it opens with the admin's, the downloader's or the viewer's password. */
 export default function Login({ onLoginSuccess }) {
   const [shown, setShown] = useState(false);
   const [capsLock, setCapsLock] = useState(false);

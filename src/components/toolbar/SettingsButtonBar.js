@@ -9,7 +9,7 @@ import { APPS, isApp } from "../apps";
 import { requestModuleToggle, useWindows } from "../modules/moduleFocus";
 import ToolbarButton from "./ToolbarButton";
 import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
-import { useIsAdmin } from "../../utils/access";
+import { useCanDownload, useIsAdmin, useMayOpen } from "../../utils/access";
 import { safeGetItem, safeSetItem } from "../../utils/storage";
 import { useTvStatus } from "../../utils/tv";
 
@@ -199,10 +199,12 @@ export default function SettingsButtonBar({
       : "Reconnecting…";
 
   const isAdmin = useIsAdmin();
+  const canDownload = useCanDownload();
+  const mayOpen = useMayOpen();
   const phone = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
   const windows = useWindows();
   const tv = useTvStatus(tvMedia);
-  const downloads = useDownloadActivity(deviceOnline && isAdmin);
+  const downloads = useDownloadActivity(deviceOnline && canDownload);
   const conversions = useConversionActivity(deviceOnline && isAdmin);
   const activities = {
     video: deviceOnline ? playerActivity(tv, "video", videoPlayback) : "",
@@ -211,7 +213,8 @@ export default function SettingsButtonBar({
     conversions,
   };
 
-  const apps = useMemo(() => APPS.filter((app) => isAdmin || !app.admin), [isAdmin]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mayOpen changes only with the role
+  const apps = useMemo(() => APPS.filter(mayOpen), [isAdmin, canDownload]);
   const [order, setOrder] = useState(() => loadOrder(ORDER_KEY));
   const bar = useMemo(() => ordered(apps, order), [apps, order]);
   const [phoneOrder, setPhoneOrder] = useState(() => loadOrder(PHONE_ORDER_KEY, PHONE_START));

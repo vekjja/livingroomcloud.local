@@ -364,7 +364,7 @@ func TestThePasswordStaysOnTheServer(t *testing.T) {
 	if res, _ := send(t, http.MethodPut, base+"/api/config", token, string(back)); res.StatusCode != http.StatusOK {
 		t.Fatalf("save again %d", res.StatusCode)
 	}
-	if _, admin, _ := s.Config.Auth(); admin != "hunter2" {
+	if _, admin, _, _ := s.Config.Auth(); admin != "hunter2" {
 		t.Fatalf("password = %q", admin)
 	}
 	if res, _ := send(t, http.MethodGet, base+"/api/ping", token, ""); res.StatusCode != http.StatusOK {
@@ -650,5 +650,132 @@ func TestAdminAndViewer(t *testing.T) {
 	}
 	if code := through("", "viewer", http.MethodPost, "/api/restart"); code != http.StatusForbidden {
 		t.Fatalf("a viewer guest with no password required: %d, want 403", code)
+	}
+}
+
+func TestADownloaderFindsAndDownloadsAndNoMore(t *testing.T) {
+	s, base := testServer(t)
+	if err := s.Config.Merge(map[string]any{
+		"auth": map[string]any{"enabled": true, "password": "secret", "downloaderPassword": "magnet", "viewerPassword": "popcorn"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	signIn := func(password string) (string, string) {
+		t.Helper()
+		res, body := send(t, http.MethodPost, base+"/api/auth/login", "", `{"password":"`+password+`"}`)
+		token, _ := body["token"].(string)
+		role, _ := body["role"].(string)
+		if res.StatusCode != http.StatusOK || token == "" {
+			t.Fatalf("login with %q: %d %#v", password, res.StatusCode, body)
+		}
+		return token, role
+	}
+	downloader, role := signIn("magnet")
+	viewer, _ := signIn("popcorn")
+	if role != "downloader" {
+		t.Fatalf("role = %q", role)
+	}
+	if _, ping := send(t, http.MethodGet, base+"/api/ping", downloader, ""); ping["role"] != "downloader" {
+		t.Fatalf("ping for a downloader = %#v", ping)
+	}
+	refused := func(code int) bool { return code == http.StatusForbidden || code == http.StatusUnauthorized }
+
+	// What a viewer may do, and finding and bringing in a video.
+	allowed := []struct{ method, path, body string }{
+		{http.MethodGet, "/api/videos", ""},
+		{http.MethodGet, "/api/files?path=/Music", ""},
+		{http.MethodGet, "/api/torrents", ""},
+		{http.MethodGet, "/api/torrents/files?hash=abc", ""},
+		{http.MethodPost, "/api/torrents/search", `{"query":"big buck bunny"}`},
+		{http.MethodGet, "/api/torrents/search?id=1", ""},
+		{http.MethodPost, "/api/torrents/stage", `{"url":"magnet:?xt=urn:btih:abc"}`},
+		{http.MethodPost, "/api/torrents/begin", `{"hash":"abc","dir":"/Videos","files":[0]}`},
+		{http.MethodPost, "/api/torrents/add", `{"url":"magnet:?xt=urn:btih:abc","dir":"/Videos"}`},
+		{http.MethodPost, "/api/videos/convert?path=/Videos/a.mkv", ""},
+		{http.MethodPost, "/api/videos/group/convert?title=Courage&season=1", ""},
+	}
+	for _, c := range allowed {
+		if res, _ := send(t, c.method, base+c.path, downloader, c.body); refused(res.StatusCode) {
+			t.Errorf("a downloader was refused %s %s: %d", c.method, c.path, res.StatusCode)
+		}
+	}
+	// Those that a viewer may not are refused to a viewer still.
+	for _, c := range allowed[2:] {
+		if res, _ := send(t, c.method, base+c.path, viewer, c.body); res.StatusCode != http.StatusForbidden {
+			t.Errorf("a viewer got %d for %s %s, want 403", res.StatusCode, c.method, c.path)
+		}
+	}
+	// The download queue, the library and the device stay with an admin.
+	kept := []struct{ method, path, body string }{
+		{http.MethodPost, "/api/torrents/control", `{"hash":"abc","action":"remove"}`},
+		{http.MethodPost, "/api/torrents/priority", `{"hash":"abc","direction":"up"}`},
+		{http.MethodPost, "/api/videos/delete?path=/Videos/a.mp4", ""},
+		{http.MethodPost, "/api/videos/pause?path=/Videos/a.mp4", ""},
+		{http.MethodPost, "/api/files/delete", `{"path":"/Music/a.mp3"}`},
+		{http.MethodPut, "/api/config", `{"deviceName":"Mine now"}`},
+		{http.MethodGet, "/api/logs", ""},
+		{http.MethodPost, "/api/restart", ""},
+		{http.MethodGet, "/api/remote/guests", ""},
+	}
+	for _, c := range kept {
+		if res, _ := send(t, c.method, base+c.path, downloader, c.body); res.StatusCode != http.StatusForbidden {
+			t.Errorf("a downloader got %d for %s %s, want 403", res.StatusCode, c.method, c.path)
+		}
+	}
+
+	// Through the relay a guest has the lesser of the password's reach and
+	// what the owner made them.
+	tunneled := remote.Tunneled(s.Handler())
+	through := func(token, role, method, path string) int {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		// The relay sends a downloader as a viewer with a mark beside it.
+		if role == "downloader" {
+			req.Header.Set("X-Livingroom-Remote-Role", "viewer")
+			req.Header.Set("X-Livingroom-Remote-Downloader", "1")
+		} else {
+			req.Header.Set("X-Livingroom-Remote-Role", role)
+		}
+		rec := httptest.NewRecorder()
+		tunneled.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	admin, _ := signIn("secret")
+	if code := through(admin, "downloader", http.MethodGet, "/api/torrents"); refused(code) {
+		t.Fatalf("a guest made a downloader could not see the downloads: %d", code)
+	}
+	if code := through(admin, "downloader", http.MethodGet, "/api/logs"); code != http.StatusForbidden {
+		t.Fatalf("a guest made a downloader read the logs: %d, want 403", code)
+	}
+	if code := through(downloader, "viewer", http.MethodGet, "/api/torrents"); code != http.StatusForbidden {
+		t.Fatalf("a guest made a viewer, with the downloader password: %d, want 403", code)
+	}
+	// On this network the mark is nobody's to send.
+	local := httptest.NewRequest(http.MethodGet, "/api/torrents", nil)
+	local.Header.Set("Authorization", "Bearer "+viewer)
+	local.Header.Set("X-Livingroom-Remote-Role", "viewer")
+	local.Header.Set("X-Livingroom-Remote-Downloader", "1")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, local)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("a viewer at home who sent the relay's mark: %d, want 403", rec.Code)
+	}
+
+	// Each role needs a password of its own.
+	for _, same := range []map[string]any{
+		{"downloaderPassword": "secret"},
+		{"downloaderPassword": "popcorn"},
+	} {
+		if err := s.Config.Merge(map[string]any{"auth": same}); err == nil {
+			t.Fatalf("two roles were given one password: %v", same)
+		}
+	}
+	// Taking the downloader password away ends what was signed in with it.
+	if err := s.Config.Merge(map[string]any{"auth": map[string]any{"removeDownloaderPassword": true}}); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := send(t, http.MethodGet, base+"/api/ping", downloader, ""); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("a removed password still signs in: %d", res.StatusCode)
 	}
 }

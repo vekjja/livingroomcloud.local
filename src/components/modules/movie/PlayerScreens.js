@@ -166,7 +166,7 @@ function convertWords({ asked, error, status, progress }, changes, isAdmin) {
   if (!asked && !isAdmin) {
     return {
       title: "This one needs converting before it plays here",
-      hint: "Your TV can play it right now. An admin can convert it for browsers.",
+      hint: "Your TV can play it right now. An admin or a downloader can convert it for browsers.",
     };
   }
   if (!asked) {

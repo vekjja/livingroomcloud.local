@@ -16,19 +16,41 @@ import (
 	"time"
 )
 
-// The two roles. Admin may do everything; Viewer may watch and listen.
+// The three roles. Admin may do everything. Viewer may watch and listen.
+// Downloader may do what a viewer does, and also search for videos,
+// download them, see what is downloading, and ask for a conversion.
 const (
-	Admin  = "admin"
-	Viewer = "viewer"
+	Admin      = "admin"
+	Downloader = "downloader"
+	Viewer     = "viewer"
 )
 
-// Lesser is the role with less reach of the two. Anything that is not
-// Admin counts as Viewer, so an unknown role never gives more.
+// reach orders the roles. Anything that is not a known role counts as
+// Viewer, so an unknown role never gives more.
+func reach(role string) int {
+	switch role {
+	case Admin:
+		return 2
+	case Downloader:
+		return 1
+	}
+	return 0
+}
+
+// Lesser is the role with less reach of the two.
 func Lesser(a, b string) string {
-	if a == Admin && b == Admin {
-		return Admin
+	least := min(reach(a), reach(b))
+	for _, role := range []string{Admin, Downloader} {
+		if reach(role) == least {
+			return role
+		}
 	}
 	return Viewer
+}
+
+// Can reports whether role may do what need may.
+func Can(role, need string) bool {
+	return reach(role) >= reach(need)
 }
 
 const (
@@ -45,7 +67,7 @@ const (
 	maxClients = 2048
 )
 
-// ErrInvalid is a password that is neither of the two.
+// ErrInvalid is a password that is none of the device's.
 var ErrInvalid = errors.New("invalid credentials")
 
 // LockedError is returned while a client has to wait before the next try.
@@ -56,11 +78,13 @@ type LockedError struct {
 func (e *LockedError) Error() string { return "too many sign-in attempts" }
 
 // Passwords is what the device is set to: whether a password is required,
-// and the two passwords. An empty viewer password means there is none.
+// and the password for each role. An empty downloader or viewer password
+// means there is none.
 type Passwords struct {
-	Required bool
-	Admin    string
-	Viewer   string
+	Required   bool
+	Admin      string
+	Downloader string
+	Viewer     string
 }
 
 type tokenRec struct {
@@ -130,6 +154,8 @@ func (s *Service) Login(client, password string) (string, string, error) {
 	switch {
 	case same(password, p.Admin):
 		role = Admin
+	case p.Downloader != "" && same(password, p.Downloader):
+		role = Downloader
 	case p.Viewer != "" && same(password, p.Viewer):
 		role = Viewer
 	default:
@@ -222,11 +248,14 @@ func (s *Service) Valid(token string) (string, bool) {
 	return rec.role, true
 }
 
-// credential is the fingerprint of the password for a role. Removing the
-// viewer password changes it, so viewer tokens end with it.
+// credential is the fingerprint of the password for a role. Removing a
+// role's password changes it, so the tokens issued for it end with it.
 func credential(p Passwords, role string) [32]byte {
 	password := p.Admin
-	if role == Viewer {
+	switch role {
+	case Downloader:
+		password = p.Downloader
+	case Viewer:
 		password = p.Viewer
 	}
 	return sha256.Sum256([]byte(role + "\n" + password))
