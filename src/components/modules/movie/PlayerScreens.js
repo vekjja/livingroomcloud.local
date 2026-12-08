@@ -12,6 +12,8 @@ import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
 import { labelSx, pillSx, primaryPillSx } from "../../common/controls";
 import { changesSentence, keepsOriginal } from "../../../utils/videoLibrary";
+import { librarySx } from "./LibraryCards";
+import { SuggestionRow } from "./SuggestionRows";
 import { stillArt, titleParts } from "./libraryModel";
 
 const SHORT = "@container (max-height: 200px)";
@@ -244,11 +246,41 @@ export function ConvertPanel({ job, changes, onConvert, onTv, sending }) {
   );
 }
 
+/** When a video has come to its end and nothing follows it, this says what is like it. */
+export function WatchNext({ here, away, onOpen, onPlay }) {
+  if (!here.length && !away.length) return null;
+  return (
+    <Box
+      {...ownClicks}
+      sx={{
+        ...librarySx,
+        position: "absolute",
+        inset: 0,
+        boxSizing: "border-box",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "flex-end",
+        px: 2,
+        // The controls are under it.
+        pb: "84px",
+        cursor: "default",
+        bgcolor: "rgba(0, 0, 0, 0.72)",
+        "@container (max-height: 420px)": { display: "none" },
+      }}
+    >
+      <SuggestionRow title="Watch next" here={here} away={away} onOpen={onOpen} onPlay={onPlay} />
+    </Box>
+  );
+}
+
 // How long the card waits before it starts the next episode.
 const UP_NEXT_SECONDS = 10;
 
-/** When an episode ends, this counts down to the next one and then plays it. */
-export function UpNext({ file, onPlay, onCancel }) {
+/**
+ * When an episode ends, this counts down to the next one and then plays it.
+ * `low` is for a picture with no controls on it.
+ */
+export function UpNext({ file, low, onPlay, onCancel }) {
   const [left, setLeft] = useState(UP_NEXT_SECONDS);
   const art = stillArt(file);
   useEffect(() => {
@@ -266,7 +298,7 @@ export function UpNext({ file, onPlay, onCancel }) {
       sx={{
         position: "absolute",
         right: 12,
-        bottom: 84,
+        bottom: low ? 12 : 100,
         width: "min(340px, calc(100% - 24px))",
         boxSizing: "border-box",
         display: "flex",

@@ -25,6 +25,7 @@ import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
 import WifiRoundedIcon from "@mui/icons-material/WifiRounded";
 import NetworkInfoCard from "./NetworkInfoCard";
 import ChipInfoCard from "./ChipInfoCard";
+import CreditsCard from "./CreditsCard";
 import AuthInfoCard from "./AuthInfoCard";
 import WifiCard from "./WifiCard";
 import RemoteAccessCard from "./RemoteAccessCard";
@@ -329,6 +330,7 @@ export default function DeviceSettings({ config, deviceInfo, saveConfigToDevice 
         <>
           <UpdatePanel />
           <ChipInfoCard deviceInfo={deviceInfo} />
+          <CreditsCard />
         </>
       ) : null}
       <PowerDialog action={power} name={config.deviceName || "Living Room Cloud"} onClose={() => setPower("")} />

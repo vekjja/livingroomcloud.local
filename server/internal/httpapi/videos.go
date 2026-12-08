@@ -37,8 +37,9 @@ func (s *Server) listVideos(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("🎬 could not read which videos were watched", "err", err)
 	} else {
 		for i := range items {
-			if _, ok := seen[items[i].Path]; ok {
+			if at, ok := seen[items[i].Path]; ok {
 				items[i].Watched = true
+				items[i].WatchedAt = max(items[i].WatchedAt, at.UnixMilli())
 			}
 		}
 	}

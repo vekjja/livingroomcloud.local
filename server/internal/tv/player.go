@@ -41,6 +41,10 @@ const (
 	retryEvery   = 3 * time.Second
 	saveEvery    = 10 * time.Second
 	commandLimit = 3 * time.Second
+
+	// hushFor is how long a paused film is given to fill the sound output
+	// with silence. mpv and the sound card hold about 300 ms between them.
+	hushFor = 450 * time.Millisecond
 )
 
 // Problem is a refusal worded for the person holding the remote. The
@@ -133,6 +137,8 @@ type Player struct {
 	// Progress is told where a video is, and when it has finished, so it can
 	// be continued later on any device.
 	Progress func(path string, seconds, duration float64, finished bool)
+	// Heard is told of each song that played to its end.
+	Heard func(path string)
 
 	// ModeFile holds the resolution chosen in the dashboard, for the
 	// launcher that starts mpv. Empty means none can be chosen.
@@ -152,6 +158,8 @@ type Player struct {
 	grace time.Duration
 	// retry is how long to wait before looking for mpv again. Tests shorten it.
 	retry time.Duration
+	// quiet is how long to wait for silence. Tests shorten it.
+	quiet time.Duration
 
 	// One play or stop at a time.
 	queueMu sync.Mutex
@@ -162,6 +170,9 @@ type Player struct {
 	file     string
 	loading  bool
 	startSet bool
+	// splash is the picture that was last put up while nothing plays. mpv
+	// stays paused until it is there.
+	splash   string
 	paused   bool
 	position float64
 	duration float64
@@ -468,8 +479,29 @@ func (p *Player) ShowPicture(ctx context.Context) {
 	}
 }
 
+// hush pauses what is playing and waits until only silence is on its way to
+// the TV. The Pi's HDMI sound output holds on to what is in it when it is
+// closed: cut off in the middle of a note, the TV is left with a steady tone.
+func (p *Player) hush(ctx context.Context, c *conn) {
+	p.mu.Lock()
+	paused := p.paused
+	p.mu.Unlock()
+	if paused || p.set(ctx, c, "pause", true) != nil {
+		return
+	}
+	wait := p.quiet
+	if wait <= 0 {
+		wait = hushFor
+	}
+	select {
+	case <-c.done:
+	case <-time.After(wait):
+	}
+}
+
 // showSplash puts the logo on the screen. Without a picture the screen is
-// left black.
+// left black. What was playing stays paused until the picture is there, so
+// that nothing of it is heard again.
 func (p *Player) showSplash(ctx context.Context, c *conn) error {
 	_ = p.set(ctx, c, "start", "none")
 	_ = p.set(ctx, c, "loop-file", "no")
@@ -478,7 +510,9 @@ func (p *Player) showSplash(ctx context.Context, c *conn) error {
 	p.backdrop(ctx, c, "")
 	if picture := p.picture(); picture != "" {
 		if _, err := os.Stat(picture); err == nil {
-			_ = p.set(ctx, c, "pause", false)
+			p.mu.Lock()
+			p.splash = picture
+			p.mu.Unlock()
 			_, err := p.do(ctx, c, "loadfile", picture, "replace")
 			return err
 		}
@@ -519,8 +553,23 @@ func (p *Player) handle(ctx context.Context, c *conn, msg message) {
 		if reset {
 			_ = p.set(ctx, c, "start", "none")
 		}
+		p.splashed(ctx, c)
 	case "end-file":
 		p.ended(msg)
+	}
+}
+
+// splashed lets mpv run again once the picture of the idle TV is up.
+func (p *Player) splashed(ctx context.Context, c *conn) {
+	p.mu.Lock()
+	splash, idle, paused := p.splash, p.media == nil, p.paused
+	p.mu.Unlock()
+	if !idle || !paused || splash == "" {
+		return
+	}
+	var file string
+	if p.get(ctx, c, "path", &file) == nil && file == splash {
+		_ = p.set(ctx, c, "pause", false)
 	}
 }
 
@@ -543,6 +592,9 @@ func (p *Player) ended(msg message) {
 	slog.Info("📺 TV finished", "path", path)
 	if kind == KindVideo && p.Progress != nil {
 		p.Progress(path, total, total, true)
+	}
+	if kind == KindMusic && p.Heard != nil {
+		p.Heard(path)
 	}
 }
 
@@ -761,6 +813,20 @@ func (p *Player) shownMode() string {
 	return p.shown
 }
 
+// Listed is what is on the TV and what is to follow, as the dashboard names
+// it.
+func (p *Player) Listed() map[string]bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := map[string]bool{}
+	if p.media != nil {
+		for _, path := range p.media.Files {
+			out[path] = true
+		}
+	}
+	return out
+}
+
 // Play replaces whatever is on the TV with the items in req.
 func (p *Player) Play(ctx context.Context, req PlayRequest) error {
 	c, err := p.connection()
@@ -944,6 +1010,7 @@ func (p *Player) Stop(ctx context.Context) error {
 	if had {
 		p.saveState(nil)
 		slog.Info("📺 TV stopped")
+		p.hush(ctx, c)
 	}
 	if err := p.showSplash(ctx, c); err != nil {
 		return p.failed(err)

@@ -234,7 +234,9 @@ export default function Notifications() {
       sx={{
         position: "fixed",
         zIndex: (theme) => theme.zIndex.snackbar,
-        bottom: "max(16px, env(safe-area-inset-bottom))",
+        // The mini player lifts them when it is in their corner.
+        bottom: "calc(max(16px, env(safe-area-inset-bottom)) + var(--notes-lift, 0px))",
+        transition: "bottom 160ms ease",
         left: "50%",
         transform: "translateX(-50%)",
         width: "min(400px, calc(100vw - 24px))",

@@ -255,8 +255,8 @@ func (s *Server) prioritizeTorrent(w http.ResponseWriter, r *http.Request) {
 }
 
 // downloadDir checks the folder a download is saved to and returns its
-// real path. Empty means the video library. A video download goes to the
-// USB drive picked for downloads while it is plugged in.
+// real path. Empty means the video library. A download for a library goes to
+// the USB drive picked for it while that is plugged in.
 //
 // A folder in a library is created when it is missing. The video scanner
 // watches that tree, so a finished download is converted and cataloged
@@ -277,6 +277,11 @@ func (s *Server) downloadDir(dir string) (string, error) {
 	}
 	if s.Videos != nil && filepath.Clean(full) == filepath.Clean(s.Videos.Root) {
 		if drive := s.driveDownloadDir(); drive != "" {
+			full = drive
+		}
+	}
+	if s.Music != nil && filepath.Clean(full) == filepath.Clean(s.Music.Root()) {
+		if drive := s.driveMusicDir(); drive != "" {
 			full = drive
 		}
 	}

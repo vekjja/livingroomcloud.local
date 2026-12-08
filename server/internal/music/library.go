@@ -1,7 +1,8 @@
-// Package music keeps the catalog of the songs in the music folder: what
-// their tags say and what their covers look like. It also keeps what the
-// household made of them: the songs it likes, its playlists, and what was
-// played last.
+// Package music keeps the catalog of the songs in the music folders: the
+// device's own, and one on each USB drive that has one. It knows what their
+// tags say and what their covers look like. It also keeps what the household
+// made of them: the songs it likes, its playlists, the names it put right,
+// and what was played last.
 package music
 
 import (
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"livingroom.cloud/server/internal/carry"
 )
 
 // Problem is a refusal worded for the person at the dashboard, which shows
@@ -32,8 +35,9 @@ const lookEvery = 10 * time.Second
 // While songs are being read, what has been read so far is shown this often.
 const showEvery = 2 * time.Second
 
-// Library is the catalog of one music folder.
+// Library is the catalog of the music folders.
 type Library struct {
+	// root is the device's own music folder.
 	root string
 	// data is the folder the catalog, the covers and the playlists are kept in.
 	data string
@@ -41,13 +45,25 @@ type Library struct {
 	mu sync.Mutex
 	// songs is every song by its path, and list the same sorted by path.
 	// list is replaced and never changed, so it can be handed out.
-	songs   map[string]Song
-	list    []Song
+	songs map[string]Song
+	list  []Song
+	// away is the songs of drives that are not plugged in. They are not in
+	// the library, but do not have to be read again when the drive is back.
+	away map[string]Song
+	// edits is the names that were put right by hand, by the song's path.
+	edits   map[string]Edit
 	looking bool
 	looked  time.Time
 	found   int
 	read    int
 	kept    Kept
+	// deleted counts how often songs were deleted or moved, for a look that
+	// was under way meanwhile.
+	deleted int
+
+	// Drives lists the music folders on the USB drives that are plugged in.
+	// Nil is no drives.
+	Drives func() []string
 
 	// Downloading lists the files that a download has not finished. They
 	// are not songs yet: one has no tags to read until its start is
@@ -84,13 +100,19 @@ type Status struct {
 
 // Open reads what is known of the music folder root from data, where it is
 // kept. The folder itself is looked at when the catalog is first asked for.
+// The songs of a drive show once that look has found the drive.
 func Open(root, data string) *Library {
-	l := &Library{root: root, data: data, songs: map[string]Song{}, answers: map[string]Found{}}
+	l := &Library{root: root, data: data, songs: map[string]Song{}, away: map[string]Song{}, edits: map[string]Edit{}, answers: map[string]Found{}}
 	_ = readJSON(filepath.Join(data, "store.json"), &l.answers)
+	_ = readJSON(filepath.Join(data, "edits.json"), &l.edits)
 	var songs []Song
 	if readJSON(filepath.Join(data, "catalog.json"), &songs) == nil {
 		for _, song := range songs {
-			l.songs[song.Path] = song
+			if inside(root, song.Path) {
+				l.songs[song.Path] = song
+			} else {
+				l.away[song.Path] = song
+			}
 		}
 	}
 	l.list = l.shown(l.songs)
@@ -98,6 +120,9 @@ func Open(root, data string) *Library {
 	l.kept.tidy()
 	return l
 }
+
+// Root is the device's own music folder.
+func (l *Library) Root() string { return l.root }
 
 // Status answers with the catalog as it is, and has the folder looked at
 // again when that was a while ago.
@@ -137,14 +162,37 @@ type file struct {
 	info      os.FileInfo
 }
 
-// look goes through the folder. A song that is as it was is not opened
-// again, so a look at a folder that has not changed reads no file.
+// inside reports whether path is below the folder root.
+func inside(root, path string) bool {
+	return strings.HasPrefix(path, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator))
+}
+
+// roots is the music folders there are now, the device's own first.
+func (l *Library) roots() []string {
+	roots := []string{l.root}
+	if l.Drives != nil {
+		roots = append(roots, l.Drives()...)
+	}
+	return roots
+}
+
+// look goes through the folders. A song that is as it was is not opened
+// again, so a look at folders that have not changed reads no file.
 func (l *Library) look() {
 	var files []file
 	// The picture that lies in each folder, for the songs with none inside.
 	lying := map[string]string{}
+	roots := l.roots()
 	l.mu.Lock()
-	before := l.songs
+	listed, deleted := l.songs, l.deleted
+	// What is known of every song, also of those on a drive that was away.
+	before := make(map[string]Song, len(l.songs)+len(l.away))
+	for path, song := range l.away {
+		before[path] = song
+	}
+	for path, song := range l.songs {
+		before[path] = song
+	}
 	l.mu.Unlock()
 	// A file that is still downloading is left out. When that cannot be
 	// asked, the songs there were stay, and nothing new is taken.
@@ -164,14 +212,18 @@ func (l *Library) look() {
 		}
 		return false
 	}
-	_ = filepath.WalkDir(l.root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || path == l.root {
+	root := ""
+	visit := func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == root {
 			return nil
 		}
 		name := d.Name()
 		if strings.HasPrefix(name, ".") {
 			if d.IsDir() {
 				return fs.SkipDir
+			}
+			if carry.Leftover(path) {
+				_ = os.Remove(path)
 			}
 			return nil
 		}
@@ -198,20 +250,26 @@ func (l *Library) look() {
 		if err != nil {
 			return nil
 		}
-		rel, _ := filepath.Rel(l.root, path)
+		rel, _ := filepath.Rel(root, path)
 		files = append(files, file{path, rel, info})
 		return nil
-	})
+	}
+	for _, root = range roots {
+		_ = filepath.WalkDir(root, visit)
+	}
 
 	l.mu.Lock()
 	l.found, l.read = len(files), 0
 	l.mu.Unlock()
 
 	now := make(map[string]Song, len(files))
-	changed := len(files) != len(before)
+	changed := len(files) != len(listed)
 	shown := time.Now()
 	for i, f := range files {
 		song, known := before[f.path]
+		if _, there := listed[f.path]; !there {
+			changed = true
+		}
 		if !known || song.Size != f.info.Size() || song.Modified != f.info.ModTime().UnixMilli() {
 			var picture []byte
 			song, picture = read(f.path, f.rel, f.info)
@@ -230,10 +288,10 @@ func (l *Library) look() {
 		// read shows meanwhile, among the songs as they were.
 		l.mu.Lock()
 		l.read = i + 1
-		if changed && time.Since(shown) >= showEvery {
+		if changed && l.deleted == deleted && time.Since(shown) >= showEvery {
 			shown = time.Now()
-			both := make(map[string]Song, len(before)+len(now))
-			for path, song := range before {
+			both := make(map[string]Song, len(listed)+len(now))
+			for path, song := range listed {
 				both[path] = song
 			}
 			for path, song := range now {
@@ -244,8 +302,27 @@ func (l *Library) look() {
 		l.mu.Unlock()
 	}
 
+	// A song that was not found is deleted, or on a drive that is away.
+	away := map[string]Song{}
+	for path, song := range before {
+		here := false
+		for _, root := range roots {
+			here = here || inside(root, path)
+		}
+		if !here {
+			away[path] = song
+		}
+	}
+
 	l.mu.Lock()
-	l.songs = now
+	// Songs were deleted or moved while this look was under way. It may have seen
+	// them, so what it found is put aside and the next look decides.
+	if l.deleted != deleted {
+		l.looking, l.looked = false, time.Now().Add(-lookEvery)
+		l.mu.Unlock()
+		return
+	}
+	l.songs, l.away = now, away
 	if changed {
 		l.list = l.shown(now)
 	}
@@ -256,25 +333,41 @@ func (l *Library) look() {
 	}
 	l.mu.Unlock()
 	if changed {
-		// The songs are kept as they are, without what the store added.
-		if err := writeJSON(filepath.Join(l.data, "catalog.json"), sorted(now)); err != nil {
-			slog.Warn("🎵 could not keep the music catalog", "err", err)
-		}
-		slog.Info("🎵 music library", "songs", len(now))
+		l.keepCatalog()
+		slog.Info("🎵 music library", "songs", len(now), "on drives that are away", len(away))
 	}
 	if ask {
 		go l.ask()
 	}
 }
 
-// shown is the songs as they are listed: sorted, each with what the store
-// knew of what it leaves out. l.mu is held.
+// keepCatalog writes the catalog down: the songs as they are, without what
+// the store added or anybody put right.
+func (l *Library) keepCatalog() {
+	l.mu.Lock()
+	all := make(map[string]Song, len(l.songs)+len(l.away))
+	for path, song := range l.away {
+		all[path] = song
+	}
+	for path, song := range l.songs {
+		all[path] = song
+	}
+	l.mu.Unlock()
+	if err := writeJSON(filepath.Join(l.data, "catalog.json"), sorted(all)); err != nil {
+		slog.Warn("🎵 could not keep the music catalog", "err", err)
+	}
+}
+
+// shown is the songs as they are listed: sorted, each with the names that
+// were put right and what the store knew of what it leaves out. l.mu is held.
 func (l *Library) shown(songs map[string]Song) []Song {
 	list := sorted(songs)
 	for i, song := range list {
+		song = l.edits[song.Path].with(song)
 		if key := wanted(song); key != "" {
-			list[i] = l.answers[key].with(song)
+			song = l.answers[key].with(song)
 		}
+		list[i] = song
 	}
 	return list
 }
@@ -298,6 +391,7 @@ func (l *Library) ask() {
 		var key string
 		var about Song
 		for _, song := range l.songs {
+			song = l.edits[song.Path].with(song)
 			want := wanted(song)
 			if want == "" {
 				continue

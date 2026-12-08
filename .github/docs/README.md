@@ -7,12 +7,13 @@ How Living Room Cloud works, how to set it up, and how to work on it. The
 
 | Page | What it covers |
 | --- | --- |
-| [The dashboard](dashboard.md) | Windows on a computer, tabs on a phone, the music library, the download and conversion queues, files, and the terminal. |
+| [The dashboard](dashboard.md) | Windows on a computer, tabs on a phone, the players, the music library, the download and conversion queues, files, and the terminal. |
 | [Install on a Raspberry Pi](install.md) | Provisioning a Pi, deploying a build, and how Wi-Fi is handled at startup. |
 | [Passwords](passwords.md) | The admin, downloader and viewer passwords, sign-in tokens, and lockouts. |
 | [Videos](videos.md) | How the library names, plays, and converts videos. |
+| [Suggestions](suggestions.md) | What to watch and play next, where that comes from, and what is sent. |
 | [Playing on the TV](tv.md) | The HDMI player, the TV remote, wallpaper, and TV settings. |
-| [USB drives](usb-drives.md) | Mounting, choosing drives for downloads and videos, power, and Wi-Fi interference. |
+| [USB drives](usb-drives.md) | Mounting, choosing drives for videos and music, power, and Wi-Fi interference. |
 | [Remote access](remote-access.md) | Reaching the dashboard through livingroom.cloud, and sharing it. |
 | [Updates](updates.md) | How a device finds, verifies, and installs releases, upgrades its own system, and updates its packages. |
 

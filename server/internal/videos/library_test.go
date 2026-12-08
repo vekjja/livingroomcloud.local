@@ -640,7 +640,7 @@ func TestReusesAnEarlierConversionIntoANewFolder(t *testing.T) {
 	}
 }
 
-func TestCatalogsAReadyVideoFromOMDb(t *testing.T) {
+func TestCatalogsAReadyVideo(t *testing.T) {
 	root := t.TempDir()
 	shelf := t.TempDir()
 	name := "Courage the Cowardly Dog - S01E01 - A Night at the Katz Motel.mp4"
@@ -672,7 +672,7 @@ func TestCatalogsAReadyVideoFromOMDb(t *testing.T) {
 		t.Fatalf("catalog = %+v", saved)
 	}
 	if saved[0].Plot != "Katz runs a motel." || saved[0].EpisodeTitle != "A Night at the Katz Motel" {
-		t.Fatalf("omdb fields = %+v", saved[0])
+		t.Fatalf("fields = %+v", saved[0])
 	}
 	for _, item := range lib.Items() {
 		if item.Status == Ready && (item.IMDbID != "tt0757091" || item.Plot == "" || strings.HasSuffix(item.Title, ".mp4")) {
@@ -1008,7 +1008,7 @@ func TestMovieKeepsTheMainPosterPlotAndLink(t *testing.T) {
 	t.Fatal("movie was not listed")
 }
 
-func TestReadyMovieGetsOMDbFromACleanedReleaseName(t *testing.T) {
+func TestReadyMovieIsFoundByACleanedReleaseName(t *testing.T) {
 	shelf := t.TempDir()
 	name := "KPop Demon Hunters AAC5 1 YTS MX (2025).mp4"
 	dir := filepath.Join(shelf, "KPop Demon Hunters 5 1 YTS (2025)")
@@ -1080,24 +1080,15 @@ func TestSeasonThumbnailFallsBackToTheShow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/singlesearch/shows"):
-			_, _ = w.Write([]byte(`{"id":7}`))
-		case r.URL.Path == "/shows/7/seasons":
-			_, _ = w.Write([]byte(`[{"number":1,"image":{"original":"` + srv.URL + `/s1.jpg"}},{"number":2,"image":null}]`))
-		default:
-			w.Header().Set("Content-Type", "image/jpeg")
-			_, _ = w.Write(body)
-		}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(body)
 	}))
 	defer srv.Close()
-	previous := tvmazeEndpoint
-	tvmazeEndpoint = srv.URL
-	t.Cleanup(func() { tvmazeEndpoint = previous })
 
 	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.Seasons = func(context.Context, string, int) (map[int]string, bool) {
+		return map[int]string{1: srv.URL + "/s1.jpg"}, true
+	}
 	lib.Shelf = shelf
 	if err := os.MkdirAll(filepath.Join(shelf, ".covers"), 0o755); err != nil {
 		t.Fatal(err)

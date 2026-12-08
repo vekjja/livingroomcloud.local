@@ -63,6 +63,7 @@ func (r *rig) launch() {
 		},
 		hdmi:  func() int { return 1 },
 		retry: 10 * time.Millisecond,
+		quiet: 5 * time.Millisecond,
 	}
 	r.start()
 }
@@ -696,6 +697,24 @@ func TestAPausedFilmKeepsTheSoundOutputFed(t *testing.T) {
 	}
 }
 
+func TestNothingIsCutOffWhileItIsHeard(t *testing.T) {
+	r := newRig(t)
+	for _, req := range []PlayRequest{
+		{Kind: KindVideo, Paths: []string{"/Videos/film.mkv"}},
+		{Kind: KindMusic, Paths: []string{"/Music/song.mp3"}},
+	} {
+		r.play(req)
+		r.until("it to play", func(st Status) bool { return st.Path == req.Paths[0] && !st.Loading && !st.Paused })
+		r.control("stop", nil)
+		r.untilTrue("the logo", r.showsLogo)
+		if r.mpv.heardUntilCut(r.file(req.Paths[0])) {
+			t.Errorf("%s was stopped in the middle of its sound", req.Paths[0])
+		}
+		// The idle TV is not left paused.
+		r.untilTrue("the logo to run", func() bool { return r.mpv.prop("pause") == false })
+	}
+}
+
 func TestAScreenThatIsUnplugged(t *testing.T) {
 	r := newRig(t)
 	r.quit()
@@ -809,7 +828,12 @@ func TestChangingTheResolutionCarriesOn(t *testing.T) {
 	if r.mpv.quitCount() != 1 {
 		t.Fatal("choosing the resolution in use restarted mpv")
 	}
+	r.control("resume", nil)
+	r.until("the episode to play", func(st Status) bool { return !st.Paused })
 	r.control("resolution", "auto")
+	if r.mpv.heardUntilCut(r.file("/Videos/s01e02.mkv")) {
+		t.Error("the episode was cut off in the middle of its sound")
+	}
 	if _, err := os.Stat(r.player.ModeFile); err == nil {
 		t.Fatal("auto left the choice in place")
 	}

@@ -2,14 +2,16 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Drawer, Paper, Stack, Typography, useMediaQuery } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
+import PlayCircleRoundedIcon from "@mui/icons-material/PlayCircleRounded";
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { APPS, isApp } from "../apps";
+import { APPS, PLAYERS, isApp } from "../apps";
 import { requestModuleToggle, useWindows } from "../modules/moduleFocus";
 import ToolbarButton from "./ToolbarButton";
 import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
 import { useCanDownload, useIsAdmin, useMayOpen } from "../../utils/access";
+import { lastSound, useSoundOwner } from "../../utils/sound";
 import { safeGetItem, safeSetItem } from "../../utils/storage";
 import { useTvStatus } from "../../utils/tv";
 
@@ -29,7 +31,7 @@ const PHONE_ORDER_KEY = "settingsButtonOrder.phone.v1";
 // How many apps the phone's bar holds, beside "More".
 const PHONE_TABS = 4;
 // The tabs a phone starts with. The rest follow in the order of APPS.
-const PHONE_START = ["library", "player", "music", "files"];
+const PHONE_START = ["library", "music", "player", "files"];
 
 // The order a new browser starts with is the order of APPS.
 function loadOrder(key, start = []) {
@@ -41,13 +43,23 @@ function loadOrder(key, start = []) {
   }
 }
 
-// Every app once: the saved ones in their saved order, then any new ones.
-function ordered(apps, order) {
+// Every app once: the saved ones in their saved order. One that is new goes
+// behind the one it follows in APPS, or with `last` to the end, so that it does
+// not push a tab off a phone's bar.
+function ordered(apps, order, last) {
   const byId = new Map(apps.map((app) => [app.id, app]));
   const out = order.map((id) => byId.get(id)).filter(Boolean);
-  for (const app of apps) if (!out.includes(app)) out.push(app);
+  apps.forEach((app, i) => {
+    if (!out.includes(app)) out.splice(last ? out.length : i && out.indexOf(apps[i - 1]) + 1, 0, app);
+  });
   return out;
 }
+
+// A phone has one tab for both players, as one has something on at a time.
+const onPhone = (apps) =>
+  apps.filter((app) => app.id !== "musicPlayer").map((app) => (app.id === "player" ? { ...app, title: "Player", icon: PlayCircleRoundedIcon, both: true } : app));
+
+const busiest = (...activities) => ["processing", "paused"].find((activity) => activities.includes(activity)) || "";
 
 // What the TV does for the color of a player's button: "video playing",
 // "music paused", or "" for nothing.
@@ -218,7 +230,7 @@ export default function SettingsButtonBar({
   const [order, setOrder] = useState(() => loadOrder(ORDER_KEY));
   const bar = useMemo(() => ordered(apps, order), [apps, order]);
   const [phoneOrder, setPhoneOrder] = useState(() => loadOrder(PHONE_ORDER_KEY, PHONE_START));
-  const phoneBar = useMemo(() => ordered(apps, phoneOrder), [apps, phoneOrder]);
+  const phoneBar = useMemo(() => ordered(onPhone(apps), phoneOrder, true), [apps, phoneOrder]);
 
   // A button was dragged to another's place.
   const drop = (key, shown, setOrderOf) => ({ active, over }) => {
@@ -231,8 +243,15 @@ export default function SettingsButtonBar({
     safeSetItem(key, JSON.stringify(next));
   };
 
+  // The player that has something on, here or else on the TV.
+  const playing = useSoundOwner() || tv.split(" ")[0];
+
   // What the button shows about its app's window.
   const stateOf = (app) => {
+    if (app.both) {
+      const front = Boolean(PLAYERS[windows.frontType]);
+      return { open: Boolean(playing), shown: front, front, activity: busiest(activities.video, activities.music) };
+    }
     const module = modules.find((item) => isApp(app, item));
     const shown = Boolean(module) && !module.minimized;
     return {
@@ -243,7 +262,10 @@ export default function SettingsButtonBar({
     };
   };
 
-  const press = (app) => requestModuleToggle(app.module);
+  const press = (app) => {
+    if (app.both) requestModuleToggle({ type: (playing || lastSound.get()) === "music" ? "musicPlayer" : "moviePlayer" });
+    else requestModuleToggle(app.module);
+  };
 
   // A long press picks a button up to move it. A plain press still clicks.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { delay: 250, tolerance: 6 } }));

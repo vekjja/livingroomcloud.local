@@ -6,6 +6,8 @@
 import React, { memo, useState } from "react";
 import { Skeleton } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import { DOWNLOAD } from "../../common/DownloadGlyph";
+import { SortableQueue, SortableQueueItem } from "../../common/QueueRow";
 import { plural } from "../../../utils/format";
 import { coverUrl } from "../../../utils/musicLibrary";
 import { useEvent } from "../../../utils/useEvent";
@@ -42,6 +44,9 @@ const HEART_OUTLINE = icon(
 const MORE = icon(
   "M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"
 );
+const ADD = icon("M18 13h-5v5c0 .55-.45 1-1 1s-1-.45-1-1v-5H6c-.55 0-1-.45-1-1s.45-1 1-1h5V6c0-.55.45-1 1-1s1 .45 1 1v5h5c.55 0 1 .45 1 1s-.45 1-1 1z");
+const CROSS = icon("M18.3 5.71a.9959.9959 0 0 0-1.41 0L12 10.59 7.11 5.7a.9959.9959 0 0 0-1.41 0c-.39.39-.39 1.02 0 1.41L10.59 12 5.7 16.89c-.39.39-.39 1.02 0 1.41.39.39 1.02.39 1.41 0L12 13.41l4.89 4.89c.39.39 1.02.39 1.41 0 .39-.39.39-1.02 0-1.41L13.41 12l4.89-4.89c.38-.38.38-1.02 0-1.4z");
+
 /** For the element that scrolls. What is in it fits itself to its width. */
 export const musicSx = {
   containerType: "inline-size",
@@ -71,6 +76,9 @@ export const musicSx = {
   // shadows of its covers.
   "& .mu-row": { display: "flex", gap: 2, overflowX: "auto", scrollSnapType: "x proximity", pt: 0.5, pb: 1, px: 0.5, mx: -0.5, scrollPaddingLeft: "4px" },
   "& .mu-row > .mu-card": { flex: "0 0 auto", width: "clamp(112px, 17cqw, 148px)", scrollSnapAlign: "start" },
+  // More suggestions may still be found. A row that snaps would follow the
+  // card it started with, and hide the better ones that come before it.
+  "& .mu-row.loose": { scrollSnapType: "none" },
   "& .mu-card": { position: "relative", minWidth: 0 },
   "& .mu-press": {
     ...plainButton,
@@ -120,6 +128,44 @@ export const musicSx = {
     "&::after": { content: '""', position: "absolute", inset: -6, borderRadius: "50%" },
   },
 
+  // The menu of a card, in the other corner.
+  "& .mu-menu": {
+    ...plainButton,
+    ...middle,
+    position: "absolute",
+    top: 6,
+    right: 6,
+    width: 30,
+    height: 30,
+    borderRadius: "50%",
+    bgcolor: "rgba(0, 0, 0, 0.6)",
+    color: "#fff",
+    fontSize: 20,
+    "&:hover": { bgcolor: "rgba(0, 0, 0, 0.85)" },
+    "&:focus-visible": { opacity: 1, outline: "2px solid", outlineColor: "primary.main" },
+  },
+
+  // Something that is suggested and not on the device. Its picture is a
+  // little darker, and says what a press does.
+  "& .mu-away": {
+    "& .mu-art > img": { filter: "brightness(0.82)" },
+    "& .mu-get": {
+      ...middle,
+      position: "absolute",
+      left: 8,
+      bottom: 8,
+      width: 30,
+      height: 30,
+      borderRadius: "50%",
+      bgcolor: "rgba(0, 0, 0, 0.72)",
+      color: "primary.main",
+      fontSize: 20,
+    },
+  },
+  "& .mu-note": { ...lines(2), mt: 0.25, px: 0.25, fontSize: "0.75rem", lineHeight: 1.4, color: "text.secondary" },
+  // The first card of the playlists makes a new one.
+  "& .mu-new .mu-none": { bgcolor: "rgba(255, 255, 255, 0.06)", color: "primary.main", fontSize: "44cqw" },
+
   // The tiles on top: what was played last, to get back to in one press.
   "& .mu-quick": { display: "grid", gap: 1, gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
   "& .mu-tile": {
@@ -133,7 +179,8 @@ export const musicSx = {
     "& .mu-press": { display: "flex", alignItems: "center", gap: 1.25, borderRadius: 1, "&:focus-visible": { outlineOffset: -2 } },
     "& .mu-art": { flex: "0 0 auto", width: 52, borderRadius: 0, boxShadow: "none" },
     "& .mu-art.round": { m: "4px", width: 44 },
-    "& .mu-name": { ...lines(2), flex: "1 1 auto", minWidth: 0, pr: 1, fontSize: "0.8125rem", fontWeight: 700, lineHeight: 1.25 },
+    // The button is beside the name, or over it when it only shows on hover.
+    "& .mu-name": { ...lines(2), flex: "1 1 auto", minWidth: 0, pr: "50px", fontSize: "0.8125rem", fontWeight: 700, lineHeight: 1.25 },
     "& .mu-go": { position: "absolute", top: "50%", right: 8, mt: "-18px", width: 36, height: 36, fontSize: 24 },
   },
 
@@ -208,13 +255,19 @@ export const musicSx = {
   },
   // With a mouse the buttons show once they are needed.
   [HOVER]: {
+    "& .mu-tile .mu-name": { pr: 1 },
     "& .mu-card .mu-go, & .mu-tile .mu-go": { opacity: 0, transform: "translateY(6px)" },
     "& .mu-card:hover .mu-go, & .mu-card:focus-within .mu-go, & .mu-tile:hover .mu-go, & .mu-tile:focus-within .mu-go": { opacity: 1, transform: "none" },
     "& .mu-go:hover": { transform: "scale(1.06) !important" },
+    "& .mu-menu": { opacity: 0, transition: "opacity 160ms ease" },
+    "& .mu-card:hover .mu-menu, & .mu-card:focus-within .mu-menu": { opacity: 1 },
+    "& .mu-away:hover .mu-get": { bgcolor: "primary.main", color: "#000" },
     "& .song-like:not(.on), & .song-more": { opacity: 0 },
     "& .song:hover .song-like, & .song:hover .song-more, & .song:focus-within .song-like, & .song:focus-within .song-more": { opacity: 1 },
   },
 };
+
+const tileColors = (info) => ({ background: `linear-gradient(135deg, hsl(${trackHue(info)} 65% 46%), hsl(${(trackHue(info) + 50) % 360} 70% 26%))` });
 
 /**
  * Cover is the picture of a song or an album. Without one it is the
@@ -227,10 +280,7 @@ export function Cover({ cover: name, info, round, small }) {
       {name && name !== failed ? (
         <img src={coverUrl(name, small)} alt="" loading="lazy" draggable={false} onError={() => setFailed(name)} />
       ) : (
-        <span
-          className="mu-none"
-          style={{ background: `linear-gradient(135deg, hsl(${trackHue(info)} 65% 46%), hsl(${(trackHue(info) + 50) % 360} 70% 26%))` }}
-        >
+        <span className="mu-none" style={tileColors(info)}>
           {initials(info)}
         </span>
       )}
@@ -272,15 +322,19 @@ function detailOf(item) {
   return `Playlist · ${plural(item.songs.length, "song")}`;
 }
 
-/** An album, an artist or a playlist in a grid or a shelf. Pressing it opens its page, and its button plays it. */
-export const ItemCard = memo(function ItemCard({ item, onOpen, onPlay }) {
+/**
+ * An album, an artist or a playlist in a grid or a shelf. Pressing it opens
+ * its page, its button plays it, and it has a menu. `note` is a line in place
+ * of what it says of itself.
+ */
+export const ItemCard = memo(function ItemCard({ item, note, onOpen, onPlay, onMenu }) {
   const name = nameOf(item);
   return (
     <div className={item.kind === "artist" ? "mu-card artist" : "mu-card"}>
       <button type="button" className="mu-press" aria-label={`Open ${name}`} onClick={() => onOpen(item)}>
         <ItemArt item={item} />
         <span className="mu-title">{name}</span>
-        <span className="mu-detail">{detailOf(item)}</span>
+        {note ? <span className="mu-note">{note}</span> : <span className="mu-detail">{detailOf(item)}</span>}
       </button>
       {item.songs.length ? (
         <span className="mu-spot">
@@ -289,9 +343,62 @@ export const ItemCard = memo(function ItemCard({ item, onOpen, onPlay }) {
           </button>
         </span>
       ) : null}
+      {onMenu && item.kind !== "liked" ? (
+        <button type="button" className="mu-menu" aria-label={`${name} actions`} onClick={(event) => onMenu(event, item)}>
+          {MORE}
+        </button>
+      ) : null}
     </div>
   );
 });
+
+/**
+ * An album or an artist that is suggested and not on the device. Pressing it
+ * looks for it, and the cross takes it away for good.
+ */
+export const FoundCard = memo(function FoundCard({ item, note, onFind, onDismiss }) {
+  const { kind, title, artist, art } = item;
+  const [failed, setFailed] = useState(false);
+  const name = artist ? `${title} by ${artist}` : title;
+  return (
+    <div className={kind === "artist" ? "mu-card mu-away artist" : "mu-card mu-away"}>
+      <button type="button" className="mu-press" aria-label={`Look for ${name} to download`} onClick={() => onFind(item)}>
+        <span className={kind === "artist" ? "mu-art round" : "mu-art"}>
+          {art && !failed ? (
+            <img src={art} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+          ) : (
+            <span className="mu-none" style={tileColors({ title, artist })}>
+              {initials({ title, artist })}
+            </span>
+          )}
+          <span className="mu-get">{DOWNLOAD}</span>
+        </span>
+        <span className="mu-title">{title}</span>
+        <span className="mu-note">{note || artist || "Not here yet"}</span>
+      </button>
+      {onDismiss ? (
+        <button type="button" className="mu-menu" aria-label={`Don't suggest ${name}`} title="Not for me" onClick={() => onDismiss(item)}>
+          {CROSS}
+        </button>
+      ) : null}
+    </div>
+  );
+});
+
+/** The card that makes a new playlist. */
+export function NewPlaylistCard({ onPress }) {
+  return (
+    <div className="mu-card mu-new">
+      <button type="button" className="mu-press" aria-label="New playlist" onClick={onPress}>
+        <span className="mu-art">
+          <span className="mu-none">{ADD}</span>
+        </span>
+        <span className="mu-title">New playlist</span>
+        <span className="mu-detail">Pick your songs</span>
+      </button>
+    </div>
+  );
+}
 
 /** The same in the tiles on top, which are small and quick to press. */
 export const QuickTile = memo(function QuickTile({ item, onOpen, onPlay }) {
@@ -311,9 +418,10 @@ export const QuickTile = memo(function QuickTile({ item, onOpen, onPlay }) {
   );
 });
 
-const SongRow = memo(function SongRow({ song, index, on, moving, liked, numbered, onPlay, onLike, onMenu }) {
+const SongRow = memo(function SongRow({ song, index, on, moving, liked, numbered, grip, onPlay, onLike, onMenu }) {
   return (
     <div className={on ? "song on" : "song"}>
+      {grip}
       <button
         type="button"
         className="song-press"
@@ -368,27 +476,36 @@ const SongRow = memo(function SongRow({ song, index, on, moving, liked, numbered
  * @param {(songs, index, source) => void} props.onPlay
  * @param {(song) => void} props.onLike
  * @param {(event, song, source) => void} props.onMenu
+ * @param {(paths: string[]) => void} [props.onArrange] - The songs can be dragged into another order.
  */
-export const SongList = memo(function SongList({ songs, source, numbered, current, moving, liked, onPlay, onLike, onMenu }) {
+export const SongList = memo(function SongList({ songs, source, numbered, current, moving, liked, onPlay, onLike, onMenu, onArrange }) {
   const play = useEvent((index) => onPlay(songs, index, source));
   const menu = useEvent((event, song) => onMenu(event, song, source));
+  const row = (song, index, grip) => (
+    <SongRow
+      key={song.path}
+      song={song}
+      index={index}
+      numbered={numbered}
+      grip={grip}
+      on={song.path === current}
+      moving={moving && song.path === current}
+      liked={liked.has(song.path)}
+      onPlay={play}
+      onLike={onLike}
+      onMenu={menu}
+    />
+  );
+  if (!onArrange) return <div>{songs.map((song, index) => row(song, index))}</div>;
+  const paths = songs.map((song) => song.path);
   return (
-    <div>
+    <SortableQueue ids={paths} onMove={(_, __, order) => onArrange(order)}>
       {songs.map((song, index) => (
-        <SongRow
-          key={song.path}
-          song={song}
-          index={index}
-          numbered={numbered}
-          on={song.path === current}
-          moving={moving && song.path === current}
-          liked={liked.has(song.path)}
-          onPlay={play}
-          onLike={onLike}
-          onMenu={menu}
-        />
+        <SortableQueueItem key={song.path} id={song.path} label={song.title}>
+          {(grip) => row(song, index, grip)}
+        </SortableQueueItem>
       ))}
-    </div>
+    </SortableQueue>
   );
 });
 

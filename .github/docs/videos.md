@@ -3,9 +3,12 @@
 A video goes into the library as soon as it has arrived. It stays in the
 folder it was downloaded or copied to, under the name it came with, so
 **Files** shows it where you would look for it. The library reads the title,
-season and episode from that name, and posters and descriptions come from
-[OMDb](https://www.omdbapi.com/) by that title when an API key is set (see
-[Configuration](configuration.md)).
+season and episode from that name, and posters, plots and ratings come from
+[The Movie Database](https://www.themoviedb.org) by that title when a token for
+it is set (see [Configuration](configuration.md)). Only the title, the year and
+the number of the episode are sent. What was found is kept on the device and
+asked for again within six months, as The Movie Database wants it. A name you
+gave a video yourself stays.
 
 Videos that an earlier version moved into its own library folder stay there
 and are still listed.
@@ -15,9 +18,9 @@ The library is in alphabetical order by the first word that is not "the",
 follow the same order.
 
 A movie's picture opens its page: the plot, the rating, a link to IMDb, how
-sharp the picture is, which languages and subtitles it has, its size, and
-where it plays. The play button on the picture starts it right away. A show's
-picture opens its seasons and episodes, and an episode there, or in what a
+sharp the picture is, which languages and subtitles it has, its size, what it
+is stored on, and where it plays. The play button on the picture starts it right away. A show's
+picture opens its own plot, its seasons and episodes, and an episode there, or in what a
 search found, opens a page of its own with the same things about that episode.
 The cards under **Continue watching** work the same way: the play button
 carries on, and the rest of the card opens the movie or the show. The way back
@@ -26,7 +29,8 @@ for.
 
 For an admin, the button with three dots changes the name, looks up the
 poster, plot and rating again, switches the sound a video starts with,
-converts, or deletes.
+[moves it to a USB drive](usb-drives.md#moving-to-a-drive), converts, or
+deletes.
 
 ## What plays where
 
@@ -87,7 +91,12 @@ one at a time, first episode first.
 
 The player remembers where you stopped, also when you press Stop, which
 closes the player. A film watched past 96% is marked as watched and leaves
-**Continue watching**, where any card can also be removed by hand. The shuffle button in the library plays something at random.
+**Continue watching**, where any card can also be removed by hand. The shuffle
+button in the library plays something at random. The controls and the keys are
+those of [every player](dashboard.md#the-players).
+
+When an episode ends, the next one starts after ten seconds. When a film ends,
+the player shows what is like it; see [Suggestions](suggestions.md).
 
 Downloads and saved videos can live on a USB drive; see
 [USB drives](usb-drives.md).

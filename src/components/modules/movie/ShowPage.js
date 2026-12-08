@@ -1,10 +1,11 @@
 import React from "react";
-import { Box, Chip, IconButton, Tooltip } from "@mui/material";
+import { Box, Chip, IconButton, Tooltip, Typography } from "@mui/material";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import { plural } from "../../../utils/format";
 import { scrollbarSx } from "../../common/controls";
 import { EpisodeRow } from "./LibraryCards";
-import { BackButton, TitleHero, chipLook } from "./TitlePage";
+import { MoreLikeThis } from "./SuggestionRows";
+import { BackButton, TitleHero, chipLook, plotSx } from "./TitlePage";
 import { dotted, nextUp, shortCode } from "./libraryModel";
 
 /**
@@ -14,11 +15,13 @@ import { dotted, nextUp, shortCode } from "./libraryModel";
  * @param {number} props.season - The season to list.
  * @param {string} props.backLabel
  * @param {(file: Object) => void} props.onOpen - Opens an episode's page.
+ * @param {Object} props.library - From groupLibrary.
+ * @param {(item: Object) => void} props.onOpenTitle - Opens another movie or show.
  * @param {(file: Object) => void} [props.onEdit] - For an admin, as is the next.
  * @param {(event: Object, target: Object) => void} [props.onMenu] - Opens the
  *   menu for the show, or for one season of it.
  */
-export default function ShowPage({ show, season, onSeason, backLabel, onBack, onOpen, onPlay, onEdit, onMenu }) {
+export default function ShowPage({ show, season, onSeason, backLabel, onBack, onOpen, onPlay, library, onOpenTitle, onEdit, onMenu }) {
   const { title, year } = show;
   const chosen = show.seasons.find((entry) => entry.season === season) || show.seasons[0];
   const up = nextUp(show);
@@ -33,6 +36,8 @@ export default function ShowPage({ show, season, onSeason, backLabel, onBack, on
         onPlay={onPlay}
         onMenu={onMenu ? (event) => onMenu(event, { scope: "show", title, year, season: 0 }) : undefined}
       />
+
+      {show.plot ? <Typography sx={plotSx}>{show.plot}</Typography> : null}
 
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
         <Box sx={{ display: "flex", gap: 0.75, overflowX: "auto", flex: "1 1 auto", pb: 0.5, ...scrollbarSx }}>
@@ -62,6 +67,9 @@ export default function ShowPage({ show, season, onSeason, backLabel, onBack, on
         {chosen.episodes.map((file) => (
           <EpisodeRow key={file.path} file={file} onOpen={onOpen} onPlay={onPlay} onEdit={onEdit} />
         ))}
+      </Box>
+      <Box sx={{ mt: 3 }}>
+        <MoreLikeThis about={{ kind: "show", title, year }} library={library} onOpen={onOpenTitle} onPlay={onPlay} />
       </Box>
     </>
   );

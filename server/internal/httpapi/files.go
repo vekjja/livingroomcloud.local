@@ -257,6 +257,10 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 // the browser to save the file instead of showing it.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("path")
+	// A player may be in the middle of a song that has moved to a drive.
+	if now := s.Music.Where(p); now != "" {
+		p = now
+	}
 	full, err := s.resolveAs(s.files(r), p)
 	if err != nil {
 		slog.Warn("📁 serve file failed", "path", p, "err", fsys.Code(err))
