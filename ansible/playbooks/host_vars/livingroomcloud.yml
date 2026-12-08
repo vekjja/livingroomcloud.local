@@ -24,6 +24,11 @@ livingroomcloud:
     - limetorrents.py
     - solidtorrents.py
     - torrentproject.py
+
+# Encrypted with Ansible Vault. These are kept apart from the rest because a
+# device has a copy of what is in livingroomcloud, for its system upgrades, and
+# no password to read these with.
+secrets:
   qbit_password: !vault |
             $ANSIBLE_VAULT;1.1;AES256
             38313865363936626663363338353833653561666539333739316437303339633566653934633564
@@ -56,12 +61,3 @@ wifi:
   ap_address: 10.0.0.10
   ap_connection: livingroom-ap
   ap_ssid: Living Room Cloud
-
-firewall_rules:
-  - { port: '22', proto: 'tcp', comment: 'SSH' }
-  - { port: '53', proto: 'udp', comment: 'DNS' }
-  - { port: '53', proto: 'tcp', comment: 'DNS' }
-  - { port: '67', proto: 'udp', comment: 'DHCP' }
-  - { port: '80', proto: 'tcp', comment: 'HTTP' }
-  - { port: '443', proto: 'tcp', comment: 'HTTPS' }
-  - { port: '5353', proto: 'udp', comment: 'mDNS' }

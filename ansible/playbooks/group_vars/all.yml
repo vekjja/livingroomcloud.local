@@ -11,13 +11,14 @@ device_packages:
   - mpv               # plays on the TV
   - libgles2          # the player's way into the graphics chip
   - rpd-plym-splash   # the screen the device starts with
+  - git               # fetches a release, for a system upgrade
+  - ansible-core      # runs the upgrade; the collections are 200 MB more
 
 # Comforts for whoever logs in over SSH.
 unix_packages:
   - autojump
   - btop
   - gdu
-  - git
   - jq
   - nethogs
   - ranger
@@ -28,8 +29,28 @@ unix_packages:
 unix_directories:
   - ~/.history
 
-# The accounts that get the shell and the dotfiles: the one the server runs
-# as, and root.
+# The account the server runs as, and its home. Provisioning logs in as that
+# account. An upgrade runs as root on the device itself, and is told by
+# /etc/livingroom/device.yml.
+device_account: "{{ ansible_facts.user_id }}"
+device_home: "{{ ansible_facts.user_dir }}"
+
+# The accounts that get the shell and the dotfiles.
 shell_accounts:
-  - "{{ ansible_facts.user_id }}"
+  - "{{ device_account }}"
   - root
+
+# Where releases come from, as owner/name on GitHub: both the app and the
+# steps of a system upgrade.
+update_repo: vekjja/livingroomcloud.local
+
+# What the firewall lets in. An upgrade adds what is new in this list, and
+# takes nothing away.
+firewall_rules:
+  - { port: '22', proto: 'tcp', comment: 'SSH' }
+  - { port: '53', proto: 'udp', comment: 'DNS' }
+  - { port: '53', proto: 'tcp', comment: 'DNS' }
+  - { port: '67', proto: 'udp', comment: 'DHCP' }
+  - { port: '80', proto: 'tcp', comment: 'HTTP' }
+  - { port: '443', proto: 'tcp', comment: 'HTTPS' }
+  - { port: '5353', proto: 'udp', comment: 'mDNS' }

@@ -18,11 +18,12 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 version=$(sh scripts/version.sh)
+system=$(sh scripts/system-version.sh)
 [ "$#" -gt 0 ] || set -- arm64 arm
 out="$root/dist"
 stage="$out/stage"
 
-echo "Building Living Room Cloud $version for: $*"
+echo "Building Living Room Cloud $version, for the system of $system, for: $*"
 rm -rf "$out"
 mkdir -p "$stage"
 
@@ -36,7 +37,7 @@ for arch in "$@"; do
     cd "$root/server"
     CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOARM=7 go build \
       -trimpath \
-      -ldflags "-s -w -X livingroom.cloud/server/internal/system.Version=$version" \
+      -ldflags "-s -w -X livingroom.cloud/server/internal/system.Version=$version -X livingroom.cloud/server/internal/update.SystemVersion=$system" \
       -o "$stage/livingroom" \
       ./cmd/livingroom
   )

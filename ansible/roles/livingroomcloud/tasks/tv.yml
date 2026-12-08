@@ -21,14 +21,6 @@
         mode: "0755"
       register: livingroom_tv_launcher
 
-    - name: Create the settings directory
-      ansible.builtin.file:
-        path: /etc/livingroom
-        state: directory
-        owner: root
-        group: root
-        mode: "0755"
-
     # The server picks the sound output and the video decoder for the board
     # it runs on, so neither is set here. A line under tv_options that sets
     # audio-device or hwdec takes their place.
@@ -87,8 +79,8 @@
           Conflicts=getty@tty1.service
 
           [Service]
-          User={{ ansible_facts.user_id }}
-          Group={{ ansible_facts.user_id }}
+          User={{ device_account }}
+          Group={{ device_account }}
           # video and render open the screen and the decoder chips, audio
           # opens the sound card.
           SupplementaryGroups=video render audio

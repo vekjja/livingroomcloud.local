@@ -2,6 +2,7 @@
 # firewall_rules lists.
 
 - name: Leave IPv6 out of the firewall
+  when: provisioning
   become: true
   ansible.builtin.lineinfile:
     path: /etc/default/ufw
@@ -12,17 +13,23 @@
 # so this never shuts out the connection it is running over.
 - name: Let in what the device serves
   become: true
-  community.general.ufw:
-    rule: allow
-    port: "{{ item.port }}"
-    proto: "{{ item.proto }}"
-    comment: "{{ item.comment }}"
+  ansible.builtin.command:
+    argv: [ufw, allow, "{{ item.port }}/{{ item.proto }}", comment, "{{ item.comment }}"]
   loop: "{{ firewall_rules }}"
   loop_control:
     label: "{{ item.comment }} ({{ item.port }}/{{ item.proto }})"
+  environment:
+    LC_ALL: C
+  register: ufw_rules
+  changed_when: "'existing' not in ufw_rules.stdout"
 
 # Turning it on also loads the rules again, so a change above takes effect.
+# An upgrade leaves a firewall that somebody turned off as it is.
 - name: Turn the firewall on
+  when: provisioning
   become: true
-  community.general.ufw:
-    state: enabled
+  ansible.builtin.shell: '[ "$(ufw status | head -n 1)" = "Status: active" ] || echo changed; ufw --force enable'
+  environment:
+    LC_ALL: C
+  register: ufw_on
+  changed_when: "'changed' in ufw_on.stdout"

@@ -214,6 +214,7 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
           SHA: ${{ needs.plan.outputs.sha }}
           PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+          SYSTEM: ${{ needs.build.outputs.system }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             # A re-run replaces the files and leaves the notes as they are.
@@ -221,17 +222,22 @@ jobs:
             exit 0
           fi
 
+          # A line nobody gets to see. A device compares it with the system it
+          # has, to say beforehand that the update comes with an upgrade.
+          mark="<!-- system: $SYSTEM -->"
+
           args=(--title "Living Room Cloud $VERSION")
           [ "$PRERELEASE" = true ] && args+=(--prerelease)
           if [ "$EVENT" = push ]; then
-            args+=(--verify-tag --generate-notes)
+            args+=(--verify-tag --generate-notes --notes "$mark")
           else
             # The tag does not exist yet. The release creates it on the merge commit.
             args+=(--target "$SHA")
             if [ -s notes.md ]; then
+              printf '\n%s\n' "$mark" >> notes.md
               args+=(--notes-file notes.md)
             else
-              args+=(--generate-notes)
+              args+=(--generate-notes --notes "$mark")
             fi
           fi
           gh release create "$TAG" dist/* "${args[@]}"

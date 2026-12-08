@@ -1,0 +1,66 @@
+# How the device upgrades its own system when a release comes with a newer one.
+#
+# The server asks systemd for livingroom-upgrade@<release>.service, which runs
+# /usr/local/sbin/livingroom-upgrade. That fetches the release from GitHub and
+# runs playbooks/upgrade.yml on the device, which is what is running now.
+
+- name: Set up system upgrades
+  become: true
+  block:
+    # What is different from one device to the next, for the steps of an
+    # upgrade. Root runs them with these, so only root can write here. The
+    # passwords are not in livingroomcloud, and so not in this file.
+    #
+    # The parts that use these have their tags here. One that is applied by
+    # itself with a new value would be put back by the next upgrade otherwise.
+    - name: Note what an upgrade has to know about this device
+      tags: [tv, splash, server]
+      ansible.builtin.copy:
+        dest: /etc/livingroom/device.yml
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # How this device was set up, for its system upgrades. Written by "pnpm
+          # provision" from host_vars, which is the place to change something.
+          device_account: {{ device_account | to_json }}
+          device_home: {{ device_home | to_json }}
+          update_repo: {{ update_repo | to_json }}
+          livingroomcloud: {{ livingroomcloud | to_json }}
+
+    - name: Install the system upgrade helper
+      ansible.builtin.copy:
+        src: livingroom-upgrade.sh
+        dest: /usr/local/sbin/livingroom-upgrade
+        owner: root
+        group: root
+        mode: "0755"
+
+    # It waits for an update of the packages that is running, because only one
+    # of the two can have apt.
+    - name: Install the system upgrade unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/livingroom-upgrade@.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Living Room Cloud system upgrade to %i
+          After=network-online.target livingroom-system-update.service
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          Environment=LIVINGROOM_REPO={{ update_repo }}
+          ExecStart=/usr/local/sbin/livingroom-upgrade %i
+          TimeoutStartSec=2h
+          # Whoever is watching something comes first.
+          Nice=10
+          IOSchedulingPriority=7
+      register: livingroom_upgrade_unit
+
+    - name: Load the system upgrade unit
+      when: livingroom_upgrade_unit is changed
+      ansible.builtin.systemd:
+        daemon_reload: true

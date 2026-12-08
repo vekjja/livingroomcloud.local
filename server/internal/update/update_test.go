@@ -404,13 +404,13 @@ func TestQuietSystemUpdateAsksSystemdNowAndThen(t *testing.T) {
 	}
 	asked := 0
 	answer := "active"
-	sys := &System{Unit: "x.service", UnitFile: unit, StatusFile: status, LogFile: filepath.Join(dir, "log"),
+	sys := &System{Unit: "x.service", UnitFile: unit, job: job{StatusFile: status, LogFile: filepath.Join(dir, "log"),
 		Systemctl: func(_ context.Context, args ...string) (string, error) {
 			if len(args) > 0 && args[0] == "is-active" {
 				asked++
 			}
 			return answer, nil
-		}}
+		}}}
 	first := sys.Status()
 	if !first.Running {
 		t.Skipf("the status file does not read as running here: %+v", first)

@@ -8,6 +8,14 @@
   register: livingroom_version
   changed_when: false
 
+- name: Read the system's version from git
+  delegate_to: localhost
+  ansible.builtin.command:
+    cmd: sh scripts/system-version.sh
+    chdir: "{{ playbook_dir }}/../.."
+  register: livingroom_deploy_system
+  changed_when: false
+
 - name: Build the dashboard locally
   delegate_to: localhost
   ansible.builtin.command:
@@ -31,7 +39,10 @@
       - go
       - build
       - -trimpath
-      - -ldflags=-s -w -X=livingroom.cloud/server/internal/system.Version={{ livingroom_version.stdout }}
+      - >-
+        -ldflags=-s -w
+        -X=livingroom.cloud/server/internal/system.Version={{ livingroom_version.stdout }}
+        -X=livingroom.cloud/server/internal/update.SystemVersion={{ livingroom_deploy_system.stdout }}
       - -o
       - "{{ playbook_dir }}/../.dist/livingroom"
       - ./cmd/livingroom
