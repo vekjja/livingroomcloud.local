@@ -14,6 +14,7 @@ The dashboard opens on <http://localhost:3000> and talks to the server on port
 
 ```sh
 cd server && go test ./...    # server tests
+pnpm lint                     # mistakes in the dashboard, which also fail a build
 pnpm build                    # production dashboard into build/
 ```
 

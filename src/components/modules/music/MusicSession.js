@@ -51,7 +51,7 @@ function encodingLabel(info) {
 
 // The small player is drawn with the pieces of the Music window, which are
 // only fetched once there is music.
-const MusicMini = lazy(() => import(/* webpackChunkName: "media" */ "./MusicMini"));
+const MusicMini = lazy(() => import("../media").then((code) => ({ default: code.MusicMini })));
 
 const MusicContext = createContext(null);
 

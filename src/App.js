@@ -31,14 +31,15 @@ const REQUEST_TIMEOUT_MS = 4000;
 const STARTUP_GRACE_MS = 12000;
 
 // The page comes up first, and then the sign-in or the desktop. What belongs
-// to the desktop has one name, and so is one file: on its own, each part would
-// bring a copy of what they share.
-const Modules = lazy(() => import(/* webpackChunkName: "desktop" */ "./components/modules/Modules"));
-const Login = lazy(() => import(/* webpackChunkName: "login" */ "./components/auth/Login"));
-const SettingsButtonBar = lazy(() => import(/* webpackChunkName: "desktop" */ "./components/toolbar/SettingsButtonBar"));
-const UpdatePrompt = lazy(() => import(/* webpackChunkName: "desktop" */ "./components/update/UpdatePrompt"));
-const TvRemote = lazy(() => import(/* webpackChunkName: "desktop" */ "./components/tv/TvRemote"));
-const TvLockScreen = lazy(() => import(/* webpackChunkName: "desktop" */ "./components/tv/TvLockScreen"));
+// to the desktop is one file: on its own, each part would be another to wait
+// for.
+const onDesktop = (name) => lazy(() => import("./components/desktop").then((code) => ({ default: code[name] })));
+const Modules = onDesktop("Modules");
+const SettingsButtonBar = onDesktop("SettingsButtonBar");
+const UpdatePrompt = onDesktop("UpdatePrompt");
+const TvRemote = onDesktop("TvRemote");
+const TvLockScreen = onDesktop("TvLockScreen");
+const Login = lazy(() => import("./components/auth/Login"));
 
 const STOPPED = { isPlaying: false, isPaused: false };
 const NO_WINDOWS = [];

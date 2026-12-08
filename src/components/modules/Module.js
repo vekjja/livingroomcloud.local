@@ -80,16 +80,20 @@ function borderColor({ online, playback, front }) {
 
 /**
  * The window around an app. The desktop decides where it is and how big.
+ *
+ * On a phone the tabs below say which app it is, so there the app gets the
+ * whole screen. Only buttons still have a bar, and a player, to go back.
  * @param {Object} props
  * @param {Object} props.module - The window: its key, type, and whether it is maximized.
  * @param {React.ReactNode} [props.title] - In place of the app's name.
  * @param {boolean} [props.online] - False when the device is away. The app is then dimmed.
  * @param {"playing"|"paused"} [props.playback] - Colors the border.
- * @param {React.ReactNode} [props.headerActions] - Shown in the title bar, beside the buttons.
+ * @param {string} [props.note] - A few words at the end of the title bar, such as how much there is.
+ * @param {React.ReactNode} [props.headerActions] - Buttons in the title bar, beside the window's own.
  * @param {() => void} [props.onClose] - In place of just closing it.
  * @param {Object} [props.bodySx] - For an app that lays out its own edges.
  */
-export default function Module({ module, title, online, playback, headerActions, onClose, bodySx, children }) {
+export default function Module({ module, title, online, playback, note, headerActions, onClose, bodySx, children }) {
   const desk = useContext(WindowContext);
   const { key, maximized } = module;
   const front = desk.frontKey === key;
@@ -101,11 +105,15 @@ export default function Module({ module, title, online, playback, headerActions,
   const over = desk.phone && Boolean(PLAYERS[module.type]);
   const cardRef = useRef(null);
   useSwipeAway(cardRef, over, () => desk.leave(key));
+  const bar = !desk.phone || over || Boolean(headerActions);
+  const label = title || (desk.phone ? "" : app.title);
 
   return (
     <Box
       className="module-card"
       ref={cardRef}
+      role="region"
+      aria-label={app.title}
       sx={{
         position: "relative",
         // A window with no height of its own is as tall as what it shows,
@@ -131,41 +139,50 @@ export default function Module({ module, title, online, playback, headerActions,
     >
       {/* Only the app dims while the device is away, so the window can still
           be moved, minimized and closed. */}
-      <Box
-        className="window-titlebar"
-        onDoubleClick={(event) => {
-          if (desk.phone || event.target.closest(TITLE_BAR_CONTROLS)) return;
-          event.preventDefault();
-          desk.toggleMaximized(key);
-        }}
-        sx={{ ...TITLE_BAR_SX, cursor: loose ? "grab" : "default", "&:active": { cursor: loose ? "grabbing" : "default" }, ...(over ? OVER_BAR_SX : null) }}
-      >
-        {over ? (
-          <IconButton aria-label="Back, and play on" onClick={() => desk.leave(key)} sx={{ width: 44, height: 44, color: "inherit" }}>
-            <KeyboardArrowDownRoundedIcon sx={{ fontSize: 30 }} />
-          </IconButton>
-        ) : (
-          <Icon color="primary" sx={{ fontSize: 18 }} />
-        )}
-        <Typography component="div" noWrap sx={{ minWidth: 0, fontSize: "0.9375rem", fontWeight: 600, lineHeight: 1.4, ...(over ? { flex: "1 1 0", textAlign: "center", fontSize: "0.875rem" } : null) }}>
-          {title || app.title}
-        </Typography>
-        <Box sx={{ ml: "auto", display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 1, minWidth: over ? 44 : 0 }}>
-          {headerActions}
-          {desk.phone ? null : (
-            <Box className="window-buttons" sx={{ display: "flex", alignItems: "center", gap: "2px", flex: "0 0 auto" }}>
-              <WindowButton label="Minimize" icon={RemoveRoundedIcon} onClick={() => desk.minimize(key)} />
-              <WindowButton
-                label={maximized ? "Restore" : "Maximize"}
-                icon={maximized ? FilterNoneRoundedIcon : CropSquareRoundedIcon}
-                iconSize={maximized ? 13 : 15}
-                onClick={() => desk.toggleMaximized(key)}
-              />
-              <WindowButton label="Close" icon={CloseRoundedIcon} hover="error.main" onClick={onClose || (() => desk.close(key))} />
-            </Box>
+      {bar ? (
+        <Box
+          className="window-titlebar"
+          onDoubleClick={(event) => {
+            if (desk.phone || event.target.closest(TITLE_BAR_CONTROLS)) return;
+            event.preventDefault();
+            desk.toggleMaximized(key);
+          }}
+          sx={{ ...TITLE_BAR_SX, cursor: loose ? "grab" : "default", "&:active": { cursor: loose ? "grabbing" : "default" }, ...(over ? OVER_BAR_SX : null) }}
+        >
+          {over ? (
+            <IconButton aria-label="Back, and play on" onClick={() => desk.leave(key)} sx={{ width: 44, height: 44, color: "inherit" }}>
+              <KeyboardArrowDownRoundedIcon sx={{ fontSize: 30 }} />
+            </IconButton>
+          ) : desk.phone ? null : (
+            <Icon color="primary" sx={{ fontSize: 18 }} />
           )}
+          {label ? (
+            <Typography component="div" noWrap sx={{ minWidth: 0, fontSize: "0.9375rem", fontWeight: 600, lineHeight: 1.4, ...(over ? { flex: "1 1 0", textAlign: "center", fontSize: "0.875rem" } : null) }}>
+              {label}
+            </Typography>
+          ) : null}
+          <Box sx={{ ml: "auto", display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 1, minWidth: over ? 44 : 0 }}>
+            {note && !desk.phone ? (
+              <Typography component="span" sx={{ fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}>
+                {note}
+              </Typography>
+            ) : null}
+            {headerActions}
+            {desk.phone ? null : (
+              <Box className="window-buttons" sx={{ display: "flex", alignItems: "center", gap: "2px", flex: "0 0 auto" }}>
+                <WindowButton label="Minimize" icon={RemoveRoundedIcon} onClick={() => desk.minimize(key)} />
+                <WindowButton
+                  label={maximized ? "Restore" : "Maximize"}
+                  icon={maximized ? FilterNoneRoundedIcon : CropSquareRoundedIcon}
+                  iconSize={maximized ? 13 : 15}
+                  onClick={() => desk.toggleMaximized(key)}
+                />
+                <WindowButton label="Close" icon={CloseRoundedIcon} hover="error.main" onClick={onClose || (() => desk.close(key))} />
+              </Box>
+            )}
+          </Box>
         </Box>
-      </Box>
+      ) : null}
       <Box
         sx={{
           flex: "1 1 auto",

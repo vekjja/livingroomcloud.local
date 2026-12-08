@@ -27,8 +27,7 @@ echo "Building Living Room Cloud $version, for the system of $system, for: $*"
 rm -rf "$out"
 mkdir -p "$stage"
 
-# Warnings stay warnings. Create React App fails a build on them when CI is set.
-CI=false REACT_APP_VERSION="$version" pnpm build
+VITE_VERSION="$version" pnpm build
 cp -R "$root/build" "$stage/dashboard"
 
 for arch in "$@"; do

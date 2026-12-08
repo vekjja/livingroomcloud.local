@@ -1406,7 +1406,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     <>
       <Module
         module={module}
-        title={desk.phone ? (remote ? "On the TV" : current ? " " : "Player") : ""}
+        title={desk.phone && remote ? "On the TV" : ""}
         online={deviceOnline || isPlaying}
         playback={(tvMode ? tvPaused : isPlaying && isPaused) ? "paused" : tvMode || isPlaying ? "playing" : undefined}
       >

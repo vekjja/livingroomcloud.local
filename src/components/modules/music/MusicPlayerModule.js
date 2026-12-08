@@ -233,7 +233,7 @@ export default function MusicPlayerModule({ module, deviceOnline }) {
     <>
       <Module
         module={module}
-        title={phone ? (onTv ? "On the TV" : song ? from : "Player") : ""}
+        title={phone ? (onTv ? "On the TV" : song ? from : "") : ""}
         online={deviceOnline || player.on}
         playback={now.on ? (now.moving ? "playing" : "paused") : undefined}
         headerActions={phone && song && !onTv ? queueButton : null}
