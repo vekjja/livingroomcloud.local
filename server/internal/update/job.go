@@ -41,6 +41,9 @@ const (
 	// quietFor is how long a job may be quiet before systemd is asked
 	// whether it is still there.
 	quietFor = 20 * time.Second
+	// grain is more than the clock that Linux stamps files with lags behind.
+	// A file written right after a moment can carry a time from before it.
+	grain = 100 * time.Millisecond
 )
 
 func systemctl(ctx context.Context, args ...string) (string, error) {
@@ -76,7 +79,7 @@ func (j *job) report() (text string, at time.Time, starting bool) {
 			at = info.ModTime()
 		}
 	}
-	if !started.IsZero() && time.Since(started) < startsWithin && (len(b) == 0 || at.Before(started)) {
+	if !started.IsZero() && time.Since(started) < startsWithin && (len(b) == 0 || at.Before(started.Add(-grain))) {
 		return "", at, true
 	}
 	return string(b), at, false

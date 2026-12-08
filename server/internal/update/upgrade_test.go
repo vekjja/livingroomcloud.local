@@ -199,6 +199,30 @@ func TestAFailedUpgradeIsTriedAgain(t *testing.T) {
 	}
 }
 
+// Linux stamps a file with a clock that is a few milliseconds behind, so what a
+// quick helper wrote can look older than the moment it was started.
+func TestAQuickHelperIsNotTakenForTheLastRun(t *testing.T) {
+	d := newDevice(t, "0.16.0", "0.17.0")
+	stamp := func(text string, lag time.Duration) {
+		d.write(t, d.StatusFile, text)
+		at := time.Now().Add(-lag)
+		if err := os.Chtimes(d.StatusFile, at, at); err != nil {
+			t.Error(err)
+		}
+	}
+	stamp("phase:installing\nerror:a: an old reason\ndone:2\n", time.Second)
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st := d.Status(); !st.Running || st.Error != "" {
+		t.Fatalf("status before the helper has said anything = %+v", st)
+	}
+	stamp("phase:downloading\nerror:a new reason\ndone:1\n", 10*time.Millisecond)
+	if st := d.Status(); st.Running || st.Error != "A new reason." {
+		t.Fatalf("status of a helper that was done at once = %+v", st)
+	}
+}
+
 // A failure that somebody has put right with "pnpm provision" is history.
 func TestAFailureIsForgottenOnceTheSystemIsUpToDate(t *testing.T) {
 	d := newDevice(t, "0.16.0", "0.17.0")
