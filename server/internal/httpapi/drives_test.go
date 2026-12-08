@@ -112,6 +112,49 @@ func TestPickingADriveForDownloadsAndVideos(t *testing.T) {
 	}
 }
 
+func TestMusicGoesWhereDownloadsGoUntilItHasItsOwnPlace(t *testing.T) {
+	s, base := testServer(t)
+	mount, unplug := plugIn(t, s)
+	onDrive := filepath.Join(mount, driveFolder, driveMusic)
+	pick := func(storage string) {
+		t.Helper()
+		if res, reply := send(t, http.MethodPut, base+"/api/config", "", `{"storage":`+storage+`}`); res.StatusCode != http.StatusOK {
+			t.Fatalf("picking %s: %d %v", storage, res.StatusCode, reply)
+		}
+	}
+	goesTo := func(want string) {
+		t.Helper()
+		if got, err := s.downloadDir("/Music"); err != nil || got != want {
+			t.Fatalf("music goes to %q, %v, want %q", got, err, want)
+		}
+	}
+
+	goesTo(s.Music.Root())
+	pick(`{"downloads":"` + mount + `"}`)
+	goesTo(onDrive)
+	if dirs := s.driveMusicDirs(); len(dirs) != 1 || dirs[0] != onDrive {
+		t.Fatalf("the music library looks in %v", dirs)
+	}
+	// A place of its own stays when the downloads move, and the other way
+	// around.
+	pick(`{"music":""}`)
+	goesTo(s.Music.Root())
+	pick(`{"downloads":"","music":"` + mount + `"}`)
+	goesTo(onDrive)
+	pick(`{"downloads":"` + mount + `"}`)
+	pick(`{"downloads":""}`)
+	goesTo(onDrive)
+	if dir, err := s.downloadDir("/Videos"); err != nil || dir != s.Videos.Root {
+		t.Fatalf("videos go to %q, %v", dir, err)
+	}
+	// With the drive away it is the device again.
+	unplug()
+	goesTo(s.Music.Root())
+	if dirs := s.driveMusicDirs(); len(dirs) != 0 {
+		t.Fatalf("with the drive away the music library looks in %v", dirs)
+	}
+}
+
 func TestAReadOnlyDriveCannotBePicked(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can write anywhere")

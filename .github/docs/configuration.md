@@ -24,6 +24,7 @@ use another file. Every setting is optional.
 | `database` | the local `livingroomcloud` database | PostgreSQL connection string for the library catalog. |
 | `omdbKey` | none | OMDb API key for posters and descriptions. |
 | `musicLookup` | `true` | Ask the iTunes Search API for the albums and covers that songs do not say themselves. `false` keeps the names of your music on the device. |
+| `suggestions` | `true` | Ask Wikipedia, TVmaze, and Deezer what is like the things you watch and play. `false` keeps those names on the device. See [Suggestions](suggestions.md). |
 | `qbitUrl`, `qbitUser`, `qbitPassword` | none | Where qBittorrent's WebUI is and how to sign in. |
 | `updateRepo` | `vekjja/livingroomcloud.local` | GitHub repository releases come from, as `owner/name`. Provisioning sets it from `update_repo` in [`group_vars/all.yml`](../../ansible/playbooks/group_vars/all.yml), which [system upgrades](updates.md#system-upgrades) use as well. |
 | `updateToken` | none | GitHub token with read access. Needed only for a private repository. System upgrades need a public one. |

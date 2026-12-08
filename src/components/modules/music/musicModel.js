@@ -3,7 +3,8 @@
 
 import { compareNames, compareTitles } from "../../../utils/format";
 
-const UNKNOWN = "Unknown artist";
+/** Who a song is by that does not say. */
+export const UNKNOWN = "Unknown artist";
 const VARIOUS = /^various( artists)?$/i;
 
 const folderOf = (path) => path.slice(0, path.lastIndexOf("/"));
@@ -172,6 +173,48 @@ export function jumpBackIn(library, recent, most) {
 
 /** The albums that arrived last, the latest first. */
 export const lastAdded = (library, most) => [...library.albums].sort((a, b) => b.added - a.added).slice(0, most);
+
+const inOrder = (albums) => [...albums].sort((a, b) => a.year - b.year || compareTitles(a.title, b.title));
+
+const listOf = (item, songs = item.songs) => ({ songs, source: { kind: item.kind, key: item.key, label: item.title || item.name } });
+
+/**
+ * whatFollows is the list to go on with when the last song of one is over:
+ * after an album the artist's next one, after the last of those the next
+ * artist, and after a playlist the next playlist. It goes round at the end of
+ * the library, so that music only stops when it is stopped.
+ * @param {Object} library - What readSongs made.
+ * @param {Object} kept - What readKept made.
+ * @param {{kind: string, key: string}} source - What was played.
+ * @param {Object} [last] - The song it ended with.
+ * @returns {{songs: Object[], source: Object}|null}
+ */
+export function whatFollows(library, kept, source, last) {
+  const after = (list, item) => list[(list.indexOf(item) + 1) % list.length];
+  const nextArtist = (artist) => {
+    const next = after(library.artists, artist);
+    if (!next) return null;
+    const [first] = inOrder(next.albums);
+    return first ? listOf(first) : listOf(next);
+  };
+  if (source?.kind === "songs") return library.songs.length ? { songs: library.songs, source } : null;
+  if (source?.kind === "artist") {
+    const next = after(library.artists, library.byArtist.get(source.key));
+    return next ? listOf(next) : null;
+  }
+  if (source?.kind === "playlist") {
+    const lists = kept.playlists.filter((list) => list.songs.length);
+    const next = after(lists, lists.find((list) => list.key === source.key));
+    if (next && next.key !== source.key) return listOf(next);
+  }
+  // An album, or a song that was found some other way: on from its album.
+  const album = (source?.kind === "album" && library.byAlbum.get(source.key)) || library.byAlbum.get(last?.albumKey);
+  const artist = library.byArtist.get(String(album?.by || last?.by || "").toLowerCase());
+  if (!artist) return album ? listOf(after(library.albums, album)) : library.artists.length ? nextArtist() : null;
+  const albums = inOrder(artist.albums);
+  const next = album && albums[albums.indexOf(album) + 1];
+  return next && albums.includes(album) ? listOf(next) : nextArtist(artist);
+}
 
 /** searchMusic finds what has every word of the query in it. */
 export function searchMusic(library, kept, query) {

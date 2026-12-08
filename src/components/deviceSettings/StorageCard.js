@@ -10,9 +10,10 @@
 
 import React, { useState } from "react";
 import { MenuItem, Select } from "@mui/material";
-import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
+import LibraryMusicRoundedIcon from "@mui/icons-material/LibraryMusicRounded";
 import SdCardRoundedIcon from "@mui/icons-material/SdCardRounded";
 import UsbRoundedIcon from "@mui/icons-material/UsbRounded";
+import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
 import { SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
 import { fetchDrives } from "../../utils/drives";
 import { bytesToHumanReadable } from "../../utils/format";
@@ -103,14 +104,16 @@ export default function StorageCard({ config, onSave }) {
 
   const drives = state?.drives || [];
   const downloads = state?.downloads ?? config?.storage?.downloads ?? "";
-  const videos = state?.videos ?? config?.storage?.videos ?? "";
+  // Music goes where videos go until it is given a place of its own.
+  const music = state?.music ?? config?.storage?.music ?? downloads;
   const plugged = (mount) => drives.some((drive) => drive.mount === mount);
   const power = powerNote(state?.power);
 
   const choose = async (key, mount) => {
     setSaving(true);
     try {
-      await onSave({ storage: { downloads, videos, [key]: mount } });
+      // Only what was picked is sent. The device keeps the rest as it is.
+      await onSave({ storage: { [key]: mount } });
       await refresh().catch(() => {});
     } finally {
       setSaving(false);
@@ -141,18 +144,27 @@ export default function StorageCard({ config, onSave }) {
 
       <SettingsSection title="Where things go" description="Pick a drive and new things go there. What's already saved stays put.">
         <PlaceRow
-          icon={<DownloadRoundedIcon />}
-          label="Downloads"
-          detail={`Where new video downloads land, and where they stay.${away(downloads, "they land")}`}
+          icon={<VideoLibraryRoundedIcon />}
+          label="Videos"
+          detail={`Where new movies and shows land, and where they stay.${away(downloads, "they land")}`}
           value={downloads}
           drives={drives}
           disabled={saving || !state}
           onChange={(mount) => choose("downloads", mount)}
         />
+        <PlaceRow
+          icon={<LibraryMusicRoundedIcon />}
+          label="Music"
+          detail={`Where new songs and albums land, and where they stay.${away(music, "they land")}`}
+          value={music}
+          drives={drives}
+          disabled={saving || !state}
+          onChange={(mount) => choose("music", mount)}
+        />
         <SettingsNote>
-          Videos stay in the folder they were downloaded to, and show up in your library from there. On a drive,
-          everything lives in a “Living Room Cloud” folder, and the rest of the drive is left alone. Its videos join
-          the library whenever it's plugged in.
+          Everything stays in the folder it was downloaded to, and shows up in your libraries from there. On a drive, it
+          all lives in a “Living Room Cloud” folder, and the rest of the drive is left alone. What's on a drive joins
+          your libraries whenever it's plugged in.
         </SettingsNote>
       </SettingsSection>
     </>

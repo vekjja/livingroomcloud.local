@@ -26,19 +26,14 @@ double click on the title bar also maximizes it and puts it back. Windows
 stay where they were put, at the size they were given, in that browser.
 
 Minimizing a player keeps it playing. Closing the video player stops it.
-Music carries on when its window is closed or minimized: a small player is
-docked at the bottom of the dashboard until the window is back, with the song,
-previous, play, next, **Play on the TV**, and a cross that stops the music.
-
-One of the two plays at a time in a browser: starting a video stops the
-music, and starting a song pauses the video.
+Music carries on when its window is closed too.
 
 ## On a phone
 
 One app fills the screen. The bar along the bottom has four apps, to start
 with **Library**, **Player**, **Music**, and **Files**, and **More** for the
-rest. A player keeps playing when another app is opened, and its tab shows
-that it is. There are no windows to arrange.
+rest. A player keeps playing when another app is opened, with its controls
+docked above the tabs. There are no windows to arrange.
 
 Pressing the tab of the app that is already showing takes it back to where it
 starts. In the library that is the shelves, from the top, with the search
@@ -48,18 +43,51 @@ cleared.
 them: the top row of the grid is the tab bar. A phone and a computer each keep
 their own order.
 
+## The players
+
+Videos, music, and [the TV](tv.md) have the same controls in the same places:
+the previous one, play, and the next one in the middle, the time line with how
+far it is and how long it is, and the volume and the screens beside them. A
+video has ten seconds back and forward. Music has shuffle and repeat.
+
+On a phone the controls are under the picture or the cover, with the name of
+what plays, which leads to its page in the library. When neither player is in
+view, because it was minimized or another app is open, the one that plays is
+docked at the bottom of the dashboard, with its name, play, next, and stop.
+Pressing the name brings the player back.
+
+One of them plays at a time in a browser: starting a video stops the music,
+and starting a song pauses the video. They share one volume, which the browser
+remembers. An iPhone sets the volume with its side buttons only, so there the
+players can just mute.
+
+The same keys work in both windows: Space or K plays and pauses, the arrows
+left and right skip ten seconds, N and P go to the next one and the one before,
+M mutes, and F fills the screen with a video. The arrows up and down change the
+volume. In the music window that is while its bar has the keyboard, as they
+scroll the library otherwise.
+
 ## Music
 
 **Music** shows the songs in the music folder as a library: albums with their
 covers, artists, playlists, and every song. A search finds all four. Pressing
 an album, an artist, or a playlist opens its page, and pressing a song plays
-the list it is in from that song.
+the list it is in from that song. The shuffle button beside the search plays
+all your music in random order, or an album, an artist or a playlist at random
+when one of those is being looked at.
+
+**Music does not stop at the end of a list.** After an album comes the
+artist's next one, by year, after the last of those the next artist, and after
+a playlist the next playlist. The queue says what comes then. Repeat plays the
+list, or the song, again instead.
 
 What a song is called, who it is by, and which album it is from are read from
 its tags, with the cover inside it. A song with no tags is named after its
 file and its folders: `Artist - Title.mp3`, `Artist/Album/01 Title.mp3`, or
 the long names of a download, such as `Artist - Album (1993) [FLAC]/Artist -
 Album - Disc 1 - Track 4 - Title.mp3`. The files themselves are never renamed.
+For an admin the menu of a song, an album, or an artist puts a wrong name
+right. That is kept beside the files, and the tags stay as they are.
 A song that is downloading joins the library when its own file is complete,
 so an album fills in song by song.
 A picture called `cover`, `folder`, or `front` in a folder is the cover of the
@@ -77,24 +105,33 @@ device so it is asked once. An album or artist that was found has an
 **Apple Music** button on its page. `musicLookup` in the
 [configuration](configuration.md) turns this off.
 
-The bar along the bottom is what is playing: shuffle, repeat, the place in
-the song, volume, and **Play on the TV**. On a phone the bar is small, and
+The bar along the bottom is what is playing. On a phone the bar is small, and
 pressing it opens the full view. The system's own controls work too: the
 lock screen, a headset's buttons, and a keyboard's media keys.
 
 - The heart on a song puts it in **Liked Songs**.
 - A song's menu has **Play next**, **Add to the queue**, and **Add to a
   playlist**. Albums, artists, and playlists have the same menu for all of
-  their songs.
+  their songs, on their cards and on their pages.
+- **New playlist** asks for a name and then for songs. **Add songs** on a
+  playlist's page adds more, and its songs are dragged into order by their
+  grips. The queue can be made into a playlist as well.
+- For an admin the same menu deletes a song, an album, or everything by an
+  artist, files and all. The folder goes too when nothing is left in it but
+  covers and what else came with the songs.
 - **Play on the TV** is on the bar, on the docked player, and in the menu of
   a song, an album, an artist, or a playlist, when a TV is plugged in.
   While the TV plays music, what is picked next plays there too, until the
   TV is stopped.
 - The queue button shows what plays next: first the songs that were asked
-  for, then the rest of the album or playlist.
+  for, then the rest of the album or playlist, and who is similar to the
+  artist that plays.
 
 Liked songs, playlists, and what was played last are kept on the device, one
 set for everybody who uses it. Deleting a playlist never deletes a song.
+
+Music can live on a [USB drive](usb-drives.md). What to play next is under
+[Suggestions](suggestions.md).
 
 ## Downloads and conversions
 

@@ -28,7 +28,11 @@ type Host struct {
 	OMDBKey   string `json:"omdbKey"`
 	// MusicLookup turns asking the iTunes Search API about music on or
 	// off. It is on when the file does not say.
-	MusicLookup  *bool  `json:"musicLookup"`
+	MusicLookup *bool `json:"musicLookup"`
+	// Suggestions turns asking Wikipedia, TVmaze and Deezer what is like
+	// the things that were watched and played on or off. It is on when the
+	// file does not say.
+	Suggestions  *bool  `json:"suggestions"`
 	QbitURL      string `json:"qbitUrl"`
 	QbitUser     string `json:"qbitUser"`
 	QbitPassword string `json:"qbitPassword"`

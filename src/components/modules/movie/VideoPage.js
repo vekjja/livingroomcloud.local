@@ -4,6 +4,7 @@ import { bytesToHumanReadable } from "../../../utils/format";
 import { inLine, shownRating } from "../../../utils/videoLibrary";
 import { CopyButton, labelSx } from "../../common/controls";
 import { MUTED } from "../../../theme/colors";
+import { MoreLikeThis } from "./SuggestionRows";
 import { BackButton, TitleHero } from "./TitlePage";
 import { dotted, episodeNumber, isEpisode, libraryTitle, lineLabel, posterArt, remainingLabel, runtimeLabel, stillArt, watchedShare } from "./libraryModel";
 import { useVideoTracks } from "./useVideoTracks";
@@ -71,9 +72,11 @@ function heading(file, onShow) {
  * @param {() => void} props.onBack
  * @param {(file: Object) => void} props.onPlay
  * @param {(file: Object) => void} props.onShow - Opens the show an episode is of.
+ * @param {Object} props.library - From groupLibrary.
+ * @param {(item: Object) => void} props.onOpen - Opens another movie or show.
  * @param {(file: Object) => void} [props.onEdit] - For an admin.
  */
-export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, onEdit }) {
+export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, library, onOpen, onEdit }) {
   const tracks = useVideoTracks(file.path);
   const share = watchedShare(file);
   const left = remainingLabel(file);
@@ -145,6 +148,12 @@ export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, onE
           </Box>
         ) : null}
       </Box>
+      {/* What is like an episode is like its show, whose page has it. */}
+      {isEpisode(file) ? null : (
+        <Box sx={{ mt: 3 }}>
+          <MoreLikeThis about={{ kind: "movie", title: libraryTitle(file), year: file.year || 0, imdb: file.imdbId || "" }} library={library} onOpen={onOpen} onPlay={onPlay} />
+        </Box>
+      )}
     </>
   );
 }

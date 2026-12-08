@@ -153,8 +153,9 @@ type Item struct {
 	// Resume is the saved watch position in seconds. Nil means this response
 	// did not look it up, so the player asks on its own.
 	Resume *int `json:"resume,omitempty"`
-	// WatchedAt is when the resume point was last saved, in Unix
-	// milliseconds. Zero or absent means it has not been watched.
+	// WatchedAt is when it was last watched, in Unix milliseconds: when the
+	// resume point was saved, or the end was reached. Zero or absent means it
+	// has not been.
 	WatchedAt int64 `json:"watchedAt,omitempty"`
 	// Watched says the video was watched to its end at some time. It has no
 	// resume point then, unless it was started again since.

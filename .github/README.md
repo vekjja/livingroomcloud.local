@@ -43,10 +43,11 @@ screen, with tabs along the bottom.
 | | |
 | --- | --- |
 | 🎬 **Video library and player** | Your own video files become a library with posters, grouped into films and shows by season and episode. The player remembers where you stopped, switches audio tracks, and shows subtitles. [More](docs/videos.md) |
-| 🎵 **Music player** | Plays the MP3, FLAC, M4A, AAC, OGG, and WAV files in your music folder, with shuffle and repeat, while you use the rest of the dashboard. |
+| 🎵 **Music library and player** | Your MP3, FLAC, M4A, AAC, OGG, and WAV files as albums, artists, and playlists, with covers. It plays on from one album to the next while you use the rest of the dashboard. [More](docs/dashboard.md#music) |
+| ✨ **Suggestions** | What to watch and play next, from what you watched and played. [More](docs/suggestions.md) |
 | 📺 **Play on the TV** | Plug the Pi into a TV with an HDMI cable and send a film, an episode, or your music to it. Your phone is the remote. [More](docs/tv.md) |
 | 📁 **File browser** | Upload from the device in your hand, make folders, rename, and delete. |
-| 💽 **USB drives** | Drives are ready as soon as they are plugged in, and can hold your downloads and videos. [More](docs/usb-drives.md) |
+| 💽 **USB drives** | Drives are ready as soon as they are plugged in, and can hold your videos and your music. [More](docs/usb-drives.md) |
 | 🧲 **Torrent downloader** | Search for a torrent, pick which of its files you want, and save them to your library or any folder. Use it for files you have the right to download, such as Linux images and freely licensed media. |
 | 📶 **Wi-Fi setup** | Join a network from the dashboard, or let the Pi share its own access point where there is no router. [More](docs/install.md#wi-fi-at-startup) |
 | 📊 **System cards** | Processor, memory, network, and storage at a glance, a live log viewer, and the queue of video conversions. |

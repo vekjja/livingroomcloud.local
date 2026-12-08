@@ -10,119 +10,31 @@
  * comes back when that player is minimized, closed, or under a window.
  */
 
-import React, { useEffect, useRef, useState } from "react";
-import { Box, IconButton, Slider, Tooltip, Typography, useMediaQuery } from "@mui/material";
+import React, { useState } from "react";
+import { Box, useMediaQuery } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
-import AudiotrackRoundedIcon from "@mui/icons-material/AudiotrackRounded";
-import ClosedCaptionRoundedIcon from "@mui/icons-material/ClosedCaptionRounded";
 import ExpandLessRoundedIcon from "@mui/icons-material/ExpandLessRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
-import Forward10RoundedIcon from "@mui/icons-material/Forward10Rounded";
-import HdRoundedIcon from "@mui/icons-material/HdRounded";
-import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
-import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
-import RepeatOneRoundedIcon from "@mui/icons-material/RepeatOneRounded";
-import RepeatRoundedIcon from "@mui/icons-material/RepeatRounded";
-import Replay10RoundedIcon from "@mui/icons-material/Replay10Rounded";
-import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
 import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
-import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
-import VolumeDownRoundedIcon from "@mui/icons-material/VolumeDownRounded";
-import VolumeOffRoundedIcon from "@mui/icons-material/VolumeOffRounded";
-import VolumeUpRoundedIcon from "@mui/icons-material/VolumeUpRounded";
-import { Scrubber, formatClock } from "../modules/movie/PlayerControls";
 import { ArtTile } from "../modules/music/musicUi";
+import MiniPlayer, { PlayedLine, PlayerDock } from "../player/MiniPlayer";
+import { PlayButton, PlayerButton } from "../player/PlayerControls";
 import { tvPress, useTvHosted, useTvStatus } from "../../utils/tv";
-import { useTvControls } from "./useTvControls";
 import { useTvMedia } from "./tvMedia";
-import { useTvMenus } from "./TvMenus";
-import { MUTED } from "../../theme/colors";
-
-const REPEAT_NEXT = { off: "all", all: "one", one: "off" };
-const REPEAT_LABEL = { off: "Repeat is off", all: "Repeating all songs", one: "Repeating this song" };
-
-function RemoteButton({ label, onClick, disabled, active, large, children }) {
-  return (
-    <Tooltip title={label} disableTouchListener>
-      <span>
-        <IconButton
-          aria-label={label}
-          onClick={onClick}
-          disabled={disabled}
-          sx={{
-            width: large ? 44 : 38,
-            height: large ? 44 : 38,
-            flex: "0 0 auto",
-            color: large ? "#000" : active ? "primary.main" : "rgba(255,255,255,0.85)",
-            bgcolor: large ? "primary.main" : "transparent",
-            "&:hover": { bgcolor: large ? "primary.light" : "rgba(255,255,255,0.1)" },
-            "&.Mui-disabled": {
-              color: large ? "rgba(0,0,0,0.4)" : "rgba(255,255,255,0.25)",
-              bgcolor: large ? "rgba(255,255,255,0.2)" : "transparent",
-            },
-            "& svg": { fontSize: large ? 28 : 22 },
-          }}
-        >
-          {children}
-        </IconButton>
-      </span>
-    </Tooltip>
-  );
-}
+import { useTvPlayer } from "./useTvPlayer";
 
 export default function TvRemote() {
   const status = useTvStatus();
   const shown = useTvMedia(status);
   const hosted = useTvHosted();
-  const theme = useTheme();
-  const phone = useMediaQuery(theme.breakpoints.down("sm"));
-  const sectionRef = useRef(null);
-
-  const visible = Boolean(shown) && !hosted[status.kind === "music" ? "music" : "video"];
-
-  // The dashboard and the windows leave room at the bottom for the remote,
-  // so what is under it can be scrolled clear. This tells them how tall it is.
-  useEffect(() => {
-    const root = document.documentElement;
-    const node = sectionRef.current;
-    if (!visible || !node) return undefined;
-    const measure = () => root.style.setProperty("--tv-remote-height", `${Math.ceil(node.getBoundingClientRect().height)}px`);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-      root.style.removeProperty("--tv-remote-height");
-    };
-  }, [visible]);
-
-  if (!visible) return null;
-
+  const phone = useMediaQuery(useTheme().breakpoints.down("sm"));
+  if (!shown || hosted[status.kind === "music" ? "music" : "video"]) return null;
   return (
-    <Box
-      component="section"
-      aria-label="TV remote"
-      ref={sectionRef}
-      sx={{
-        position: "fixed",
-        left: 0,
-        right: 0,
-        // On a phone the tabs are along the bottom, and this sits on them.
-        bottom: "var(--app-tabbar-height, 0px)",
-        // Above the windows and a dialog (1300), below a message (1400).
-        zIndex: 1350,
-        boxSizing: "border-box",
-        // Only the remote itself takes clicks. Around it, what is under it does.
-        pointerEvents: "none",
-        px: phone ? 0 : 2,
-        pb: phone ? 0 : "calc(12px + env(safe-area-inset-bottom, 0px))",
-        containerType: "inline-size",
-      }}
-    >
-      <RemoteCard status={status} shown={shown} phone={phone} />
-    </Box>
+    <PlayerDock label="TV remote" phone={phone}>
+      <RemoteCard status={status} shown={shown} look={phone ? "phone" : "docked"} />
+    </PlayerDock>
   );
 }
 
@@ -136,207 +48,106 @@ export function TvNowPlaying() {
   if (!shown) return null;
   return (
     <Box sx={{ containerType: "inline-size", flex: "0 0 auto" }}>
-      <RemoteCard status={status} shown={shown} embedded />
+      <RemoteCard status={status} shown={shown} look="embedded" />
     </Box>
   );
 }
 
-function RemoteCard({ status, shown, embedded = false, phone = false }) {
-  const [expanded, setExpanded] = useState(false);
-  const open = embedded || expanded;
-  const choose = useTvMenus(status);
-  const controls = useTvControls(status);
+function Picture({ shown, music }) {
+  if (shown.art) {
+    return (
+      <Box
+        component="img"
+        alt=""
+        src={shown.art}
+        sx={{ width: music ? 44 : 34, height: music ? 44 : 48, objectFit: "cover", borderRadius: music ? "6px" : 1, flex: "0 0 auto", bgcolor: "#000" }}
+      />
+    );
+  }
+  if (shown.info) return <ArtTile info={shown.info} size={44} />;
+  return (
+    <Box
+      sx={{
+        width: 44,
+        height: 44,
+        flex: "0 0 auto",
+        borderRadius: 1.25,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        bgcolor: "rgba(255,255,255,0.08)",
+        color: "primary.main",
+      }}
+    >
+      <TvRoundedIcon />
+    </Box>
+  );
+}
 
-  const { duration, position, seekable, volume, seekTo, changeVolume } = controls;
-  const quiet = status.muted || volume === 0;
-  const VolumeIcon = quiet ? VolumeOffRoundedIcon : volume < 0.5 ? VolumeDownRoundedIcon : VolumeUpRoundedIcon;
-  const several = status.count > 1;
+function RemoteCard({ status, shown, look }) {
+  const [expanded, setExpanded] = useState(false);
+  const embedded = look === "embedded";
+  const open = embedded || expanded;
+  const tv = useTvPlayer(status);
   const music = status.kind === "music";
+  const several = status.count > 1;
+  const phone = look === "phone";
 
   return (
     <>
-      <Box
-        sx={{
-          position: "relative",
-          overflow: "hidden",
-          pointerEvents: "auto",
-          ...(embedded
-            ? {
-                flex: "0 0 auto",
-                borderRadius: 2,
-                bgcolor: "rgba(255,255,255,0.035)",
-                border: "1px solid rgba(255,255,255,0.06)",
-              }
-            : phone
-            ? {
-                // Edge to edge along the bottom of a phone.
-                borderRadius: "16px 16px 0 0",
-                bgcolor: "rgba(28, 30, 32, 0.98)",
-                borderTop: "1px solid rgba(255,255,255,0.1)",
-                boxShadow: "0 -6px 30px rgba(0,0,0,0.5)",
-              }
-            : {
-                maxWidth: 760,
-                mx: "auto",
-                borderRadius: 3,
-                bgcolor: "rgba(28, 30, 32, 0.96)",
-                border: "1px solid rgba(255,255,255,0.1)",
-                boxShadow: "0 8px 40px rgba(0,0,0,0.6)",
-              }),
-        }}
-      >
-        {/* A line along the top edge shows how far in the TV is. */}
-        {!open ? (
-          <Box sx={{ position: "absolute", top: 0, left: 0, right: 0, height: 3, bgcolor: "rgba(255,255,255,0.12)" }}>
-            <Box style={{ width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%` }} sx={{ height: "100%", bgcolor: "primary.main" }} />
-          </Box>
-        ) : null}
-
-        {open ? (
-          <Box sx={{ px: 2, pt: 1.5 }}>
-            <Scrubber
-              value={position}
-              duration={duration}
-              disabled={!seekable}
-              onScrub={controls.scrubTo}
-              onCommit={seekTo}
-            />
-            <Box sx={{ display: "flex", justifyContent: "space-between", mt: -0.25, fontSize: "0.75rem", color: MUTED, fontVariantNumeric: "tabular-nums" }}>
-              <span>{formatClock(position)}</span>
-              <span>{formatClock(duration)}</span>
-            </Box>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, mt: 0.5, flexWrap: "wrap" }}>
-              <RemoteButton label="Back 10 seconds" onClick={() => controls.skip(-1)} disabled={!seekable}>
-                <Replay10RoundedIcon />
-              </RemoteButton>
-              <RemoteButton label="Forward 10 seconds" onClick={() => controls.skip(1)} disabled={!seekable}>
-                <Forward10RoundedIcon />
-              </RemoteButton>
-              <RemoteButton label={status.muted ? "Unmute" : "Mute"} onClick={controls.toggleMute}>
-                <VolumeIcon />
-              </RemoteButton>
-              <Slider
-                size="small"
-                aria-label="TV volume"
-                min={0}
-                max={1}
-                step={0.01}
-                value={status.muted ? 0 : volume}
-                onChange={(_, value) => changeVolume(value)}
-                sx={{
-                  flex: "1 1 80px",
-                  minWidth: 60,
-                  maxWidth: 180,
-                  mx: 1,
-                  color: "#fff",
-                  "& .MuiSlider-rail": { opacity: 0.3 },
-                  "& .MuiSlider-thumb": { width: 12, height: 12 },
-                }}
-              />
-              <Box sx={{ flex: "1 1 auto" }} />
-              {music ? (
-                <>
-                  <RemoteButton
-                    label={status.shuffle ? "Shuffle is on" : "Shuffle"}
-                    active={status.shuffle}
-                    disabled={!several}
-                    onClick={() => tvPress("shuffle", !status.shuffle)}
-                  >
-                    <ShuffleRoundedIcon />
-                  </RemoteButton>
-                  <RemoteButton
-                    label={REPEAT_LABEL[status.repeat] || REPEAT_LABEL.off}
-                    active={status.repeat !== "off"}
-                    onClick={() => tvPress("repeat", REPEAT_NEXT[status.repeat] || "all")}
-                  >
-                    {status.repeat === "one" ? <RepeatOneRoundedIcon /> : <RepeatRoundedIcon />}
-                  </RemoteButton>
-                </>
-              ) : null}
-              {choose.audio ? (
-                <RemoteButton label="Audio" {...choose.audio}>
-                  <AudiotrackRoundedIcon />
-                </RemoteButton>
-              ) : null}
-              {choose.subtitle ? (
-                <RemoteButton label="Subtitles" {...choose.subtitle}>
-                  <ClosedCaptionRoundedIcon />
-                </RemoteButton>
-              ) : null}
-              {choose.resolution && !music ? (
-                <RemoteButton {...choose.resolution}>
-                  <HdRoundedIcon />
-                </RemoteButton>
-              ) : null}
+      <MiniPlayer
+        look={look}
+        line={open ? null : <PlayedLine share={tv.share} />}
+        art={<Picture shown={shown} music={music} />}
+        title={shown.title}
+        subtitle={
+          <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+            <TvRoundedIcon sx={{ fontSize: 14, color: "primary.main" }} />
+            <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+              {["On the TV", shown.detail].filter(Boolean).join(" · ")}
             </Box>
           </Box>
-        ) : null}
-
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, px: 1.25, py: 1 }}>
-          {shown.art ? (
-            <Box
-              component="img"
-              alt=""
-              src={shown.art}
-              sx={{ width: 34, height: 48, objectFit: "cover", borderRadius: 1, flex: "0 0 auto", bgcolor: "#000" }}
-            />
-          ) : shown.info ? (
-            <ArtTile info={shown.info} size={44} />
-          ) : (
-            <Box
-              sx={{
-                width: 44,
-                height: 44,
-                flex: "0 0 auto",
-                borderRadius: 1.25,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                bgcolor: "rgba(255,255,255,0.08)",
-                color: "primary.main",
-              }}
-            >
-              <TvRoundedIcon />
-            </Box>
-          )}
-          <Box sx={{ minWidth: 0, flex: "1 1 auto", ml: 0.75 }}>
-            <Typography noWrap sx={{ fontSize: "0.9375rem", fontWeight: 700, lineHeight: 1.3 }}>
-              {shown.title}
-            </Typography>
-            <Typography noWrap sx={{ fontSize: "0.75rem", color: MUTED, display: "flex", alignItems: "center", gap: 0.5 }}>
-              <TvRoundedIcon sx={{ fontSize: 14, color: "primary.main" }} />
-              <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                {["On the TV", shown.detail].filter(Boolean).join(" · ")}
+        }
+        above={
+          open ? (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1, px: 2, pt: 1.5 }}>
+              {tv.timeline({ under: true })}
+              {tv.transport({ large: true })}
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                {tv.volume}
+                <Box sx={{ display: "flex" }}>
+                  {tv.audio}
+                  {tv.subtitles}
+                  {tv.resolution}
+                </Box>
               </Box>
-            </Typography>
-          </Box>
-          {several ? (
-            <Box sx={{ display: "flex", "@container (max-width: 420px)": { display: open ? "flex" : "none" } }}>
-              <RemoteButton label="Previous" onClick={() => tvPress("previous")}>
-                <SkipPreviousRoundedIcon />
-              </RemoteButton>
             </Box>
-          ) : null}
-          <RemoteButton large label={status.paused ? "Play" : "Pause"} onClick={() => tvPress("toggle")} disabled={status.loading}>
-            {status.paused ? <PlayArrowRoundedIcon /> : <PauseRoundedIcon />}
-          </RemoteButton>
-          {several ? (
-            <RemoteButton label="Next" onClick={() => tvPress("next")}>
-              <SkipNextRoundedIcon />
-            </RemoteButton>
-          ) : null}
-          <RemoteButton label="Stop the TV" onClick={() => tvPress("stop")}>
-            <StopRoundedIcon />
-          </RemoteButton>
-          {embedded ? null : (
-            <RemoteButton label={open ? "Fewer controls" : "More controls"} onClick={() => setExpanded((on) => !on)}>
-              {open ? <ExpandMoreRoundedIcon /> : <ExpandLessRoundedIcon />}
-            </RemoteButton>
-          )}
-        </Box>
-      </Box>
-
-      {choose.menus}
+          ) : null
+        }
+      >
+        {open ? null : (
+          <>
+            {several && !phone ? (
+              <PlayerButton label="Previous" size={38} onClick={() => tvPress("previous")}>
+                <SkipPreviousRoundedIcon />
+              </PlayerButton>
+            ) : null}
+            <PlayButton playing={!status.paused} onClick={() => tvPress("toggle")} disabled={status.loading} />
+            {several ? (
+              <PlayerButton label="Next" size={38} onClick={() => tvPress("next")}>
+                <SkipNextRoundedIcon />
+              </PlayerButton>
+            ) : null}
+          </>
+        )}
+        {tv.stop}
+        {embedded ? null : (
+          <PlayerButton label={open ? "Fewer controls" : "More controls"} onClick={() => setExpanded((on) => !on)}>
+            {open ? <ExpandMoreRoundedIcon /> : <ExpandLessRoundedIcon />}
+          </PlayerButton>
+        )}
+      </MiniPlayer>
+      {tv.menus}
     </>
   );
 }

@@ -28,6 +28,7 @@ import (
 	"livingroom.cloud/server/internal/fsys"
 	"livingroom.cloud/server/internal/music"
 	"livingroom.cloud/server/internal/remote"
+	"livingroom.cloud/server/internal/suggest"
 	"livingroom.cloud/server/internal/system"
 	"livingroom.cloud/server/internal/terminal"
 	"livingroom.cloud/server/internal/torrents"
@@ -59,7 +60,10 @@ type Server struct {
 	Host   *system.Host
 	Videos *videos.Library
 	// Music is the catalog of the music folder, with its playlists.
-	Music    *music.Library
+	Music *music.Library
+	// Suggest finds what to watch and to play next. It is nil on a device
+	// that is set not to.
+	Suggest  *suggest.Finder
 	Torrents *torrents.Client
 	Updates  *update.Manager
 	// Remote keeps the connection that makes the dashboard reachable from
@@ -151,6 +155,11 @@ func New(layout Layout) (*Server, error) {
 		restart:   make(chan struct{}),
 	}
 	s.Music.Lookup = layout.MusicLookup
+	if layout.Suggestions {
+		s.Suggest = suggest.Open(filepath.Join(dataAbs, "suggestions.json"))
+		s.Suggest.Watched = s.watchedTitles
+		s.Suggest.Listened = s.Music.Listened
+	}
 	s.Updates = newUpdates(layout, dataAbs, dash, s.requestRestart)
 	s.Auth = auth.New(func() auth.Passwords {
 		required, admin, downloader, viewer := store.Auth()
@@ -178,6 +187,7 @@ func New(layout Layout) (*Server, error) {
 		// Download folders and video shelves on USB drives.
 		s.Videos.Drives = s.drivePlaces
 	}
+	s.Music.Drives = s.driveMusicDirs
 	s.TV = s.newTV(layout)
 	if s.Torrents != nil && s.Videos != nil {
 		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
@@ -309,6 +319,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stream", s.authed(s.stream))
 	mux.HandleFunc("GET /api/audio/info", s.authed(s.audioInfo))
 	s.musicRoutes(mux)
+	s.suggestRoutes(mux)
 	mux.HandleFunc("GET /api/videos", s.authed(s.listVideos))
 	mux.HandleFunc("GET /api/videos/stream", s.authed(s.streamVideo))
 	mux.HandleFunc("GET /api/videos/repackage", s.authed(s.repackageVideo))

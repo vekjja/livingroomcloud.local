@@ -10,6 +10,7 @@ import MoreVertIcon from "@mui/icons-material/MoreVert";
 import MovieOutlinedIcon from "@mui/icons-material/MovieOutlined";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
+import { DOWNLOAD } from "../../common/DownloadGlyph";
 import { plural } from "../../../utils/format";
 import { primeVideoPlay } from "./videoPlayRequest";
 import { inLine } from "../../../utils/videoLibrary";
@@ -157,6 +158,29 @@ export const librarySx = {
 
   "& .lib-row": { display: "flex", gap: 1.5, overflowX: "auto", scrollSnapType: "x mandatory", pb: 1, mx: -0.5, px: 0.5 },
   "& .lib-row > .lib-card": { flex: "0 0 auto", width: "clamp(200px, 30cqw, 320px)", scrollSnapAlign: "start" },
+  // More of them may still be found. A row that snaps would follow the card it
+  // started with, and hide the better ones that come before it.
+  "& .lib-row.lib-posters": { gap: 2, pt: 0.5, scrollSnapType: "none" },
+  "& .lib-row.lib-posters > .lib-card": { width: "clamp(104px, 16cqw, 148px)" },
+  // Why it is suggested.
+  "& .lib-note": { ...lines(2), mt: 0.25, px: 0.25, fontSize: "0.75rem", lineHeight: 1.4, color: "text.secondary" },
+  // It is not on the device. Its picture is a little darker, and says what a
+  // press does.
+  "& .lib-away": {
+    "& .lib-art > img": { filter: "brightness(0.82)" },
+    "& .lib-get": {
+      ...middle,
+      position: "absolute",
+      left: 8,
+      bottom: 8,
+      width: 30,
+      height: 30,
+      borderRadius: "50%",
+      bgcolor: "rgba(0, 0, 0, 0.72)",
+      color: "primary.main",
+      "& > svg": { width: 20, height: 20 },
+    },
+  },
   "& .lib-caption": {
     ...cover,
     display: "flex",
@@ -199,6 +223,8 @@ export const librarySx = {
   [NARROW]: {
     ...posters(104),
     "& .lib-row > .lib-card": { width: "clamp(200px, 72cqw, 320px)" },
+    "& .lib-row.lib-posters": { gap: 1.5 },
+    "& .lib-row.lib-posters > .lib-card": { width: "clamp(104px, 31cqw, 140px)" },
     // There it is under both, as wide as the row. Only the menu's button is
     // in the way above it.
     "& .lib-episode > .lib-press": { gridTemplate: '"art text" auto "plot plot" auto / auto minmax(0, 1fr)', columnGap: 1.25 },
@@ -215,8 +241,10 @@ export const librarySx = {
     "& .lib-card:hover .lib-spot.quiet": { bgcolor: "rgba(0, 0, 0, 0.3)" },
     "& .lib-card:hover .lib-go, & .lib-card:focus-within .lib-go": { opacity: 1 },
     "& .lib-go:hover": { transform: "scale(1.1)" },
-    "& .lib-grid .lib-menu": { opacity: 0, transition: "opacity 160ms ease" },
-    "& .lib-grid .lib-card:hover .lib-menu, & .lib-grid .lib-card:focus-within .lib-menu": { opacity: 1 },
+    "& .lib-grid .lib-menu, & .lib-posters .lib-menu": { opacity: 0, transition: "opacity 160ms ease" },
+    "& .lib-grid .lib-card:hover .lib-menu, & .lib-grid .lib-card:focus-within .lib-menu, & .lib-posters .lib-card:hover .lib-menu, & .lib-posters .lib-card:focus-within .lib-menu":
+      { opacity: 1 },
+    "& .lib-away:hover .lib-get": { bgcolor: "primary.main", color: "#000" },
   },
 };
 
@@ -232,7 +260,7 @@ export function Art({ src, poster, children }) {
   return (
     <span className={poster ? "lib-art poster" : "lib-art"}>
       {src && src !== failed ? (
-        <img src={src} alt="" loading="lazy" draggable={false} onError={() => setFailed(src)} />
+        <img src={src} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={() => setFailed(src)} />
       ) : (
         <MovieOutlinedIcon className="lib-none" />
       )}
@@ -294,9 +322,10 @@ function MenuButton({ label, onClick }) {
 
 /**
  * A show or a movie in the grid. Pressing it opens its page, and a movie has
- * a button that plays it. onOpen and onMenu are given `item`.
+ * a button that plays it. onOpen and onMenu are given `item`. `note` is a line
+ * in place of the year and the rest.
  */
-export const PosterCard = memo(function PosterCard({ item, onOpen, onPlay, onMenu }) {
+export const PosterCard = memo(function PosterCard({ item, note, onOpen, onPlay, onMenu }) {
   const { file, title, year } = item;
   return (
     <div className="lib-card">
@@ -306,13 +335,42 @@ export const PosterCard = memo(function PosterCard({ item, onOpen, onPlay, onMen
           {inLine(file) ? <span className="lib-at quiet">{file.status === "converting" ? "Converting" : "In line"}</span> : null}
         </Art>
         <span className="lib-title">{title}</span>
-        <span className="lib-detail">
-          {dotted(year, file ? runtimeLabel(file) : plural(item.seasons.length, "season"))}
-          <Rating value={item.rating} />
-        </span>
+        {note ? (
+          <span className="lib-note">{note}</span>
+        ) : (
+          <span className="lib-detail">
+            {dotted(year, file ? runtimeLabel(file) : plural(item.seasons.length, "season"))}
+            <Rating value={item.rating} />
+          </span>
+        )}
       </button>
       {file ? <PlayButton look="poster quiet" file={file} label={`Play ${title}`} onPlay={onPlay} /> : null}
       {onMenu ? <MenuButton label={`${title} actions`} onClick={(event) => onMenu(event, item)} /> : null}
+    </div>
+  );
+});
+
+/**
+ * A film, a show or a season that is suggested and not on the device.
+ * Pressing it looks for it, and the cross takes it away for good.
+ */
+export const FoundCard = memo(function FoundCard({ item, onFind, onDismiss }) {
+  const { title, year, season, because, about } = item;
+  const name = season ? `${title}, season ${season}` : title;
+  return (
+    <div className="lib-card lib-away">
+      <button type="button" className="lib-press" aria-label={`Look for ${name} to download`} title={about} onClick={() => onFind(item)}>
+        <Art poster src={item.art}>
+          <span className="lib-get">{DOWNLOAD}</span>
+        </Art>
+        <span className="lib-title">{title}</span>
+        <span className="lib-note">{season ? `Season ${season} is out` : because && onDismiss ? `Because you watched ${because}` : year || "Not here yet"}</span>
+      </button>
+      {onDismiss ? (
+        <button type="button" className="lib-menu" aria-label={`Don't suggest ${name}`} title="Not for me" onClick={() => onDismiss(item)}>
+          <CloseIcon />
+        </button>
+      ) : null}
     </div>
   );
 });

@@ -11,22 +11,14 @@
 
 import React from "react";
 import { Box, Typography } from "@mui/material";
-import AudiotrackRoundedIcon from "@mui/icons-material/AudiotrackRounded";
-import ClosedCaptionRoundedIcon from "@mui/icons-material/ClosedCaptionRounded";
-import Forward10RoundedIcon from "@mui/icons-material/Forward10Rounded";
-import HdRoundedIcon from "@mui/icons-material/HdRounded";
-import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
-import Replay10RoundedIcon from "@mui/icons-material/Replay10Rounded";
-import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
-import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
-import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import TvOffRoundedIcon from "@mui/icons-material/TvOffRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
-import { ControlButton, Scrubber, TimeLabel, VolumeControl } from "../modules/movie/PlayerControls";
+import { scrollbarSx } from "../common/controls";
+import { ControlBar, PlayButton, PlayerButton } from "../player/PlayerControls";
+import PlayerPanel from "../player/PlayerPanel";
 import { tvPress, useTvStatus } from "../../utils/tv";
-import { useTvControls } from "./useTvControls";
-import { useTvMenus } from "./TvMenus";
+import { useTvPlayer } from "./useTvPlayer";
 
 /**
  * @param {object} props
@@ -39,12 +31,13 @@ import { useTvMenus } from "./TvMenus";
  * @param {string} [props.art] the video's picture, shown behind the note
  * @param {() => void} props.onPlayHere bring the video back to this card
  * @param {boolean} [props.busy] a press is on its way to the TV
+ * @param {boolean} [props.stacked] on a phone, with the controls under the
+ *   picture and not over it
+ * @param {React.ReactNode} [props.children] below those controls
  */
-export default function TvStage({ idle, empty, title, subtitle, art, onPlay, onPlayHere, busy }) {
+export default function TvStage({ idle, empty, title, subtitle, art, onPlay, onPlayHere, busy, stacked, children }) {
   const status = useTvStatus();
-  const tv = useTvControls(status);
-  const choose = useTvMenus(status);
-  const several = status.count > 1;
+  const tv = useTvPlayer(status);
   const waiting = idle ? Boolean(busy) : Boolean(status.loading);
   // The big button in the middle offers Play.
   const offersPlay = idle ? !empty : Boolean(status.paused);
@@ -61,20 +54,24 @@ export default function TvStage({ idle, empty, title, subtitle, art, onPlay, onP
     else tvPress("toggle");
   };
 
-  return (
+  const here = (
+    <PlayerButton label="Watch here instead" onClick={onPlayHere} disabled={busy}>
+      <TvOffRoundedIcon />
+    </PlayerButton>
+  );
+  const play = <PlayButton onClick={onPlay} disabled={waiting} size={stacked ? 64 : 42} aria-label={empty ? "Open library" : "Play on the TV"} />;
+
+  // The picture's place, with what is on the TV written on it.
+  const screen = (
     <Box
-      aria-label="Playing on the TV"
-      onClick={keep}
-      onDoubleClick={keep}
       sx={{
-        position: "absolute",
-        inset: 0,
-        zIndex: 1,
+        position: "relative",
         display: "flex",
         flexDirection: "column",
         bgcolor: "#000",
         overflow: "hidden",
-        cursor: "default",
+        containerType: "size",
+        ...(stacked ? { flex: "0 0 auto", width: "100%", aspectRatio: "16 / 9", borderRadius: 1 } : { flex: "1 1 0", minHeight: 0 }),
       }}
     >
       {/* The video's own picture, whole and sharp. A soft copy of it fills
@@ -130,7 +127,7 @@ export default function TvStage({ idle, empty, title, subtitle, art, onPlay, onP
           cursor: waiting ? "default" : "pointer",
           userSelect: "none",
           textShadow: art ? "0 1px 6px rgba(0,0,0,0.8)" : "none",
-          "@container (max-height: 240px)": { "& .tv-badge": { display: "none" } },
+          "@container (max-height: 180px)": { "& .tv-badge": { display: "none" } },
           "@container (max-height: 170px)": { "& .tv-note": { display: "none" } },
           "@container (max-height: 130px)": { display: "none" },
         }}
@@ -159,104 +156,71 @@ export default function TvStage({ idle, empty, title, subtitle, art, onPlay, onP
         >
           {note}
         </Typography>
-        <Typography noWrap sx={{ maxWidth: "100%", color: "#fff", fontSize: "1.0625rem", fontWeight: 700, lineHeight: 1.3 }}>
-          {title}
-        </Typography>
-        {subtitle ? (
+        {/* Under the picture is the name already, when the controls are there. */}
+        {stacked ? null : (
+          <Typography noWrap sx={{ maxWidth: "100%", color: "#fff", fontSize: "1.0625rem", fontWeight: 700, lineHeight: 1.3 }}>
+            {title}
+          </Typography>
+        )}
+        {subtitle && !stacked ? (
           <Typography noWrap sx={{ maxWidth: "100%", color: "rgba(255,255,255,0.75)", fontSize: "0.8125rem" }}>
             {subtitle}
           </Typography>
         ) : null}
       </Box>
+    </Box>
+  );
 
-      <Box
-        sx={{
-          position: "relative",
-          flex: "0 0 auto",
-          boxSizing: "border-box",
-          display: "flex",
-          flexDirection: "column",
-          minWidth: 0,
-          px: 1.25,
-          pt: 1,
-          pb: 0.75,
-          background: "linear-gradient(transparent, rgba(0,0,0,0.7))",
-          "@container (max-width: 660px)": { "& .pc-volume-slider": { display: "none" } },
-          "@container (max-width: 540px)": { "& .pc-total": { display: "none" } },
-          "@container (max-width: 440px)": { "& .pc-skip, & .pc-mode": { display: "none" } },
-          "@container (max-width: 330px)": { "& .pc-prev, & .pc-next": { display: "none" } },
-          "@container (max-width: 270px)": { "& .pc-volume": { display: "none" } },
-          "@container (max-width: 220px)": { "& .pc-time": { display: "none" } },
-        }}
-      >
-        {idle ? (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, minWidth: 0 }}>
-            <ControlButton label={empty ? "Open library" : "Play on the TV"} hint={empty ? undefined : "Space"} onClick={onPlay} disabled={waiting}>
-              <PlayArrowRoundedIcon />
-            </ControlButton>
-            <Box sx={{ flex: "1 1 auto", minWidth: 0 }} />
-            {choose.resolution ? (
-              <ControlButton {...choose.resolution}>
-                <HdRoundedIcon />
-              </ControlButton>
-            ) : null}
-            <ControlButton label="Watch here instead" onClick={onPlayHere} disabled={busy}>
-              <TvOffRoundedIcon />
-            </ControlButton>
-          </Box>
-        ) : (
-          <>
-            <Scrubber value={tv.position} duration={tv.duration} disabled={!tv.seekable} onScrub={tv.scrubTo} onCommit={tv.seekTo} />
-            <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, minWidth: 0, overflow: "hidden" }}>
-              {several ? (
-                <ControlButton className="pc-prev" label="Previous" onClick={() => tvPress("previous")}>
-                  <SkipPreviousRoundedIcon />
-                </ControlButton>
-              ) : null}
-              <ControlButton label={status.paused ? "Play" : "Pause"} hint="Space" onClick={() => tvPress("toggle")} disabled={waiting}>
-                {status.paused ? <PlayArrowRoundedIcon /> : <PauseRoundedIcon />}
-              </ControlButton>
-              {several ? (
-                <ControlButton className="pc-next" label="Next" onClick={() => tvPress("next")}>
-                  <SkipNextRoundedIcon />
-                </ControlButton>
-              ) : null}
-              <ControlButton className="pc-skip" label="Back 10 seconds" hint="←" onClick={() => tv.skip(-1)} disabled={!tv.seekable}>
-                <Replay10RoundedIcon />
-              </ControlButton>
-              <ControlButton className="pc-skip" label="Forward 10 seconds" hint="→" onClick={() => tv.skip(1)} disabled={!tv.seekable}>
-                <Forward10RoundedIcon />
-              </ControlButton>
-              <VolumeControl volume={tv.volume} muted={Boolean(status.muted)} onVolume={tv.changeVolume} onToggleMute={tv.toggleMute} />
-              <TimeLabel value={tv.position} duration={tv.duration} />
-              <Box sx={{ flex: "1 1 auto", minWidth: 0 }} />
-              {choose.audio ? (
-                <ControlButton label="Audio" {...choose.audio}>
-                  <AudiotrackRoundedIcon />
-                </ControlButton>
-              ) : null}
-              {choose.subtitle ? (
-                <ControlButton label="Subtitles" {...choose.subtitle}>
-                  <ClosedCaptionRoundedIcon />
-                </ControlButton>
-              ) : null}
-              {choose.resolution ? (
-                <ControlButton className="pc-mode" {...choose.resolution}>
-                  <HdRoundedIcon />
-                </ControlButton>
-              ) : null}
-              <ControlButton label="Watch here instead" onClick={onPlayHere} disabled={busy}>
-                <TvOffRoundedIcon />
-              </ControlButton>
-              <ControlButton label="Stop the TV" onClick={() => tvPress("stop")}>
-                <StopRoundedIcon />
-              </ControlButton>
-            </Box>
-          </>
-        )}
+  const frame = { position: "absolute", inset: 0, zIndex: 1, display: "flex", flexDirection: "column", cursor: "default" };
+  if (stacked) {
+    return (
+      <Box aria-label="Playing on the TV" onClick={keep} onDoubleClick={keep} sx={{ ...frame, ...scrollbarSx, overflowY: "auto", overflowX: "hidden", gap: 2 }}>
+        {screen}
+        <Box sx={{ px: 0.5 }}>
+          <PlayerPanel
+            title={title}
+            subtitle={subtitle}
+            timeline={idle ? null : tv.timeline({ under: true })}
+            transport={idle ? <Box sx={{ display: "flex", justifyContent: "center" }}>{play}</Box> : tv.transport({ large: true })}
+            tools={
+              <>
+                {idle ? null : tv.volume}
+                {tv.audio}
+                {tv.subtitles}
+                {tv.resolution}
+                {here}
+                {idle ? null : tv.stop}
+              </>
+            }
+          />
+        </Box>
+        {children}
+        {tv.menus}
       </Box>
+    );
+  }
 
-      {choose.menus}
+  return (
+    <Box aria-label="Playing on the TV" onClick={keep} onDoubleClick={keep} sx={{ ...frame, bgcolor: "#000", overflow: "hidden" }}>
+      {screen}
+      <Box sx={{ flex: "0 0 auto", boxSizing: "border-box", minWidth: 0, px: 1.25, pt: 0.5, pb: 0.75 }}>
+        <ControlBar
+          timeline={idle ? null : tv.timeline()}
+          choices={
+            <>
+              {tv.resolution}
+              {tv.audio}
+              {tv.subtitles}
+            </>
+          }
+          transport={idle ? play : tv.transport()}
+        >
+          {idle ? null : tv.volume}
+          {here}
+          {idle ? null : tv.stop}
+        </ControlBar>
+      </Box>
+      {tv.menus}
     </Box>
   );
 }

@@ -1,9 +1,11 @@
 package music
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
+	"math"
 	"path/filepath"
 	"slices"
 	"time"
@@ -14,6 +16,7 @@ const (
 	mostSongs     = 10000
 	mostRecent    = 100
 	longestName   = 80
+	longestTag    = 200
 )
 
 // Playlist is a list of songs somebody put together, by their paths. A song
@@ -25,10 +28,11 @@ type Playlist struct {
 	Created int64    `json:"created"`
 }
 
-// Played is a song and when it was last started.
+// Played is a song, when it was last started, and how often it has been.
 type Played struct {
-	Path string `json:"path"`
-	At   int64  `json:"at"`
+	Path  string `json:"path"`
+	At    int64  `json:"at"`
+	Times int    `json:"times,omitempty"`
 }
 
 // Kept is what the household made of its music. It is one for everybody who
@@ -124,8 +128,14 @@ func (l *Library) NotePlayed(path string) error {
 		if !l.known(path) {
 			return Problem("That song is not in the library")
 		}
-		k.Recent = slices.DeleteFunc(k.Recent, func(other Played) bool { return other.Path == path })
-		k.Recent = slices.Insert(k.Recent, 0, Played{Path: path, At: time.Now().UnixMilli()})
+		times := 1
+		k.Recent = slices.DeleteFunc(k.Recent, func(other Played) bool {
+			if other.Path == path {
+				times += max(1, other.Times)
+			}
+			return other.Path == path
+		})
+		k.Recent = slices.Insert(k.Recent, 0, Played{Path: path, At: time.Now().UnixMilli(), Times: times})
 		if len(k.Recent) > mostRecent {
 			k.Recent = k.Recent[:mostRecent]
 		}
@@ -234,6 +244,30 @@ func (l *Library) AddToPlaylist(id string, songs []string) (int, error) {
 	return added, err
 }
 
+// ArrangePlaylist puts the songs of a playlist in another order. A song that
+// is on it and not in songs, such as one on a drive that is away, goes last.
+func (l *Library) ArrangePlaylist(id string, songs []string) error {
+	return l.change(func(k *Kept) error {
+		list, err := k.find(id)
+		if err != nil {
+			return err
+		}
+		on := make(map[string]bool, len(list.Songs))
+		for _, path := range list.Songs {
+			on[path] = true
+		}
+		next := make([]string, 0, len(list.Songs))
+		for _, path := range append(slices.Clone(songs), list.Songs...) {
+			if on[path] {
+				delete(on, path)
+				next = append(next, path)
+			}
+		}
+		list.Songs = next
+		return nil
+	})
+}
+
 // RemoveFromPlaylist takes one song off a playlist.
 func (l *Library) RemoveFromPlaylist(id, path string) error {
 	return l.change(func(k *Kept) error {
@@ -244,4 +278,58 @@ func (l *Library) RemoveFromPlaylist(id, path string) error {
 		list.Songs = slices.DeleteFunc(list.Songs, func(other string) bool { return other == path })
 		return nil
 	})
+}
+
+// Listened is an artist of the library and how much they were played. What
+// was played last counts most.
+type Listened struct {
+	Artist string
+	Weight float64
+}
+
+// Listened answers with the artists that were played or liked, the one
+// played most first.
+func (l *Library) Listened() []Listened {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	shown := make(map[string]Song, len(l.list))
+	for _, song := range l.list {
+		shown[song.Path] = song
+	}
+	heard := map[string]*Listened{}
+	count := func(path string, weight float64) {
+		song, ok := shown[path]
+		if !ok {
+			return
+		}
+		name := albumBy(song)
+		if various := Plain(name); various == "various" || various == "variousartists" {
+			name = song.Artist
+		}
+		key := Plain(name)
+		if key == "" {
+			return
+		}
+		if heard[key] == nil {
+			heard[key] = &Listened{Artist: name}
+		}
+		heard[key].Weight += weight
+	}
+	fade := 1.0
+	for _, played := range l.kept.Recent {
+		// The tenth time says less than the second.
+		count(played.Path, fade*(1+math.Log2(float64(max(1, played.Times)))))
+		fade *= 0.97
+	}
+	for _, path := range l.kept.Liked[:min(200, len(l.kept.Liked))] {
+		count(path, 0.3)
+	}
+	out := make([]Listened, 0, len(heard))
+	for _, artist := range heard {
+		out = append(out, *artist)
+	}
+	slices.SortFunc(out, func(a, b Listened) int {
+		return cmp.Or(cmp.Compare(b.Weight, a.Weight), cmp.Compare(a.Artist, b.Artist))
+	})
+	return out
 }

@@ -1,12 +1,17 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Box, Chip, Typography } from "@mui/material";
+import { Box, Chip, IconButton, Tooltip, Typography } from "@mui/material";
 import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
 import LibraryMusicOutlinedIcon from "@mui/icons-material/LibraryMusicOutlined";
+import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import Module from "../Module";
 import { EmptyState, SearchField, scrollbarSx } from "../../common/controls";
+import { usePlayerKeys } from "../../player/usePlayerKeys";
+import { useIsAdmin } from "../../../utils/access";
 import { plural } from "../../../utils/format";
-import { addToPlaylist, removeFromPlaylist } from "../../../utils/musicLibrary";
+import { addToPlaylist, arrangePlaylist, removeFromPlaylist } from "../../../utils/musicLibrary";
 import { notify } from "../../../utils/notify";
+import { canSetVolume, setVolume, soundLevel } from "../../../utils/sound";
+import { liveMusicSuggestions, useCanFetch, useSuggestions } from "../../../utils/suggestions";
 import { useTvHost } from "../../../utils/tv";
 import { useEvent } from "../../../utils/useEvent";
 import { TvNowPlaying } from "../../tv/TvRemote";
@@ -14,10 +19,12 @@ import { onModuleHome } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
 import { chipLook } from "../movie/TitlePage";
 import { GridSkeleton, musicSx, nameOf } from "./MusicCards";
-import { DeletePlaylistDialog, MusicMenu, PlaylistDialog } from "./MusicMenus";
+import { AddSongsDialog, DeleteMusicDialog, DeletePlaylistDialog, EditMusicDialog, MusicMenu, PlaylistDialog } from "./MusicMenus";
 import { Collection, Shelves } from "./MusicPages";
 import { useMusic, useMusicWindow } from "./MusicSession";
 import { NowPlaying, PlayerBar, Queue } from "./PlayerBar";
+import SimilarInQueue from "./SimilarInQueue";
+import { placeMusic } from "./suggested";
 
 const FILTERS = [
   ["all", "All"],
@@ -28,6 +35,12 @@ const FILTERS = [
 ];
 
 const NO_PAGES = [];
+const MOST_SUGGESTED = 16;
+const SKIP_SECONDS = 10;
+const VOLUME_STEP = 0.05;
+
+// What the button beside the search plays, by what is being looked at.
+const AT_RANDOM = { all: "Shuffle all your music", songs: "Shuffle all your music", albums: "Play an album at random", artists: "Play an artist at random", playlists: "Play a playlist at random" };
 
 const sourceOf = (item) => ({ kind: item.kind, key: item.key, label: nameOf(item) });
 
@@ -54,6 +67,9 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
   // How far down each page was when another was opened over it.
   const topsRef = useRef([]);
   const { playing, hasSongs } = player;
+  // A viewer and a downloader listen and make playlists. The songs themselves
+  // are an admin's.
+  const isAdmin = useIsAdmin();
 
   // The page in view, and what it is of.
   const find = (page) => {
@@ -112,6 +128,7 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
   // The rows and cards are only drawn again when they change, so each kind
   // of press gets a handler that stays.
   const playSongs = useEvent((songs, index, source) => play(songs, index, source));
+  const newPlaylist = useEvent(() => setDialog({ kind: "new", songs: [], open: true }));
   const isSource = (target) => now.source?.kind === target.kind && now.source.key === target.key;
   const playItem = useEvent((target) => {
     if (isSource(target) && now.on) now.toggle();
@@ -147,12 +164,55 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
     takeOff: (chosen) => removeFromPlaylist(chosen.source.key, chosen.song.path).catch((err) => notify(err.message, { severity: "error" })),
     rename: (chosen) => setDialog({ kind: "rename", playlist: chosen.item }),
     remove: (chosen) => setDialog({ kind: "delete", playlist: chosen.item }),
+    edit: (chosen) => setDialog({ kind: "edit", about: { song: chosen.song, item: chosen.item, songs: chosen.songs } }),
+    removeSongs: (chosen) => setDialog({ kind: "deleteSongs", about: { song: chosen.song, item: chosen.item, songs: chosen.songs } }),
   };
+
+  // A song that is dragged stays where it was put until the device has it.
+  const [arranged, setArranged] = useState(null);
+  const arrange = useEvent((paths) => {
+    const { key } = item;
+    setArranged({ key, paths });
+    arrangePlaylist(key, paths)
+      .catch((err) => notify(err.message, { severity: "error" }))
+      .finally(() => setArranged((now) => (now?.paths === paths ? null : now)));
+  });
+  const addSongs = useEvent(() => setDialog({ kind: "songs", id: item.key }));
+
+  const atRandom = () => {
+    const pool = { albums: library.albums, artists: library.artists, playlists: [kept.liked, ...kept.playlists].filter((list) => list.songs.length) }[filter];
+    const pick = pool?.[Math.floor(Math.random() * pool.length)];
+    if (pick) play(pick.songs, -1, sourceOf(pick));
+    else play(library.songs, -1, { kind: "songs", key: "all", label: "All songs" }, true);
+  };
+
+  const canFetch = useCanFetch(deviceOnline && hasSongs);
+  const suggestions = useSuggestions(liveMusicSuggestions, deviceOnline && hasSongs);
+  const suggested = useMemo(() => {
+    const { here, away } = placeMusic(library, kept, suggestions, MOST_SUGGESTED);
+    return { here, away: canFetch ? away : [] };
+  }, [library, kept, suggestions, canFetch]);
 
   const onTv = player.tv === "music";
   // A minimized player is out of sight, so the remote docked at the bottom
   // has the controls then.
   useTvHost(onTv && !module.minimized, "music");
+
+  // The keys of the video player work here too. Up and down scroll the
+  // library, unless the player's own bar has the keyboard.
+  usePlayerKeys(scrollRef, (event) => {
+    const louder = (by) => () => setVolume(soundLevel.get().volume + by);
+    const bar = event.target.closest?.("[data-player]");
+    return {
+      toggle: now.toggle,
+      next: player.skip,
+      previous: player.previous,
+      back: () => player.seek(Math.max(0, player.time.get() - SKIP_SECONDS)),
+      forward: () => player.seek(player.time.get() + SKIP_SECONDS),
+      mute: player.toggleMute,
+      ...(bar && canSetVolume() ? { louder: louder(VOLUME_STEP), quieter: louder(-VOLUME_STEP) } : null),
+    };
+  });
 
   const query = search.trim().toLowerCase();
   const list = useMemo(
@@ -175,9 +235,11 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
     );
   } else if (item) {
     const before = find(pages[depth - 2]);
+    const moved = arranged && arranged.key === item.key ? arranged.paths.map((path) => library.byPath.get(path)).filter(Boolean) : null;
     body = (
       <Collection
-        item={item}
+        item={moved ? { ...item, songs: moved } : item}
+        library={library}
         here={isSource(item) && now.on ? (now.moving ? "playing" : "paused") : ""}
         backLabel={before ? nameOf(before) : query ? "Results" : "Library"}
         onBack={back}
@@ -186,10 +248,8 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
         onPlay={playItem}
         onShuffle={shuffleItem}
         onMenu={openItemMenu}
-        onAddSongs={() => {
-          setPages(NO_PAGES);
-          setFilter("songs");
-        }}
+        onAddSongs={addSongs}
+        onArrange={arrange}
         list={list}
       />
     );
@@ -203,7 +263,9 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
         onFilter={setFilter}
         onOpen={open}
         onPlay={playItem}
-        onNewPlaylist={() => setDialog({ kind: "new", songs: [], open: true })}
+        onMenu={openItemMenu}
+        onNewPlaylist={newPlaylist}
+        suggested={suggested}
         list={list}
       />
     );
@@ -236,6 +298,15 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
               height={38}
               sx={{ flex: "1 1 220px", maxWidth: 420 }}
             />
+            <Tooltip title={AT_RANDOM[filter]}>
+              <IconButton
+                aria-label={AT_RANDOM[filter]}
+                onClick={atRandom}
+                sx={{ width: 38, height: 38, color: "primary.main", bgcolor: "rgba(255, 255, 255, 0.07)", "&:hover": { bgcolor: "rgba(255, 255, 255, 0.14)" } }}
+              >
+                <ShuffleRoundedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
             {query ? null : (
               <Box sx={{ display: "flex", gap: 0.75, minWidth: 0, overflowX: "auto", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
                 {FILTERS.map(([value, label]) => (
@@ -255,7 +326,16 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
           >
             {body}
           </Box>
-          {queueOpen && hasSongs ? <Queue player={player} queue={queue} onClose={() => setQueueOpen(false)} /> : null}
+          {queueOpen && hasSongs ? (
+            <Queue
+              player={player}
+              queue={queue}
+              onClose={() => setQueueOpen(false)}
+              onSave={() => setDialog({ kind: "new", songs: [player.song, ...queue.next.map((entry) => entry.song), ...queue.upcoming.map((entry) => entry.song)] })}
+            >
+              <SimilarInQueue song={player.song} library={library} onOpen={open} />
+            </Queue>
+          ) : null}
         </Box>
         {!hasSongs ? null : onTv ? (
           <Box sx={{ mt: 1, flex: "0 0 auto" }}>
@@ -291,6 +371,7 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
         liked={Boolean(menu?.song && liked.has(menu.song.path))}
         tv={player.tv === "ready" || onTv}
         queueable={!onTv}
+        admin={isAdmin}
         on={menuDoes}
       />
       {dialog?.kind === "new" ? (
@@ -298,11 +379,26 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
           songs={dialog.songs}
           onClose={() => setDialog(null)}
           onDone={(made) => {
-            if (dialog.open) open({ kind: "playlist", key: made.id });
-            else notify(`${made.name} is ready.`);
+            // An empty one is filled right away.
+            if (!dialog.open) notify(`${made.name} is ready.`);
+            else {
+              open({ kind: "playlist", key: made.id });
+              setDialog({ kind: "songs", id: made.id });
+            }
           }}
         />
       ) : null}
+      {dialog?.kind === "songs" && kept.playlists.some((entry) => entry.id === dialog.id) ? (
+        <AddSongsDialog playlist={kept.playlists.find((entry) => entry.id === dialog.id)} library={library} kept={kept} onClose={() => setDialog(null)} />
+      ) : null}
+      {dialog?.kind === "edit" ? (
+        <EditMusicDialog
+          {...dialog.about}
+          onClose={() => setDialog(null)}
+          onRenamed={(name) => setPages((open) => open.map((entry) => (entry.kind === "artist" && entry.key === dialog.about.item.key ? { kind: "artist", key: name.toLowerCase() } : entry)))}
+        />
+      ) : null}
+      {dialog?.kind === "deleteSongs" ? <DeleteMusicDialog {...dialog.about} onClose={() => setDialog(null)} onDeleted={queue.forget} /> : null}
       {dialog?.kind === "rename" ? <PlaylistDialog playlist={dialog.playlist} onClose={() => setDialog(null)} /> : null}
       {dialog?.kind === "delete" ? <DeletePlaylistDialog playlist={dialog.playlist} onClose={() => setDialog(null)} /> : null}
     </>

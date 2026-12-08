@@ -1,26 +1,30 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Box } from "@mui/material";
 import AudiotrackRoundedIcon from "@mui/icons-material/AudiotrackRounded";
 import ClosedCaptionRoundedIcon from "@mui/icons-material/ClosedCaptionRounded";
-import Forward10RoundedIcon from "@mui/icons-material/Forward10Rounded";
 import FullscreenExitRoundedIcon from "@mui/icons-material/FullscreenExitRounded";
 import FullscreenRoundedIcon from "@mui/icons-material/FullscreenRounded";
-import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
 import PictureInPictureAltRoundedIcon from "@mui/icons-material/PictureInPictureAltRounded";
-import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
-import Replay10RoundedIcon from "@mui/icons-material/Replay10Rounded";
 import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
 import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import Module from "../Module";
+import { requestModuleOpen } from "../moduleFocus";
 import { WindowContext } from "../windowContext";
 import ChoiceMenu, { playerMenu } from "../../common/ChoiceMenu";
+import { scrollbarSx } from "../../common/controls";
+import MiniPlayer, { PlayedLine, PlayerDock } from "../../player/MiniPlayer";
+import { ControlBar, PlayButton, PlayerButton, PlayerPortal, Timeline, Transport, VolumeControl } from "../../player/PlayerControls";
+import PlayerPanel from "../../player/PlayerPanel";
+import { useDocked } from "../../player/useDocked";
+import { usePlayerKeys } from "../../player/usePlayerKeys";
 import TvStage from "../../tv/TvStage";
 import { useCanDownload } from "../../../utils/access";
 import { createStore, useLive } from "../../../utils/live";
 import { notify } from "../../../utils/notify";
-import { soundPlayer, takeSound } from "../../../utils/sound";
+import { canSetVolume, setVolume, soundLevel, soundPlayer, takeSound, toggleMute } from "../../../utils/sound";
 import {
   lastTvVideo,
   onTv,
@@ -46,11 +50,13 @@ import {
   videoSubtitleUrl,
 } from "../../../utils/videoLibrary";
 import { markWatched, peekResume, resumeAt, resumeIsFresh, saveWatchPosition } from "../../../utils/watchProgress";
-import { ControlButton, PlayerPortal, Scrubber, TimeLabel, VolumeControl } from "./PlayerControls";
-import { BigPlay, ConvertPanel, NothingPlaying, PlayerError, SkipFlash, TitleStrip, UpNext, Waiting, ownClicks } from "./PlayerScreens";
+import { Art, librarySx } from "./LibraryCards";
+import { BigPlay, ConvertPanel, NothingPlaying, PlayerError, SkipFlash, TitleStrip, UpNext, Waiting, WatchNext, ownClicks } from "./PlayerScreens";
+import { SuggestionRow, useSimilar } from "./SuggestionRows";
 import { directFailed, planDirect } from "./directPlay";
 import { leaveFullscreen, toggleFullscreen, useFullscreen } from "./fullscreen";
-import { inShelfOrder, mediaDescription, sameShow, shortCode, stillArt, stripExtension, titleParts } from "./libraryModel";
+import { groupLibrary, inShelfOrder, isEpisode, libraryTitle, mediaDescription, sameShow, shortCode, stillArt, stripExtension, titleParts } from "./libraryModel";
+import { openLibraryPage } from "./libraryPageRequest";
 import { bindMediaSession, describeMedia, setMediaPosition, setMediaState } from "./mediaSession";
 import { openRemux } from "./remuxStream";
 import { createVideoPlayback } from "./videoPlayback";
@@ -63,26 +69,12 @@ const CONVERTING_MS = 3000;
 const SKIP_SECONDS = 10;
 const VOLUME_STEP = 0.05;
 const HIDE_CONTROLS_MS = 2500;
+const NEAR_END = 0.8;
 const NO_FILES = [];
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2].map((value) => ({ value, label: value === 1 ? "Normal" : `${value}×` }));
 
 const pipSupported = Boolean(document.pictureInPictureEnabled);
-
-// Space or K plays and pauses, the arrows skip and change the volume, M mutes
-// and F fills the screen.
-const KEYS = {
-  " ": "toggle",
-  k: "toggle",
-  ArrowLeft: "back",
-  j: "back",
-  ArrowRight: "forward",
-  l: "forward",
-  ArrowUp: "louder",
-  ArrowDown: "quieter",
-  m: "mute",
-  f: "fullscreen",
-};
 
 // The library keeps HEVC video as it is, because converting it on a
 // Raspberry Pi takes hours. Chrome and Safari play it. A browser that has
@@ -114,7 +106,8 @@ const askedFor = (file) => (inLine(file) ? { asked: true, to: convertedPath(file
 
 // What the player is doing. isPlaying says that a video is open, and isPaused
 // that it is held. nextOff is the next episode having been turned down.
-const IDLE = { isPlaying: false, isPaused: false, opening: false, buffering: false, ended: false, nextOff: false, error: "" };
+// nearEnd is when it is time to find out what could follow.
+const IDLE = { isPlaying: false, isPaused: false, opening: false, buffering: false, ended: false, nearEnd: false, nextOff: false, error: "" };
 const NO_TRACKS = { audios: [], subs: [], audio: 0, sub: -1 };
 
 // useFields is an object of state that is changed a few fields at a time. The
@@ -133,14 +126,15 @@ function useFields(initial) {
 
 const sameRanges = (a, b) => a.length === b.length && a.every((range, i) => range.start === b[i].start && range.end === b[i].end);
 
-// The clock moves every second and the buffer more often, so the two parts of
-// the bar that show them are the only ones drawn again for it.
+// The clock moves every second and the buffer more often, so what shows them
+// is the only part drawn again for it.
 function Progress({ clock, buffer, duration, ...props }) {
-  return <Scrubber value={Math.min(clock.use(), duration)} buffered={buffer.use()} duration={duration} disabled={!duration} {...props} />;
+  return <Timeline value={Math.min(clock.use(), duration)} buffered={buffer.use()} duration={duration} disabled={!duration} {...props} />;
 }
 
-function Clock({ clock, duration }) {
-  return <TimeLabel value={clock.use()} duration={duration} />;
+function DockLine({ clock, duration }) {
+  const now = clock.use();
+  return <PlayedLine share={duration > 0 ? now / duration : 0} />;
 }
 
 /**
@@ -148,15 +142,17 @@ function Clock({ clock, duration }) {
  * of the TV while that has one.
  */
 export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onClose, onOpenLibrary, onPlaybackChange }) {
-  const front = useContext(WindowContext).frontKey === module.key;
+  const desk = useContext(WindowContext);
+  const front = desk.frontKey === module.key;
   // Converting changes the library, so it is an admin's to ask for.
   const canConvert = useCanDownload();
   const [files, setFiles] = useState(NO_FILES);
   const movies = useMemo(() => inShelfOrder(files), [files]);
+  const library = useMemo(() => groupLibrary(files), [files]);
   const [current, setCurrent] = useState(null);
   const [state, show, stateRef] = useFields(IDLE);
   const [tracks, setTracks, tracksRef] = useFields(NO_TRACKS);
-  const [sound, setSound, soundRef] = useFields({ volume: 0.7, muted: false });
+  const sound = soundLevel.use();
   const [duration, setDuration] = useState(0);
   const [clock] = useState(() => createStore(0));
   const [buffer] = useState(() => createStore([]));
@@ -314,6 +310,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         if (second > 0 && second % 10 === 0) saveWatch();
       }
       if (total > 0 && total !== durationRef.current) setLength(total);
+      if (total > 0 && time > total * NEAR_END) show({ nearEnd: true });
     },
     onEnded: () => {
       saveWatch(true);
@@ -362,7 +359,13 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     const hooks = Object.fromEntries(Object.keys(reports).map((name) => [name, (...args) => report(name, ...args)]));
     const player = createVideoPlayback(video, hooks);
     playerRef.current = player;
-    player.setVolume(soundRef.current.volume);
+    const hear = () => {
+      const { volume, muted } = soundLevel.get();
+      player.setVolume(volume);
+      player.setMuted(muted);
+    };
+    hear();
+    const unhear = soundLevel.subscribe(hear);
     const onEnter = () => setPip(true);
     const onLeave = () => setPip(false);
     video.addEventListener("enterpictureinpicture", onEnter);
@@ -370,6 +373,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     return () => {
       video.removeEventListener("enterpictureinpicture", onEnter);
       video.removeEventListener("leavepictureinpicture", onLeave);
+      unhear();
       clearTimeout(tracksTimerRef.current);
       clearTimeout(clickTimerRef.current);
       clearTimeout(hideTimerRef.current);
@@ -923,18 +927,6 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     setFlash((last) => ({ id: (last?.id || 0) + 1, back: delta < 0 }));
   };
 
-  const setVolume = (value) => {
-    const volume = Math.max(0, Math.min(1, Number(value) || 0));
-    playerRef.current?.setVolume(volume);
-    if (volume > 0) playerRef.current?.setMuted(false);
-    setSound({ volume, muted: volume > 0 ? false : sound.muted });
-  };
-
-  const toggleMute = () => {
-    playerRef.current?.setMuted(!sound.muted);
-    setSound({ muted: !sound.muted });
-  };
-
   const togglePip = () => {
     const asked = document.pictureInPictureElement ? document.exitPictureInPicture() : videoRef.current.requestPictureInPicture();
     asked.catch((err) => console.warn("🎬 Picture in picture:", err?.message || err));
@@ -985,14 +977,15 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
       step,
       seekTo,
       seekBy,
-      louder: () => setVolume(sound.volume + VOLUME_STEP),
-      quieter: () => setVolume(sound.volume - VOLUME_STEP),
+      ...(canSetVolume() ? { louder: () => setVolume(sound.volume + VOLUME_STEP), quieter: () => setVolume(sound.volume - VOLUME_STEP) } : null),
       mute: toggleMute,
       fullscreen: () => toggleFullscreen(stageRef.current, videoRef.current),
     };
   }
   controls.back = controls.seekBy && (() => controls.seekBy(-SKIP_SECONDS));
   controls.forward = controls.seekBy && (() => controls.seekBy(SKIP_SECONDS));
+  controls.next = controls.step && (() => controls.step(1));
+  controls.previous = controls.step && (() => controls.step(-1));
 
   const system = useEvent((name, value) => {
     if (current || tvMode) controls[name]?.(value);
@@ -1115,24 +1108,31 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     controls.fullscreen?.();
   };
 
-  // A key pressed in a slider or a text box belongs to that control, and
-  // Space on a button presses that button.
-  const onStageKey = (event) => {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-    const press = controls[KEYS[key]];
-    const taken = `input, textarea, select, [role='slider']${key === " " ? ", button, a, [role='button']" : ""}`;
-    if (!press || event.target.closest?.(taken)) return;
-    press();
-    event.preventDefault();
-    if (!remote) revealControls();
-  };
+  usePlayerKeys(
+    stageRef,
+    () => controls,
+    () => !remote && revealControls()
+  );
 
   // When an episode ends and the next one of the same show is on the shelf,
   // a card counts down and then plays it. A movie, or the last episode,
   // just stops.
   const nextEpisode = sameShow(listed, nextFile) ? nextFile : null;
   const upNext = ended && !state.nextOff && !remote ? nextEpisode : null;
+
+  // On a phone held upright the picture is a strip at the top, and the
+  // controls have the room under it, where those of a song are.
+  const stacked = desk.phone && !fullscreen;
+
+  // What to watch after it: under the controls on a phone, and elsewhere over
+  // the picture once it has come to its end.
+  const through = ended && !upNext && !remote;
+  const about = useMemo(() => {
+    if (!listed) return null;
+    const title = libraryTitle(listed);
+    return isEpisode(listed) ? { kind: "show", title } : { kind: "movie", title, year: listed.year || 0, imdb: listed.imdbId || "" };
+  }, [listed]);
+  const similar = useSimilar((stacked && !module.minimized) || state.nearEnd || through ? about : null, library);
 
   const seekable = Boolean(current) && duration > 0;
   const container = fullscreen ? stageRef.current : undefined;
@@ -1162,9 +1162,92 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         onPlay={castCurrent}
         onPlayHere={playHere}
         busy={sending}
-      />
+        stacked={stacked}
+      >
+        {suggestions}
+      </TvStage>
     );
   };
+
+  const suggestions = (
+    <Box sx={librarySx}>
+      <SuggestionRow title="More like this" {...similar} onOpen={openLibraryPage} onPlay={playVideo} />
+    </Box>
+  );
+
+  // The pieces of the controls. They are the same over the picture and under it.
+  const timeline = (props) => (
+    <Progress
+      clock={clock}
+      buffer={buffer}
+      duration={seekable ? duration : 0}
+      onScrub={(seconds) => {
+        seekingRef.current = true;
+        clock.set(seconds);
+      }}
+      onCommit={seekTo}
+      onActive={setScrubbing}
+      {...props}
+    />
+  );
+  const transport = (props) => (
+    <Transport
+      playing={playing}
+      again={ended}
+      onToggle={playPause}
+      onPrevious={place > 0 ? () => step(-1) : null}
+      onNext={nextFile ? () => step(1) : null}
+      nextLabel={nextEpisode ? `Next: ${shortCode(nextEpisode)}` : "Next"}
+      onBack={seekable ? controls.back : null}
+      onForward={seekable ? controls.forward : null}
+      {...props}
+    />
+  );
+  const choices = (
+    <>
+      <PlayerButton className="pc-speed" label="Playback speed" active={rate !== 1} onClick={opens("speed")}>
+        <Box component="span" sx={{ fontSize: "0.8125rem", fontWeight: 700 }}>
+          {rate}×
+        </Box>
+      </PlayerButton>
+      {tracks.audios.length > 1 ? (
+        <PlayerButton className="pc-choice" label="Audio" onClick={opens("audio")}>
+          <AudiotrackRoundedIcon />
+        </PlayerButton>
+      ) : null}
+      {tracks.subs.length ? (
+        <PlayerButton className="pc-choice" label="Subtitles" active={tracks.sub >= 0} onClick={opens("subtitles")}>
+          <ClosedCaptionRoundedIcon />
+        </PlayerButton>
+      ) : null}
+    </>
+  );
+  const screens = (
+    <>
+      {pipSupported ? (
+        <PlayerButton className="pc-pip" label={pip ? "Back to the page" : "Picture in picture"} active={pip} onClick={togglePip} disabled={!seekable}>
+          <PictureInPictureAltRoundedIcon />
+        </PlayerButton>
+      ) : null}
+      {tvAvailable || tvInstalled ? (
+        <PlayerButton
+          className="pc-tv"
+          label={tvAvailable ? "Play on the TV" : "No TV plugged in"}
+          onClick={sendToTv}
+          disabled={!tvAvailable || !current || sending}
+        >
+          <TvRoundedIcon />
+        </PlayerButton>
+      ) : null}
+      <PlayerButton className="pc-stop" label="Stop and close" onClick={stop} disabled={!isPlaying}>
+        <StopRoundedIcon />
+      </PlayerButton>
+      <PlayerButton label={fullscreen ? "Exit full screen" : "Full screen"} hint="F" onClick={controls.fullscreen}>
+        {fullscreen ? <FullscreenExitRoundedIcon /> : <FullscreenRoundedIcon />}
+      </PlayerButton>
+    </>
+  );
+  const volume = <VolumeControl {...sound} onVolume={setVolume} onToggleMute={toggleMute} />;
 
   const bar = (
     <Box
@@ -1175,90 +1258,79 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
       onPointerLeave={() => {
         holdControlsRef.current = false;
       }}
-      sx={{ display: "flex", flexDirection: "column", minWidth: 0, pointerEvents: controlsVisible ? "auto" : "none" }}
+      sx={{ minWidth: 0, pointerEvents: controlsVisible ? "auto" : "none" }}
     >
-      <Progress
-        clock={clock}
-        buffer={buffer}
-        duration={seekable ? duration : 0}
-        onScrub={(seconds) => {
-          seekingRef.current = true;
-          clock.set(seconds);
-        }}
-        onCommit={seekTo}
-        onActive={setScrubbing}
-      />
-      <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, minWidth: 0, overflow: "hidden" }}>
-        <ControlButton className="pc-prev" label="Previous" onClick={() => step(-1)} disabled={place <= 0}>
-          <SkipPreviousRoundedIcon />
-        </ControlButton>
-        <ControlButton label={playing ? "Pause" : "Play"} hint="Space" onClick={playPause}>
-          {playing ? <PauseRoundedIcon /> : <PlayArrowRoundedIcon />}
-        </ControlButton>
-        <ControlButton
-          className="pc-next"
-          label={nextEpisode ? `Next: ${shortCode(nextEpisode)}` : "Next"}
-          onClick={() => step(1)}
-          disabled={!nextFile}
-        >
-          <SkipNextRoundedIcon />
-        </ControlButton>
-        <ControlButton className="pc-skip" label="Back 10 seconds" hint="←" onClick={controls.back} disabled={!seekable}>
-          <Replay10RoundedIcon />
-        </ControlButton>
-        <ControlButton className="pc-skip" label="Forward 10 seconds" hint="→" onClick={controls.forward} disabled={!seekable}>
-          <Forward10RoundedIcon />
-        </ControlButton>
-        <VolumeControl {...sound} onVolume={setVolume} onToggleMute={toggleMute} />
-        <Clock clock={clock} duration={duration} />
-        <Box sx={{ flex: "1 1 auto", minWidth: 0 }} />
-        <ControlButton className="pc-speed" label="Playback speed" active={rate !== 1} onClick={opens("speed")}>
-          <Box component="span" sx={{ fontSize: "0.8125rem", fontWeight: 700 }}>
-            {rate}×
-          </Box>
-        </ControlButton>
-        {tracks.audios.length > 1 ? (
-          <ControlButton label="Audio" onClick={opens("audio")}>
-            <AudiotrackRoundedIcon />
-          </ControlButton>
-        ) : null}
-        {tracks.subs.length ? (
-          <ControlButton label="Subtitles" active={tracks.sub >= 0} onClick={opens("subtitles")}>
-            <ClosedCaptionRoundedIcon />
-          </ControlButton>
-        ) : null}
-        {pipSupported ? (
-          <ControlButton
-            className="pc-pip"
-            label={pip ? "Back to the page" : "Picture in picture"}
-            active={pip}
-            onClick={togglePip}
-            disabled={!seekable}
-          >
-            <PictureInPictureAltRoundedIcon />
-          </ControlButton>
-        ) : null}
-        {tvAvailable || tvInstalled ? (
-          <ControlButton
-            className="pc-tv"
-            label={tvAvailable ? "Play on the TV" : "No TV plugged in"}
-            onClick={sendToTv}
-            disabled={!tvAvailable || !current || sending}
-          >
-            <TvRoundedIcon />
-          </ControlButton>
-        ) : null}
-        <ControlButton className="pc-stop" label="Stop and close" onClick={stop} disabled={!isPlaying}>
-          <StopRoundedIcon />
-        </ControlButton>
-        <ControlButton label={fullscreen ? "Exit full screen" : "Full screen"} hint="F" onClick={controls.fullscreen}>
-          {fullscreen ? <FullscreenExitRoundedIcon /> : <FullscreenRoundedIcon />}
-        </ControlButton>
-      </Box>
+      <ControlBar timeline={timeline()} choices={choices} transport={transport()}>
+        {volume}
+        {screens}
+      </ControlBar>
     </Box>
   );
 
+  // The name leads to the page in the library: the show, and the episode.
+  const parts = listed ? titleParts(listed) : { title: "", subtitle: "" };
+  const openTitle = () => openLibraryPage(isEpisode(listed) ? { title: libraryTitle(listed) } : { file: listed });
+  const panel = () => (
+    <>
+      <Box sx={{ px: 0.5 }}>
+        <PlayerPanel
+          title={parts.title}
+          onTitle={openTitle}
+          subtitle={parts.subtitle}
+          onSubtitle={isEpisode(listed) ? () => openLibraryPage({ file: listed }) : undefined}
+          timeline={timeline({ under: true })}
+          transport={transport({ large: true })}
+          tools={
+            <>
+              {volume}
+              {choices}
+              {screens}
+            </>
+          }
+        />
+      </Box>
+      {suggestions}
+    </>
+  );
+
+  // The small player at the bottom of the page, while this window is put away
+  // and the video is here.
+  const docked = useDocked("video", Boolean(module.minimized && current && isPlaying && !remote));
+  const dock = () =>
+    createPortal(
+      <PlayerDock label="Video player" phone={desk.phone}>
+        <MiniPlayer
+          look={desk.phone ? "phone" : "docked"}
+          line={<DockLine clock={clock} duration={duration} />}
+          art={
+            <Box sx={{ ...librarySx, flex: "0 0 auto", width: 72, "& .lib-art": { ...librarySx["& .lib-art"], height: 44, aspectRatio: "auto", borderRadius: "6px", boxShadow: "none" } }}>
+              <Art src={stillArt(listed)} />
+            </Box>
+          }
+          title={parts.title}
+          subtitle={parts.subtitle}
+          openLabel="Open the video player"
+          onOpen={() => requestModuleOpen({ type: "moviePlayer" })}
+        >
+          {desk.phone ? null : (
+            <PlayerButton label="Previous" size={38} onClick={() => step(-1)} disabled={place <= 0}>
+              <SkipPreviousRoundedIcon />
+            </PlayerButton>
+          )}
+          <PlayButton playing={playing} onClick={playPause} />
+          <PlayerButton label="Next" size={38} onClick={() => step(1)} disabled={!nextFile}>
+            <SkipNextRoundedIcon />
+          </PlayerButton>
+          <PlayerButton label="Stop and close" onClick={stop}>
+            <StopRoundedIcon />
+          </PlayerButton>
+        </MiniPlayer>
+      </PlayerDock>,
+      document.body
+    );
+
   // What lies over the picture while the video is here and not on the TV.
+  const nextOffered = through && !stacked && similar.here.length + similar.away.length > 0;
   const still = current && !playing && !opening && !buffering && !error && !upNext;
   const overlays = (
     <>
@@ -1274,38 +1346,39 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
       ) : null}
       {error && !opening && !job ? <PlayerError>{error}</PlayerError> : null}
       {opening || (buffering && !error) ? <Waiting /> : null}
-      {still && !job ? <BigPlay again={ended} /> : null}
+      {still && !job && !nextOffered ? <BigPlay again={ended} /> : null}
       {flash ? <SkipFlash key={flash.id} back={flash.back} /> : null}
-      {current ? <TitleStrip file={listed} visible={controlsVisible} /> : null}
-      {upNext ? <UpNext key={upNext.path} file={upNext} onPlay={playVideo} onCancel={() => show({ nextOff: true })} /> : null}
-      <Box
-        sx={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          bottom: 0,
-          boxSizing: "border-box",
-          px: 1.25,
-          pt: 4,
-          pb: 0.75,
-          background: "linear-gradient(transparent, rgba(0,0,0,0.85))",
-          opacity: controlsVisible ? 1 : 0,
-          transform: controlsVisible ? "none" : "translateY(8px)",
-          transition: "opacity 200ms ease, transform 200ms ease",
-          pointerEvents: "none",
-          "@container (max-width: 660px)": { "& .pc-volume-slider, & .pc-prev": { display: "none" } },
-          "@container (max-width: 540px)": { "& .pc-pip, & .pc-total": { display: "none" } },
-          "@container (max-width: 440px)": { "& .pc-speed, & .pc-skip": { display: "none" } },
-          "@container (max-width: 330px)": { "& .pc-stop": { display: "none" } },
-          "@container (max-width: 270px)": { "& .pc-volume, & .pc-next, & .pc-tv": { display: "none" } },
-          "@container (max-width: 220px)": { "& .pc-time": { display: "none" } },
-          "@container (max-height: 150px)": { pt: 1, pb: 0.25 },
-        }}
-      >
-        <PlayerPortal.Provider value={container || null}>{bar}</PlayerPortal.Provider>
-      </Box>
+      {current && !stacked ? <TitleStrip file={listed} visible={controlsVisible} /> : null}
+      {nextOffered ? <WatchNext {...similar} onOpen={openLibraryPage} onPlay={playVideo} /> : null}
+      {upNext ? <UpNext key={upNext.path} file={upNext} low={stacked} onPlay={playVideo} onCancel={() => show({ nextOff: true })} /> : null}
+      {stacked && current ? null : (
+        <Box
+          sx={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            boxSizing: "border-box",
+            px: 1.25,
+            pt: 4,
+            pb: 0.75,
+            background: "linear-gradient(transparent, rgba(0,0,0,0.85))",
+            opacity: controlsVisible ? 1 : 0,
+            transform: controlsVisible ? "none" : "translateY(8px)",
+            transition: "opacity 200ms ease, transform 200ms ease",
+            pointerEvents: "none",
+            "@container (max-height: 150px)": { pt: 1, pb: 0.25 },
+          }}
+        >
+          <PlayerPortal.Provider value={container || null}>{bar}</PlayerPortal.Provider>
+        </Box>
+      )}
     </>
   );
+
+  // Under the picture there is something once there is a video. The TV draws
+  // its own.
+  const strip = stacked && current && !remote;
 
   return (
     <>
@@ -1314,44 +1387,48 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         online={deviceOnline || isPlaying}
         playback={(tvMode ? tvPaused : isPlaying && isPaused) ? "paused" : tvMode || isPlaying ? "playing" : undefined}
       >
-        <Box
-          ref={stageRef}
-          tabIndex={0}
-          aria-label="Video player"
-          onKeyDown={onStageKey}
-          onClick={onStageClick}
-          onDoubleClick={onStageDoubleClick}
-          onMouseEnter={revealControls}
-          onMouseMove={revealControls}
-          onMouseLeave={hideControls}
-          onPointerDown={(event) => {
-            tapRef.current = { touch: event.pointerType !== "mouse", hidden: !controlsVisibleRef.current };
-          }}
-          sx={{
-            position: "relative",
-            width: "100%",
-            flex: "1 1 0",
-            minHeight: 0,
-            minWidth: 0,
-            containerType: "size",
-            bgcolor: "black",
-            borderRadius: 1,
-            overflow: "hidden",
-            cursor: current && !controlsVisible ? "none" : "pointer",
-            outline: "none",
-            "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px" },
-            "&:fullscreen": { borderRadius: 0, outline: "none" },
-            "& > video": { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain" },
-          }}
-        >
-          {/* A hardware video plane ignores z-index. While this window is
-              behind another, the filter keeps the frame in the page, so that
-              the other can cover it. Full screen uses the element itself,
-              which leaves the filter behind. */}
-          <video ref={videoRef} playsInline preload="metadata" style={front ? undefined : { filter: "saturate(1)" }} />
-          {remote ? tvStage() : overlays}
+        <Box sx={{ flex: "1 1 0", minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column", ...(strip ? { ...scrollbarSx, gap: 2, overflowY: "auto", overflowX: "hidden" } : null) }}>
+          <Box
+            ref={stageRef}
+            tabIndex={0}
+            aria-label="Video player"
+            onClick={onStageClick}
+            onDoubleClick={onStageDoubleClick}
+            onMouseEnter={revealControls}
+            onMouseMove={revealControls}
+            onMouseLeave={hideControls}
+            onPointerDown={(event) => {
+              tapRef.current = { touch: event.pointerType !== "mouse", hidden: !controlsVisibleRef.current };
+            }}
+            sx={{
+              position: "relative",
+              width: "100%",
+              minWidth: 0,
+              // The picture stays while what is under it is scrolled through.
+              // The question whether to convert a video takes more room.
+              ...(strip ? { position: "sticky", top: 0, zIndex: 2, flex: "0 0 auto", ...(job ? { height: 300 } : { aspectRatio: "16 / 9" }) } : { flex: "1 1 0", minHeight: 0 }),
+              containerType: "size",
+              bgcolor: stacked && remote ? "transparent" : "black",
+              borderRadius: 1,
+              overflow: "hidden",
+              cursor: current && !controlsVisible ? "none" : "pointer",
+              outline: "none",
+              "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px" },
+              "&:fullscreen": { borderRadius: 0, outline: "none" },
+              "& > video": { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain" },
+            }}
+          >
+            {/* A hardware video plane ignores z-index. While this window is
+                behind another, the filter keeps the frame in the page, so that
+                the other can cover it. Full screen uses the element itself,
+                which leaves the filter behind. */}
+            <video ref={videoRef} playsInline preload="metadata" style={front ? undefined : { filter: "saturate(1)" }} />
+            {remote ? tvStage() : overlays}
+          </Box>
+          {strip ? panel() : null}
         </Box>
       </Module>
+      {docked ? dock() : null}
       <ChoiceMenu
         {...playerMenu}
         {...choice}

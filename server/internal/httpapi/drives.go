@@ -1,19 +1,20 @@
 package httpapi
 
-// USB drives, and the two things one can be picked for: where downloads
-// go, and where new videos are saved.
+// USB drives, and what one can be picked for: where video downloads go,
+// where new videos are saved, and where music downloads go.
 //
 // On a drive the server keeps to one folder, "Living Room Cloud", holding
-// "Downloads" and "Videos". The video library watches the first like its
-// download folder and lists the second like its own shelf, on every drive
-// that has them, for as long as the drive is plugged in. Anything else on
-// the drive is left alone, and is reached through the file browser like any
-// other disk.
+// "Downloads", "Videos" and "Music". The video library watches the first like
+// its download folder and lists the second like its own shelf, and the music
+// library lists the third, on every drive that has them, for as long as the
+// drive is plugged in. Anything else on the drive is left alone, and is
+// reached through the file browser like any other disk.
 //
 // The choice is stored as the drive's mount point, such as
 // "/media/My Passport", in "storage" in the settings. Empty means this
-// device. With the chosen drive unplugged, both go to the device until it is
-// back.
+// device. Until a place for music has been picked, it goes where video
+// downloads go. With the chosen drive unplugged, everything goes to the
+// device until it is back.
 
 import (
 	"errors"
@@ -31,18 +32,27 @@ const (
 	driveFolder    = "Living Room Cloud"
 	driveDownloads = "Downloads"
 	driveVideos    = "Videos"
+	driveMusic     = "Music"
 )
 
-// storageChoice is the drive picked for downloads and the one for new
-// videos, by mount point. Empty is this device.
+// storageChoice is the drive picked for video downloads, the one for new
+// videos and the one for music, by mount point. Empty is this device.
+// MusicPicked says that the one for music was picked, and is not only the
+// one for downloads.
 type storageChoice struct {
-	Downloads string `json:"downloads"`
-	Videos    string `json:"videos"`
+	Downloads   string
+	Videos      string
+	Music       string
+	MusicPicked bool
 }
 
 func (s *Server) storageChoice() storageChoice {
 	storage := s.Config.Texts("storage")
-	return storageChoice{Downloads: storage["downloads"], Videos: storage["videos"]}
+	choice := storageChoice{Downloads: storage["downloads"], Videos: storage["videos"]}
+	if choice.Music, choice.MusicPicked = storage["music"]; !choice.MusicPicked {
+		choice.Music = choice.Downloads
+	}
+	return choice
 }
 
 // usbDrives is the USB drives that are plugged in and mounted.
@@ -116,16 +126,37 @@ func (s *Server) drivePlaces() videos.Places {
 	return p
 }
 
-// driveDownloadDir is the download folder on the drive picked for
-// downloads, or "" when none is picked or it is not plugged in.
-func (s *Server) driveDownloadDir() string {
-	choice := s.storageChoice()
+// driveMusicDirs is the music folders on the drives that are plugged in.
+func (s *Server) driveMusicDirs() []string {
+	var dirs []string
+	for _, d := range s.usbDrives() {
+		if dir := filepath.Join(d.Mount, driveFolder, driveMusic); isDir(dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// onDrive is a folder of ours on the drive at mount, or "" when that is this
+// device or a drive that is not plugged in.
+func (s *Server) onDrive(mount, folder string) string {
 	// The download list asks this on every poll. With no drive picked,
 	// which is the usual case, the disks are not looked for at all.
-	if choice.Downloads == "" || !driveMounted(s.usbDrives(), choice.Downloads) {
+	if mount == "" || !driveMounted(s.usbDrives(), mount) {
 		return ""
 	}
-	return filepath.Join(choice.Downloads, driveFolder, driveDownloads)
+	return filepath.Join(mount, driveFolder, folder)
+}
+
+// driveDownloadDir is the download folder on the drive picked for video
+// downloads, and driveMusicDir the music folder on the one picked for music.
+// Each is "" when that is this device, or the drive is not plugged in.
+func (s *Server) driveDownloadDir() string {
+	return s.onDrive(s.storageChoice().Downloads, driveDownloads)
+}
+
+func (s *Server) driveMusicDir() string {
+	return s.onDrive(s.storageChoice().Music, driveMusic)
 }
 
 // onDriveFolder reports whether full is inside a drive's "Living Room
@@ -151,7 +182,7 @@ var errDriveGone = errors.New("That drive isn't plugged in. Plug it in and try a
 // checkStorage looks at a "storage" settings change. Each choice is this
 // device, a USB drive that is plugged in and can be written to, or what was
 // already chosen, so changing one while the other drive is away still
-// saves. It answers with only the two choices.
+// saves. It answers with only those choices.
 func (s *Server) checkStorage(value any) (map[string]any, error) {
 	change, ok := value.(map[string]any)
 	if !ok {
@@ -184,12 +215,21 @@ func (s *Server) checkStorage(value any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"downloads": downloads, "videos": videosOn}, nil
+	checked := map[string]any{"downloads": downloads, "videos": videosOn}
+	// Music goes where downloads go until it is given a place of its own.
+	if _, picked := change["music"]; picked || now.MusicPicked {
+		musicOn, err := pick("music", now.Music)
+		if err != nil {
+			return nil, err
+		}
+		checked["music"] = musicOn
+	}
+	return checked, nil
 }
 
 // listDrives tells the dashboard about the USB drives: each one plugged
-// in, what is picked for downloads and new videos, and whether the board is
-// short of power for USB.
+// in, what is picked for downloads, new videos and music, and whether the
+// board is short of power for USB.
 func (s *Server) listDrives(w http.ResponseWriter, _ *http.Request) {
 	type driveInfo struct {
 		Name     string `json:"name"`
@@ -219,6 +259,7 @@ func (s *Server) listDrives(w http.ResponseWriter, _ *http.Request) {
 		"device":    device,
 		"downloads": choice.Downloads,
 		"videos":    choice.Videos,
+		"music":     choice.Music,
 		"power":     s.USBPower(),
 	})
 }

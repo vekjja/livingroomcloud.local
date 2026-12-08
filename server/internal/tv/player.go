@@ -133,6 +133,8 @@ type Player struct {
 	// Progress is told where a video is, and when it has finished, so it can
 	// be continued later on any device.
 	Progress func(path string, seconds, duration float64, finished bool)
+	// Heard is told of each song that played to its end.
+	Heard func(path string)
 
 	// ModeFile holds the resolution chosen in the dashboard, for the
 	// launcher that starts mpv. Empty means none can be chosen.
@@ -543,6 +545,9 @@ func (p *Player) ended(msg message) {
 	slog.Info("📺 TV finished", "path", path)
 	if kind == KindVideo && p.Progress != nil {
 		p.Progress(path, total, total, true)
+	}
+	if kind == KindMusic && p.Heard != nil {
+		p.Heard(path)
 	}
 }
 

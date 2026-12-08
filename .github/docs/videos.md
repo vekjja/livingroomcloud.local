@@ -87,7 +87,12 @@ one at a time, first episode first.
 
 The player remembers where you stopped, also when you press Stop, which
 closes the player. A film watched past 96% is marked as watched and leaves
-**Continue watching**, where any card can also be removed by hand. The shuffle button in the library plays something at random.
+**Continue watching**, where any card can also be removed by hand. The shuffle
+button in the library plays something at random. The controls and the keys are
+those of [every player](dashboard.md#the-players).
+
+When an episode ends, the next one starts after ten seconds. When a film ends,
+the player shows what is like it; see [Suggestions](suggestions.md).
 
 Downloads and saved videos can live on a USB drive; see
 [USB drives](usb-drives.md).
