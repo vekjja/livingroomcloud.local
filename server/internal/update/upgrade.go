@@ -58,6 +58,8 @@ type Upgrade struct {
 	// upgrade, Look how often it looks at one that is running, and Retry how
 	// long it leaves one that failed, which doubles each time.
 	After, Look, Retry time.Duration
+	// Since is when this server started.
+	Since time.Time
 	job
 
 	// refused is why the last upgrade did not even start.
@@ -74,6 +76,7 @@ func NewUpgrade() *Upgrade {
 		After: 10 * time.Second,
 		Look:  5 * time.Second,
 		Retry: 30 * time.Minute,
+		Since: time.Now(),
 		job:   job{StatusFile: UpgradeStatusFile, LogFile: UpgradeLogFile, Systemctl: systemctl},
 	}
 }
@@ -176,15 +179,21 @@ func (u *Upgrade) Status() UpgradeStatus {
 	u.mu.Lock()
 	refused := u.refused
 	u.mu.Unlock()
+	stale := false
 	switch {
-	case !st.Needed && st.Phase == SystemFailed:
-		// Somebody has seen to it since, from a computer.
-		st.Phase, st.Error, st.Progress = "", "", 0
 	case st.Needed && refused != "":
 		st.Phase, st.Error = SystemFailed, refused
-	case st.Needed && st.Phase == SystemDone:
-		// The last one was to an older release.
-		st.Phase, st.Progress, st.FinishedAt = "", 0, nil
+	case st.Phase == SystemFailed:
+		// Somebody has seen to it since, from a computer. Or it was the
+		// server before this one that failed, maybe at another release, and
+		// this one is about to try for itself.
+		stale = !st.Needed || at.Before(u.Since)
+	case st.Phase == SystemDone:
+		// That was to an older release.
+		stale = st.Needed
+	}
+	if stale {
+		st.Phase, st.Error, st.Progress, st.FinishedAt = "", "", 0, nil
 	}
 	return st
 }

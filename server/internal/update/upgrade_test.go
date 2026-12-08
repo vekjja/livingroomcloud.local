@@ -223,14 +223,22 @@ func TestAQuickHelperIsNotTakenForTheLastRun(t *testing.T) {
 	}
 }
 
-// A failure that somebody has put right with "pnpm provision" is history.
-func TestAFailureIsForgottenOnceTheSystemIsUpToDate(t *testing.T) {
+// A failure is history once the next server has started, and once somebody has
+// put it right with "pnpm provision".
+func TestAnOldFailureIsForgotten(t *testing.T) {
 	d := newDevice(t, "0.16.0", "0.17.0")
 	d.write(t, d.StatusFile, "phase:installing\ndone:2\n")
 	d.write(t, d.LogFile, "PLAY [a]\n\nsomething broke\n")
 	if st := d.Status(); st.Phase != SystemFailed || st.Error != "something broke" {
 		t.Fatalf("status after a failure with no reason = %+v", st)
 	}
+	// A server that starts after that tries for itself, and does not say what
+	// went wrong for the one before it.
+	d.Since = time.Now().Add(time.Second)
+	if st := d.Status(); st.Phase != "" || st.Error != "" || st.FinishedAt != nil || !st.Needed {
+		t.Fatalf("status for the next server = %+v", st)
+	}
+	d.Since = time.Time{}
 	d.write(t, d.VersionFile, "0.17.0\n")
 	if st := d.Status(); st.Phase != "" || st.Error != "" || st.Needed {
 		t.Fatalf("status once it was put right = %+v", st)

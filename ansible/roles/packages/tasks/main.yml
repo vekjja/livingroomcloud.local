@@ -35,9 +35,19 @@
   retries: 10
   delay: 30
 
+# apt fetches its lists and writes 70 MB to the card before it finds that there
+# is nothing to do, so it is only asked when there is.
+- name: Read which packages the device has
+  ansible.builtin.command:
+    argv: [dpkg-query, --show, "--showformat=${db:Status-Status} ${Package}\\n"]
+  register: packages_present
+  changed_when: false
+  check_mode: false
+
 # apt keeps what it has already downloaded, so another try carries on from
 # where the last one stopped.
 - name: Install every package the device needs
+  when: (device_packages + unix_packages) | map('regex_replace', '^', 'installed ') | difference(packages_present.stdout_lines) | length > 0
   become: true
   ansible.builtin.apt:
     name: "{{ device_packages + unix_packages }}"
