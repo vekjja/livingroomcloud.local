@@ -26,6 +26,11 @@ export function requestModuleOpen(target) {
   ask(target, "open");
 }
 
+/** requestModuleClose closes the window, when there is one. */
+export function requestModuleClose(target) {
+  ask(target, "close");
+}
+
 export function subscribeModuleToggle(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);

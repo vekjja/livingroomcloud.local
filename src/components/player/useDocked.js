@@ -1,18 +1,27 @@
+import { useEffect } from "react";
+import { createStore } from "../../utils/live";
 import { useSoundOwner } from "../../utils/sound";
-import { useTvHosted, useTvStatus } from "../../utils/tv";
 
-const tvPlays = (tv) => (tv?.available && tv.kind ? (tv.kind === "music" ? "music" : "video") : "");
+// The player of this browser whose small version shows, or "".
+const shown = createStore("");
 
 /**
- * useDocked says whether a player's small version is shown: at the bottom of a
- * phone, or floating on a computer. There is one at a time: the TV's remote goes first, and then the
- * player that sounds, or sounded last.
+ * useDocked says whether a player's small version is shown: above the tabs of a
+ * phone, or floating on a computer.
  * @param {"video"|"music"} name
  * @param {boolean} wanted - Nothing else on the page shows this player.
  */
 export function useDocked(name, wanted) {
-  const owner = useSoundOwner();
-  const onTv = useTvStatus(tvPlays);
-  const hosted = useTvHosted();
-  return wanted && owner === name && !(onTv && !hosted[onTv]);
+  const on = useSoundOwner() === name && wanted;
+  useEffect(() => {
+    if (!on) return undefined;
+    shown.set(name);
+    return () => {
+      if (shown.get() === name) shown.set("");
+    };
+  }, [on, name]);
+  return on;
 }
+
+/** useDockTaken is whether one shows. The TV's remote is there when none does. */
+export const useDockTaken = () => Boolean(shown.use());

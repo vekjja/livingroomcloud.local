@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, Typography, useMediaQuery } from "@mui/material";
 import WidgetsOutlinedIcon from "@mui/icons-material/WidgetsOutlined";
-import { KEEPS_PLAYING, appFor } from "../apps";
+import { KEPT_ON_PHONE, PLAYERS, appFor } from "../apps";
 import { useCanDownload, useIsAdmin, useMayOpen } from "../../utils/access";
 import { MOVE_THRESHOLD, followPointer, swallowClick } from "../common/pointer";
 import { announceWindows, sendModuleHome, subscribeModuleToggle } from "./moduleFocus";
@@ -39,6 +39,7 @@ function view(load) {
 // The names put apps that share a lot in one file.
 const VIEWS = {
   musicPlayer: view(() => import(/* webpackChunkName: "media" */ "./music/MusicPlayerModule")),
+  musicLibrary: view(() => import(/* webpackChunkName: "media" */ "./music/MusicLibraryModule")),
   moviePlayer: view(() => import(/* webpackChunkName: "media" */ "./movie/MoviePlayerModule")),
   videoLibrary: view(() => import(/* webpackChunkName: "media" */ "./movie/VideoLibraryModule")),
   files: view(() => import(/* webpackChunkName: "files" */ "./files/FilesModule")),
@@ -73,12 +74,12 @@ function topWindow(modules, used) {
 // A desktop leaves out the apps its person may not use.
 const allowed = (modules, mayOpen) => modules.filter((module) => mayOpen(appFor(module.type, module.info)));
 
-// On a phone, opening an app puts the others away: a player is minimized and
-// plays on, and anything else is closed.
+// On a phone, opening an app puts the others away: some are kept out of sight,
+// and the rest are closed.
 function putAway(modules, keepKey) {
   return modules.flatMap((module) => {
     if (module.key === keepKey) return [module];
-    if (KEEPS_PLAYING.has(module.type)) return [minimized(module)];
+    if (KEPT_ON_PHONE.has(module.type)) return [minimized(module)];
     rememberPlace(module);
     return [];
   });
@@ -148,6 +149,8 @@ export default function Modules({
   // loses the front stays above the ones used before it.
   const [used, setUsed] = useState([]);
   const focusRef = useRef(null);
+  // The app that was in front last and is not a player.
+  const underRef = useRef(null);
 
   // What is true now, for the handlers below, which are made once. Two
   // changes can land in the same moment, such as the library bringing the
@@ -210,13 +213,18 @@ export default function Modules({
   // A press on an app's toolbar button, or an app asking for another one.
   // "toggle" works as a taskbar does: open it, bring it to the front, or
   // minimize it when it is already in front. On a phone, where it cannot be
-  // minimized, it goes back to its first page. "open" never minimizes.
+  // minimized, it goes back to its first page. "open" never minimizes, and
+  // "close" only closes.
   const activate = useCallback(
     (target, mode) => {
       const now = nowRef.current;
       const existing = now.modules.find(
         (module) => module.type === target.type && (target.info == null || module.info === target.info)
       );
+      if (mode === "close") {
+        if (existing) close(existing.key);
+        return;
+      }
       if (existing && mode === "toggle" && topWindow(allowed(now.modules, now.mayOpen), now.used) === existing.key) {
         if (now.phone) sendModuleHome(existing.type);
         else minimize(existing.key);
@@ -236,9 +244,19 @@ export default function Modules({
       bringToFront(key);
       commit(next);
     },
-    [commit, minimize, bringToFront]
+    [commit, minimize, close, bringToFront]
   );
   useEffect(() => subscribeModuleToggle(activate), [activate]);
+
+  // On a phone a player lies over the app it was opened from. Leaving it goes
+  // back there, or to the library of the player when that app is not known.
+  const leave = useCallback(
+    (key) => {
+      const player = nowRef.current.modules.find((module) => module.key === key);
+      activate(underRef.current || { type: PLAYERS[player?.type] || "videoLibrary" }, "open");
+    },
+    [activate]
+  );
 
   // A window that was just opened has the keyboard.
   useEffect(() => {
@@ -259,9 +277,16 @@ export default function Modules({
     commit(nowRef.current.modules.map((module) => (module.key === topKey ? module : minimized(module))));
   }, [phone, showing, topKey, commit]);
 
+  // There is nothing behind the apps of a phone. When the one in front closes,
+  // the one before it is back.
+  useEffect(() => {
+    if (phone && ready && desk.width > 0 && !showing) leave(null);
+  }, [phone, ready, desk.width, showing, leave]);
+
   // The toolbar shows which app is in front.
   useEffect(() => {
     const top = open.find((module) => module.key === topKey);
+    if (top && !PLAYERS[top.type]) underRef.current = { type: top.type, info: top.info };
     announceWindows({ frontType: top?.type || "", frontInfo: top?.info || "", phone });
   }, [open, topKey, phone]);
 
@@ -342,7 +367,6 @@ export default function Modules({
 
   // What each app is given besides its own window.
   const given = {
-    musicPlayer: { onClose: close },
     terminal: { onClose: close },
     moviePlayer: { onClose: close, onUpdate: update, onOpenLibrary: openLibrary, onPlaybackChange: onVideoPlaybackChange },
     videoLibrary: { onPlay: openPlayer },
@@ -351,13 +375,13 @@ export default function Modules({
   };
 
   const windowApi = useMemo(
-    () => ({ phone, frontKey: topKey, minimize, toggleMaximized, close, startResize }),
-    [phone, topKey, minimize, toggleMaximized, close, startResize]
+    () => ({ phone, frontKey: topKey, minimize, toggleMaximized, close, leave, startResize }),
+    [phone, topKey, minimize, toggleMaximized, close, leave, startResize]
   );
 
   return (
     <WindowContext.Provider value={windowApi}>
-      {ready && !open.some((module) => !module.minimized) ? (
+      {ready && !phone && !showing ? (
         <Box
           sx={{
             position: "absolute",
@@ -378,7 +402,7 @@ export default function Modules({
             {open.length ? "Everything's tucked away" : "Nothing open yet"}
           </Typography>
           <Typography variant="body2">
-            {phone ? "Pick something from the bar below." : "Pick something from the toolbar to open it in a window."}
+            Pick something from the toolbar to open it in a window.
           </Typography>
         </Box>
       ) : null}

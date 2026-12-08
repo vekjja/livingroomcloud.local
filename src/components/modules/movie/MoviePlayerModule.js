@@ -17,6 +17,7 @@ import { scrollbarSx } from "../../common/controls";
 import FloatingPlayer from "../../player/FloatingPlayer";
 import LivePicture from "../../player/LivePicture";
 import MiniPlayer, { PlayedLine, PlayerDock } from "../../player/MiniPlayer";
+import NothingOn from "../../player/NothingOn";
 import { ControlBar, PlayButton, PlayerButton, PlayerPortal, Timeline, Transport, VolumeControl } from "../../player/PlayerControls";
 import PlayerPanel from "../../player/PlayerPanel";
 import { canPopOut } from "../../player/pictureCard";
@@ -1018,11 +1019,13 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     onPlaybackChange({ isPlaying, isPaused });
   }, [isPlaying, isPaused, onPlaybackChange]);
 
-  // Music that starts holds the video, and a video that starts stops the music.
-  const quiet = useEvent(() => {
-    if (playerRef.current?.isPlaying()) hold();
+  // Music that starts ends the video, and a video that starts ends the music.
+  // The place is saved, so the video is among what can be continued.
+  const end = useEvent(() => {
+    letGo(true);
+    onClose(module.key);
   });
-  useEffect(() => (isPlaying ? soundPlayer("video", quiet) : undefined), [isPlaying, quiet]);
+  useEffect(() => (isPlaying ? soundPlayer("video", end) : undefined), [isPlaying, end]);
   const sounding = isPlaying && !isPaused;
   useEffect(() => {
     if (sounding) takeSound("video");
@@ -1335,7 +1338,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     }
     return createPortal(
       <PlayerDock label="Video player">
-        <MiniPlayer look="phone" line={<DockLine clock={clock} duration={duration} />} art={art} {...about}>
+        <MiniPlayer line={<DockLine clock={clock} duration={duration} />} art={art} {...about}>
           <PlayButton playing={playing} onClick={playPause} />
           <PlayerButton label="Next" size={38} onClick={() => step(1)} disabled={!nextFile}>
             <SkipNextRoundedIcon />
@@ -1352,7 +1355,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   const still = current && !playing && !opening && !buffering && !error && !upNext;
   const overlays = (
     <>
-      {!current && !opening ? <NothingPlaying /> : null}
+      {!current && !opening ? desk.phone ? <NothingOn /> : <NothingPlaying /> : null}
       {job && current ? (
         <ConvertPanel
           job={job}
@@ -1402,12 +1405,14 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     <>
       <Module
         module={module}
+        title={desk.phone ? (remote ? "On the TV" : current ? " " : "Player") : ""}
         online={deviceOnline || isPlaying}
         playback={(tvMode ? tvPaused : isPlaying && isPaused) ? "paused" : tvMode || isPlaying ? "playing" : undefined}
       >
         <Box sx={{ flex: "1 1 0", minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column", ...(strip ? { ...scrollbarSx, gap: 2, overflowY: "auto", overflowX: "hidden" } : null) }}>
           <Box
             ref={stageRef}
+            data-swipe
             tabIndex={0}
             aria-label="Video player"
             onClick={onStageClick}
@@ -1426,11 +1431,12 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
               // The question whether to convert a video takes more room.
               ...(strip ? { position: "sticky", top: 0, zIndex: 2, flex: "0 0 auto", ...(job ? { height: 300 } : { aspectRatio: "16 / 9" }) } : { flex: "1 1 0", minHeight: 0 }),
               containerType: "size",
-              bgcolor: stacked && remote ? "transparent" : "black",
+              bgcolor: stacked && (remote || !current) ? "transparent" : "black",
               borderRadius: 1,
               overflow: "hidden",
               cursor: current && !controlsVisible ? "none" : "pointer",
               outline: "none",
+              ...(stacked ? { touchAction: "none" } : null),
               "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px" },
               "&:fullscreen": { borderRadius: 0, outline: "none" },
               "& > video": { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain" },

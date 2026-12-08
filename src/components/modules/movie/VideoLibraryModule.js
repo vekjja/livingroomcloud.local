@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Chip, Divider, IconButton, ListItemIcon, Menu, MenuItem, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
@@ -26,6 +26,7 @@ import { convertedPath, inLine, liveVideos, refreshVideoGroup } from "../../../u
 import { clearWatchPosition } from "../../../utils/watchProgress";
 import { onModuleHome, requestModuleOpen } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
+import { usePageTops } from "../usePageTops";
 import { ContinueCard, EpisodeRow, GridSkeleton, PosterCard, librarySx } from "./LibraryCards";
 import ShowPage from "./ShowPage";
 import { SuggestionRow } from "./SuggestionRows";
@@ -34,7 +35,7 @@ import { ConvertGroupDialog, DeleteVideoDialog, EditVideoDialog } from "./VideoD
 import VideoPage from "./VideoPage";
 import { continueWatching, dotted, groupLibrary, isEpisode, libraryTitle, pickAtRandom, searchLibrary, shortCode, startedFiles } from "./libraryModel";
 import { libraryPage } from "./libraryPageRequest";
-import { placeVideos } from "./suggested";
+import { notInLibrary } from "./suggested";
 import { requestVideoPlay } from "./videoPlayRequest";
 
 const REFRESH_MS = 2000;
@@ -144,13 +145,13 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
   const canDownload = useCanDownload();
   const tv = useTvStatus(tvState);
   const output = useVideoOutput();
-  const scrollRef = useRef(null);
-  // How far down each page was when another was opened over it.
-  const topsRef = useRef([]);
+
+  // A library that is put away asks for nothing.
+  const shown = deviceOnline && !module.minimized;
 
   useLive(liveVideos, {
     every: REFRESH_MS,
-    enabled: deviceOnline,
+    enabled: shown,
     onData: ({ items, ready }) => {
       setFiles(ready);
       setFailed(false);
@@ -188,36 +189,24 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
     setPages((open) => [...open.slice(0, -1), ...(there ? [{ kind: "video", key: converted }] : [])]);
   }, [strayed, files, setPages]);
 
-  // A page starts at its top, and what it was opened over is where it was left.
   const depth = on ? pages.length : 0;
-  const pageKey = on ? `${page.kind} ${page.key}` : "";
-  useLayoutEffect(() => {
-    scrollRef.current.scrollTop = topsRef.current[depth] || 0;
-  }, [depth, pageKey]);
+  const tops = usePageTops(Boolean(module.minimized), depth, on ? `${page.kind} ${page.key}` : "");
 
   // Home is the shelves, from the top, with nothing searched for.
   useEffect(
     () =>
       onModuleHome("videoLibrary", () => {
-        topsRef.current = [];
         setPages(NO_PAGES);
         setSearch("");
-        scrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
+        tops.reset();
       }),
-    [setPages, setSearch]
+    [setPages, setSearch, tops]
   );
 
-  const canFetch = useCanFetch(deviceOnline);
-  const suggestions = useSuggestions(liveVideoSuggestions, deviceOnline && Boolean(files?.length));
-  const suggested = useMemo(
-    () =>
-      placeVideos(
-        { movies: filter === "shows" ? [] : library.movies, series: filter === "movies" ? [] : library.series },
-        suggestions.filter(ofKind(filter)),
-        MOST_SUGGESTED
-      ),
-    [library, suggestions, filter]
-  );
+  // What is suggested and can be got. What is here is on the shelves anyway.
+  const canFetch = useCanFetch(shown);
+  const suggestions = useSuggestions(liveVideoSuggestions, shown && canFetch && Boolean(files?.length));
+  const suggested = useMemo(() => notInLibrary(library, suggestions.filter(ofKind(filter)), MOST_SUGGESTED), [library, suggestions, filter]);
 
   // The cards are only drawn again when they change, so each kind is given
   // one handler that stays.
@@ -231,8 +220,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
   const back = () => setPages(pages.slice(0, depth - 1));
   const openPage = (kind, key) => {
     if (on && page.kind === kind && page.key === key) return;
-    topsRef.current[depth] = scrollRef.current.scrollTop;
-    topsRef.current[depth + 1] = 0;
+    tops.start(depth + 1);
     setPages([...pages.slice(0, depth), { kind, key }]);
   };
 
@@ -290,7 +278,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
     return episodes.filter((file) => !target.season || Number(file.season) === target.season);
   };
   // What is on the device and can go to a drive, when one is plugged in.
-  const storage = useDrivesToMoveTo(deviceOnline && isAdmin);
+  const storage = useDrivesToMoveTo(shown && isAdmin);
   const movable = (list) => (storage.drives.length ? list.filter((file) => !file.onDrive && !inLine(file)) : NO_FILES);
   const askToMove = (name, list) => setDialog({ kind: "move", name, files: movable(list) });
   const looseHere = movable(filter === "all" ? files || NO_FILES : (files || NO_FILES).filter((file) => isEpisode(file) === (filter === "shows")));
@@ -381,12 +369,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
             </Box>
           </Box>
         ) : null}
-        {query ? null : (
-          <>
-            <SuggestionRow title="You might like" here={suggested.here} onOpen={open} onPlay={play} />
-            {canFetch ? <SuggestionRow title="Not here yet" away={suggested.away} dismissable onOpen={open} onPlay={play} /> : null}
-          </>
-        )}
+        {query || !canFetch ? null : <SuggestionRow title="You might like" away={suggested} dismissable onOpen={open} onPlay={play} />}
         {shelf.items.length ? (
           <>
             <Typography sx={shelfSx}>
@@ -486,15 +469,16 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
             ) : null}
           </Box>
         ) : null}
-        <MoveStatus enabled={deviceOnline && isAdmin} />
+        <MoveStatus enabled={shown && isAdmin} />
         {updating ? (
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
             Updating metadata…
           </Typography>
         ) : null}
         <Box
-          ref={scrollRef}
-          sx={{ ...librarySx, ...scrollbarSx, flex: "1 1 auto", minHeight: 0, pr: 0.5, overflowY: "auto", overflowX: "hidden", touchAction: "pan-y" }}
+          ref={tops.ref}
+          onScroll={tops.onScroll}
+          sx={{ ...librarySx, ...scrollbarSx, flex: "1 1 auto", minHeight: 0, pr: 0.5, overflowY: "auto", overflowX: "hidden", touchAction: "pan-y", overscrollBehavior: "contain" }}
         >
           {body}
         </Box>

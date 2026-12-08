@@ -25,8 +25,10 @@ three buttons at its right end minimize it, maximize it, and close it. A
 double click on the title bar also maximizes it and puts it back. Windows
 stay where they were put, at the size they were given, in that browser.
 
-Minimizing a player keeps it playing. Closing the video player stops it.
-Music carries on when its window is closed too.
+Videos and music each have a library and a player: **Video Library** and **Video
+Player**, **Music Library** and **Music Player**. Minimizing a player keeps it
+playing. Closing the video player stops it. Music carries on when its player is
+closed too.
 
 ### The mini player
 
@@ -48,9 +50,13 @@ The button is there in browsers that let a page do this, such as Chrome and Edge
 ## On a phone
 
 One app fills the screen. The bar along the bottom has four apps, to start
-with **Library**, **Player**, **Music**, and **Files**, and **More** for the
-rest. A player keeps playing when another app is opened, with its controls
-docked above the tabs. There are no windows to arrange.
+with **Videos**, **Music**, **Player**, and **Files**, and **More** for the
+rest. There are no windows to arrange.
+
+**Player** is one tab for videos, music, and what is on the TV, as one of them
+plays at a time. While another app is open, what plays is in a bar above the
+tabs. Pressing that opens the player over the app, and the arrow at its top, or
+pulling the picture down, goes back to where you were.
 
 Pressing the tab of the app that is already showing takes it back to where it
 starts. In the library that is the shelves, from the top, with the search
@@ -67,26 +73,22 @@ the previous one, play, and the next one in the middle, the time line with how
 far it is and how long it is, and the volume and the screens beside them. A
 video has ten seconds back and forward. Music has shuffle and repeat.
 
-On a phone the controls are under the picture or the cover, with the name of
-what plays, which leads to its page in the library. When another app is open,
-the one that plays is docked above the tabs, with its name, play, next, and
-stop. Pressing the name brings the player back. A computer has the
-[mini player](#the-mini-player) instead.
+The name of what plays leads to its page in the library.
 
-One of them plays at a time in a browser: starting a video stops the music,
-and starting a song pauses the video. They share one volume, which the browser
+One of them plays at a time in a browser. Starting a video ends the music, and
+starting music ends the video, and its player goes away. The place in a video is
+saved, so it is under **Continue watching**. They share one volume, which the browser
 remembers. An iPhone sets the volume with its side buttons only, so there the
 players can just mute.
 
 The same keys work in both windows: Space or K plays and pauses, the arrows
 left and right skip ten seconds, N and P go to the next one and the one before,
 M mutes, and F fills the screen with a video. The arrows up and down change the
-volume. In the music window that is while its bar has the keyboard, as they
-scroll the library otherwise.
+volume.
 
 ## Music
 
-**Music** shows the songs in the music folder as a library: albums with their
+**Music Library** has the songs in the music folder: albums with their
 covers, artists, playlists, and every song. A search finds all four. Pressing
 an album, an artist, or a playlist opens its page, and pressing a song plays
 the list it is in from that song. The shuffle button beside the search plays
@@ -122,8 +124,9 @@ device so it is asked once. An album or artist that was found has an
 **Apple Music** button on its page. `musicLookup` in the
 [configuration](configuration.md) turns this off.
 
-The bar along the bottom is what is playing. On a phone the bar is small, and
-pressing it opens the full view. The system's own controls work too: the
+What you play from the library is in the mini player, or on a phone in the bar
+above the tabs. Pressing the cover there opens **Music Player**, with the big
+cover, all the controls, and the queue. The system's own controls work too: the
 lock screen, a headset's buttons, and a keyboard's media keys.
 
 - The heart on a song puts it in **Liked Songs**.
@@ -140,11 +143,11 @@ lock screen, a headset's buttons, and a keyboard's media keys.
   button beside the search moves all the music on the device. Likes, playlists
   and names that were put right stay with the songs. See
   [USB drives](usb-drives.md#moving-to-a-drive).
-- **Play on the TV** is on the bar, on the mini player, and in the menu of
+- **Play on the TV** is in the player, on the mini player, and in the menu of
   a song, an album, an artist, or a playlist, when a TV is plugged in.
   While the TV plays music, what is picked next plays there too, until the
   TV is stopped.
-- The queue button shows what plays next: first the songs that were asked
+- The queue in the player is what plays next: first the songs that were asked
   for, then the rest of the album or playlist, and who is similar to the
   artist that plays.
 

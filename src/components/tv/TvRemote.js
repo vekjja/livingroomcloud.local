@@ -6,23 +6,21 @@
  * not there.
  *
  * The players and this remote are one. A player in view shows the same
- * controls itself: the video player card for a video, and the music player,
- * through TvNowPlaying, for music. The remote stays away while one does, and
- * comes back when that player is minimized, closed, or under a window.
+ * controls itself. The remote stays away while one does, and while something
+ * plays in this browser, and is back after that.
  */
 
-import React, { useState } from "react";
+import React from "react";
 import { Box, useMediaQuery } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
-import ExpandLessRoundedIcon from "@mui/icons-material/ExpandLessRounded";
-import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
-import { ArtTile } from "../modules/music/musicUi";
 import { requestModuleOpen } from "../modules/moduleFocus";
+import { ArtTile } from "../modules/music/musicUi";
 import FloatingPlayer from "../player/FloatingPlayer";
 import MiniPlayer, { PlayedLine, PlayerDock } from "../player/MiniPlayer";
 import { PlayButton, PlayerButton } from "../player/PlayerControls";
+import { useDockTaken } from "../player/useDocked";
 import { remoteOut, tvPress, useTvHosted, useTvStatus } from "../../utils/tv";
 import { useTvMedia } from "./tvMedia";
 import { useTvPlayer } from "./useTvPlayer";
@@ -31,12 +29,38 @@ export default function TvRemote() {
   const status = useTvStatus();
   const shown = useTvMedia(status);
   const hosted = useTvHosted();
+  const taken = useDockTaken();
   const phone = useMediaQuery(useTheme().breakpoints.down("sm"));
-  if (!shown || hosted[status.kind === "music" ? "music" : "video"]) return null;
-  if (!phone) return <FloatingRemote status={status} shown={shown} />;
+  // What plays in this browser has nowhere else to be controlled from.
+  if (!shown || taken || hosted[status.kind === "music" ? "music" : "video"]) return null;
+  return phone ? <DockedRemote status={status} shown={shown} /> : <FloatingRemote status={status} shown={shown} />;
+}
+
+// Which window has the rest of the controls.
+function windowFor(status) {
+  const music = status.kind === "music";
+  return { openLabel: `Open the ${music ? "music" : "video"} player`, onOpen: () => requestModuleOpen({ type: music ? "musicPlayer" : "moviePlayer" }) };
+}
+
+function DockedRemote({ status, shown }) {
+  const tv = useTvPlayer(status);
   return (
     <PlayerDock label="TV remote">
-      <RemoteCard status={status} shown={shown} look="phone" />
+      <MiniPlayer
+        {...windowFor(status)}
+        line={<PlayedLine share={tv.share} />}
+        art={<Picture shown={shown} music={status.kind === "music"} />}
+        title={shown.title}
+        subtitle={<OnTv detail={shown.detail} />}
+      >
+        <PlayButton playing={!status.paused} onClick={() => tvPress("toggle")} disabled={status.loading} />
+        {status.count > 1 ? (
+          <PlayerButton label="Next" size={38} onClick={() => tvPress("next")}>
+            <SkipNextRoundedIcon />
+          </PlayerButton>
+        ) : null}
+        {tv.stop}
+      </MiniPlayer>
     </PlayerDock>
   );
 }
@@ -65,8 +89,7 @@ function FloatingRemote({ status, shown }) {
         onOut={remoteOut.set}
         title={shown.title}
         subtitle={<OnTv detail={shown.detail} />}
-        openLabel={music ? "Open Music" : "Open the video player"}
-        onOpen={() => requestModuleOpen({ type: music ? "musicPlayer" : "moviePlayer" })}
+        {...windowFor(status)}
         art={<Picture shown={shown} music={music} />}
         picture={
           shown.art ? (
@@ -91,21 +114,6 @@ function FloatingRemote({ status, shown }) {
       />
       {tv.menus}
     </>
-  );
-}
-
-/**
- * TvNowPlaying is the TV's controls inside a player, in place of its own
- * while the TV plays what that player plays. It always shows everything.
- */
-export function TvNowPlaying() {
-  const status = useTvStatus();
-  const shown = useTvMedia(status);
-  if (!shown) return null;
-  return (
-    <Box sx={{ containerType: "inline-size", flex: "0 0 auto" }}>
-      <RemoteCard status={status} shown={shown} look="embedded" />
-    </Box>
   );
 }
 
@@ -137,60 +145,5 @@ function Picture({ shown, music }) {
     >
       <TvRoundedIcon />
     </Box>
-  );
-}
-
-function RemoteCard({ status, shown, look }) {
-  const [expanded, setExpanded] = useState(false);
-  const embedded = look === "embedded";
-  const open = embedded || expanded;
-  const tv = useTvPlayer(status);
-  const music = status.kind === "music";
-  const several = status.count > 1;
-
-  return (
-    <>
-      <MiniPlayer
-        look={look}
-        line={open ? null : <PlayedLine share={tv.share} />}
-        art={<Picture shown={shown} music={music} />}
-        title={shown.title}
-        subtitle={<OnTv detail={shown.detail} />}
-        above={
-          open ? (
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 1, px: 2, pt: 1.5 }}>
-              {tv.timeline({ under: true })}
-              {tv.transport({ large: true })}
-              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                {tv.volume}
-                <Box sx={{ display: "flex" }}>
-                  {tv.audio}
-                  {tv.subtitles}
-                  {tv.resolution}
-                </Box>
-              </Box>
-            </Box>
-          ) : null
-        }
-      >
-        {open ? null : (
-          <>
-            <PlayButton playing={!status.paused} onClick={() => tvPress("toggle")} disabled={status.loading} />
-            {several ? (
-              <PlayerButton label="Next" size={38} onClick={() => tvPress("next")}>
-                <SkipNextRoundedIcon />
-              </PlayerButton>
-            ) : null}
-          </>
-        )}
-        {tv.stop}
-        {embedded ? null : (
-          <PlayerButton label={open ? "Fewer controls" : "More controls"} onClick={() => setExpanded((on) => !on)}>
-            {open ? <ExpandMoreRoundedIcon /> : <ExpandLessRoundedIcon />}
-          </PlayerButton>
-        )}
-      </MiniPlayer>
-      {tv.menus}
-    </>
   );
 }

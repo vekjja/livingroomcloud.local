@@ -15,8 +15,9 @@ sending the videos you pick to the TV, also once the TV has stopped, until
 When that player is not in view, because it is minimized or closed, or on a
 phone because another app is open, the same controls are in the
 [mini player](dashboard.md#the-mini-player) instead, and on a phone above the
-tabs. The player and the mini player are never shown together. On a phone the
-same controls are also on the lock screen.
+tabs. The player and the mini player are never shown together. While something
+also plays in that browser, the mini player is for that, and the TV's is back
+when it is stopped. On a phone the same controls are also on the lock screen.
 
 Stopping takes half a second. The sound is paused first, so that the TV gets
 silence before the sound output closes. Cut off in the middle of a note, the

@@ -9,7 +9,7 @@
 // last, is shown. While the TV plays and nothing plays here, the TV's remote
 // takes it over.
 
-import { soundOwner } from "../../../utils/sound";
+import { lastSound } from "../../../utils/sound";
 
 const ACTIONS = ["play", "pause", "stop", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"];
 
@@ -21,14 +21,13 @@ function blank() {
   return { handlers: {}, info: null, state: "none", duration: 0, position: 0, rate: 1 };
 }
 
-// What each of the two has said, and whose sound it was last.
+// What each of the two has said.
 const said = { video: blank(), music: blank() };
-let last = "video";
 // What the TV's remote says, while it holds the controls.
 let over = null;
 
 function shown() {
-  return over || said[last];
+  return over || said[lastSound.get()];
 }
 
 function applyHandlers() {
@@ -92,10 +91,7 @@ function applyAll() {
   applyPosition();
 }
 
-soundOwner.subscribe(() => {
-  const name = soundOwner.get();
-  if (!said[name] || name === last) return;
-  last = name;
+lastSound.subscribe(() => {
   if (!over) applyAll();
 });
 

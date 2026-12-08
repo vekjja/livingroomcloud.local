@@ -22,7 +22,8 @@ const STEP = 36;
 const SIZES = {
   moviePlayer: { width: 760, height: 520 },
   videoLibrary: { width: 900, height: 660 },
-  musicPlayer: { width: 900, height: 660 },
+  musicPlayer: { width: 760, height: 520 },
+  musicLibrary: { width: 900, height: 660 },
   files: { width: 820, height: 580 },
   torrents: { width: 560, height: 620 },
   torrentDownloads: { width: 500, height: 580 },

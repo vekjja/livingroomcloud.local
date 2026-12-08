@@ -1,217 +1,191 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Box, Chip, IconButton, Tooltip, Typography } from "@mui/material";
-import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
-import LibraryMusicOutlinedIcon from "@mui/icons-material/LibraryMusicOutlined";
+import React, { useContext, useEffect, useRef, useState } from "react";
+import { Box, Button, Typography } from "@mui/material";
+import LibraryMusicRoundedIcon from "@mui/icons-material/LibraryMusicRounded";
+import QueueMusicRoundedIcon from "@mui/icons-material/QueueMusicRounded";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import Module from "../Module";
-import { MoveButton, MoveDialog, MoveStatus } from "../../common/MoveToDrive";
-import { EmptyState, SearchField, scrollbarSx } from "../../common/controls";
-import { usePlayerKeys } from "../../player/usePlayerKeys";
-import { useIsAdmin } from "../../../utils/access";
-import { useDrivesToMoveTo } from "../../../utils/drives";
-import { plural } from "../../../utils/format";
-import { addToPlaylist, arrangePlaylist, removeFromPlaylist } from "../../../utils/musicLibrary";
+import { MUTED } from "../../../theme/colors";
+import { coverUrl } from "../../../utils/musicLibrary";
 import { notify } from "../../../utils/notify";
 import { canSetVolume, setVolume, soundLevel } from "../../../utils/sound";
-import { liveMusicSuggestions, useCanFetch, useSuggestions } from "../../../utils/suggestions";
-import { useTvHost } from "../../../utils/tv";
-import { useEvent } from "../../../utils/useEvent";
-import { TvNowPlaying } from "../../tv/TvRemote";
-import { onModuleHome } from "../moduleFocus";
+import { tvPress, useTvHost, useTvStatus } from "../../../utils/tv";
+import { labelSx, pillSx, primaryPillSx, scrollbarSx } from "../../common/controls";
+import NothingOn from "../../player/NothingOn";
+import { PlayerButton } from "../../player/PlayerControls";
+import PlayerPanel from "../../player/PlayerPanel";
+import { usePlayerKeys } from "../../player/usePlayerKeys";
+import { useTvMedia } from "../../tv/tvMedia";
+import { useTvPlayer } from "../../tv/useTvPlayer";
+import { requestModuleOpen } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
-import { chipLook } from "../movie/TitlePage";
-import { GridSkeleton, musicSx, nameOf } from "./MusicCards";
-import { AddSongsDialog, DeleteMusicDialog, DeletePlaylistDialog, EditMusicDialog, MusicMenu, PlaylistDialog } from "./MusicMenus";
-import { Collection, Shelves } from "./MusicPages";
+import { OVER_BAR, WindowContext } from "../windowContext";
+import { Cover, musicSx } from "./MusicCards";
+import { PlaylistDialog } from "./MusicMenus";
 import { useMusic, useMusicWindow } from "./MusicSession";
-import { NowPlaying, PlayerBar, Queue } from "./PlayerBar";
+import Queue from "./Queue";
 import SimilarInQueue from "./SimilarInQueue";
-import { placeMusic } from "./suggested";
+import { Like, Outputs, SongTimeline, SongTransport, StopButton, Volume } from "./SongControls";
+import { openMusicPage } from "./musicPageRequest";
 
-const FILTERS = [
-  ["all", "All"],
-  ["albums", "Albums"],
-  ["artists", "Artists"],
-  ["songs", "Songs"],
-  ["playlists", "Playlists"],
-];
-
-const NO_PAGES = [];
-const NO_SONGS = [];
-const MOST_SUGGESTED = 16;
+// With a window this wide there is room for the queue beside the player.
+const ROOM_FOR_BOTH = 620;
 const SKIP_SECONDS = 10;
 const VOLUME_STEP = 0.05;
 
-// What the button beside the search plays, by what is being looked at.
-const AT_RANDOM = { all: "Shuffle all your music", songs: "Shuffle all your music", albums: "Play an album at random", artists: "Play an artist at random", playlists: "Play a playlist at random" };
-
-const sourceOf = (item) => ({ kind: item.kind, key: item.key, label: nameOf(item) });
+// Low and wide, as a window can be made: the cover goes beside the controls.
+const LOW = "@container music (max-height: 400px) and (min-width: 480px)";
+// Too low for a cover at all.
+const FLAT = "@container music (max-height: 330px) and (max-width: 479.95px)";
 
 /**
- * The Music window: the albums, artists and playlists of the library, their
- * pages, and along the bottom what is playing. The music itself belongs to
- * the session, so closing the window does not stop it.
+ * Stage is the cover of what plays and its controls, over a soft copy of the
+ * cover. The cover is as big as the room that the controls leave, and no bigger.
+ * @param {Object} props
+ * @param {Object} props.song - What the cover is of: { cover, title, artist }.
+ * @param {string} [props.over] - A line over the cover.
+ * @param {Object} props.panel - What PlayerPanel takes.
+ * @param {boolean} props.phone - The top bar lies over it.
  */
-export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
-  const { listed, failed, library, kept, keptRead, liked, queue, player, now, play, toggleLike, sendToTv } = useMusic();
-  useMusicWindow(!module.minimized);
-  const [search, setSearch] = useSessionState("music", "searchQuery", "");
-  const [filter, setFilter] = useSessionState("music", "filter", "all");
-  // The pages that are open over the shelves, the one in view last: each
-  // { kind, key }. Back closes that one.
-  const [pages, setPages] = useSessionState("music", "pages", NO_PAGES);
-  const [queueOpen, setQueueOpen] = useSessionState("music", "queueOpen", false);
-  // The big view of what plays, on a phone.
-  const [expanded, setExpanded] = useState(false);
-  // The menu of a song or of a page, and the dialog over everything.
-  const [menu, setMenu] = useState(null);
-  const [dialog, setDialog] = useState(null);
-  const scrollRef = useRef(null);
-  // How far down each page was when another was opened over it.
-  const topsRef = useRef([]);
-  const { playing, hasSongs } = player;
-  // A viewer and a downloader listen and make playlists. The songs themselves
-  // are an admin's.
-  const isAdmin = useIsAdmin();
-
-  // The page in view, and what it is of.
-  const find = (page) => {
-    if (!page) return null;
-    if (page.kind === "album") return library.byAlbum.get(page.key);
-    if (page.kind === "artist") return library.byArtist.get(page.key);
-    if (page.kind === "liked") return kept.liked;
-    return kept.playlists.find((list) => list.id === page.key);
-  };
-  const page = pages[pages.length - 1];
-  const item = find(page) || null;
-  // A page of something that was deleted or renamed elsewhere closes.
-  const gone = Boolean(page && !item && listed?.looked && keptRead && !dialog);
-  useEffect(() => {
-    if (gone) setPages((open) => open.slice(0, -1));
-  }, [gone, setPages]);
-
-  // A page starts at its top, and what it was opened over is where it was left.
-  const depth = item ? pages.length : 0;
-  const pageKey = item ? `${page.kind} ${page.key}` : "";
-  useLayoutEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = topsRef.current[depth] || 0;
-  }, [depth, pageKey]);
-
-  const open = useEvent((target) => {
-    setExpanded(false);
-    if (item && target.kind === item.kind && target.key === item.key) return;
-    topsRef.current[depth] = scrollRef.current?.scrollTop || 0;
-    topsRef.current[depth + 1] = 0;
-    setPages([...pages.slice(0, depth), { kind: target.kind, key: target.key }]);
-  });
-  const back = () => setPages(pages.slice(0, depth - 1));
-  const openArtist = useEvent((name) => {
-    const artist = library.byArtist.get(String(name).toLowerCase());
-    if (artist) open(artist);
-  });
-  const openAlbumOf = useEvent((target) => {
-    const album = library.byAlbum.get(target.albumKey);
-    if (album) open(album);
-    else openArtist(target.by);
-  });
-
-  // Home is the shelves, from the top, with nothing searched for.
-  useEffect(
-    () =>
-      onModuleHome("musicPlayer", () => {
-        topsRef.current = [];
-        setPages(NO_PAGES);
-        setSearch("");
-        setExpanded(false);
-        scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
-      }),
-    [setPages, setSearch]
+function Stage({ song, over, panel, phone }) {
+  const art = coverUrl(song.cover);
+  return (
+    <>
+      {art ? (
+        <Box
+          style={{ backgroundImage: `url("${art}")` }}
+          sx={{ position: "absolute", inset: -60, backgroundSize: "cover", backgroundPosition: "center", filter: "blur(48px) saturate(1.5)", opacity: 0.45, pointerEvents: "none" }}
+        />
+      ) : null}
+      <Box
+        sx={{
+          ...musicSx,
+          ...scrollbarSx,
+          position: "relative",
+          flex: "1 1 auto",
+          minHeight: 0,
+          overflowY: "auto",
+          overflowX: "hidden",
+          display: "flex",
+          flexDirection: "column",
+          gap: 2,
+          p: 2,
+          ...(phone ? { pt: `${OVER_BAR + 8}px` } : null),
+          [LOW]: { flexDirection: "row", alignItems: "center", gap: 2.5 },
+          [FLAT]: { justifyContent: "center", "& .stage-cover": { display: "none" } },
+        }}
+      >
+        {/* The cover is measured against this box, and never against the page. */}
+        <Box
+          className="stage-cover"
+          data-swipe
+          sx={{ flex: "1 1 0", minHeight: 96, minWidth: 0, display: "flex", flexDirection: "column", gap: 1.5, [LOW]: { flex: "0 0 36%", alignSelf: "stretch", minHeight: 0 }, "@media (pointer: coarse)": { touchAction: "none" } }}
+        >
+          {over ? (
+            <Typography noWrap sx={{ ...labelSx, flex: "0 0 auto", textAlign: "center", color: "rgba(255, 255, 255, 0.7)", [LOW]: { display: "none" } }}>
+              {over}
+            </Typography>
+          ) : null}
+          <Box sx={{ flex: "1 1 0", minHeight: 0, containerType: "size", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Box sx={{ width: "min(100cqw, 100cqh, 440px)", "& .mu-art": { ...musicSx["& .mu-art"], borderRadius: "12px", boxShadow: "0 16px 48px rgba(0, 0, 0, 0.5)" } }}>
+              <Cover cover={song.cover} info={song} />
+            </Box>
+          </Box>
+        </Box>
+        <Box sx={{ flex: "0 0 auto", width: "100%", maxWidth: 480, mx: "auto", [LOW]: { flex: "1 1 0", width: "auto", minWidth: 0 } }}>
+          <PlayerPanel {...panel} />
+        </Box>
+      </Box>
+    </>
   );
+}
 
-  // The rows and cards are only drawn again when they change, so each kind
-  // of press gets a handler that stays.
-  const playSongs = useEvent((songs, index, source) => play(songs, index, source));
-  const newPlaylist = useEvent(() => setDialog({ kind: "new", songs: [], open: true }));
-  const isSource = (target) => now.source?.kind === target.kind && now.source.key === target.key;
-  const playItem = useEvent((target) => {
-    if (isSource(target) && now.on) now.toggle();
-    else play(target.songs, -1, sourceOf(target));
-  });
-  const shuffleItem = useEvent((target) => play(target.songs, -1, sourceOf(target), true));
+// The song the TV plays. This window is its remote then.
+function TvStage({ status, shown, phone }) {
+  const tv = useTvPlayer(status);
+  return (
+    <>
+      <Stage
+        song={{ cover: shown.info?.cover, title: shown.title, artist: shown.detail }}
+        over={phone ? "" : "On the TV"}
+        phone={phone}
+        panel={{
+          title: shown.title,
+          subtitle: shown.detail,
+          timeline: tv.timeline({ under: true }),
+          transport: tv.transport({ large: true }),
+          tools: (
+            <>
+              {tv.volume}
+              {tv.stop}
+            </>
+          ),
+        }}
+      />
+      {tv.menus}
+    </>
+  );
+}
 
-  const openSongMenu = useEvent((event, target, source) => setMenu({ anchor: event.currentTarget, songs: [target], song: target, source }));
-  const openItemMenu = useEvent((event, target) => setMenu({ anchor: event.currentTarget, songs: target.songs, item: target }));
+function Nothing({ player }) {
+  return (
+    <Box sx={{ position: "relative", flex: "1 1 auto", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 1, p: 3, textAlign: "center" }}>
+      <LibraryMusicRoundedIcon sx={{ fontSize: 48, color: "rgba(255, 255, 255, 0.4)" }} />
+      <Typography sx={{ fontSize: "1.0625rem", fontWeight: 700 }}>Nothing playing</Typography>
+      <Typography sx={{ fontSize: "0.875rem", color: MUTED }}>{player.hasSongs ? "Pick something, or let us surprise you." : "Pick something from your music."}</Typography>
+      <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1, mt: 1.5 }}>
+        <Button variant="contained" startIcon={<LibraryMusicRoundedIcon />} onClick={() => requestModuleOpen({ type: "musicLibrary" })} sx={{ ...primaryPillSx, px: 2 }}>
+          Open your music
+        </Button>
+        {player.hasSongs ? (
+          <Button variant="outlined" startIcon={<ShuffleRoundedIcon />} onClick={player.surprise} sx={{ ...pillSx, px: 2, color: "#fff", fontWeight: 600, borderColor: "rgba(255, 255, 255, 0.25)" }}>
+            Shuffle everything
+          </Button>
+        ) : null}
+      </Box>
+    </Box>
+  );
+}
 
-  // What is on the device and can go to a drive, when one is plugged in.
-  const storage = useDrivesToMoveTo(deviceOnline && isAdmin);
-  const movable = (songs) => (storage.drives.length ? songs.filter((entry) => entry.path.startsWith(`${library.root}/`)) : NO_SONGS);
-  const looseHere = useMemo(() => library.songs.filter((entry) => entry.path.startsWith(`${library.root}/`)), [library]);
+// useQueueShown is whether the queue shows, whether that is beside the player,
+// and the call that changes it. Beside the player it is there until somebody
+// hides it. Over the player it is only there when it was asked for.
+function useQueueShown(ref) {
+  const [roomy, setRoomy] = useState(false);
+  const [beside, setBeside] = useSessionState("music", "queueBeside", true);
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    const body = ref.current.parentElement;
+    const observer = new ResizeObserver(() => body.clientWidth && setRoomy(body.clientWidth >= ROOM_FOR_BOTH));
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [ref]);
+  return { shown: roomy ? beside : over, beside: roomy, show: roomy ? setBeside : setOver };
+}
 
-  const what = ({ song: one, item: all, songs }) => (one ? one.title : all ? nameOf(all) : plural(songs.length, "song"));
-  const menuDoes = {
-    playNext: ({ songs }) => queue.add(songs, true),
-    addToQueue: (chosen) => {
-      queue.add(chosen.songs, false);
-      notify(`${what(chosen)} is in the queue.`);
-    },
-    // Onto `list`, or onto a new playlist when there is none.
-    addTo: (chosen, list) => {
-      if (!list) {
-        setDialog({ kind: "new", songs: chosen.songs });
-        return;
-      }
-      addToPlaylist(list.id, chosen.songs.map((entry) => entry.path)).then(
-        (added) => notify(added ? `${what(chosen)} is on ${list.title} now.` : `Already on ${list.title}.`),
-        (err) => notify(err.message, { severity: "error" })
-      );
-    },
-    like: (chosen) => toggleLike(chosen.song),
-    album: (chosen) => openAlbumOf(chosen.song),
-    artist: (chosen) => openArtist(chosen.song.by),
-    tv: (chosen) => sendToTv({ paths: chosen.songs.map((entry) => entry.path) }),
-    takeOff: (chosen) => removeFromPlaylist(chosen.source.key, chosen.song.path).catch((err) => notify(err.message, { severity: "error" })),
-    rename: (chosen) => setDialog({ kind: "rename", playlist: chosen.item }),
-    remove: (chosen) => setDialog({ kind: "delete", playlist: chosen.item }),
-    edit: (chosen) => setDialog({ kind: "edit", about: { song: chosen.song, item: chosen.item, songs: chosen.songs } }),
-    move: (chosen) => setDialog({ kind: "move", name: what(chosen), songs: movable(chosen.songs) }),
-    removeSongs: (chosen) => setDialog({ kind: "deleteSongs", about: { song: chosen.song, item: chosen.item, songs: chosen.songs } }),
-  };
+/**
+ * The Music Player window: what plays, its controls, and the queue. The music
+ * itself belongs to the session, so closing the window leaves it playing. While
+ * the TV plays music, this is the TV's remote.
+ */
+export default function MusicPlayerModule({ module, deviceOnline }) {
+  const { phone } = useContext(WindowContext);
+  const { library, queue, player, now } = useMusic();
+  useMusicWindow(!module.minimized, true);
+  // The songs a playlist is made of.
+  const [saving, setSaving] = useState(null);
+  const stageRef = useRef(null);
+  const queueIs = useQueueShown(stageRef);
+  const { song, source } = player;
 
-  // A song that is dragged stays where it was put until the device has it.
-  const [arranged, setArranged] = useState(null);
-  const arrange = useEvent((paths) => {
-    const { key } = item;
-    setArranged({ key, paths });
-    arrangePlaylist(key, paths)
-      .catch((err) => notify(err.message, { severity: "error" }))
-      .finally(() => setArranged((now) => (now?.paths === paths ? null : now)));
-  });
-  const addSongs = useEvent(() => setDialog({ kind: "songs", id: item.key }));
-
-  const atRandom = () => {
-    const pool = { albums: library.albums, artists: library.artists, playlists: [kept.liked, ...kept.playlists].filter((list) => list.songs.length) }[filter];
-    const pick = pool?.[Math.floor(Math.random() * pool.length)];
-    if (pick) play(pick.songs, -1, sourceOf(pick));
-    else play(library.songs, -1, { kind: "songs", key: "all", label: "All songs" }, true);
-  };
-
-  const canFetch = useCanFetch(deviceOnline && hasSongs);
-  const suggestions = useSuggestions(liveMusicSuggestions, deviceOnline && hasSongs);
-  const suggested = useMemo(() => {
-    const { here, away } = placeMusic(library, kept, suggestions, MOST_SUGGESTED);
-    return { here, away: canFetch ? away : [] };
-  }, [library, kept, suggestions, canFetch]);
-
-  const onTv = player.tv === "music";
-  // A minimized player is out of sight, so the small remote
-  // has the controls then.
+  const status = useTvStatus();
+  const shown = useTvMedia(status);
+  const onTv = player.tv === "music" && Boolean(shown);
+  // Put away, the small remote has the controls.
   useTvHost(onTv && !module.minimized, "music");
 
-  // The keys of the video player work here too. Up and down scroll the
-  // library, unless the player's own bar has the keyboard.
-  usePlayerKeys(scrollRef, (event) => {
+  usePlayerKeys(stageRef, () => {
     const louder = (by) => () => setVolume(soundLevel.get().volume + by);
-    const bar = event.target.closest?.("[data-player]");
+    if (onTv) return { toggle: now.toggle, next: () => tvPress("next"), previous: () => tvPress("previous") };
     return {
       toggle: now.toggle,
       next: player.skip,
@@ -219,203 +193,88 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
       back: () => player.seek(Math.max(0, player.time.get() - SKIP_SECONDS)),
       forward: () => player.seek(player.time.get() + SKIP_SECONDS),
       mute: player.toggleMute,
-      ...(bar && canSetVolume() ? { louder: louder(VOLUME_STEP), quieter: louder(-VOLUME_STEP) } : null),
+      ...(canSetVolume() ? { louder: louder(VOLUME_STEP), quieter: louder(-VOLUME_STEP) } : null),
     };
   });
 
-  const query = search.trim().toLowerCase();
-  const list = useMemo(
-    () => ({ current: now.path, moving: now.moving, liked, onPlay: playSongs, onLike: toggleLike, onMenu: openSongMenu }),
-    [now.path, now.moving, liked, playSongs, toggleLike, openSongMenu]
+  // The names lead to the pages in the library.
+  const openArtist = () => {
+    const artist = library.byArtist.get(String(song.by).toLowerCase());
+    if (artist) openMusicPage(artist);
+  };
+  const openAlbum = () => {
+    const album = library.byAlbum.get(song.albumKey);
+    if (album) openMusicPage(album);
+    else openArtist();
+  };
+
+  const from = source?.label ? `From ${source.label}` : "";
+  const queueButton = (
+    <PlayerButton label={queueIs.shown ? "Hide the queue" : "Show the queue"} size={phone ? 44 : 36} active={queueIs.shown} onClick={() => queueIs.show(!queueIs.shown)}>
+      <QueueMusicRoundedIcon />
+    </PlayerButton>
   );
 
-  let body;
-  if (!listed?.looked) {
-    body = failed ? (
-      <EmptyState icon={CloudOffRoundedIcon} title="Can't reach your music" detail="Still trying. It'll show up once the device answers." />
-    ) : (
-      <GridSkeleton />
-    );
-  } else if (!hasSongs) {
-    body = listed.reading ? (
-      <EmptyState icon={LibraryMusicOutlinedIcon} title="Reading your music" detail={`${listed.read} of ${plural(listed.found, "song")} so far.`} />
-    ) : (
-      <EmptyState icon={LibraryMusicOutlinedIcon} title="No music yet" detail={`Add songs to ${library.root} and they will show up here.`} />
-    );
-  } else if (item) {
-    const before = find(pages[depth - 2]);
-    const moved = arranged && arranged.key === item.key ? arranged.paths.map((path) => library.byPath.get(path)).filter(Boolean) : null;
-    body = (
-      <Collection
-        item={moved ? { ...item, songs: moved } : item}
-        library={library}
-        here={isSource(item) && now.on ? (now.moving ? "playing" : "paused") : ""}
-        backLabel={before ? nameOf(before) : query ? "Results" : "Library"}
-        onBack={back}
-        onOpen={open}
-        onOpenArtist={openArtist}
-        onPlay={playItem}
-        onShuffle={shuffleItem}
-        onMenu={openItemMenu}
-        onAddSongs={addSongs}
-        onArrange={arrange}
-        list={list}
-      />
-    );
-  } else {
-    body = (
-      <Shelves
-        library={library}
-        kept={kept}
-        filter={filter}
-        query={query}
-        onFilter={setFilter}
-        onOpen={open}
-        onPlay={playItem}
-        onMenu={openItemMenu}
-        onNewPlaylist={newPlaylist}
-        suggested={suggested}
-        list={list}
+  let stage = phone ? <NothingOn /> : <Nothing player={player} />;
+  if (onTv) stage = <TvStage status={status} shown={shown} phone={phone} />;
+  else if (song) {
+    stage = (
+      <Stage
+        song={song}
+        over={phone ? "" : from}
+        phone={phone}
+        panel={{
+          title: song.title,
+          onTitle: openAlbum,
+          subtitle: song.artist,
+          onSubtitle: openArtist,
+          aside: <Like player={player} size={44} />,
+          timeline: <SongTimeline player={player} under />,
+          transport: <SongTransport player={player} large />,
+          tools: (
+            <>
+              <Volume player={player} />
+              {player.detail ? (
+                <Typography noWrap sx={{ minWidth: 0, px: 1, fontSize: "0.6875rem", color: MUTED, fontVariantNumeric: "tabular-nums", "@container music (max-width: 359.95px)": { display: "none" }, [LOW]: { display: "none" } }}>
+                  {player.detail}
+                </Typography>
+              ) : null}
+              <Box sx={{ display: "flex", flex: "0 0 auto" }}>
+                <Outputs player={player} />
+                {phone ? null : queueButton}
+                <StopButton player={player} />
+              </Box>
+            </>
+          ),
+        }}
       />
     );
   }
+  const queued = queueIs.shown && !onTv && Boolean(song);
 
-  const { albums } = library;
   return (
     <>
       <Module
         module={module}
-        online={deviceOnline}
-        playback={player.on ? (playing ? "playing" : "paused") : undefined}
-        onClose={() => onClose(module.key)}
-        bodySx={{ position: "relative", containerType: "inline-size", containerName: "music" }}
-        headerActions={
-          hasSongs ? (
-            <Typography component="span" sx={{ fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}>
-              {[plural(library.songs.length, "song"), albums.length ? plural(albums.length, "album") : ""].filter(Boolean).join(" · ")}
-            </Typography>
-          ) : null
-        }
+        title={phone ? (onTv ? "On the TV" : song ? from : "Player") : ""}
+        online={deviceOnline || player.on}
+        playback={now.on ? (now.moving ? "playing" : "paused") : undefined}
+        headerActions={phone && song && !onTv ? queueButton : null}
+        bodySx={{ p: 0, pt: 0, position: "relative", flexDirection: "row", containerType: "size", containerName: "music" }}
       >
-        {hasSongs && !item ? (
-          <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mb: 2, flex: "0 0 auto" }}>
-            <SearchField
-              value={search}
-              onChange={setSearch}
-              label="Search music"
-              placeholder="Search songs, albums, artists"
-              height={38}
-              sx={{ flex: "1 1 220px", maxWidth: 420 }}
-            />
-            <Tooltip title={AT_RANDOM[filter]}>
-              <IconButton
-                aria-label={AT_RANDOM[filter]}
-                onClick={atRandom}
-                sx={{ width: 38, height: 38, color: "primary.main", bgcolor: "rgba(255, 255, 255, 0.07)", "&:hover": { bgcolor: "rgba(255, 255, 255, 0.14)" } }}
-              >
-                <ShuffleRoundedIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
-            {storage.drives.length && looseHere.length ? (
-              <MoveButton label="Move all your music to a drive" onClick={() => setDialog({ kind: "move", name: plural(looseHere.length, "song"), songs: looseHere })} />
-            ) : null}
-            {query ? null : (
-              <Box sx={{ display: "flex", gap: 0.75, minWidth: 0, overflowX: "auto", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
-                {FILTERS.map(([value, label]) => (
-                  <Chip key={value} label={label} onClick={() => setFilter(value)} {...chipLook(filter === value)} />
-                ))}
-              </Box>
-            )}
-            {listed.reading ? (
-              <Chip size="small" label={`Reading your music · ${listed.read} of ${listed.found}`} sx={{ ml: "auto", bgcolor: "rgba(255, 255, 255, 0.08)" }} />
-            ) : null}
-          </Box>
-        ) : null}
-        <MoveStatus enabled={deviceOnline && isAdmin} />
-        <Box sx={{ position: "relative", flex: "1 1 auto", minHeight: 0, display: "flex" }}>
-          <Box
-            ref={scrollRef}
-            sx={{ ...musicSx, ...scrollbarSx, flex: "1 1 auto", minWidth: 0, px: 0.5, mx: -0.5, overflowY: "auto", overflowX: "hidden", touchAction: "pan-y" }}
-          >
-            {body}
-          </Box>
-          {queueOpen && hasSongs ? (
-            <Queue
-              player={player}
-              queue={queue}
-              onClose={() => setQueueOpen(false)}
-              onSave={() => setDialog({ kind: "new", songs: [player.song, ...queue.next.map((entry) => entry.song), ...queue.upcoming.map((entry) => entry.song)] })}
-            >
-              <SimilarInQueue song={player.song} library={library} onOpen={open} />
-            </Queue>
-          ) : null}
+        <Box
+          ref={stageRef}
+          sx={{ position: "relative", flex: "1 1 0", minWidth: 0, minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column", visibility: queued && !queueIs.beside ? "hidden" : "visible" }}
+        >
+          {stage}
         </Box>
-        {!hasSongs ? null : onTv ? (
-          <Box sx={{ mt: 1, flex: "0 0 auto" }}>
-            <TvNowPlaying />
-          </Box>
-        ) : (
-          <PlayerBar
-            player={player}
-            queueOpen={queueOpen}
-            onQueue={() => setQueueOpen(!queueOpen)}
-            onExpand={() => setExpanded(true)}
-            onAlbum={openAlbumOf}
-            onArtist={(target) => openArtist(target.by)}
-          />
-        )}
-        {expanded && !onTv ? (
-          <NowPlaying
-            player={player}
-            onClose={() => setExpanded(false)}
-            onQueue={() => {
-              setExpanded(false);
-              setQueueOpen(true);
-            }}
-            onAlbum={openAlbumOf}
-            onArtist={(target) => openArtist(target.by)}
-          />
+        {queued ? (
+          <Queue player={player} queue={queue} beside={queueIs.beside} under={phone ? OVER_BAR : 0} onClose={() => queueIs.show(false)} onSave={() => setSaving([song, ...queue.next.map((entry) => entry.song), ...queue.upcoming.map((entry) => entry.song)])}>
+            <SimilarInQueue song={song} library={library} onOpen={openMusicPage} />
+          </Queue>
         ) : null}
       </Module>
-      <MusicMenu
-        menu={menu}
-        onClose={() => setMenu(null)}
-        playlists={kept.playlists}
-        liked={Boolean(menu?.song && liked.has(menu.song.path))}
-        tv={player.tv === "ready" || onTv}
-        queueable={!onTv}
-        admin={isAdmin}
-        movable={movable(menu?.songs || NO_SONGS).length > 0}
-        on={menuDoes}
-      />
-      {dialog?.kind === "new" ? (
-        <PlaylistDialog
-          songs={dialog.songs}
-          onClose={() => setDialog(null)}
-          onDone={(made) => {
-            // An empty one is filled right away.
-            if (!dialog.open) notify(`${made.name} is ready.`);
-            else {
-              open({ kind: "playlist", key: made.id });
-              setDialog({ kind: "songs", id: made.id });
-            }
-          }}
-        />
-      ) : null}
-      {dialog?.kind === "songs" && kept.playlists.some((entry) => entry.id === dialog.id) ? (
-        <AddSongsDialog playlist={kept.playlists.find((entry) => entry.id === dialog.id)} library={library} kept={kept} onClose={() => setDialog(null)} />
-      ) : null}
-      {dialog?.kind === "edit" ? (
-        <EditMusicDialog
-          {...dialog.about}
-          onClose={() => setDialog(null)}
-          onRenamed={(name) => setPages((open) => open.map((entry) => (entry.kind === "artist" && entry.key === dialog.about.item.key ? { kind: "artist", key: name.toLowerCase() } : entry)))}
-        />
-      ) : null}
-      {dialog?.kind === "move" ? <MoveDialog kind="music" name={dialog.name} files={dialog.songs} storage={storage} onClose={() => setDialog(null)} /> : null}
-      {dialog?.kind === "deleteSongs" ? <DeleteMusicDialog {...dialog.about} onClose={() => setDialog(null)} onDeleted={queue.forget} /> : null}
-      {dialog?.kind === "rename" ? <PlaylistDialog playlist={dialog.playlist} onClose={() => setDialog(null)} /> : null}
-      {dialog?.kind === "delete" ? <DeletePlaylistDialog playlist={dialog.playlist} onClose={() => setDialog(null)} /> : null}
+      {saving ? <PlaylistDialog songs={saving} onClose={() => setSaving(null)} onDone={(made) => notify(`${made.name} is ready.`)} /> : null}
     </>
   );
 }

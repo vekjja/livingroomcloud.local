@@ -1,6 +1,6 @@
-// The music that plays belongs to the dashboard and not to the Music window,
-// so a song carries on when the window is closed. The window shows it, and
-// while no window is in view a small player does.
+// The music that plays belongs to the dashboard and not to a window, so a song
+// carries on when the music player is closed. That window shows it, and while
+// it is not in view a small player does.
 
 import React, { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { createStore, useLive } from "../../../utils/live";
@@ -9,6 +9,7 @@ import { notify } from "../../../utils/notify";
 import { setVolume, soundPlayer, takeSound, toggleMute } from "../../../utils/sound";
 import { tvControl, tvPlay, useTvStatus } from "../../../utils/tv";
 import { useEvent } from "../../../utils/useEvent";
+import { requestModuleClose } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
 import { musicSession } from "../movie/mediaSession";
 import { readKept, readSongs, shuffled, whatFollows } from "./musicModel";
@@ -50,7 +51,7 @@ function encodingLabel(info) {
 
 // The small player is drawn with the pieces of the Music window, which are
 // only fetched once there is music.
-const MusicDockHost = lazy(() => import(/* webpackChunkName: "media" */ "./MusicDockHost"));
+const MusicMini = lazy(() => import(/* webpackChunkName: "media" */ "./MusicMini"));
 
 const MusicContext = createContext(null);
 
@@ -58,12 +59,12 @@ const MusicContext = createContext(null);
 export const useMusic = () => useContext(MusicContext);
 
 /**
- * useMusicWindow tells the session that a Music window is open, and whether
- * it is in view. The small player stays away while one is.
+ * useMusicWindow tells the session that a window with the music is in view,
+ * and whether it is the player. The small player stays away while that is.
  */
-export function useMusicWindow(inView) {
+export function useMusicWindow(inView, isPlayer) {
   const { attend } = useMusic();
-  useEffect(() => attend(inView), [attend, inView]);
+  useEffect(() => (inView ? attend(isPlayer) : undefined), [attend, inView, isPlayer]);
 }
 
 /**
@@ -82,12 +83,13 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
   const [sendingToTv, setSendingToTv] = useState(false);
   // Hearts that were pressed and are on their way to the device, by path.
   const [wishes, setWishes] = useState({});
-  // How many Music windows are open, and how many of them are in view.
-  const [windows, setWindows] = useState({ open: 0, shown: 0 });
+  // How many windows are in view that show the music, and how many of them are
+  // the player.
+  const [windows, setWindows] = useState({ all: 0, players: 0 });
   const time = useMemo(() => createStore(0), []);
 
-  const attend = useCallback((inView) => {
-    const count = (by) => setWindows((now) => ({ open: now.open + by, shown: now.shown + (inView ? by : 0) }));
+  const attend = useCallback((isPlayer) => {
+    const count = (by) => setWindows((now) => ({ all: now.all + by, players: now.players + (isPlayer ? by : 0) }));
     count(1);
     return () => count(-1);
   }, []);
@@ -100,7 +102,7 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
   // The library is kept current while somebody looks at it, and while a
   // song plays, which the queue and the small player need it for. A first
   // reading of a big folder takes a while, and shows as it goes.
-  const wanted = deviceOnline && (windows.open > 0 || audio.playing);
+  const wanted = deviceOnline && (windows.all > 0 || audio.playing);
   const reading = !listed?.looked || listed.reading;
   useLive(liveSongs, {
     every: reading ? 2000 : 15000,
@@ -135,9 +137,13 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     onPlaybackChange({ isPlaying: audio.playing, isPaused: audio.paused });
   }, [audio.playing, audio.paused, onPlaybackChange]);
 
-  // A video that starts stops the music, and music that starts holds the video.
-  const hush = useEvent(() => audio.stop());
-  useEffect(() => (audio.playing ? soundPlayer("music", hush) : undefined), [audio.playing, hush]);
+  // A video that starts ends the music, and music that starts ends the video.
+  // The window goes too, as there is one player at a time.
+  const end = useEvent(() => {
+    audio.stop();
+    requestModuleClose({ type: "musicPlayer" });
+  });
+  useEffect(() => (audio.playing ? soundPlayer("music", end) : undefined), [audio.playing, end]);
   useEffect(() => {
     if (playing) takeSound("music");
   }, [playing]);
@@ -185,6 +191,8 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     setSendingToTv(true);
     try {
       await tvPlay({ kind: "music", index: 0, position: 0, shuffle: false, repeat, ...request });
+      // It goes on there. What was held here is not in the way any more.
+      audio.stop();
     } catch (err) {
       notify(err.message, { severity: "error", title: "TV" });
     } finally {
@@ -271,6 +279,8 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     source: queue.source,
     detail: [casting ? "Casting" : "", encodingLabel(audio.info)].filter(Boolean).join(" · "),
     toggle,
+    // Everything there is, in any order.
+    surprise: () => play(library.songs, -1, EVERYTHING, true),
     skip: queue.skip,
     previous: queue.previous,
     seek: audio.seek,
@@ -330,8 +340,8 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     now,
     sendToTv,
     attend,
-    // No Music window shows what plays, so the small player does.
-    unattended: windows.shown === 0,
+    // The music player is not in view, so the small one is.
+    unattended: windows.players === 0,
   };
   return <MusicContext.Provider value={music}>{children}</MusicContext.Provider>;
 }
@@ -342,7 +352,7 @@ export function MusicDockGate() {
   if (!player.on || !unattended) return null;
   return (
     <Suspense fallback={null}>
-      <MusicDockHost />
+      <MusicMini />
     </Suspense>
   );
 }

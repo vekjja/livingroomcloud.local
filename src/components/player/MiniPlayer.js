@@ -6,8 +6,6 @@ import React, { useEffect, useRef } from "react";
 import { Box, Typography } from "@mui/material";
 import { MUTED } from "../../theme/colors";
 
-const plainButton = { p: 0, border: 0, background: "none", color: "inherit", font: "inherit", textAlign: "left", cursor: "pointer" };
-
 /**
  * PlayerDock holds a player to the bottom of a phone, on the tabs. The apps
  * leave room there, so that what is under it can be scrolled clear.
@@ -39,6 +37,9 @@ export function PlayerDock({ label, children }) {
         bottom: "var(--app-tabbar-height, 0px)",
         // Above the windows and a dialog (1300), below a message (1400).
         zIndex: 1350,
+        "@keyframes dock-up": { from: { transform: "translateY(100%)" }, to: { transform: "translateY(0)" } },
+        animation: "dock-up 200ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+        "@media (prefers-reduced-motion: reduce)": { animation: "none" },
         containerType: "inline-size",
       }}
     >
@@ -46,18 +47,6 @@ export function PlayerDock({ label, children }) {
     </Box>
   );
 }
-
-const looks = {
-  // Edge to edge along the bottom of a phone.
-  phone: {
-    borderRadius: "16px 16px 0 0",
-    bgcolor: "rgba(28, 30, 32, 0.98)",
-    borderTop: "1px solid rgba(255,255,255,0.1)",
-    boxShadow: "0 -6px 30px rgba(0,0,0,0.5)",
-  },
-  // Inside a window, in place of the player's own.
-  embedded: { borderRadius: 2, bgcolor: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.06)" },
-};
 
 /** PlayedLine is how far it is, as a line along the top edge. `share` is from 0 to 1. */
 export function PlayedLine({ share }) {
@@ -69,37 +58,43 @@ export function PlayedLine({ share }) {
 }
 
 /**
- * MiniPlayer is the row.
+ * MiniPlayer is the row, edge to edge along the bottom of a phone. Pressing the
+ * picture or the name opens the big player.
  * @param {Object} props
- * @param {"phone"|"embedded"} props.look
- * @param {React.ReactNode} [props.line] - A PlayedLine.
+ * @param {React.ReactNode} props.line - A PlayedLine.
  * @param {React.ReactNode} props.art
  * @param {string} props.title
  * @param {React.ReactNode} [props.subtitle]
- * @param {string} [props.openLabel]
- * @param {() => void} [props.onOpen] - The picture and the name were pressed.
- * @param {React.ReactNode} [props.above] - More controls, over the row.
+ * @param {string} props.openLabel
+ * @param {() => void} props.onOpen
  * @param {React.ReactNode} props.children - The buttons.
  */
-export default function MiniPlayer({ look, line, art, title, subtitle, openLabel, onOpen, above, children }) {
-  const Name = onOpen ? "button" : "div";
+export default function MiniPlayer({ line, art, title, subtitle, openLabel, onOpen, children }) {
   return (
-    <Box sx={{ position: "relative", overflow: "hidden", ...looks[look] }}>
+    <Box sx={{ position: "relative", overflow: "hidden", borderRadius: "16px 16px 0 0", bgcolor: "rgba(28, 30, 32, 0.98)", borderTop: "1px solid rgba(255,255,255,0.1)", boxShadow: "0 -6px 30px rgba(0,0,0,0.5)" }}>
       {line}
-      {above}
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, p: "8px 6px 8px 10px" }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, pr: 0.75 }}>
         <Box
-          component={Name}
-          {...(onOpen ? { type: "button", "aria-label": openLabel, onClick: onOpen } : null)}
+          component="button"
+          type="button"
+          aria-label={openLabel}
+          onClick={onOpen}
           sx={{
-            ...(onOpen ? plainButton : null),
+            p: "9px 4px 9px 10px",
+            border: 0,
+            background: "none",
+            color: "inherit",
+            font: "inherit",
+            textAlign: "left",
+            cursor: "pointer",
             display: "flex",
             alignItems: "center",
             gap: 1.25,
             minWidth: 0,
             flex: "1 1 auto",
-            borderRadius: 1,
-            "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },
+            WebkitTapHighlightColor: "transparent",
+            "&:active": { opacity: 0.7 },
+            "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -3 },
           }}
         >
           {art}
