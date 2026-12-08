@@ -10,8 +10,9 @@ again, and the icons, the screen the Pi starts with and the one the TV rests
 on follow.
 
 Needs rsvg-convert (brew install librsvg) and the Python packages fonttools,
-numpy and pillow. The lettering is Outfit, under the SIL Open Font License,
-which is downloaded the first time and ends up in the pictures as outlines.
+numpy and pillow. The lettering is Roboto, as in the dashboard, under the SIL
+Open Font License. It is downloaded the first time and ends up in the pictures
+as outlines.
 """
 
 import argparse
@@ -30,7 +31,30 @@ from fontTools.varLib.instancer import instantiateVariableFont
 from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FONT_URL = "https://github.com/google/fonts/raw/main/ofl/outfit/Outfit%5Bwght%5D.ttf"
+FONT_URL = "https://github.com/google/fonts/raw/main/ofl/roboto/Roboto%5Bwdth%2Cwght%5D.ttf"
+
+
+# --- Colors ----------------------------------------------------------------
+
+# The primary and the accent color of the dashboard's own theme
+# (src/theme/colors.js), which livingroom.cloud shares.
+PRIMARY = (0x47, 0xFF, 0xF0)
+ACCENT = (0x8C, 0x00, 0xFF)
+
+
+def toward(color, end, share):
+    """A color some of the way to white (255) or black (0), as a theme has it."""
+    return tuple(round(c + (end - c) * share) for c in color)
+
+
+def hexed(color):
+    return "#{:02X}{:02X}{:02X}".format(*color)
+
+
+# The logo goes from a tint of the primary color through it to a shade of it.
+# The dashboard (common/Logo.js) and livingroom.cloud (three/coin.ts) make the
+# same three from their theme.
+TINT, SHADE = toward(PRIMARY, 255, 0.65), toward(PRIMARY, 0, 0.35)
 
 # --- The mark, in a square of 512 ------------------------------------------
 
@@ -107,8 +131,11 @@ LOGO = cloud() + couch(22, 112, 272, 310, 350, 26, 92, 200, 32, 11, cushions=Tru
 # For a browser tab and the like: a wider gap, one back, and no feet.
 SMALL = cloud() + couch(27, 108, 268, 314, 360, 30, 86, 184, 38, 18)
 
-GRADIENT = """<linearGradient id="cloud" x1="180" y1="100" x2="300" y2="400" gradientUnits="userSpaceOnUse">\
-<stop stop-color="#C2FFFB"/><stop offset=".45" stop-color="#5CF5EC"/><stop offset="1" stop-color="#159FC2"/></linearGradient>"""
+GRADIENT = (
+    '<linearGradient id="cloud" x1="180" y1="100" x2="300" y2="400" gradientUnits="userSpaceOnUse">'
+    f'<stop stop-color="{hexed(TINT)}"/><stop offset=".45" stop-color="{hexed(PRIMARY)}"/>'
+    f'<stop offset="1" stop-color="{hexed(SHADE)}"/></linearGradient>'
+)
 
 
 def mark(path):
@@ -127,8 +154,8 @@ def icon(path):
 def tile(corner):
     """The logo on a dark tile, for where the ground behind it is not ours."""
     defs = GRADIENT + (
-        '<linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#20343C"/><stop offset="1" stop-color="#0A1216"/></linearGradient>'
-        '<radialGradient id="glow" cx=".5" cy=".46" r=".5"><stop stop-color="#47FFF0" stop-opacity=".2"/><stop offset="1" stop-color="#47FFF0" stop-opacity="0"/></radialGradient>'
+        '<linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#213636"/><stop offset="1" stop-color="#0B1313"/></linearGradient>'
+        f'<radialGradient id="glow" cx=".5" cy=".46" r=".5"><stop stop-color="{hexed(PRIMARY)}" stop-opacity=".2"/><stop offset="1" stop-color="{hexed(PRIMARY)}" stop-opacity="0"/></radialGradient>'
     )
     body = f'<rect width="512" height="512" rx="{corner}" fill="url(#tile)"/><rect width="512" height="512" rx="{corner}" fill="url(#glow)"/>'
     return svg(512, 512, body + f'<g transform="translate(46.1 {256 - MIDDLE * 0.82:.1f}) scale(.82)">{mark(LOGO)}</g>', defs)
@@ -144,7 +171,7 @@ def render(source, width):
 
 
 def font_file():
-    kept = pathlib.Path(tempfile.gettempdir()) / "livingroom-outfit.ttf"
+    kept = pathlib.Path(tempfile.gettempdir()) / "livingroom-roboto.ttf"
     if not kept.exists():
         kept.write_bytes(urllib.request.urlopen(FONT_URL, timeout=60).read())
     return kept
@@ -152,7 +179,7 @@ def font_file():
 
 class Lettering:
     def __init__(self, weight):
-        self.font = instantiateVariableFont(TTFont(font_file()), {"wght": weight})
+        self.font = instantiateVariableFont(TTFont(font_file()), {"wght": weight, "wdth": 100})
         self.glyphs, self.names = self.font.getGlyphSet(), self.font.getBestCmap()
         self.em = self.font["head"].unitsPerEm
 
@@ -176,11 +203,11 @@ def ground(width, height):
     """
     y, x = np.mgrid[0:height, 0:width]
     x, y = (x + 0.5) / width, (y + 0.5) / height
-    shade = np.array([9.0, 13.0, 16.0]) + (1 - y)[..., None] * np.array([5.0, 9.0, 11.0])
+    shade = np.array([10.0, 14.0, 14.0]) + (1 - y)[..., None] * np.array([5.0, 9.0, 9.0])
     for cx, cy, rx, ry, colour, strength in (
-        (0.5, 0.40, 0.42, 0.62, (71, 255, 240), 0.085),
-        (0.10, 0.0, 0.50, 0.75, (18, 130, 190), 0.10),
-        (0.92, 1.05, 0.50, 0.70, (140, 0, 255), 0.085),
+        (0.5, 0.40, 0.42, 0.62, PRIMARY, 0.085),
+        (0.10, 0.0, 0.50, 0.75, SHADE, 0.10),
+        (0.92, 1.05, 0.50, 0.70, ACCENT, 0.085),
     ):
         far = np.clip(np.hypot((x - cx) / rx, (y - cy) / ry), 0, 1)
         light = (0.5 + 0.5 * np.cos(np.pi * far))[..., None] * strength
@@ -197,7 +224,7 @@ STATUS_Y = 798
 
 def lockup():
     """The logo with the name under it."""
-    name, wide = Lettering(600).line("Living Room Cloud", 92, -0.6)
+    name, wide = Lettering(700).line("Living Room Cloud", 88)
     logo = f'<g transform="translate({WIDE / 2 - 256 * 0.96:.1f} {404 - MIDDLE * 0.96:.1f}) scale(.96)">{mark(LOGO)}</g>'
     return logo + f'<path fill="#fff" transform="translate({(WIDE - wide) / 2:.1f} 688)" d="{name}"/>'
 
@@ -213,7 +240,7 @@ def ready():
     pad, icon, between, tall = 34, 22, 18, 76
     full = pad * 2 + icon + between + wide
     left, top = (WIDE - full) / 2, STATUS_Y - 12 - tall / 2
-    play = f'<path fill="#47FFF0" stroke="#47FFF0" stroke-width="5" stroke-linejoin="round" d="M{left + pad + 3:.1f} {top + tall / 2 - 10}v20l16-10Z"/>'
+    play = f'<path fill="{hexed(PRIMARY)}" stroke="{hexed(PRIMARY)}" stroke-width="5" stroke-linejoin="round" d="M{left + pad + 3:.1f} {top + tall / 2 - 10}v20l16-10Z"/>'
     pill = f'<rect x="{left:.1f}" y="{top}" width="{full:.1f}" height="{tall}" rx="{tall / 2}" fill="#fff" fill-opacity=".07" stroke="#fff" stroke-opacity=".13" stroke-width="1.5"/>'
     text = f'<path fill="#E6F1F3" transform="translate({left + pad + icon + between:.1f} {STATUS_Y})" d="{words}"/>'
     picture = ground(WIDE, HIGH).convert("RGBA")
@@ -248,7 +275,7 @@ def device():
     save_png(cropped(status("Starting up"), strip), boot / "starting.png")
     save_png(cropped(status("Back in a moment"), strip), boot / "restarting.png")
     save_png(cropped(status("See you soon"), strip), boot / "goodbye.png")
-    save_png(render(svg(16, 16, '<circle cx="8" cy="8" r="7" fill="#47FFF0"/>'), 32), boot / "dot.png")
+    save_png(render(svg(16, 16, f'<circle cx="8" cy="8" r="7" fill="{hexed(PRIMARY)}"/>'), 32), boot / "dot.png")
 
     # The same outlines for the dashboard, which draws them itself.
     (ROOT / "src/components/common/logoPaths.js").write_text(paths("scripts/brand.py"))

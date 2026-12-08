@@ -15,8 +15,8 @@ top = (screen_height - 1080 * fit) / 2;
 
 # The colours at the top and the bottom of the ground, for the moment before
 # it is drawn.
-Window.SetBackgroundTopColor(0.055, 0.098, 0.118);
-Window.SetBackgroundBottomColor(0.035, 0.047, 0.067);
+Window.SetBackgroundTopColor(0.065, 0.117, 0.115);
+Window.SetBackgroundBottomColor(0.053, 0.054, 0.081);
 
 ground = Sprite(Image("ground.png").Scale(screen_width, screen_height));
 ground.SetPosition(0, 0, -100);
