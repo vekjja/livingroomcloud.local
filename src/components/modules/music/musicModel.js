@@ -1,0 +1,213 @@
+// What the music window shows, worked out from the list of songs: albums,
+// artists, playlists, and what a search finds.
+
+import { compareNames, compareTitles } from "../../../utils/format";
+
+const UNKNOWN = "Unknown artist";
+const VARIOUS = /^various( artists)?$/i;
+
+const folderOf = (path) => path.slice(0, path.lastIndexOf("/"));
+
+// A song as the server sent it stays the same object for as long as the
+// server says the same about it, so a row that shows it has nothing to draw.
+let known = new Map();
+
+function keep(raw) {
+  const text = JSON.stringify(raw);
+  const before = known.get(raw.path);
+  if (before?.text === text) return before;
+  const artist = raw.artist || UNKNOWN;
+  // Who the song is filed under: the artist of its album, when the album
+  // names one.
+  const by = raw.albumArtist && !VARIOUS.test(raw.albumArtist) ? raw.albumArtist : artist;
+  const song = {
+    ...raw,
+    artist,
+    by,
+    name: raw.path.slice(raw.path.lastIndexOf("/") + 1),
+    // Songs of one album agree on its name, and on its artist or else on
+    // the folder they are in.
+    albumKey: raw.album ? `${raw.album.toLowerCase()}\n${(raw.albumArtist || folderOf(raw.path)).toLowerCase()}` : "",
+    text: `${raw.title} ${artist} ${raw.album || ""}`.toLowerCase(),
+  };
+  return { text, song };
+}
+
+const inAlbumOrder = (a, b) => (a.disc || 1) - (b.disc || 1) || (a.track || 0) - (b.track || 0) || compareNames(a.path, b.path);
+
+const sum = (songs) => songs.reduce((total, song) => total + (song.durationMs || 0), 0);
+
+function album(key, songs) {
+  songs.sort(inAlbumOrder);
+  const [first] = songs;
+  const one = songs.every((song) => song.artist === first.artist);
+  return {
+    kind: "album",
+    key,
+    title: first.album,
+    artist: first.albumArtist || (one ? first.artist : "Various artists"),
+    by: one || first.albumArtist ? first.by : "",
+    year: Math.max(0, ...songs.map((song) => song.year || 0)),
+    cover: songs.find((song) => song.cover)?.cover || "",
+    added: Math.max(...songs.map((song) => song.modified || 0)),
+    genre: songs.find((song) => song.genre)?.genre || "",
+    // Its page in the store, when the store was asked about it.
+    link: songs.find((song) => song.link)?.link || "",
+    songs,
+    text: `${first.album} ${first.albumArtist || first.artist}`.toLowerCase(),
+  };
+}
+
+/**
+ * readSongs makes the library of what the server lists: `songs` by title,
+ * `byPath`, `albums` by title and `artists` by name.
+ */
+export function readSongs(listed) {
+  const next = new Map();
+  const songs = (listed?.songs || []).map((raw) => {
+    const entry = keep(raw);
+    next.set(raw.path, entry);
+    return entry.song;
+  });
+  known = next;
+
+  const byPath = new Map(songs.map((song) => [song.path, song]));
+  const grouped = new Map();
+  const people = new Map();
+  songs.forEach((song) => {
+    if (song.albumKey) grouped.set(song.albumKey, [...(grouped.get(song.albumKey) || []), song]);
+    const key = song.by.toLowerCase();
+    if (!people.has(key)) people.set(key, { kind: "artist", key, name: song.by, songs: [], albums: [] });
+    people.get(key).songs.push(song);
+  });
+  // Songs of one album that do not agree on how they name it, as a loose
+  // song the store placed and a folder of tagged ones, are one album when
+  // the name and the artist come out the same.
+  const merged = new Map();
+  const keysOf = new Map();
+  [...grouped].forEach(([key, list]) => {
+    const { title, artist, by } = album(key, list);
+    const same = by ? `${title}\n${artist}`.toLowerCase() : key;
+    merged.set(same, [...(merged.get(same) || []), ...list]);
+    keysOf.set(same, [...(keysOf.get(same) || []), key]);
+  });
+  const byAlbum = new Map();
+  const albums = [...merged]
+    .map(([same, list]) => {
+      const entry = album(keysOf.get(same)[0], list);
+      keysOf.get(same).forEach((key) => byAlbum.set(key, entry));
+      return entry;
+    })
+    .sort((a, b) => compareTitles(a.title, b.title));
+  const artists = [...people.values()].sort((a, b) => compareTitles(a.name, b.name));
+  artists.forEach((artist) => {
+    artist.songs.sort((a, b) => compareTitles(a.title, b.title));
+    artist.albums = [...new Set(artist.songs.map((song) => byAlbum.get(song.albumKey)).filter(Boolean))].sort((a, b) => b.year - a.year || compareTitles(a.title, b.title));
+    artist.cover = artist.albums.find((entry) => entry.cover)?.cover || artist.songs.find((song) => song.cover)?.cover || "";
+    artist.genre = artist.songs.find((song) => song.genre)?.genre || "";
+    artist.link = artist.songs.find((song) => song.artistLink && song.artist === artist.name)?.artistLink || "";
+    artist.text = artist.name.toLowerCase();
+  });
+  songs.sort((a, b) => compareTitles(a.title, b.title));
+  return {
+    root: listed?.root || "/Music",
+    looked: Boolean(listed?.looked),
+    reading: Boolean(listed?.reading),
+    found: listed?.found || 0,
+    read: listed?.read || 0,
+    songs,
+    byPath,
+    albums,
+    byAlbum,
+    artists,
+    byArtist: new Map(artists.map((artist) => [artist.key, artist])),
+  };
+}
+
+const NOTHING = { liked: [], playlists: [], recent: [] };
+
+/**
+ * readKept joins what is kept with the songs it is about. A song that has
+ * gone from the folder is left out until it is back.
+ */
+export function readKept(kept, library) {
+  const { liked, playlists, recent } = kept || NOTHING;
+  const here = (paths) => paths.map((path) => library.byPath.get(path)).filter(Boolean);
+  const likedPaths = new Set(liked);
+  return {
+    likedPaths,
+    liked: { kind: "liked", key: "liked", title: "Liked Songs", songs: here(liked) },
+    playlists: playlists.map((list) => {
+      const songs = here(list.songs);
+      return {
+        kind: "playlist",
+        key: list.id,
+        id: list.id,
+        title: list.name,
+        songs,
+        // Up to four different covers, for the picture of the playlist.
+        covers: [...new Set(songs.map((song) => song.cover).filter(Boolean))].slice(0, 4),
+        text: list.name.toLowerCase(),
+      };
+    }),
+    recent: recent.map((played) => library.byPath.get(played.path)).filter(Boolean),
+  };
+}
+
+/**
+ * jumpBackIn is what the songs played last belong to: their albums, or else
+ * their artists, each once, the latest first.
+ */
+export function jumpBackIn(library, recent, most) {
+  const seen = new Set();
+  const out = [];
+  recent.forEach((song) => {
+    const item = library.byAlbum.get(song.albumKey) || library.byArtist.get(song.by.toLowerCase());
+    if (!item || seen.has(item) || out.length >= most) return;
+    seen.add(item);
+    out.push(item);
+  });
+  return out;
+}
+
+/** The albums that arrived last, the latest first. */
+export const lastAdded = (library, most) => [...library.albums].sort((a, b) => b.added - a.added).slice(0, most);
+
+/** searchMusic finds what has every word of the query in it. */
+export function searchMusic(library, kept, query) {
+  const words = query.split(/\s+/).filter(Boolean);
+  const has = (item) => words.every((word) => item.text.includes(word));
+  return {
+    songs: library.songs.filter(has),
+    albums: library.albums.filter(has),
+    artists: library.artists.filter(has),
+    playlists: kept.playlists.filter(has),
+  };
+}
+
+/** "3:07", or "1:02:45" for the rare song over an hour. */
+export function songLength(ms) {
+  if (!(ms > 0)) return "";
+  const seconds = Math.round(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = String(seconds % 60).padStart(2, "0");
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+}
+
+/** "42 min" or "1 hr 12 min": how long a list of songs plays. */
+export function playTime(songs) {
+  const minutes = Math.round(sum(songs) / 60000);
+  if (!minutes) return "";
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} hr ${minutes % 60} min`;
+}
+
+/** A copy of the list in a random order. */
+export function shuffled(list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}

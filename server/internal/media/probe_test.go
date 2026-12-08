@@ -77,3 +77,63 @@ func TestProbeRemembersUntilTheFileChanges(t *testing.T) {
 		t.Fatal("probed a folder")
 	}
 }
+
+// An MP3's sound starts after its tags. With a cover in them they are far
+// longer than the part of the file that is read to find the first frame.
+func TestMP3LengthIsReadPastALongTag(t *testing.T) {
+	tag := 300_000
+	song := append([]byte{'I', 'D', '3', 3, 0, 0, byte(tag >> 21 & 0x7F), byte(tag >> 14 & 0x7F), byte(tag >> 7 & 0x7F), byte(tag & 0x7F)}, make([]byte, tag)...)
+	// 128 kbps at 44.1 kHz, and two seconds of it.
+	song = append(song, append([]byte{0xFF, 0xFB, 0x90, 0x00}, make([]byte, 32000-4)...)...)
+	path := filepath.Join(t.TempDir(), "song.mp3")
+	if err := os.WriteFile(path, song, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := Probe(path)
+	if err != nil || info.DurationMs != 2000 || info.Bitrate != 128000 || info.SampleRate != 44100 {
+		t.Fatalf("info = %+v, %v", info, err)
+	}
+}
+
+// A song whose frames differ in size says in its first one how many it has.
+func TestMP3LengthIsCountedInFramesWhenTheSongSaysHowMany(t *testing.T) {
+	frame := append([]byte{0xFF, 0xFB, 0x90, 0x00}, make([]byte, 32)...)
+	frame = append(frame, 'X', 'i', 'n', 'g', 0, 0, 0, 1)
+	frame = binary.BigEndian.AppendUint32(frame, 4410)
+	info := parseMP3(append(frame, make([]byte, 400)...), 100_000)
+	// 4410 frames of 1152 samples at 44.1 kHz.
+	if info.DurationMs != 115200 || info.SampleRate != 44100 {
+		t.Fatalf("info = %+v", info)
+	}
+}
+
+func TestFLACLength(t *testing.T) {
+	data := append([]byte("fLaC"), 0x80, 0, 0, 34)
+	block := make([]byte, 34)
+	// 44.1 kHz in twenty bits, then how many samples in thirty-six.
+	block[10], block[11], block[12] = 0x0A, 0xC4, 0x40
+	binary.BigEndian.PutUint32(block[14:18], 441000)
+	info := parseFLAC(append(data, block...), 1_000_000)
+	if info.DurationMs != 10000 || info.SampleRate != 44100 || info.Bitrate != 800000 {
+		t.Fatalf("info = %+v", info)
+	}
+}
+
+func TestM4ALengthIsFoundBehindTheSound(t *testing.T) {
+	box := func(name string, body []byte) []byte {
+		return append(binary.BigEndian.AppendUint32(nil, uint32(8+len(body))), append([]byte(name), body...)...)
+	}
+	header := make([]byte, 100)
+	binary.BigEndian.PutUint32(header[12:16], 1000)
+	binary.BigEndian.PutUint32(header[16:20], 30500)
+	file := append(box("ftyp", []byte("M4A ")), box("mdat", make([]byte, 5000))...)
+	file = append(file, box("moov", append(box("free", make([]byte, 8)), box("mvhd", header)...))...)
+	path := filepath.Join(t.TempDir(), "song.m4a")
+	if err := os.WriteFile(path, file, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := Probe(path)
+	if err != nil || info.DurationMs != 30500 {
+		t.Fatalf("info = %+v, %v", info, err)
+	}
+}

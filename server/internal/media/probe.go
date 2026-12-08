@@ -24,9 +24,9 @@ type Info struct {
 	SampleRate int64 `json:"sampleRate"`
 }
 
-// Probe reads the header of the audio file at path. MP3 and WAV are read
-// directly. Other formats are handed to ffprobe when it is installed. The
-// answer is remembered until the file changes.
+// Probe reads the header of the audio file at path. MP3, WAV, FLAC and M4A
+// are read directly. Other formats are handed to ffprobe when it is
+// installed. The answer is remembered until the file changes.
 func Probe(path string) (Info, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -72,8 +72,8 @@ type probed struct {
 }
 
 // probePath answers from the cache when it can. The start of the file is
-// only read for a song that has not been seen, and only for the two kinds
-// that are read here.
+// only read for a song that has not been seen, and only for the kinds that
+// are read here.
 func probePath(path string, f io.ReaderAt, size int64, mod int64) trackInfo {
 	probeCache.Lock()
 	known, ok := probeCache.m[path]
@@ -84,10 +84,14 @@ func probePath(path string, f io.ReaderAt, size int64, mod int64) trackInfo {
 
 	var info trackInfo
 	switch strings.ToLower(extOf(path)) {
-	case ".wav", ".mp3":
+	case ".wav", ".mp3", ".flac":
+		// The sound starts after the tags, and cover art makes those long.
+		start := tagLength(f)
 		head := make([]byte, 64*1024)
-		n, _ := f.ReadAt(head, 0)
-		info = probeHead(path, head[:n], size)
+		n, _ := f.ReadAt(head, start)
+		info = probeHead(path, head[:n], size-start)
+	case ".m4a":
+		info = parseM4A(f, size)
 	}
 	if info.DurationMs == 0 {
 		if ff, ok := probeFF(path); ok {
@@ -106,6 +110,8 @@ func probeHead(path string, head []byte, size int64) trackInfo {
 		return parseWAV(head)
 	case ".mp3":
 		return parseMP3(head, size)
+	case ".flac":
+		return parseFLAC(head, size)
 	default:
 		return trackInfo{}
 	}
@@ -155,20 +161,22 @@ func parseWAV(data []byte) trackInfo {
 	return trackInfo{}
 }
 
+// tagLength is how long the ID3v2 tag at the start of a file is, or zero
+// for a file that starts with its sound.
+func tagLength(f io.ReaderAt) int64 {
+	var head [10]byte
+	if n, _ := f.ReadAt(head[:], 0); n < len(head) || string(head[:3]) != "ID3" {
+		return 0
+	}
+	return 10 + (int64(head[6]&0x7F)<<21 | int64(head[7]&0x7F)<<14 | int64(head[8]&0x7F)<<7 | int64(head[9]&0x7F))
+}
+
+// parseMP3 reads the first frame of the sound, which data starts with. size
+// is how long the sound is. A song whose frames differ in size says how
+// many it has in that first frame. Any other is taken to go on as it starts.
 func parseMP3(data []byte, size int64) trackInfo {
-	off := 0
-	if len(data) > 10 && string(data[:3]) == "ID3" {
-		sz := int(data[6])<<21 | int(data[7])<<14 | int(data[8])<<7 | int(data[9])
-		off = 10 + sz
-		if off < 0 {
-			off = 0
-		}
-	}
 	limit := len(data) - 4
-	if off > limit {
-		off = 0
-	}
-	for i := off; i < limit; i++ {
+	for i := 0; i < limit; i++ {
 		if data[i] != 0xFF || data[i+1]&0xE0 != 0xE0 {
 			continue
 		}
@@ -187,13 +195,116 @@ func parseMP3(data []byte, size int64) trackInfo {
 		if audio < 0 {
 			audio = 0
 		}
+		rate := mpeg1Rate[srIdx]
+		if frames := countedFrames(data[i:]); frames > 0 {
+			ms := frames * 1152 * 1000 / rate
+			return trackInfo{DurationMs: ms, Bitrate: audio * 8 * 1000 / ms, SampleRate: rate}
+		}
 		return trackInfo{
 			DurationMs: audio * 8 * 1000 / br,
 			Bitrate:    br,
-			SampleRate: mpeg1Rate[srIdx],
+			SampleRate: rate,
 		}
 	}
 	return trackInfo{}
+}
+
+// countedFrames reads how many frames the song has from its first one, when
+// the encoder wrote that there.
+func countedFrames(frame []byte) int64 {
+	if len(frame) > 200 {
+		frame = frame[:200]
+	}
+	at := bytes.Index(frame, []byte("Xing"))
+	if at < 0 {
+		at = bytes.Index(frame, []byte("Info"))
+	}
+	if at < 0 || at+12 > len(frame) || frame[at+7]&1 == 0 {
+		return 0
+	}
+	return int64(binary.BigEndian.Uint32(frame[at+8 : at+12]))
+}
+
+// parseFLAC reads the first block of the file, which says how many samples
+// there are and how many of them make a second.
+func parseFLAC(data []byte, size int64) trackInfo {
+	if len(data) < 26 || string(data[:4]) != "fLaC" || data[4]&0x7F != 0 {
+		return trackInfo{}
+	}
+	block := data[8:]
+	rate := int64(block[10])<<12 | int64(block[11])<<4 | int64(block[12])>>4
+	samples := int64(block[13]&0x0F)<<32 | int64(binary.BigEndian.Uint32(block[14:18]))
+	if rate == 0 || samples == 0 {
+		return trackInfo{}
+	}
+	ms := samples * 1000 / rate
+	if ms == 0 {
+		return trackInfo{}
+	}
+	return trackInfo{DurationMs: ms, Bitrate: size * 8 * 1000 / ms, SampleRate: rate}
+}
+
+// parseM4A finds the header of the film box, which holds the length. The
+// box can be at either end of the file, so the boxes are stepped over one
+// by one and none of the sound is read.
+func parseM4A(f io.ReaderAt, size int64) trackInfo {
+	moov, end := findBox(f, 0, size, "moov")
+	if moov < 0 {
+		return trackInfo{}
+	}
+	mvhd, _ := findBox(f, moov, end, "mvhd")
+	if mvhd < 0 {
+		return trackInfo{}
+	}
+	var head [32]byte
+	if n, _ := f.ReadAt(head[:], mvhd); n < len(head) {
+		return trackInfo{}
+	}
+	var scale, length int64
+	if head[0] == 1 {
+		scale = int64(binary.BigEndian.Uint32(head[20:24]))
+		length = int64(binary.BigEndian.Uint64(head[24:32]))
+	} else {
+		scale = int64(binary.BigEndian.Uint32(head[12:16]))
+		length = int64(binary.BigEndian.Uint32(head[16:20]))
+	}
+	if scale <= 0 || length <= 0 {
+		return trackInfo{}
+	}
+	ms := length * 1000 / scale
+	if ms <= 0 {
+		return trackInfo{}
+	}
+	return trackInfo{DurationMs: ms, Bitrate: size * 8 * 1000 / ms}
+}
+
+// findBox looks through the boxes between from and to for the one called
+// name, and answers where its contents start and end, or -1.
+func findBox(f io.ReaderAt, from, to int64, name string) (int64, int64) {
+	var head [16]byte
+	for steps := 0; from+8 <= to && steps < 1000; steps++ {
+		if n, _ := f.ReadAt(head[:8], from); n < 8 {
+			break
+		}
+		length, start := int64(binary.BigEndian.Uint32(head[:4])), from+8
+		switch length {
+		case 0:
+			length = to - from
+		case 1:
+			if n, _ := f.ReadAt(head[8:], from+8); n < 8 {
+				return -1, -1
+			}
+			length, start = int64(binary.BigEndian.Uint64(head[8:])), from+16
+		}
+		if length < start-from || from+length > to {
+			break
+		}
+		if string(head[4:8]) == name {
+			return start, from + length
+		}
+		from += length
+	}
+	return -1, -1
 }
 
 func probeFF(path string) (trackInfo, bool) {

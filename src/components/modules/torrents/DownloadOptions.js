@@ -42,6 +42,36 @@ function fileLabel(name) {
   return parts[parts.length - 1] || name;
 }
 
+// The folder a file is in, inside the torrent.
+function folderOf(name) {
+  const parts = String(name || "").split("/");
+  return parts.slice(0, -1).join("/");
+}
+
+// The files by the folder they are in, as a discography has one for every
+// album. The folder that holds all of them is left off the names, as it says
+// nothing that the title does not. Answers [{ folder, label, files }], or one
+// group with no label when the files are all in the same place.
+function byFolder(files) {
+  const folders = [...new Set(files.map((file) => folderOf(file.name)))];
+  if (folders.length < 2) return [{ folder: "", label: "", files }];
+  // How many leading parts every folder shares.
+  const split = folders.map((folder) => folder.split("/"));
+  const sharedAt = (depth) => split.every((parts) => parts.length > depth && parts[depth] === split[0][depth]);
+  let shared = 0;
+  while (sharedAt(shared)) shared += 1;
+  const groups = new Map();
+  files.forEach((file) => {
+    const folder = folderOf(file.name);
+    if (!groups.has(folder)) {
+      const label = folder.split("/").slice(shared).join(" / ");
+      groups.set(folder, { folder, label: label || "Loose files", files: [] });
+    }
+    groups.get(folder).files.push(file);
+  });
+  return [...groups.values()];
+}
+
 // What a file is called in the list: "S1 · E5 · Title" for an episode, a
 // tidy title for a movie or a song, and the plain name for anything else.
 function fileTitle(file) {
@@ -96,9 +126,11 @@ export function DownloadOptions({ url, name, onClose }) {
         }
         const files = (Array.isArray(next.files) ? next.files : [])
           .map((file) => ({ ...file, ...fileKind(file.name) }))
-          // The files worth having come first, in order. The extras sit below them.
+          // Folder by folder. In each, the files worth having come first,
+          // in order, and the extras sit below them.
           .sort(
             (a, b) =>
+              compareNames(folderOf(a.name), folderOf(b.name)) ||
               Number(wanted(b)) - Number(wanted(a)) ||
               compareNames(fileLabel(a.name), fileLabel(b.name))
           );
@@ -133,9 +165,19 @@ export function DownloadOptions({ url, name, onClose }) {
   const videos = files.filter((file) => file.kind === "video" && wanted(file));
   const mixed = videos.length > 0 && videos.length < files.length;
 
+  const groups = useMemo(() => byFolder(files), [files]);
+
   const toggle = (index) => {
     const next = new Set(selected);
     if (!next.delete(index)) next.add(index);
+    setSelected(next);
+  };
+
+  // A folder's tick takes all of its files, or lets go of all of them.
+  const toggleFolder = (group) => {
+    const next = new Set(selected);
+    const all = group.files.every((file) => next.has(file.index));
+    group.files.forEach((file) => (all ? next.delete(file.index) : next.add(file.index)));
     setSelected(next);
   };
 
@@ -331,42 +373,88 @@ export function DownloadOptions({ url, name, onClose }) {
         ) : files.length === 0 ? (
           <Typography sx={{ py: 3, textAlign: "center", fontSize: "0.875rem", color: MUTED }}>This torrent has no files.</Typography>
         ) : (
-          files.map((file) => {
-            const on = selected.has(file.index);
+          groups.map((group) => {
+            const chosen = group.files.filter((file) => selected.has(file.index)).length;
             return (
-              <Box
-                key={file.index}
-                component="label"
-                title={file.name}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1,
-                  minHeight: 44,
-                  pr: 1,
-                  borderRadius: 1.5,
-                  cursor: "pointer",
-                  opacity: on ? 1 : 0.55,
-                  transition: "opacity 160ms ease, background-color 120ms ease",
-                  "&:hover": { bgcolor: "rgba(255,255,255,0.05)", opacity: 1 },
-                }}
-              >
-                <Checkbox
-                  size="small"
-                  color="primary"
-                  checked={on}
-                  onChange={() => toggle(file.index)}
-                  inputProps={{ "aria-label": fileLabel(file.name) }}
-                  sx={{ p: 0.75 }}
-                />
-                <file.Icon sx={{ fontSize: 18, color: file.color, flex: "0 0 auto" }} />
-                <Typography noWrap sx={{ fontSize: "0.875rem", flex: "1 1 auto", minWidth: 0 }}>
-                  {fileTitle(file)}
-                </Typography>
-                <Typography sx={{ fontSize: "0.75rem", color: MUTED, flex: "0 0 auto", fontVariantNumeric: "tabular-nums" }}>
-                  {bytesToHumanReadable(file.size || 0)}
-                </Typography>
-              </Box>
+              <React.Fragment key={group.folder}>
+                {group.label ? (
+                  <Box
+                    component="label"
+                    title={group.folder}
+                    sx={{
+                      position: "sticky",
+                      top: -4,
+                      zIndex: 1,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 1,
+                      minHeight: 40,
+                      pr: 1,
+                      mt: 0.5,
+                      borderRadius: 1.5,
+                      cursor: "pointer",
+                      bgcolor: "#2b2c2e",
+                      "&:first-of-type": { mt: 0 },
+                    }}
+                  >
+                    <Checkbox
+                      size="small"
+                      color="primary"
+                      checked={chosen === group.files.length}
+                      indeterminate={chosen > 0 && chosen < group.files.length}
+                      onChange={() => toggleFolder(group)}
+                      inputProps={{ "aria-label": `Everything in ${group.label}` }}
+                      sx={{ p: 0.75 }}
+                    />
+                    <FolderOpenOutlinedIcon sx={{ fontSize: 18, color: MUTED, flex: "0 0 auto" }} />
+                    <Typography noWrap sx={{ fontSize: "0.875rem", fontWeight: 700, flex: "1 1 auto", minWidth: 0 }}>
+                      {group.label}
+                    </Typography>
+                    <Typography sx={{ fontSize: "0.75rem", color: MUTED, flex: "0 0 auto", fontVariantNumeric: "tabular-nums" }}>
+                      {chosen} of {group.files.length}
+                    </Typography>
+                  </Box>
+                ) : null}
+                {group.files.map((file) => {
+                  const on = selected.has(file.index);
+                  return (
+                    <Box
+                      key={file.index}
+                      component="label"
+                      title={file.name}
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 1,
+                        minHeight: 44,
+                        pr: 1,
+                        pl: group.label ? 2 : 0,
+                        borderRadius: 1.5,
+                        cursor: "pointer",
+                        opacity: on ? 1 : 0.55,
+                        transition: "opacity 160ms ease, background-color 120ms ease",
+                        "&:hover": { bgcolor: "rgba(255,255,255,0.05)", opacity: 1 },
+                      }}
+                    >
+                      <Checkbox
+                        size="small"
+                        color="primary"
+                        checked={on}
+                        onChange={() => toggle(file.index)}
+                        inputProps={{ "aria-label": fileLabel(file.name) }}
+                        sx={{ p: 0.75 }}
+                      />
+                      <file.Icon sx={{ fontSize: 18, color: file.color, flex: "0 0 auto" }} />
+                      <Typography noWrap sx={{ fontSize: "0.875rem", flex: "1 1 auto", minWidth: 0 }}>
+                        {fileTitle(file)}
+                      </Typography>
+                      <Typography sx={{ fontSize: "0.75rem", color: MUTED, flex: "0 0 auto", fontVariantNumeric: "tabular-nums" }}>
+                        {bytesToHumanReadable(file.size || 0)}
+                      </Typography>
+                    </Box>
+                  );
+                })}
+              </React.Fragment>
             );
           })
         )}

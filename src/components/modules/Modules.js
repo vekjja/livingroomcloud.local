@@ -159,7 +159,6 @@ export default function Modules({
   deviceOnline,
   saveConfigToDevice,
   onRefreshConfig,
-  onMusicPlaybackChange,
   onVideoPlaybackChange,
 }) {
   const phone = useMediaQuery("(max-width:599.95px)", { noSsr: true });
@@ -368,7 +367,7 @@ export default function Modules({
 
   // What each app is given besides its own window.
   const given = {
-    musicPlayer: { onClose: close, onPlaybackChange: onMusicPlaybackChange },
+    musicPlayer: { onClose: close },
     terminal: { onClose: close },
     moviePlayer: { onClose: close, onUpdate: update, onOpenLibrary: openLibrary, onPlaybackChange: onVideoPlaybackChange },
     videoLibrary: { onPlay: openPlayer },

@@ -14,11 +14,14 @@ import (
 
 // Layout is where this host keeps its dashboard, settings, and libraries.
 type Layout struct {
-	Data         string
-	Dashboard    string
-	Log          string
-	Database     string
-	OMDBKey      string
+	Data      string
+	Dashboard string
+	Log       string
+	Database  string
+	OMDBKey   string
+	// MusicLookup asks the iTunes Search API for the albums and covers
+	// the songs do not say themselves.
+	MusicLookup  bool
 	QbitURL      string
 	QbitUser     string
 	QbitPassword string
@@ -46,12 +49,13 @@ func DefaultLayout() Layout {
 	musicPath := envOr("LIVINGROOM_MUSIC", filepath.Join(home, "Music"))
 	videoPath := videoDir(home)
 	return Layout{
-		Data:       envOr("LIVINGROOM_DATA", filepath.Join(home, ".livingroom")),
-		Dashboard:  dashboardDir(home),
-		UpdateRepo: envOr("LIVINGROOM_UPDATE_REPO", update.DefaultRepo),
-		UpdateAPI:  os.Getenv("LIVINGROOM_UPDATE_API"),
-		Relay:      os.Getenv("LIVINGROOM_RELAY"),
-		TVSocket:   envOr("LIVINGROOM_TV_SOCKET", tv.DefaultSocket),
+		Data:        envOr("LIVINGROOM_DATA", filepath.Join(home, ".livingroom")),
+		Dashboard:   dashboardDir(home),
+		UpdateRepo:  envOr("LIVINGROOM_UPDATE_REPO", update.DefaultRepo),
+		UpdateAPI:   os.Getenv("LIVINGROOM_UPDATE_API"),
+		Relay:       os.Getenv("LIVINGROOM_RELAY"),
+		TVSocket:    envOr("LIVINGROOM_TV_SOCKET", tv.DefaultSocket),
+		MusicLookup: true,
 		Music: fsys.Library{
 			Name:    "Music",
 			Path:    musicPath,
@@ -83,6 +87,9 @@ func ApplyHost(layout Layout, host config.Host) Layout {
 	}
 	if host.OMDBKey != "" {
 		layout.OMDBKey = host.OMDBKey
+	}
+	if host.MusicLookup != nil {
+		layout.MusicLookup = *host.MusicLookup
 	}
 	if host.QbitURL != "" {
 		layout.QbitURL = host.QbitURL

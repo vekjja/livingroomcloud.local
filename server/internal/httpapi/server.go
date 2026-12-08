@@ -26,6 +26,7 @@ import (
 	"livingroom.cloud/server/internal/auth"
 	"livingroom.cloud/server/internal/config"
 	"livingroom.cloud/server/internal/fsys"
+	"livingroom.cloud/server/internal/music"
 	"livingroom.cloud/server/internal/remote"
 	"livingroom.cloud/server/internal/system"
 	"livingroom.cloud/server/internal/terminal"
@@ -54,9 +55,11 @@ type Server struct {
 	Auth   *auth.Service
 	Files  *fsys.Roots
 	// Data is the server's own folder: settings, converted videos, the log.
-	Data     string
-	Host     *system.Host
-	Videos   *videos.Library
+	Data   string
+	Host   *system.Host
+	Videos *videos.Library
+	// Music is the catalog of the music folder, with its playlists.
+	Music    *music.Library
 	Torrents *torrents.Client
 	Updates  *update.Manager
 	// Remote keeps the connection that makes the dashboard reachable from
@@ -123,6 +126,10 @@ func New(layout Layout) (*Server, error) {
 	if abs, err := filepath.Abs(videoRoot); err == nil {
 		videoRoot = abs
 	}
+	musicRoot := layout.Music.Path
+	if abs, err := filepath.Abs(musicRoot); err == nil {
+		musicRoot = abs
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	s := &Server{
 		Config:    store,
@@ -130,6 +137,7 @@ func New(layout Layout) (*Server, error) {
 		Data:      dataAbs,
 		Host:      &system.Host{},
 		Videos:    newVideoLibrary(videoRoot, layout.videoVirtual(), dataAbs, layout),
+		Music:     music.Open(musicRoot, filepath.Join(dataAbs, "music")),
 		Torrents:  torrents.New(layout.QbitURL, layout.QbitUser, layout.QbitPassword),
 		Terminals: terminal.NewManager(),
 		LogFile:   logFile,
@@ -142,6 +150,7 @@ func New(layout Layout) (*Server, error) {
 		stopped:   make(chan struct{}),
 		restart:   make(chan struct{}),
 	}
+	s.Music.Lookup = layout.MusicLookup
 	s.Updates = newUpdates(layout, dataAbs, dash, s.requestRestart)
 	s.Auth = auth.New(func() auth.Passwords {
 		required, admin, downloader, viewer := store.Auth()
@@ -172,6 +181,12 @@ func New(layout Layout) (*Server, error) {
 	s.TV = s.newTV(layout)
 	if s.Torrents != nil && s.Videos != nil {
 		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
+	}
+	if s.Torrents != nil {
+		// A song is in the music library once its own file is whole.
+		s.Music.Downloading = s.Torrents.IncompletePaths
+	}
+	if s.Torrents != nil && s.Videos != nil {
 		// A finished download is looked at now, not at the next scan.
 		s.Torrents.Released = s.Videos.Wake
 	}
@@ -292,6 +307,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/files/upload", s.admin(s.upload))
 	mux.HandleFunc("GET /api/stream", s.authed(s.stream))
 	mux.HandleFunc("GET /api/audio/info", s.authed(s.audioInfo))
+	s.musicRoutes(mux)
 	mux.HandleFunc("GET /api/videos", s.authed(s.listVideos))
 	mux.HandleFunc("GET /api/videos/stream", s.authed(s.streamVideo))
 	mux.HandleFunc("GET /api/videos/repackage", s.authed(s.repackageVideo))
