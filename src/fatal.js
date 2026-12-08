@@ -9,9 +9,13 @@ const AGAIN_MS = 60000;
 // An update replaces the dashboard's files. A page that was open before it
 // asks for parts that are gone, and only has to be loaded again. If that was
 // just done, it is not what is wrong.
+//
+// Each browser says in its own words that a part is gone: Chrome and Firefox,
+// then Safari, which has two ways. The last is for a style sheet.
+const GONE = /dynamically imported module|Importing a module script failed|valid JavaScript MIME type|Unable to preload CSS/;
+
 function reloadForUpdate(err) {
-  const gone = err?.name === "ChunkLoadError" || /Loading (CSS )?chunk|dynamically imported module/.test(String(err?.message || err));
-  if (!gone) return false;
+  if (!GONE.test(String(err?.message || err))) return false;
   try {
     if (Date.now() - Number(sessionStorage.getItem(RELOADED_KEY)) < AGAIN_MS) return false;
     sessionStorage.setItem(RELOADED_KEY, String(Date.now()));

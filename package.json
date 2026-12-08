@@ -2,17 +2,16 @@
   "name": "living-room-cloud",
   "version": "0.1.0",
   "private": true,
-  "homepage": "/",
   "scripts": {
-    "build": "react-scripts build",
+    "start": "vite",
+    "build": "oxlint && vite build",
+    "lint": "oxlint",
     "server": "cd server && exec go run ./cmd/livingroom",
-    "start": "BROWSER=none react-scripts start",
     "dev": "concurrently --kill-others \"pnpm start\" \"pnpm server\"",
     "provision": "cd ./ansible && ANSIBLE_CALLBACKS_ENABLED=ansible.posix.timer ansible-playbook playbooks/provision.yml --tags config",
     "deploy": "cd ./ansible && ANSIBLE_CALLBACKS_ENABLED=ansible.posix.timer ansible-playbook playbooks/provision.yml --tags deploy"
   },
   "dependencies": {
-    "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
@@ -24,30 +23,12 @@
     "@xterm/xterm": "^6.0.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-scripts": "^5.0.1"
-  },
-  "eslintConfig": {
-    "rules": {
-      "react-hooks/exhaustive-deps": "off"
-    },
-    "extends": [
-      "react-app"
-    ]
-  },
-  "browserslist": {
-    "production": [
-      ">0.2%",
-      "not dead",
-      "not op_mini all"
-    ],
-    "development": [
-      "last 1 chrome version",
-      "last 1 firefox version",
-      "last 1 safari version"
-    ]
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "concurrently": "^10.0.7"
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.0.7",
+    "oxlint": "^1.97.0",
+    "vite": "^8.4.1"
   }
 }

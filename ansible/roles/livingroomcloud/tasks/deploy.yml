@@ -22,7 +22,7 @@
     cmd: pnpm build
     chdir: "{{ playbook_dir }}/../.."
   environment:
-    REACT_APP_VERSION: "{{ livingroom_version.stdout }}"
+    VITE_VERSION: "{{ livingroom_version.stdout }}"
   changed_when: true
 
 - name: Create the local release directory

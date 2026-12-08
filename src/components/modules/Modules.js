@@ -21,12 +21,12 @@ import {
 // view loads an app the first time it is needed. Once it has been loaded it
 // draws at once, without the pause a lazy component takes even then: a phone
 // only lets the player start in the same moment as the tap that opened it.
-function view(load) {
+function view(load, name) {
   let loaded = null;
   const fetchApp = () =>
     load().then((code) => {
-      loaded = code.default;
-      return code;
+      loaded = code[name];
+      return { default: loaded };
     });
   const Waiting = lazy(fetchApp);
   function View(props) {
@@ -37,22 +37,26 @@ function view(load) {
   return View;
 }
 
-// The names put apps that share a lot in one file.
+// Apps that share a lot are in one file.
+const media = () => import("./media");
+const transfers = () => import("./transfers");
+const device = () => import("./device");
+
 const VIEWS = {
-  musicPlayer: view(() => import(/* webpackChunkName: "media" */ "./music/MusicPlayerModule")),
-  musicLibrary: view(() => import(/* webpackChunkName: "media" */ "./music/MusicLibraryModule")),
-  moviePlayer: view(() => import(/* webpackChunkName: "media" */ "./movie/MoviePlayerModule")),
-  videoLibrary: view(() => import(/* webpackChunkName: "media" */ "./movie/VideoLibraryModule")),
-  files: view(() => import(/* webpackChunkName: "files" */ "./files/FilesModule")),
-  torrents: view(() => import(/* webpackChunkName: "files" */ "./torrents/TorrentModule")),
-  torrentDownloads: view(() => import(/* webpackChunkName: "files" */ "./torrents/TorrentDownloadsModule")),
-  videoConversions: view(() => import(/* webpackChunkName: "files" */ "./conversions/VideoConversionsModule")),
-  logs: view(() => import(/* webpackChunkName: "device" */ "./logs/LogsModule")),
+  musicPlayer: view(media, "MusicPlayer"),
+  musicLibrary: view(media, "MusicLibrary"),
+  moviePlayer: view(media, "MoviePlayer"),
+  videoLibrary: view(media, "VideoLibrary"),
+  files: view(transfers, "Files"),
+  torrents: view(transfers, "Torrents"),
+  torrentDownloads: view(transfers, "Downloads"),
+  videoConversions: view(transfers, "Conversions"),
+  logs: view(device, "Logs"),
   // On its own: the terminal is as big as the rest of these together, and
   // not everybody opens one.
-  terminal: view(() => import(/* webpackChunkName: "terminal" */ "./terminal/TerminalModule")),
-  systemInfo: view(() => import(/* webpackChunkName: "device" */ "./systemInfo/SystemInfoModule")),
-  settings: view(() => import(/* webpackChunkName: "device" */ "./settings/SettingsModule")),
+  terminal: view(() => import("./terminal/TerminalModule"), "default"),
+  systemInfo: view(device, "SystemInfo"),
+  settings: view(device, "Settings"),
 };
 
 const minimized = (module) =>

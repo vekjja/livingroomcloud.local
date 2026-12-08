@@ -22,13 +22,13 @@ const isPrivateIp = (hostname) => {
 // computer's LAN address is not the device, so the API stays pointed at the
 // device host.
 const apiPort = () =>
-  process.env.REACT_APP_API_PORT ||
-  (process.env.NODE_ENV === "development" ? "8080" : "80");
+  import.meta.env.VITE_API_PORT ||
+  (import.meta.env.DEV ? "8080" : "80");
 
 const isDevServerOrigin = () => {
   if (typeof window === "undefined") return false;
   return (
-    process.env.NODE_ENV === "development" && window.location.port === "3000"
+    import.meta.env.DEV && window.location.port === "3000"
   );
 };
 
@@ -61,11 +61,11 @@ export const getApiUrl = () => {
 
   // Allow explicit API override even in production (e.g. app on livingroom.cloud,
   // API on livingroom.local).
-  const forcedHost = process.env.REACT_APP_API_HOST;
+  const forcedHost = import.meta.env.VITE_API_HOST;
   if (forcedHost) {
     const forcedPort = apiPort();
     const forcedProtocol = normalizeProtocol(
-      process.env.REACT_APP_API_PROTOCOL ||
+      import.meta.env.VITE_API_PROTOCOL ||
         // If we're explicitly pointing at a device host, default to HTTP
         // even when the dashboard is served over HTTPS (livingroom.cloud).
         "http:"
@@ -80,7 +80,7 @@ export const getApiUrl = () => {
   }
 
   // Default production behavior: use relative URLs (same-origin)
-  if (process.env.NODE_ENV === "production") return "";
+  if (import.meta.env.PROD) return "";
 
   // Local development talks to the Go server.
   return `http://localhost:${apiPort()}`;
