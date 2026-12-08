@@ -43,7 +43,7 @@ func watchedIn(items []videos.Item, marks map[string]videos.WatchMark, done map[
 		key := strings.ToLower(title) + "\x00" + strconv.Itoa(item.Year)
 		if item.Season > 0 {
 			// The number an episode has at IMDb is not the show's.
-			about = suggest.About{Kind: suggest.Show, Title: title}
+			about = suggest.About{Kind: suggest.Show, Title: title, Year: item.Year}
 			key = strings.ToLower(title)
 			if was := last[key]; item.Season > was.Season || (item.Season == was.Season && item.Episode > was.Episode) {
 				last[key] = item

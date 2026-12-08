@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"livingroom.cloud/server/internal/carry"
 )
 
 // Problem is a refusal worded for the person at the dashboard, which shows
@@ -55,8 +57,8 @@ type Library struct {
 	found   int
 	read    int
 	kept    Kept
-	// deleted counts how often songs were deleted, for a look that was
-	// under way meanwhile.
+	// deleted counts how often songs were deleted or moved, for a look that
+	// was under way meanwhile.
 	deleted int
 
 	// Drives lists the music folders on the USB drives that are plugged in.
@@ -220,6 +222,9 @@ func (l *Library) look() {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
+			if carry.Leftover(path) {
+				_ = os.Remove(path)
+			}
 			return nil
 		}
 		if d.IsDir() || !d.Type().IsRegular() {
@@ -310,7 +315,7 @@ func (l *Library) look() {
 	}
 
 	l.mu.Lock()
-	// Songs were deleted while this look was under way. It may have seen
+	// Songs were deleted or moved while this look was under way. It may have seen
 	// them, so what it found is put aside and the next look decides.
 	if l.deleted != deleted {
 		l.looking, l.looked = false, time.Now().Add(-lookEvery)

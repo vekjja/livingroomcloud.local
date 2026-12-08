@@ -5,6 +5,7 @@ import CropSquareRoundedIcon from "@mui/icons-material/CropSquareRounded";
 import FilterNoneRoundedIcon from "@mui/icons-material/FilterNoneRounded";
 import RemoveRoundedIcon from "@mui/icons-material/RemoveRounded";
 import { appFor } from "../apps";
+import { EdgeHandles } from "../common/pointer";
 import { GAP } from "./windowLayout";
 import { TITLE_BAR_CONTROLS, WindowContext } from "./windowContext";
 
@@ -45,20 +46,6 @@ const TITLE_BAR_SX = {
   backgroundColor: "rgba(255, 255, 255, 0.035)",
   userSelect: "none",
 };
-
-// The strips along the edges that resize the window.
-const EDGE = 6;
-const CORNER = 14;
-const HANDLES = [
-  ["n", { top: 0, left: CORNER, right: CORNER, height: EDGE, cursor: "ns-resize" }],
-  ["s", { bottom: 0, left: CORNER, right: CORNER, height: EDGE, cursor: "ns-resize" }],
-  ["w", { left: 0, top: CORNER, bottom: CORNER, width: EDGE, cursor: "ew-resize" }],
-  ["e", { right: 0, top: CORNER, bottom: CORNER, width: EDGE, cursor: "ew-resize" }],
-  ["nw", { top: 0, left: 0, width: CORNER, height: CORNER, cursor: "nwse-resize" }],
-  ["ne", { top: 0, right: 0, width: CORNER, height: CORNER, cursor: "nesw-resize" }],
-  ["sw", { bottom: 0, left: 0, width: CORNER, height: CORNER, cursor: "nesw-resize" }],
-  ["se", { bottom: 0, right: 0, width: CORNER, height: CORNER, cursor: "nwse-resize" }],
-];
 
 // The window in front wears the accent color. One that cannot reach the
 // device, or that is playing, downloading or converting, says that instead.
@@ -160,15 +147,7 @@ export default function Module({ module, online, playback, headerActions, onClos
       >
         {children}
       </Box>
-      {loose
-        ? HANDLES.map(([edge, style]) => (
-            <div
-              key={edge}
-              onPointerDown={(event) => desk.startResize(key, edge, event)}
-              style={{ position: "absolute", zIndex: edge.length === 1 ? 6 : 7, touchAction: "none", ...style }}
-            />
-          ))
-        : null}
+      {loose ? <EdgeHandles onGrab={(edge, event) => desk.startResize(key, edge, event)} /> : null}
     </Box>
   );
 }

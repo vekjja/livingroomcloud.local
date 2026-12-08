@@ -109,7 +109,7 @@ function Sought({ item, onClose }) {
         ) : null}
         {link ? (
           <Link href={link} target="_blank" rel="noopener noreferrer" sx={{ fontSize: "0.8125rem", fontWeight: 600, textDecoration: "none", "&:hover": { textDecoration: "underline" } }}>
-            {link.includes("wikipedia.org") ? "Read more on Wikipedia" : "Listen on Deezer"}
+            {link.includes("themoviedb.org") ? "Read more on TMDB" : "Listen on Deezer"}
           </Link>
         ) : null}
       </Box>

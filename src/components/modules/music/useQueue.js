@@ -96,8 +96,10 @@ export function useQueue(audio, time, byPath, shuffle, repeat, follow) {
     if (!startAt({ ...queue, ...orderFrom(queue.paths.length, first, mixed) }, 0)) latest.current.audio.stop();
   };
 
-  const playing = () => latest.current.audio.track?.path;
-  const inList = (queue) => queue.at >= 0 && playing() === queue.paths[queue.order[queue.at]];
+  // A song can have moved to a drive since, and then has another path.
+  const real = (path) => latest.current.byPath.get(path)?.path || path;
+  const playing = () => real(latest.current.audio.track?.path);
+  const inList = (queue) => queue.at >= 0 && playing() === real(queue.paths[queue.order[queue.at]]);
 
   return {
     /** What the list being played is: { kind, key, label }. */
@@ -112,12 +114,12 @@ export function useQueue(audio, time, byPath, shuffle, repeat, follow) {
     /** What goes on after the list: { songs, source }, or null when the list repeats. */
     after: () => (queue.order.length && repeat === "off" ? follow(queue.source, lastOf(queue)) : null),
     /** The list from the song it is at to its end, in the order it will be played. */
-    left: () => now.current.order.slice(Math.max(0, now.current.at)).map((index) => now.current.paths[index]),
+    left: () => now.current.order.slice(Math.max(0, now.current.at)).map((index) => real(now.current.paths[index])),
     /** The whole list from the song it is at, for another player to go on with. */
     rest: () => {
       const queue = now.current;
       const from = Math.max(0, queue.at);
-      return [...queue.order.slice(from), ...queue.order.slice(0, from)].map((index) => queue.paths[index]);
+      return [...queue.order.slice(from), ...queue.order.slice(0, from)].map((index) => real(queue.paths[index]));
     },
 
     /** Plays `songs` from the one at `index`. Without an index it starts at the top, or anywhere when shuffled. */
@@ -159,10 +161,10 @@ export function useQueue(audio, time, byPath, shuffle, repeat, follow) {
       const gone = new Set(paths);
       const { audio } = latest.current;
       const queue = now.current;
-      const here = (index) => !gone.has(queue.paths[index]);
+      const here = (index) => !gone.has(real(queue.paths[index]));
       const cut = gone.has(playing());
       const before = queue.order.slice(0, queue.at + 1).filter(here).length;
-      set({ ...queue, order: queue.order.filter(here), at: before - 1, next: queue.next.filter((path) => !gone.has(path)) });
+      set({ ...queue, order: queue.order.filter(here), at: before - 1, next: queue.next.filter((path) => !gone.has(real(path))) });
       if (!cut) return;
       if (audio.playing && (now.current.next.length || now.current.at + 1 < now.current.order.length)) advance();
       else audio.forget();

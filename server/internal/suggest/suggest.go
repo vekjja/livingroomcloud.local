@@ -2,14 +2,13 @@
 // what the household watched and played, asks public services what is like
 // it, and remembers the answers.
 //
-//   - Wikipedia says which films and shows are like one, with a poster and a
-//     few words about each.
-//   - TVmaze says which seasons of a show there are.
+//   - The Movie Database says which films and shows are like one, with a
+//     poster and a few words about each, and which seasons of a show there
+//     are. It needs a token, and without one only music is suggested.
 //   - Deezer says which artists are like one, and what their albums are.
 //
-// None of them needs a key or an account. They are told the names of things
-// and nothing else, one at a time and with pauses, and each is asked about
-// the same thing once a month at most.
+// They are told the names of things and nothing else, one at a time, and each
+// is asked about the same thing once a month at most.
 package suggest
 
 import (
@@ -27,6 +26,7 @@ import (
 	"time"
 
 	"livingroom.cloud/server/internal/music"
+	"livingroom.cloud/server/internal/tmdb"
 )
 
 // The kinds of things there are suggestions from and for.
@@ -57,7 +57,7 @@ const (
 	mostDismissed = 1000
 )
 
-// pace is the pause between two questions.
+// pace is the pause between two questions about music.
 var pace = time.Second
 
 // Item is one thing that is suggested.
@@ -150,6 +150,8 @@ type Finder struct {
 	// artists that were played, the one played most first.
 	Watched  func(ctx context.Context) []Watched
 	Listened func() []music.Listened
+	// Titles is who is asked about films and shows. Nil leaves them out.
+	Titles *tmdb.Client
 
 	file string
 
@@ -256,13 +258,16 @@ func (f *Finder) ask(ctx context.Context, about About) (answer, error) {
 	if resting {
 		return answer{}, errAway
 	}
+	if field(about.Kind) == "videos" && f.Titles == nil {
+		return answer{}, errAway
+	}
 	var found answer
 	var err error
 	switch about.Kind {
 	case Movie:
-		found, err = likeMovie(ctx, about)
+		found, err = f.likeMovie(ctx, about)
 	case Show:
-		found, err = likeShow(ctx, about)
+		found, err = f.likeShow(ctx, about)
 	case Artist:
 		found, err = likeArtist(ctx, about)
 	default:
@@ -290,7 +295,7 @@ func (f *Finder) ask(ctx context.Context, about About) (answer, error) {
 // other, and leaves the caller to go on meanwhile. Each answer is there for
 // whoever asks next. It answers whether anything is being asked.
 func (f *Finder) fill(things []About) bool {
-	if len(things) == 0 {
+	if len(things) == 0 || field(things[0].Kind) == "videos" && f.Titles == nil {
 		return false
 	}
 	what := field(things[0].Kind)
@@ -322,7 +327,9 @@ func (f *Finder) fill(things []About) bool {
 			if err != nil {
 				return
 			}
-			rest(context.Background(), pace)
+			if what == "music" {
+				rest(context.Background(), pace)
+			}
 		}
 		slog.Info("✨ looked for something similar", "to", len(wanted), "kind", what)
 	}()
@@ -399,6 +406,15 @@ func (f *Finder) best(p pile) []Item {
 	return out
 }
 
+// inOrder is what a place in an answer divides the fit of a thing by. Artists
+// come with the most alike first. The order of films and shows says less.
+func inOrder(kind string, rank int) float64 {
+	if kind == Artist {
+		return float64(rank + 4)
+	}
+	return float64(rank + 14)
+}
+
 func itemOf(kind string, found Found, because string) Item {
 	return Item{
 		Key: name(kind, found.Title, found.Year), Kind: kind, Title: found.Title, Year: found.Year,
@@ -467,7 +483,7 @@ func (f *Finder) Videos(ctx context.Context) Result {
 		}
 		for rank, like := range found.Like {
 			if !same(names, was.Kind, like.Title, like.Year) {
-				p.add(itemOf(was.Kind, like, was.Title), weight*like.Fit/float64(rank+4))
+				p.add(itemOf(was.Kind, like, was.Title), weight*like.Fit/inOrder(was.Kind, rank))
 			}
 		}
 		weight *= 0.82
@@ -498,7 +514,7 @@ func (f *Finder) Music(context.Context) Result {
 			if heard[music.Plain(like.Title)] {
 				continue
 			}
-			score := weight * like.Fit / float64(rank+4)
+			score := weight * like.Fit / inOrder(Artist, rank)
 			p.add(itemOf(Artist, like, artist.Artist), score)
 			if like.Album != nil {
 				p.add(albumOf(like.Title, *like.Album, artist.Artist), score)
@@ -526,7 +542,7 @@ func (f *Finder) Like(ctx context.Context, about About) Result {
 		if same(self, about.Kind, like.Title, like.Year) {
 			continue
 		}
-		p.add(itemOf(about.Kind, like, about.Title), like.Fit/float64(rank+4))
+		p.add(itemOf(about.Kind, like, about.Title), like.Fit/inOrder(about.Kind, rank))
 	}
 	for rank, own := range found.Own {
 		p.add(albumOf(about.Title, own, about.Title), own.Fit/float64(rank+5))

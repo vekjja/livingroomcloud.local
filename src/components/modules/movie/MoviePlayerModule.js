@@ -7,7 +7,6 @@ import FullscreenExitRoundedIcon from "@mui/icons-material/FullscreenExitRounded
 import FullscreenRoundedIcon from "@mui/icons-material/FullscreenRounded";
 import PictureInPictureAltRoundedIcon from "@mui/icons-material/PictureInPictureAltRounded";
 import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
-import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import Module from "../Module";
@@ -15,9 +14,12 @@ import { requestModuleOpen } from "../moduleFocus";
 import { WindowContext } from "../windowContext";
 import ChoiceMenu, { playerMenu } from "../../common/ChoiceMenu";
 import { scrollbarSx } from "../../common/controls";
+import FloatingPlayer from "../../player/FloatingPlayer";
+import LivePicture from "../../player/LivePicture";
 import MiniPlayer, { PlayedLine, PlayerDock } from "../../player/MiniPlayer";
 import { ControlBar, PlayButton, PlayerButton, PlayerPortal, Timeline, Transport, VolumeControl } from "../../player/PlayerControls";
 import PlayerPanel from "../../player/PlayerPanel";
+import { canPopOut } from "../../player/pictureCard";
 import { useDocked } from "../../player/useDocked";
 import { usePlayerKeys } from "../../player/usePlayerKeys";
 import TvStage from "../../tv/TvStage";
@@ -57,7 +59,7 @@ import { directFailed, planDirect } from "./directPlay";
 import { leaveFullscreen, toggleFullscreen, useFullscreen } from "./fullscreen";
 import { groupLibrary, inShelfOrder, isEpisode, libraryTitle, mediaDescription, sameShow, shortCode, stillArt, stripExtension, titleParts } from "./libraryModel";
 import { openLibraryPage } from "./libraryPageRequest";
-import { bindMediaSession, describeMedia, setMediaPosition, setMediaState } from "./mediaSession";
+import { videoSession } from "./mediaSession";
 import { openRemux } from "./remuxStream";
 import { createVideoPlayback } from "./videoPlayback";
 import { subscribeVideoPlay, subscribeVideoPrime, takeVideoPlay } from "./videoPlayRequest";
@@ -74,7 +76,6 @@ const NO_FILES = [];
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2].map((value) => ({ value, label: value === 1 ? "Normal" : `${value}×` }));
 
-const pipSupported = Boolean(document.pictureInPictureEnabled);
 
 // The library keeps HEVC video as it is, because converting it on a
 // Raspberry Pi takes hours. Chrome and Safari play it. A browser that has
@@ -187,7 +188,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   // been since. Videos picked here go to the TV, also after it has stopped.
   // Either way the window shows the TV's side.
   const remote = useVideoOutput() === "tv" ? tvAvailable : tvMode;
-  // A minimized player is out of sight, so the remote docked at the bottom
+  // A minimized player is out of sight, so the small remote
   // has the controls then.
   useTvHost(tvMode && !module.minimized, "video");
 
@@ -991,7 +992,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     if (current || tvMode) controls[name]?.(value);
   });
   useEffect(() => {
-    const unbind = bindMediaSession({
+    videoSession.bind({
       play: () => system("play"),
       pause: () => system("pause"),
       seekbackward: (details) => system("seekBy", -(details?.seekOffset || SKIP_SECONDS)),
@@ -1000,12 +1001,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
       previoustrack: () => system("step", -1),
       nexttrack: () => system("step", 1),
     });
-    return () => {
-      unbind();
-      describeMedia(null);
-      setMediaState("none");
-      setMediaPosition(0, 0);
-    };
+    return videoSession.clear;
   }, [system]);
 
   // The last video that was saved has no poster. The library's copy does.
@@ -1013,12 +1009,12 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   const media = mediaDescription(listed);
   const mediaText = JSON.stringify(media);
   useEffect(() => {
-    describeMedia(JSON.parse(mediaText));
+    videoSession.describe(JSON.parse(mediaText));
   }, [mediaText]);
 
   const { isPlaying, isPaused, opening, buffering, ended, error } = state;
   useEffect(() => {
-    setMediaState(isPlaying ? (isPaused ? "paused" : "playing") : "none");
+    videoSession.state(isPlaying ? (isPaused ? "paused" : "playing") : "none");
     onPlaybackChange({ isPlaying, isPaused });
   }, [isPlaying, isPaused, onPlaybackChange]);
 
@@ -1033,7 +1029,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   }, [sounding]);
 
   useEffect(() => {
-    const tell = () => setMediaPosition(isPlaying ? duration : 0, clock.get());
+    const tell = () => videoSession.position(isPlaying ? duration : 0, clock.get());
     tell();
     return clock.subscribe(tell);
   }, [isPlaying, duration, clock]);
@@ -1130,7 +1126,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   const about = useMemo(() => {
     if (!listed) return null;
     const title = libraryTitle(listed);
-    return isEpisode(listed) ? { kind: "show", title } : { kind: "movie", title, year: listed.year || 0, imdb: listed.imdbId || "" };
+    return isEpisode(listed) ? { kind: "show", title, year: listed.year || 0 } : { kind: "movie", title, year: listed.year || 0, imdb: listed.imdbId || "" };
   }, [listed]);
   const similar = useSimilar((stacked && !module.minimized) || state.nearEnd || through ? about : null, library);
 
@@ -1224,7 +1220,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   );
   const screens = (
     <>
-      {pipSupported ? (
+      {canPopOut ? (
         <PlayerButton className="pc-pip" label={pip ? "Back to the page" : "Picture in picture"} active={pip} onClick={togglePip} disabled={!seekable}>
           <PictureInPictureAltRoundedIcon />
         </PlayerButton>
@@ -1293,41 +1289,63 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     </>
   );
 
-  // The small player at the bottom of the page, while this window is put away
-  // and the video is here.
-  const docked = useDocked("video", Boolean(module.minimized && current && isPlaying && !remote));
-  const dock = () =>
-    createPortal(
-      <PlayerDock label="Video player" phone={desk.phone}>
-        <MiniPlayer
-          look={desk.phone ? "phone" : "docked"}
-          line={<DockLine clock={clock} duration={duration} />}
-          art={
-            <Box sx={{ ...librarySx, flex: "0 0 auto", width: 72, "& .lib-art": { ...librarySx["& .lib-art"], height: 44, aspectRatio: "auto", borderRadius: "6px", boxShadow: "none" } }}>
-              <Art src={stillArt(listed)} />
-            </Box>
-          }
-          title={parts.title}
-          subtitle={parts.subtitle}
-          openLabel="Open the video player"
-          onOpen={() => requestModuleOpen({ type: "moviePlayer" })}
-        >
-          {desk.phone ? null : (
-            <PlayerButton label="Previous" size={38} onClick={() => step(-1)} disabled={place <= 0}>
-              <SkipPreviousRoundedIcon />
-            </PlayerButton>
-          )}
+  // The small player, while this window is put away and the video is here. On
+  // a computer it has the picture too.
+  const small = useDocked("video", Boolean(module.minimized && current && isPlaying && !remote && !pip));
+  // Dragged out of the page, the film itself goes into picture-in-picture. It
+  // is back in this window when that is opened again.
+  const poppedRef = useRef(false);
+  const popOut = () =>
+    videoRef.current.requestPictureInPicture().then(() => {
+      poppedRef.current = true;
+    });
+  useEffect(() => {
+    if (module.minimized || !poppedRef.current) return;
+    poppedRef.current = false;
+    if (document.pictureInPictureElement === videoRef.current) document.exitPictureInPicture().catch(() => {});
+  }, [module.minimized]);
+  const mini = () => {
+    const about = { ...parts, openLabel: "Open the video player", onOpen: () => requestModuleOpen({ type: "moviePlayer" }) };
+    const art = (
+      <Box sx={{ ...librarySx, flex: "0 0 auto", width: 72, "& .lib-art": { ...librarySx["& .lib-art"], height: 44, aspectRatio: "auto", borderRadius: "6px", boxShadow: "none" } }}>
+        <Art src={stillArt(listed)} />
+      </Box>
+    );
+    const end = (
+      <PlayerButton label="Stop and close" onClick={stop}>
+        <StopRoundedIcon />
+      </PlayerButton>
+    );
+    if (!desk.phone) {
+      return (
+        <FloatingPlayer
+          kind="video"
+          label="Video player"
+          {...about}
+          onPopOut={popOut}
+          art={art}
+          picture={<LivePicture videoRef={videoRef} />}
+          stop={end}
+          timeline={timeline()}
+          transport={transport()}
+          left={choices}
+          right={volume}
+        />
+      );
+    }
+    return createPortal(
+      <PlayerDock label="Video player">
+        <MiniPlayer look="phone" line={<DockLine clock={clock} duration={duration} />} art={art} {...about}>
           <PlayButton playing={playing} onClick={playPause} />
           <PlayerButton label="Next" size={38} onClick={() => step(1)} disabled={!nextFile}>
             <SkipNextRoundedIcon />
           </PlayerButton>
-          <PlayerButton label="Stop and close" onClick={stop}>
-            <StopRoundedIcon />
-          </PlayerButton>
+          {end}
         </MiniPlayer>
       </PlayerDock>,
       document.body
     );
+  };
 
   // What lies over the picture while the video is here and not on the TV.
   const nextOffered = through && !stacked && similar.here.length + similar.away.length > 0;
@@ -1428,7 +1446,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
           {strip ? panel() : null}
         </Box>
       </Module>
-      {docked ? dock() : null}
+      {small ? mini() : null}
       <ChoiceMenu
         {...playerMenu}
         {...choice}

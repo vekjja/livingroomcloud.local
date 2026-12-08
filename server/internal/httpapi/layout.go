@@ -18,11 +18,13 @@ type Layout struct {
 	Dashboard string
 	Log       string
 	Database  string
-	OMDBKey   string
+	// TMDBToken is for asking The Movie Database about videos. Without one
+	// they keep the names of their files.
+	TMDBToken string
 	// MusicLookup asks the iTunes Search API for the albums and covers
 	// the songs do not say themselves.
 	MusicLookup bool
-	// Suggestions asks Wikipedia, TVmaze and Deezer what is like the things
+	// Suggestions asks The Movie Database and Deezer what is like the things
 	// that were watched and played.
 	Suggestions  bool
 	QbitURL      string
@@ -89,8 +91,8 @@ func ApplyHost(layout Layout, host config.Host) Layout {
 	if host.Database != "" {
 		layout.Database = host.Database
 	}
-	if host.OMDBKey != "" {
-		layout.OMDBKey = host.OMDBKey
+	if host.TMDBToken != "" {
+		layout.TMDBToken = host.TMDBToken
 	}
 	if host.MusicLookup != nil {
 		layout.MusicLookup = *host.MusicLookup

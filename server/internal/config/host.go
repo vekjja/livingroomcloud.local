@@ -25,11 +25,13 @@ type Host struct {
 	Data      string `json:"data"`
 	Log       string `json:"log"`
 	Database  string `json:"database"`
-	OMDBKey   string `json:"omdbKey"`
+	// TMDBToken is the read access token of an account at The Movie Database,
+	// which the titles, plots, posters and suggestions of videos come from.
+	TMDBToken string `json:"tmdbToken"`
 	// MusicLookup turns asking the iTunes Search API about music on or
 	// off. It is on when the file does not say.
 	MusicLookup *bool `json:"musicLookup"`
-	// Suggestions turns asking Wikipedia, TVmaze and Deezer what is like
+	// Suggestions turns asking The Movie Database and Deezer what is like
 	// the things that were watched and played on or off. It is on when the
 	// file does not say.
 	Suggestions  *bool  `json:"suggestions"`
@@ -106,7 +108,7 @@ func Read(path string) (Host, error) {
 	host.Data = resolvePath(base, host.Data)
 	host.Log = resolvePath(base, host.Log)
 	host.Database = strings.TrimSpace(host.Database)
-	host.OMDBKey = strings.TrimSpace(host.OMDBKey)
+	host.TMDBToken = strings.TrimSpace(host.TMDBToken)
 	host.QbitURL = strings.TrimSpace(host.QbitURL)
 	host.QbitUser = strings.TrimSpace(host.QbitUser)
 	host.UpdateRepo = strings.TrimSpace(host.UpdateRepo)

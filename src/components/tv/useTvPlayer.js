@@ -1,5 +1,5 @@
-// The TV's controls as pieces, for its remote at the bottom of the page and
-// for a player that shows them in place of its own.
+// The TV's controls as pieces, for its remote and for a player that shows
+// them in place of its own.
 
 import React from "react";
 import AudiotrackRoundedIcon from "@mui/icons-material/AudiotrackRounded";
@@ -47,12 +47,13 @@ export function useTvPlayer(status) {
         {...(music
           ? {
               before: (
-                <PlayerButton label={status.shuffle ? "Shuffle is on" : "Shuffle"} active={status.shuffle} disabled={!several} onClick={() => tvPress("shuffle", !status.shuffle)}>
+                <PlayerButton className="pc-end" label={status.shuffle ? "Shuffle is on" : "Shuffle"} active={status.shuffle} disabled={!several} onClick={() => tvPress("shuffle", !status.shuffle)}>
                   <ShuffleRoundedIcon />
                 </PlayerButton>
               ),
               after: (
                 <PlayerButton
+                  className="pc-end"
                   label={REPEAT_LABEL[status.repeat] || REPEAT_LABEL.off}
                   active={status.repeat === "all" || status.repeat === "one"}
                   onClick={() => tvPress("repeat", REPEAT_NEXT[status.repeat] || "all")}

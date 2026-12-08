@@ -36,6 +36,9 @@ export function BackButton({ label, onClick }) {
   );
 }
 
+/** What it is about, under the hero. */
+export const plotSx = { maxWidth: "68ch", mb: 3, px: 0.5, fontSize: "0.9375rem", lineHeight: 1.6 };
+
 /**
  * TitleHero is the top of the page: the poster before a blurred copy of
  * itself, what it is, and the buttons.

@@ -28,6 +28,23 @@ stay where they were put, at the size they were given, in that browser.
 Minimizing a player keeps it playing. Closing the video player stops it.
 Music carries on when its window is closed too.
 
+### The mini player
+
+While something plays and no window shows it, its controls float over the other
+windows in a mini player, which is always on top. Drag it by anything that is
+not a button, and pull its edges and corners to resize it. Small, it has the
+name, the time line and the buttons. Made taller, it also has the picture: the
+video itself, the cover of the album, or the poster of what is on the TV.
+Pressing the name or the picture opens the window again. That browser remembers
+where it was, and how big for a video, for music, and for the TV.
+
+Drag it out of the page, or press its pop-out button, and it goes into the
+browser's picture-in-picture, which stays on top of every other program. A video
+goes there itself. Music and the TV have a card with the cover or the poster, the
+name, and how far it is. The buttons on it are the browser's: play, the previous
+one, and the next one. Closing it, or opening the player's window, brings it back.
+The button is there in browsers that let a page do this, such as Chrome and Edge.
+
 ## On a phone
 
 One app fills the screen. The bar along the bottom has four apps, to start
@@ -51,10 +68,10 @@ far it is and how long it is, and the volume and the screens beside them. A
 video has ten seconds back and forward. Music has shuffle and repeat.
 
 On a phone the controls are under the picture or the cover, with the name of
-what plays, which leads to its page in the library. When neither player is in
-view, because it was minimized or another app is open, the one that plays is
-docked at the bottom of the dashboard, with its name, play, next, and stop.
-Pressing the name brings the player back.
+what plays, which leads to its page in the library. When another app is open,
+the one that plays is docked above the tabs, with its name, play, next, and
+stop. Pressing the name brings the player back. A computer has the
+[mini player](#the-mini-player) instead.
 
 One of them plays at a time in a browser: starting a video stops the music,
 and starting a song pauses the video. They share one volume, which the browser
@@ -97,9 +114,9 @@ and changed files after that.
 
 What is still missing is asked of the
 [iTunes Search API](https://performance-partners.apple.com/search-api), as
-OMDb is asked about videos: the album, year, and genre of a song that names
-no album, and the cover of an album that has none. A song's own tags and
-covers are never replaced. Only the artist with the song's or the album's
+The Movie Database is asked about videos: the album, year, and genre of a song
+that names no album, and the cover of an album that has none. A song's own tags
+and covers are never replaced. Only the artist with the song's or the album's
 name is sent, a few questions a minute, and each answer is kept on the
 device so it is asked once. An album or artist that was found has an
 **Apple Music** button on its page. `musicLookup` in the
@@ -119,7 +136,11 @@ lock screen, a headset's buttons, and a keyboard's media keys.
 - For an admin the same menu deletes a song, an album, or everything by an
   artist, files and all. The folder goes too when nothing is left in it but
   covers and what else came with the songs.
-- **Play on the TV** is on the bar, on the docked player, and in the menu of
+- It also has **Move to a drive** while a USB drive is plugged in, and the
+  button beside the search moves all the music on the device. Likes, playlists
+  and names that were put right stay with the songs. See
+  [USB drives](usb-drives.md#moving-to-a-drive).
+- **Play on the TV** is on the bar, on the mini player, and in the menu of
   a song, an album, an artist, or a playlist, when a TV is plugged in.
   While the TV plays music, what is picked next plays there too, until the
   TV is stopped.

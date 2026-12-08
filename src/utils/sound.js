@@ -32,8 +32,11 @@ export function takeSound(name) {
   });
 }
 
-/** useSoundOwner is the player whose controls belong at the bottom of the page, or "". */
+/** useSoundOwner is the player whose controls are shown while no window has them, or "". */
 export const useSoundOwner = owner.use;
+
+/** The same for what is not a component. */
+export const soundOwner = { get: owner.get, subscribe: owner.subscribe };
 
 const VOLUME_KEY = "livingroom.volume";
 const START_VOLUME = 0.7;

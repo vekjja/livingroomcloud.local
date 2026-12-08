@@ -1,6 +1,6 @@
 // The music that plays belongs to the dashboard and not to the Music window,
 // so a song carries on when the window is closed. The window shows it, and
-// while no window is in view a small player docked at the bottom does.
+// while no window is in view a small player does.
 
 import React, { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { createStore, useLive } from "../../../utils/live";
@@ -10,7 +10,7 @@ import { setVolume, soundPlayer, takeSound, toggleMute } from "../../../utils/so
 import { tvControl, tvPlay, useTvStatus } from "../../../utils/tv";
 import { useEvent } from "../../../utils/useEvent";
 import { useSessionState } from "../moduleSession";
-import { bindMediaSession, describeMedia, setMediaPosition, setMediaState } from "../movie/mediaSession";
+import { musicSession } from "../movie/mediaSession";
 import { readKept, readSongs, shuffled, whatFollows } from "./musicModel";
 import { useAudio } from "./useAudio";
 import { useQueue } from "./useQueue";
@@ -48,7 +48,7 @@ function encodingLabel(info) {
   return parts.join(" · ");
 }
 
-// The docked player is drawn with the pieces of the Music window, which are
+// The small player is drawn with the pieces of the Music window, which are
 // only fetched once there is music.
 const MusicDockHost = lazy(() => import(/* webpackChunkName: "media" */ "./MusicDockHost"));
 
@@ -59,7 +59,7 @@ export const useMusic = () => useContext(MusicContext);
 
 /**
  * useMusicWindow tells the session that a Music window is open, and whether
- * it is in view. The docked player stays away while one is.
+ * it is in view. The small player stays away while one is.
  */
 export function useMusicWindow(inView) {
   const { attend } = useMusic();
@@ -98,7 +98,7 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
   });
 
   // The library is kept current while somebody looks at it, and while a
-  // song plays, which the queue and the docked player need it for. A first
+  // song plays, which the queue and the small player need it for. A first
   // reading of a big folder takes a while, and shows as it goes.
   const wanted = deviceOnline && (windows.open > 0 || audio.playing);
   const reading = !listed?.looked || listed.reading;
@@ -210,7 +210,7 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     const rest = queue.rest();
     setTvSource(queue.source);
     if (!rest.length) return sendToTv({ paths: library.songs.map((entry) => entry.path), shuffle });
-    const same = audio.playing && rest[0] === audio.track?.path;
+    const same = audio.playing && rest[0] === song?.path;
     return sendToTv({ paths: repeat === "off" ? withRest(queue.left(), queue.source, shuffle) : rest, position: same ? time.get() : 0 });
   };
 
@@ -303,21 +303,16 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     ["play", "pause", "nexttrack", "previoustrack", "seekto", "stop"].forEach((action) => {
       handlers[action] = (detail) => keys(action, detail);
     });
-    const unbind = bindMediaSession(handlers);
-    return () => {
-      unbind();
-      describeMedia(null);
-      setMediaState("none");
-      setMediaPosition(0, 0);
-    };
+    musicSession.bind(handlers);
+    return musicSession.clear;
   }, [chosen, keys]);
   useEffect(() => {
-    if (song) describeMedia({ title: song.title, subtitle: song.artist, album: song.album || "", artwork: coverUrl(song.cover) });
+    if (song) musicSession.describe({ title: song.title, subtitle: song.artist, album: song.album || "", artwork: coverUrl(song.cover) });
   }, [song]);
   useEffect(() => {
     if (!chosen) return;
-    setMediaState(audio.playing ? (audio.paused ? "paused" : "playing") : "none");
-    setMediaPosition(audio.playing ? duration : 0, time.get());
+    musicSession.state(audio.playing ? (audio.paused ? "paused" : "playing") : "none");
+    musicSession.position(audio.playing ? duration : 0, time.get());
   }, [chosen, audio.playing, audio.paused, duration, time]);
 
   const music = {
@@ -335,13 +330,13 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     now,
     sendToTv,
     attend,
-    // No Music window shows what plays, so the docked player does.
+    // No Music window shows what plays, so the small player does.
     unattended: windows.shown === 0,
   };
   return <MusicContext.Provider value={music}>{children}</MusicContext.Provider>;
 }
 
-/** MusicDockGate is where the docked player goes. Nothing is there until a song is on. */
+/** MusicDockGate is where the small player goes. Nothing is there until a song is on. */
 export function MusicDockGate() {
   const { player, unattended } = useMusic();
   if (!player.on || !unattended) return null;

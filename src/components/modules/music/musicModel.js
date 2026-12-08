@@ -72,7 +72,9 @@ export function readSongs(listed) {
   });
   known = next;
 
-  const byPath = new Map(songs.map((song) => [song.path, song]));
+  // A song that was moved to a drive is also found by the path it had, which a
+  // queue may still know it by.
+  const byPath = new Map([...songs.filter((song) => song.was).map((song) => [song.was, song]), ...songs.map((song) => [song.path, song])]);
   const grouped = new Map();
   const people = new Map();
   songs.forEach((song) => {

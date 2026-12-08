@@ -14,14 +14,14 @@ import RepeatOneRoundedIcon from "@mui/icons-material/RepeatOneRounded";
 import RepeatRoundedIcon from "@mui/icons-material/RepeatRounded";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
-import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import { MUTED } from "../../../theme/colors";
 import { coverUrl } from "../../../utils/musicLibrary";
 import { soundLevel } from "../../../utils/sound";
 import { labelSx, scrollbarSx } from "../../common/controls";
-import MiniPlayer, { PlayedLine } from "../../player/MiniPlayer";
+import FloatingPlayer from "../../player/FloatingPlayer";
+import MiniPlayer, { PlayedLine, PlayerDock } from "../../player/MiniPlayer";
 import { PlayButton, PlayerButton, Timeline, Transport, VolumeControl } from "../../player/PlayerControls";
 import PlayerPanel from "../../player/PlayerPanel";
 import { Cover, musicSx } from "./MusicCards";
@@ -49,12 +49,12 @@ function SongTransport({ player, large }) {
       onPrevious={song ? player.previous : null}
       onNext={song ? player.skip : null}
       before={
-        <PlayerButton label={shuffle ? "Shuffle is on" : "Shuffle"} active={shuffle} disabled={!hasSongs} onClick={player.toggleShuffle}>
+        <PlayerButton className="pc-end" label={shuffle ? "Shuffle is on" : "Shuffle"} active={shuffle} disabled={!hasSongs} onClick={player.toggleShuffle}>
           <ShuffleRoundedIcon />
         </PlayerButton>
       }
       after={
-        <PlayerButton label={REPEAT_LABEL[repeat]} active={repeat !== "off"} disabled={!hasSongs} onClick={player.cycleRepeat}>
+        <PlayerButton className="pc-end" label={REPEAT_LABEL[repeat]} active={repeat !== "off"} disabled={!hasSongs} onClick={player.cycleRepeat}>
           {repeat === "one" ? <RepeatOneRoundedIcon /> : <RepeatRoundedIcon />}
         </PlayerButton>
       }
@@ -431,46 +431,57 @@ export function Queue({ player, queue, onClose, onSave, children }) {
 }
 
 /**
- * MusicDock is the player while no Music window is in view: docked at the
- * bottom of the dashboard, as the TV's remote and the video player are, with
- * what a song needs most. Pressing the song opens the window.
+ * MusicMini is the player while no Music window is in view. On a phone it is
+ * docked at the bottom, with what a song needs most. On a computer it floats
+ * over the windows. Pressing the song opens the Music window.
  * @param {Object} props
  * @param {Object} props.player
- * @param {boolean} props.phone - Edge to edge along the bottom, on the tabs.
+ * @param {boolean} props.phone
  * @param {() => void} props.onOpen - Opens the Music window.
  */
-export function MusicDock({ player, phone, onOpen }) {
+export function MusicMini({ player, phone, onOpen }) {
   const { song } = player;
-  return (
-    <Box sx={musicSx}>
-      <MiniPlayer
-        look={phone ? "phone" : "docked"}
-        line={<Line player={player} />}
-        art={
-          <Box sx={{ flex: "0 0 auto", width: 44, "& .mu-art": { borderRadius: "6px" } }}>
-            <Cover cover={song.cover} info={song} small />
-          </Box>
-        }
-        title={song.title}
-        subtitle={song.artist}
-        openLabel="Open Music"
-        onOpen={onOpen}
-      >
-        {phone ? null : (
-          <>
-            <Like player={player} />
-            <TvButton player={player} />
-            <PlayerButton label="Previous" size={38} onClick={player.previous}>
-              <SkipPreviousRoundedIcon />
-            </PlayerButton>
-          </>
-        )}
-        <PlayButton playing={player.playing} onClick={player.toggle} />
-        <PlayerButton label="Next" size={38} onClick={player.skip}>
-          <SkipNextRoundedIcon />
-        </PlayerButton>
-        <StopButton player={player} />
-      </MiniPlayer>
+  const about = { title: song.title, subtitle: song.artist, openLabel: "Open Music", onOpen };
+  const art = (
+    <Box sx={{ ...musicSx, flex: "0 0 auto", width: 44, "& .mu-art": { ...musicSx["& .mu-art"], borderRadius: "6px" } }}>
+      <Cover cover={song.cover} info={song} small />
     </Box>
+  );
+  if (phone) {
+    return (
+      <PlayerDock label="Music player">
+        <MiniPlayer look="phone" line={<Line player={player} />} art={art} {...about}>
+          <PlayButton playing={player.playing} onClick={player.toggle} />
+          <PlayerButton label="Next" size={38} onClick={player.skip}>
+            <SkipNextRoundedIcon />
+          </PlayerButton>
+          <StopButton player={player} />
+        </MiniPlayer>
+      </PlayerDock>
+    );
+  }
+  return (
+    <FloatingPlayer
+      kind="music"
+      label="Music player"
+      {...about}
+      card={{ title: song.title, subtitle: song.artist, art: coverUrl(song.cover), progress: () => (player.duration > 0 ? player.time.get() / player.duration : 0) }}
+      art={art}
+      picture={
+        <Box sx={{ ...musicSx, height: "100%", "& .mu-art": { ...musicSx["& .mu-art"], width: "100%", height: "100%", aspectRatio: "auto", borderRadius: 0 } }}>
+          <Cover cover={song.cover} info={song} />
+        </Box>
+      }
+      stop={<StopButton player={player} />}
+      timeline={<SongTimeline player={player} />}
+      transport={<SongTransport player={player} />}
+      left={
+        <>
+          <Like player={player} />
+          <TvButton player={player} />
+        </>
+      }
+      right={<Volume player={player} />}
+    />
   );
 }

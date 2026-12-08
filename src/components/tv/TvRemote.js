@@ -1,8 +1,9 @@
 /**
  * The remote for the TV: the screen plugged into the device. While a video
- * or music plays there, it floats at the bottom of every phone and computer
- * that has the dashboard open, above the cards and windows, so anyone in
- * the room can pause, skip, or stop. With nothing on the TV it is not there.
+ * or music plays there, every phone has it at the bottom and every computer
+ * as a mini player over the windows, as long as the dashboard is open, so
+ * anyone in the room can pause, skip, or stop. With nothing on the TV it is
+ * not there.
  *
  * The players and this remote are one. A player in view shows the same
  * controls itself: the video player card for a video, and the music player,
@@ -16,12 +17,13 @@ import { useTheme } from "@mui/material/styles";
 import ExpandLessRoundedIcon from "@mui/icons-material/ExpandLessRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
-import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import { ArtTile } from "../modules/music/musicUi";
+import { requestModuleOpen } from "../modules/moduleFocus";
+import FloatingPlayer from "../player/FloatingPlayer";
 import MiniPlayer, { PlayedLine, PlayerDock } from "../player/MiniPlayer";
 import { PlayButton, PlayerButton } from "../player/PlayerControls";
-import { tvPress, useTvHosted, useTvStatus } from "../../utils/tv";
+import { remoteOut, tvPress, useTvHosted, useTvStatus } from "../../utils/tv";
 import { useTvMedia } from "./tvMedia";
 import { useTvPlayer } from "./useTvPlayer";
 
@@ -31,10 +33,64 @@ export default function TvRemote() {
   const hosted = useTvHosted();
   const phone = useMediaQuery(useTheme().breakpoints.down("sm"));
   if (!shown || hosted[status.kind === "music" ? "music" : "video"]) return null;
+  if (!phone) return <FloatingRemote status={status} shown={shown} />;
   return (
-    <PlayerDock label="TV remote" phone={phone}>
-      <RemoteCard status={status} shown={shown} look={phone ? "phone" : "docked"} />
+    <PlayerDock label="TV remote">
+      <RemoteCard status={status} shown={shown} look="phone" />
     </PlayerDock>
+  );
+}
+
+// "On the TV · S1 E3".
+const OnTv = ({ detail }) => (
+  <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+    <TvRoundedIcon sx={{ fontSize: 14, color: "primary.main" }} />
+    <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+      {["On the TV", detail].filter(Boolean).join(" · ")}
+    </Box>
+  </Box>
+);
+
+// The remote on a computer. The picture is on the TV, so this has the poster
+// when it is made tall enough.
+function FloatingRemote({ status, shown }) {
+  const tv = useTvPlayer(status);
+  const music = status.kind === "music";
+  return (
+    <>
+      <FloatingPlayer
+        kind="tv"
+        label="TV remote"
+        card={{ title: shown.title, subtitle: ["On the TV", shown.detail].filter(Boolean).join(" · "), art: shown.art, progress: () => tv.share }}
+        onOut={remoteOut.set}
+        title={shown.title}
+        subtitle={<OnTv detail={shown.detail} />}
+        openLabel={music ? "Open Music" : "Open the video player"}
+        onOpen={() => requestModuleOpen({ type: music ? "musicPlayer" : "moviePlayer" })}
+        art={<Picture shown={shown} music={music} />}
+        picture={
+          shown.art ? (
+            <Box component="img" alt="" src={shown.art} sx={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain" }} />
+          ) : (
+            <Box sx={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "primary.main", bgcolor: "rgba(255, 255, 255, 0.05)" }}>
+              <TvRoundedIcon sx={{ fontSize: 56 }} />
+            </Box>
+          )
+        }
+        stop={tv.stop}
+        timeline={tv.timeline()}
+        transport={tv.transport()}
+        left={
+          <>
+            {tv.audio}
+            {tv.subtitles}
+            {tv.resolution}
+          </>
+        }
+        right={tv.volume}
+      />
+      {tv.menus}
+    </>
   );
 }
 
@@ -91,7 +147,6 @@ function RemoteCard({ status, shown, look }) {
   const tv = useTvPlayer(status);
   const music = status.kind === "music";
   const several = status.count > 1;
-  const phone = look === "phone";
 
   return (
     <>
@@ -100,14 +155,7 @@ function RemoteCard({ status, shown, look }) {
         line={open ? null : <PlayedLine share={tv.share} />}
         art={<Picture shown={shown} music={music} />}
         title={shown.title}
-        subtitle={
-          <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-            <TvRoundedIcon sx={{ fontSize: 14, color: "primary.main" }} />
-            <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-              {["On the TV", shown.detail].filter(Boolean).join(" · ")}
-            </Box>
-          </Box>
-        }
+        subtitle={<OnTv detail={shown.detail} />}
         above={
           open ? (
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1, px: 2, pt: 1.5 }}>
@@ -127,11 +175,6 @@ function RemoteCard({ status, shown, look }) {
       >
         {open ? null : (
           <>
-            {several && !phone ? (
-              <PlayerButton label="Previous" size={38} onClick={() => tvPress("previous")}>
-                <SkipPreviousRoundedIcon />
-              </PlayerButton>
-            ) : null}
             <PlayButton playing={!status.paused} onClick={() => tvPress("toggle")} disabled={status.loading} />
             {several ? (
               <PlayerButton label="Next" size={38} onClick={() => tvPress("next")}>

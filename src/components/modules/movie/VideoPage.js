@@ -5,7 +5,7 @@ import { inLine, shownRating } from "../../../utils/videoLibrary";
 import { CopyButton, labelSx } from "../../common/controls";
 import { MUTED } from "../../../theme/colors";
 import { MoreLikeThis } from "./SuggestionRows";
-import { BackButton, TitleHero } from "./TitlePage";
+import { BackButton, TitleHero, plotSx } from "./TitlePage";
 import { dotted, episodeNumber, isEpisode, libraryTitle, lineLabel, posterArt, remainingLabel, runtimeLabel, stillArt, watchedShare } from "./libraryModel";
 import { useVideoTracks } from "./useVideoTracks";
 
@@ -87,6 +87,7 @@ export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, lib
     ["Sound", known(({ audios }) => trackNames(audios, "None"))],
     ["Subtitles", known(({ subs }) => trackNames(subs, "None"))],
     ["Size", file.size ? bytesToHumanReadable(file.size) : ""],
+    ["Stored on", file.onDrive ? "A USB drive" : "This device"],
     ["Last watched", day(file.watchedAt)],
     ["Plays on", playsOn(file, Boolean(onEdit))],
   ].filter(([, value]) => value);
@@ -114,7 +115,7 @@ export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, lib
         ) : null}
       </TitleHero>
 
-      <Typography sx={{ maxWidth: "68ch", mb: 3, px: 0.5, fontSize: "0.9375rem", lineHeight: 1.6, color: file.plot ? "text.primary" : MUTED }}>
+      <Typography sx={{ ...plotSx, color: file.plot ? "text.primary" : MUTED }}>
         {file.plot || "Nobody has told us what this one is about yet."}
       </Typography>
 

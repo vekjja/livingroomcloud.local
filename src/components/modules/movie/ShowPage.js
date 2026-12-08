@@ -1,11 +1,11 @@
 import React from "react";
-import { Box, Chip, IconButton, Tooltip } from "@mui/material";
+import { Box, Chip, IconButton, Tooltip, Typography } from "@mui/material";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import { plural } from "../../../utils/format";
 import { scrollbarSx } from "../../common/controls";
 import { EpisodeRow } from "./LibraryCards";
 import { MoreLikeThis } from "./SuggestionRows";
-import { BackButton, TitleHero, chipLook } from "./TitlePage";
+import { BackButton, TitleHero, chipLook, plotSx } from "./TitlePage";
 import { dotted, nextUp, shortCode } from "./libraryModel";
 
 /**
@@ -37,6 +37,8 @@ export default function ShowPage({ show, season, onSeason, backLabel, onBack, on
         onMenu={onMenu ? (event) => onMenu(event, { scope: "show", title, year, season: 0 }) : undefined}
       />
 
+      {show.plot ? <Typography sx={plotSx}>{show.plot}</Typography> : null}
+
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
         <Box sx={{ display: "flex", gap: 0.75, overflowX: "auto", flex: "1 1 auto", pb: 0.5, ...scrollbarSx }}>
           {show.seasons.map((entry) => (
@@ -67,7 +69,7 @@ export default function ShowPage({ show, season, onSeason, backLabel, onBack, on
         ))}
       </Box>
       <Box sx={{ mt: 3 }}>
-        <MoreLikeThis about={{ kind: "show", title }} library={library} onOpen={onOpenTitle} onPlay={onPlay} />
+        <MoreLikeThis about={{ kind: "show", title, year }} library={library} onOpen={onOpenTitle} onPlay={onPlay} />
       </Box>
     </>
   );

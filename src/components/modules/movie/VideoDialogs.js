@@ -3,6 +3,7 @@ import { Box, Button, Switch, TextField } from "@mui/material";
 import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import DriveFileMoveRoundedIcon from "@mui/icons-material/DriveFileMoveRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import MovieOutlinedIcon from "@mui/icons-material/MovieOutlined";
 import TravelExploreRoundedIcon from "@mui/icons-material/TravelExploreRounded";
@@ -91,10 +92,12 @@ function KeepOriginalRow({ label, keep, onChange, disabled }) {
  * @param {Object} props.target
  * @param {() => void} props.onClose
  * @param {() => void} props.onDelete - Delete was pressed. It is asked again first.
+ * @param {() => void} [props.onMove] - Asks which drive it goes to. Without a
+ *   drive, or when it is on one, there is none.
  * @param {(to: {title?: string, path?: string}) => void} props.onMoved - The
  *   new name of a show, or where a video is now that it has another name.
  */
-export function EditVideoDialog({ target, onClose, onDelete, onMoved }) {
+export function EditVideoDialog({ target, onClose, onDelete, onMove, onMoved }) {
   const group = Boolean(target.scope);
   const [name, setName] = useState(() => libraryTitle(target));
   const [year, setYear] = useState(target.year ? String(target.year) : "");
@@ -198,6 +201,13 @@ export function EditVideoDialog({ target, onClose, onDelete, onMoved }) {
                 </Button>
               </SettingsRow>
             )}
+            {onMove && !waiting ? (
+              <SettingsRow icon={<DriveFileMoveRoundedIcon />} label="Stored on this device" detail="Short on space? It can live on a USB drive.">
+                <Button size="small" variant="outlined" onClick={onMove} disabled={working} sx={rowButtonSx}>
+                  Move
+                </Button>
+              </SettingsRow>
+            ) : null}
             {target.original ? (
               <SettingsRow icon={<TvRoundedIcon />} label="Two copies, one video" detail="Browsers get the MP4 and the TV gets the original." />
             ) : null}

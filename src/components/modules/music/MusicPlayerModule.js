@@ -4,9 +4,11 @@ import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
 import LibraryMusicOutlinedIcon from "@mui/icons-material/LibraryMusicOutlined";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import Module from "../Module";
+import { MoveButton, MoveDialog, MoveStatus } from "../../common/MoveToDrive";
 import { EmptyState, SearchField, scrollbarSx } from "../../common/controls";
 import { usePlayerKeys } from "../../player/usePlayerKeys";
 import { useIsAdmin } from "../../../utils/access";
+import { useDrivesToMoveTo } from "../../../utils/drives";
 import { plural } from "../../../utils/format";
 import { addToPlaylist, arrangePlaylist, removeFromPlaylist } from "../../../utils/musicLibrary";
 import { notify } from "../../../utils/notify";
@@ -35,6 +37,7 @@ const FILTERS = [
 ];
 
 const NO_PAGES = [];
+const NO_SONGS = [];
 const MOST_SUGGESTED = 16;
 const SKIP_SECONDS = 10;
 const VOLUME_STEP = 0.05;
@@ -139,6 +142,11 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
   const openSongMenu = useEvent((event, target, source) => setMenu({ anchor: event.currentTarget, songs: [target], song: target, source }));
   const openItemMenu = useEvent((event, target) => setMenu({ anchor: event.currentTarget, songs: target.songs, item: target }));
 
+  // What is on the device and can go to a drive, when one is plugged in.
+  const storage = useDrivesToMoveTo(deviceOnline && isAdmin);
+  const movable = (songs) => (storage.drives.length ? songs.filter((entry) => entry.path.startsWith(`${library.root}/`)) : NO_SONGS);
+  const looseHere = useMemo(() => library.songs.filter((entry) => entry.path.startsWith(`${library.root}/`)), [library]);
+
   const what = ({ song: one, item: all, songs }) => (one ? one.title : all ? nameOf(all) : plural(songs.length, "song"));
   const menuDoes = {
     playNext: ({ songs }) => queue.add(songs, true),
@@ -165,6 +173,7 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
     rename: (chosen) => setDialog({ kind: "rename", playlist: chosen.item }),
     remove: (chosen) => setDialog({ kind: "delete", playlist: chosen.item }),
     edit: (chosen) => setDialog({ kind: "edit", about: { song: chosen.song, item: chosen.item, songs: chosen.songs } }),
+    move: (chosen) => setDialog({ kind: "move", name: what(chosen), songs: movable(chosen.songs) }),
     removeSongs: (chosen) => setDialog({ kind: "deleteSongs", about: { song: chosen.song, item: chosen.item, songs: chosen.songs } }),
   };
 
@@ -194,7 +203,7 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
   }, [library, kept, suggestions, canFetch]);
 
   const onTv = player.tv === "music";
-  // A minimized player is out of sight, so the remote docked at the bottom
+  // A minimized player is out of sight, so the small remote
   // has the controls then.
   useTvHost(onTv && !module.minimized, "music");
 
@@ -307,6 +316,9 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
                 <ShuffleRoundedIcon fontSize="small" />
               </IconButton>
             </Tooltip>
+            {storage.drives.length && looseHere.length ? (
+              <MoveButton label="Move all your music to a drive" onClick={() => setDialog({ kind: "move", name: plural(looseHere.length, "song"), songs: looseHere })} />
+            ) : null}
             {query ? null : (
               <Box sx={{ display: "flex", gap: 0.75, minWidth: 0, overflowX: "auto", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
                 {FILTERS.map(([value, label]) => (
@@ -319,6 +331,7 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
             ) : null}
           </Box>
         ) : null}
+        <MoveStatus enabled={deviceOnline && isAdmin} />
         <Box sx={{ position: "relative", flex: "1 1 auto", minHeight: 0, display: "flex" }}>
           <Box
             ref={scrollRef}
@@ -372,6 +385,7 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
         tv={player.tv === "ready" || onTv}
         queueable={!onTv}
         admin={isAdmin}
+        movable={movable(menu?.songs || NO_SONGS).length > 0}
         on={menuDoes}
       />
       {dialog?.kind === "new" ? (
@@ -398,6 +412,7 @@ export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
           onRenamed={(name) => setPages((open) => open.map((entry) => (entry.kind === "artist" && entry.key === dialog.about.item.key ? { kind: "artist", key: name.toLowerCase() } : entry)))}
         />
       ) : null}
+      {dialog?.kind === "move" ? <MoveDialog kind="music" name={dialog.name} files={dialog.songs} storage={storage} onClose={() => setDialog(null)} /> : null}
       {dialog?.kind === "deleteSongs" ? <DeleteMusicDialog {...dialog.about} onClose={() => setDialog(null)} onDeleted={queue.forget} /> : null}
       {dialog?.kind === "rename" ? <PlaylistDialog playlist={dialog.playlist} onClose={() => setDialog(null)} /> : null}
       {dialog?.kind === "delete" ? <DeletePlaylistDialog playlist={dialog.playlist} onClose={() => setDialog(null)} /> : null}

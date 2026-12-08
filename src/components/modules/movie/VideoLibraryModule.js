@@ -4,14 +4,17 @@ import { alpha } from "@mui/material/styles";
 import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
 import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import DriveFileMoveRoundedIcon from "@mui/icons-material/DriveFileMoveRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import MovieOutlinedIcon from "@mui/icons-material/MovieOutlined";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import TravelExploreRoundedIcon from "@mui/icons-material/TravelExploreRounded";
 import Module from "../Module";
+import { MoveButton, MoveDialog, MoveStatus } from "../../common/MoveToDrive";
 import { EmptyState, SearchField, labelSx, scrollbarSx } from "../../common/controls";
 import { isConversion } from "../../toolbar/activity";
 import { useCanDownload, useIsAdmin } from "../../../utils/access";
+import { useDrivesToMoveTo } from "../../../utils/drives";
 import { plural } from "../../../utils/format";
 import { useLive } from "../../../utils/live";
 import { notify } from "../../../utils/notify";
@@ -29,7 +32,7 @@ import { SuggestionRow } from "./SuggestionRows";
 import { chipLook } from "./TitlePage";
 import { ConvertGroupDialog, DeleteVideoDialog, EditVideoDialog } from "./VideoDialogs";
 import VideoPage from "./VideoPage";
-import { continueWatching, dotted, groupLibrary, isEpisode, libraryTitle, pickAtRandom, searchLibrary, startedFiles } from "./libraryModel";
+import { continueWatching, dotted, groupLibrary, isEpisode, libraryTitle, pickAtRandom, searchLibrary, shortCode, startedFiles } from "./libraryModel";
 import { libraryPage } from "./libraryPageRequest";
 import { placeVideos } from "./suggested";
 import { requestVideoPlay } from "./videoPlayRequest";
@@ -55,10 +58,10 @@ const shelfSx = { ...labelSx, fontSize: "0.75rem", mb: 1 };
 const tvState = (tv) => (tv?.available ? (tv.kind === "video" ? "video" : "idle") : "");
 
 // GroupMenu is what can be done with a show, or with one season of it.
-function GroupMenu({ menu, onClose, admin, convertible, busy, onRename, onLookUp, onConvert, onDelete }) {
+function GroupMenu({ menu, onClose, admin, convertible, movable, busy, onRename, onLookUp, onConvert, onMove, onDelete }) {
   // What it offers stays while it fades out.
-  const shown = useRef({ convertible, busy, season: 0 });
-  if (menu) shown.current = { convertible, busy, season: menu.target.season };
+  const shown = useRef({ convertible, movable, busy, season: 0 });
+  if (menu) shown.current = { convertible, movable, busy, season: menu.target.season };
   const { season } = shown.current;
   const count = shown.current.convertible;
   const held = shown.current.busy;
@@ -95,6 +98,14 @@ function GroupMenu({ menu, onClose, admin, convertible, busy, onRename, onLookUp
             <AutorenewRoundedIcon fontSize="small" />
           </ListItemIcon>
           Convert all episodes
+        </MenuItem>
+      ) : null}
+      {shown.current.movable ? (
+        <MenuItem onClick={onMove}>
+          <ListItemIcon>
+            <DriveFileMoveRoundedIcon fontSize="small" />
+          </ListItemIcon>
+          Move to a drive
         </MenuItem>
       ) : null}
       <Divider sx={{ my: "6px !important" }} />
@@ -278,6 +289,12 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
     const episodes = library.series.find(({ title }) => title === target?.title)?.episodes || [];
     return episodes.filter((file) => !target.season || Number(file.season) === target.season);
   };
+  // What is on the device and can go to a drive, when one is plugged in.
+  const storage = useDrivesToMoveTo(deviceOnline && isAdmin);
+  const movable = (list) => (storage.drives.length ? list.filter((file) => !file.onDrive && !inLine(file)) : NO_FILES);
+  const askToMove = (name, list) => setDialog({ kind: "move", name, files: movable(list) });
+  const looseHere = movable(filter === "all" ? files || NO_FILES : (files || NO_FILES).filter((file) => isEpisode(file) === (filter === "shows")));
+
   const convertible = (target) => menuEpisodes(target).filter((file) => file.convert && !inLine(file)).length;
 
   const pickFromMenu = (action) => () => {
@@ -442,6 +459,9 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
                 <ShuffleRoundedIcon fontSize="small" />
               </IconButton>
             </Tooltip>
+            {looseHere.length ? (
+              <MoveButton label={`Move ${{ all: "everything", shows: "all shows", movies: "all movies" }[filter]} to a drive`} onClick={() => askToMove(plural(looseHere.length, "video"), looseHere)} />
+            ) : null}
             {series.length && movies.length ? (
               <Box sx={{ display: "flex", gap: 0.75 }}>
                 {FILTERS.map(([value, label]) => (
@@ -466,6 +486,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
             ) : null}
           </Box>
         ) : null}
+        <MoveStatus enabled={deviceOnline && isAdmin} />
         {updating ? (
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
             Updating metadata…
@@ -483,10 +504,12 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
         admin={isAdmin}
         onClose={() => setMenu(null)}
         convertible={convertible(menu?.target)}
+        movable={movable(menuEpisodes(menu?.target)).length}
         busy={updating || menuEpisodes(menu?.target).some(inLine)}
         onRename={pickFromMenu(edit)}
         onLookUp={pickFromMenu(updateGroup)}
         onConvert={pickFromMenu((target) => setDialog({ kind: "convert", target, count: convertible(target) }))}
+        onMove={pickFromMenu((target) => askToMove(target.season ? `${target.title}, season ${target.season},` : target.title, menuEpisodes(target)))}
         onDelete={pickFromMenu((target) => setDialog({ kind: "delete", target }))}
       />
       {dialog?.kind === "edit" ? (
@@ -494,6 +517,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
           target={dialog.target}
           onClose={() => setDialog(null)}
           onDelete={() => setDialog({ kind: "delete", target: dialog.target })}
+          onMove={!dialog.target.scope && movable([dialog.target]).length ? () => askToMove(dotted(libraryTitle(dialog.target), shortCode(dialog.target)), [dialog.target]) : undefined}
           onMoved={({ title, path }) => {
             const moved = (kind, from, to) => (entry) => (entry.kind === kind && entry.key === from ? { kind, key: to } : entry);
             if (title) setPages((open) => open.map(moved("show", dialog.target.title, title)));
@@ -502,6 +526,7 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
         />
       ) : null}
       {dialog?.kind === "convert" ? <ConvertGroupDialog target={dialog.target} count={dialog.count} onClose={() => setDialog(null)} /> : null}
+      {dialog?.kind === "move" ? <MoveDialog kind="videos" name={dialog.name} files={dialog.files} storage={storage} onClose={() => setDialog(null)} /> : null}
       {dialog?.kind === "delete" ? <DeleteVideoDialog target={dialog.target} onClose={() => setDialog(null)} /> : null}
     </>
   );

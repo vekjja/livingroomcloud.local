@@ -3,6 +3,7 @@ import { Box, Typography, useMediaQuery } from "@mui/material";
 import WidgetsOutlinedIcon from "@mui/icons-material/WidgetsOutlined";
 import { KEEPS_PLAYING, appFor } from "../apps";
 import { useCanDownload, useIsAdmin, useMayOpen } from "../../utils/access";
+import { MOVE_THRESHOLD, followPointer, swallowClick } from "../common/pointer";
 import { announceWindows, sendModuleHome, subscribeModuleToggle } from "./moduleFocus";
 import { TITLE_BAR_CONTROLS, WindowContext } from "./windowContext";
 import {
@@ -52,8 +53,6 @@ const VIEWS = {
   settings: view(() => import(/* webpackChunkName: "device" */ "./settings/SettingsModule")),
 };
 
-const MOVE_THRESHOLD = 4;
-
 const minimized = (module) =>
   module.minimized ? module : { ...module, minimized: true, restoreMaximized: Boolean(module.maximized), maximized: false };
 
@@ -83,30 +82,6 @@ function putAway(modules, keepKey) {
     rememberPlace(module);
     return [];
   });
-}
-
-// Moving and resizing follow the pointer until it is let go, wherever it goes.
-function followPointer(onMove, onEnd) {
-  const stop = (event) => {
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", stop);
-    window.removeEventListener("pointercancel", stop);
-    onEnd(event);
-  };
-  window.addEventListener("pointermove", onMove);
-  window.addEventListener("pointerup", stop);
-  window.addEventListener("pointercancel", stop);
-}
-
-// Letting go of a window that was moved is not a click on what is under it.
-function swallowClick() {
-  const swallow = (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  const events = ["click", "dblclick"];
-  events.forEach((name) => window.addEventListener(name, swallow, true));
-  setTimeout(() => events.forEach((name) => window.removeEventListener(name, swallow, true)), 400);
 }
 
 // The app inside a window. It draws again when its own window or what it is

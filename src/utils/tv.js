@@ -173,8 +173,11 @@ export function useTvStatus(select = everything) {
 
 // A player that is on screen shows the controls for what the TV plays
 // itself: the video player card for a video, the music player for music.
-// The player and the remote docked at the bottom are one, so the remote
+// The player and the small remote are one, so the remote
 // stays away while such a player is in view, and shows when it is not.
+/** remoteOut is whether the TV's remote was popped out of the page on this computer. */
+export const remoteOut = createStore(false);
+
 const hosts = { video: 0, music: 0 };
 const hosted = createStore({ video: false, music: false });
 

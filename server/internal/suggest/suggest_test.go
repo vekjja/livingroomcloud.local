@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -15,44 +14,43 @@ import (
 	"time"
 
 	"livingroom.cloud/server/internal/music"
+	"livingroom.cloud/server/internal/tmdb"
 )
 
 // services stands in for everything that is asked. It knows a few films, two
 // shows and two artists, and counts the questions.
 type services struct {
-	t     *testing.T
-	mu    sync.Mutex
-	asked map[string]int
+	t      *testing.T
+	mu     sync.Mutex
+	asked  map[string]int
+	titles *tmdb.Client
 	// down has every question refused.
 	down bool
 	// busy has the next question told to wait.
 	busy bool
 }
 
-func film(title, description, extract string, views int) map[string]any {
-	return map[string]any{
-		"title": title, "description": description, "extract": extract,
-		"thumbnail": map[string]any{"source": "https://pictures/" + title + ".jpg?utm=x"},
-		"pageviews": map[string]any{"2026-12-01": views, "2026-12-02": nil},
+func title(id int, name, date string, votes int, genres ...int) map[string]any {
+	out := map[string]any{"id": id, "overview": name + " is good.", "poster_path": fmt.Sprintf("/%d.jpg", id), "vote_count": votes, "vote_average": 7.5, "genre_ids": genres}
+	if id < 100 {
+		out["title"], out["release_date"] = name, date
+	} else {
+		out["name"], out["first_air_date"] = name, date
 	}
+	return out
 }
 
-var articles = map[string]map[string]any{
-	"Alien (film)":                    film("Alien (film)", "1979 film by Ridley Scott", "Alien is a 1979 science fiction horror film. It is good.", 90000),
-	"Aliens (film)":                   film("Aliens (film)", "1986 film by James Cameron", "Aliens is a 1986 science fiction action film. A sequel.", 60000),
-	"Blade Runner 2049":               film("Blade Runner 2049", "Film by Denis Villeneuve", "Blade Runner 2049 is a 2017 science fiction film.", 80000),
-	"Mean Girls":                      film("Mean Girls", "2004 film", "Mean Girls is a 2004 teen comedy film.", 80000),
-	"Night of the Blood Beast":        film("Night of the Blood Beast", "1958 film", "A 1958 science fiction horror film.", 100),
-	"Alien (franchise)":               film("Alien (franchise)", "Franchise", "Science fiction.", 90000),
-	"List of Alien films":             film("List of Alien films", "", "Science fiction.", 90000),
-	"The Office (American TV series)": film("The Office (American TV series)", "American mockumentary sitcom", "The Office is an American sitcom.", 90000),
-	"Parks and Recreation":            film("Parks and Recreation", "American political satire sitcom (2009–2015)", "A sitcom set in 1990.", 90000),
-}
+func results(titles ...map[string]any) map[string]any { return map[string]any{"results": titles} }
+
+// What The Movie Database calls a few kinds of film.
+const (
+	horror, scifi, comedy = 27, 878, 35
+)
 
 func (s *services) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	s.mu.Lock()
-	name := r.URL.Path + " " + q.Get("gsrsearch") + q.Get("srsearch") + q.Get("titles") + q.Get("ids") + q.Get("q") + q.Get("gsroffset")
+	name := r.URL.Path + " " + q.Get("query") + q.Get("q")
 	s.asked[name]++
 	down, busy := s.down, s.busy
 	s.busy = false
@@ -69,41 +67,42 @@ func (s *services) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.t.Errorf("%s was asked as %q", name, r.Header.Get("User-Agent"))
 	}
 	send := func(v any) { _ = json.NewEncoder(w).Encode(v) }
-	list := func(titles ...string) {
-		pages := []map[string]any{}
-		for i, title := range titles {
-			page := map[string]any{"index": i + 1}
-			for key, value := range articles[title] {
-				page[key] = value
-			}
-			// They do not come in order.
-			pages = append([]map[string]any{page}, pages...)
+	// with is a title with the rest of its page.
+	with := func(title map[string]any, more map[string]any) map[string]any {
+		genres := []any{}
+		for _, id := range title["genre_ids"].([]int) {
+			genres = append(genres, map[string]any{"id": id, "name": "A kind"})
 		}
-		send(map[string]any{"query": map[string]any{"pages": pages}})
+		title["genres"] = genres
+		for key, value := range more {
+			title[key] = value
+		}
+		return title
 	}
-	search := q.Get("gsrsearch")
+	alien := title(1, "Alien", "1979-05-25", 17000, horror, scifi)
+	office := title(100, "The Office", "2005-03-24", 5800, comedy)
 	switch {
-	case r.URL.Path == "/wikidata" && q.Get("srsearch") == "haswbstatement:P345=tt0078748":
-		send(map[string]any{"query": map[string]any{"search": []any{map[string]any{"title": "Q1"}}}})
-	case r.URL.Path == "/wikidata" && q.Get("ids") == "Q1":
-		send(map[string]any{"entities": map[string]any{"Q1": map[string]any{"sitelinks": map[string]any{"enwiki": map[string]any{"title": "Alien (film)"}}}}})
-	case r.URL.Path == "/wikidata":
-		send(map[string]any{"query": map[string]any{"search": []any{}}})
-	case q.Get("titles") != "":
-		list(q.Get("titles"))
-	case q.Get("gsroffset") == "20":
-		send(map[string]any{"batchcomplete": true})
-	case search == `morelikethis:"Alien (film)" hastemplate:"Infobox film"`:
-		list("Alien (franchise)", "Night of the Blood Beast", "Mean Girls", "Aliens (film)", "List of Alien films", "Blade Runner 2049")
-	case search == `intitle:"The Office" hastemplate:"Infobox television"`:
-		list("Parks and Recreation", "The Office (American TV series)")
-	case search == `morelikethis:"The Office (American TV series)" hastemplate:"Infobox television"`:
-		list("Parks and Recreation")
-	case r.URL.Path == "/tvmaze/singlesearch/shows" && q.Get("q") == "The Office":
-		send(map[string]any{"image": map[string]any{"original": "https://pictures/office.jpg"}, "externals": map[string]any{"imdb": nil}, "_embedded": map[string]any{"seasons": []any{
-			map[string]any{"number": 1, "premiereDate": "2005-03-24"}, map[string]any{"number": 2, "premiereDate": "2005-09-20"},
-			map[string]any{"number": 3, "premiereDate": "2999-01-01"}, map[string]any{"number": 4, "premiereDate": nil},
-		}}})
+	case r.URL.Path == "/titles/find/tt0078748":
+		send(map[string]any{"movie_results": []any{alien}})
+	case r.URL.Path == "/titles/movie/1":
+		send(with(alien, map[string]any{"recommendations": results(
+			title(2, "Night of the Blood Beast", "1958-01-01", 12, horror, scifi), title(3, "Aliens", "1986-07-18", 11000, horror, scifi),
+			title(4, "Blade Runner 2049", "2017-10-04", 16000, scifi), title(5, "Mean Girls", "2004-04-30", 9000, comedy),
+		)}))
+	case r.URL.Path == "/titles/search/tv" && q.Get("query") == "The Office":
+		send(results(office))
+	case r.URL.Path == "/titles/tv/100":
+		send(with(office, map[string]any{
+			"seasons": []any{
+				map[string]any{"season_number": 1, "air_date": "2005-03-24"}, map[string]any{"season_number": 2, "air_date": "2005-09-20"},
+				map[string]any{"season_number": 3, "air_date": "2999-01-01"}, map[string]any{"season_number": 4, "air_date": nil},
+			},
+			"recommendations": results(title(101, "Parks and Recreation", "2009-04-09", 1500, comedy)),
+		}))
+	case strings.HasPrefix(r.URL.Path, "/titles/search/"):
+		send(results())
+	case strings.HasPrefix(r.URL.Path, "/titles/"):
+		http.NotFound(w, r)
 	case r.URL.Path == "/deezer/search/artist" && q.Get("q") == "Low":
 		send(map[string]any{"data": []any{
 			map[string]any{"id": 9, "name": "Low Roar", "nb_fan": 99999}, map[string]any{"id": 7, "name": "LOW", "nb_fan": 10}, map[string]any{"id": 1, "name": "Low", "nb_fan": 5000},
@@ -122,8 +121,6 @@ func (s *services) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"/deezer/artist/2/albums": {album("Frigid Stars", "1990-08-01", 90)},
 			"/deezer/artist/3/albums": {},
 		}[r.URL.Path]})
-	case strings.HasPrefix(r.URL.Path, "/tvmaze/"):
-		http.NotFound(w, r)
 	default:
 		send(map[string]any{"data": []any{}})
 	}
@@ -143,16 +140,22 @@ func pretend(t *testing.T) *services {
 	t.Helper()
 	s := &services{t: t, asked: map[string]int{}}
 	server := httptest.NewServer(s)
-	was := []string{wikipedia, wikidata, tvmaze, deezer}
-	wasPace := pace
-	wikipedia, wikidata, tvmaze, deezer = server.URL+"/wikipedia", server.URL+"/wikidata", server.URL+"/tvmaze", server.URL+"/deezer"
-	pace = 0
+	s.titles = tmdb.New("a-token")
+	s.titles.Base = server.URL + "/titles"
+	was, wasPace := deezer, pace
+	deezer, pace = server.URL+"/deezer", 0
 	t.Cleanup(func() {
 		server.Close()
-		wikipedia, wikidata, tvmaze, deezer = was[0], was[1], was[2], was[3]
-		pace = wasPace
+		deezer, pace = was, wasPace
 	})
 	return s
+}
+
+// open is a finder that asks them.
+func (s *services) open(file string) *Finder {
+	f := Open(file)
+	f.Titles = s.titles
+	return f
 }
 
 func named(items []Item) []string {
@@ -180,7 +183,7 @@ func at(minutes int) time.Time {
 func TestVideosAreSuggestedFromWhatWasWatched(t *testing.T) {
 	s := pretend(t)
 	file := filepath.Join(t.TempDir(), "kept", "suggestions.json")
-	f := Open(file)
+	f := s.open(file)
 	watched := []Watched{
 		{About: About{Kind: Movie, Title: "Alien", Year: 1979, IMDb: "tt0078748"}, At: at(1), Done: true},
 		{About: About{Kind: Show, Title: "The Office"}, At: at(2), Season: 1, Done: true},
@@ -193,19 +196,19 @@ func TestVideosAreSuggestedFromWhatWasWatched(t *testing.T) {
 	}
 	f.Wait()
 	got := f.Videos(context.Background())
-	// The season that is missing comes first. What nobody has heard of, what
-	// is no film, and a list are left out, and a film of another kind is last.
-	if want := []string{"The Office S2", "Parks and Recreation (2009)", "Aliens (1986)", "Blade Runner 2049 (2017)", "Mean Girls (2004)"}; got.Asking || !reflect.DeepEqual(named(got.Items), want) {
+	// The season that is missing comes first. What nobody has heard of is left
+	// out, and a film of another kind is last.
+	if want := []string{"The Office S2", "Aliens (1986)", "Blade Runner 2049 (2017)", "Parks and Recreation (2009)", "Mean Girls (2004)"}; got.Asking || !reflect.DeepEqual(named(got.Items), want) {
 		t.Fatalf("items = %q, asking %v, want %q", named(got.Items), got.Asking, want)
 	}
-	aliens := got.Items[2]
-	if aliens.Because != "Alien" || aliens.Art != "https://pictures/Aliens (film).jpg" || !strings.HasPrefix(aliens.About, "Aliens is a 1986") || aliens.Link != "https://en.wikipedia.org/wiki/"+url.PathEscape("Aliens_(film)") {
+	aliens := got.Items[1]
+	if aliens.Because != "Alien" || aliens.Art != "https://image.tmdb.org/t/p/w342/3.jpg" || aliens.About != "Aliens is good." || aliens.Link != "https://www.themoviedb.org/movie/3" {
 		t.Fatalf("aliens = %+v", aliens)
 	}
 
 	// Nothing is asked twice, also not after a restart.
 	asked := s.questions()
-	f = Open(file)
+	f = s.open(file)
 	f.Watched = func(context.Context) []Watched { return watched }
 	if again := f.Videos(context.Background()); again.Asking || len(again.Items) != 5 || s.questions() != asked {
 		t.Fatalf("after a restart: %+v, %d questions more", named(again.Items), s.questions()-asked)
@@ -218,14 +221,14 @@ func TestVideosAreSuggestedFromWhatWasWatched(t *testing.T) {
 	f.Videos(context.Background())
 	f.Wait()
 	watched = watched[1:]
-	if want := []string{"The Office S2", "Parks and Recreation (2009)", "Blade Runner 2049 (2017)"}; !reflect.DeepEqual(named(f.Videos(context.Background()).Items), want) {
+	if want := []string{"The Office S2", "Blade Runner 2049 (2017)", "Parks and Recreation (2009)"}; !reflect.DeepEqual(named(f.Videos(context.Background()).Items), want) {
 		t.Fatalf("items = %q, want %q", named(f.Videos(context.Background()).Items), want)
 	}
 }
 
 func TestMusicIsSuggestedFromWhatWasPlayed(t *testing.T) {
-	pretend(t)
-	f := Open(filepath.Join(t.TempDir(), "suggestions.json"))
+	s := pretend(t)
+	f := s.open(filepath.Join(t.TempDir(), "suggestions.json"))
 	listened := []music.Listened{{Artist: "Low", Weight: 4}, {Artist: "Nobody Knows Them", Weight: 1}}
 	f.Listened = func() []music.Listened { return listened }
 	f.Music(context.Background())
@@ -255,7 +258,7 @@ func TestMusicIsSuggestedFromWhatWasPlayed(t *testing.T) {
 
 func TestWhatIsLikeOneThing(t *testing.T) {
 	s := pretend(t)
-	f := Open(filepath.Join(t.TempDir(), "suggestions.json"))
+	f := s.open(filepath.Join(t.TempDir(), "suggestions.json"))
 	s.busy = true
 	// Told to wait, it asks again.
 	if got := named(f.Like(context.Background(), About{Kind: Movie, Title: "Alien", Year: 1979, IMDb: "tt0078748"}).Items); !reflect.DeepEqual(got, []string{"Aliens (1986)", "Blade Runner 2049 (2017)", "Mean Girls (2004)"}) {

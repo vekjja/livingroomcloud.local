@@ -13,9 +13,14 @@ sending the videos you pick to the TV, also once the TV has stopped, until
 **Play here** brings them back to the browser.
 
 When that player is not in view, because it is minimized or closed, or on a
-phone because another app is open, the same controls float at the bottom of
-the dashboard instead. The player and the floating remote are never shown
-together. On a phone the same controls are also on the lock screen.
+phone because another app is open, the same controls are in the
+[mini player](dashboard.md#the-mini-player) instead, and on a phone above the
+tabs. The player and the mini player are never shown together. On a phone the
+same controls are also on the lock screen.
+
+Stopping takes half a second. The sound is paused first, so that the TV gets
+silence before the sound output closes. Cut off in the middle of a note, the
+Pi's HDMI output can leave the TV with a steady tone.
 
 ## Setup
 

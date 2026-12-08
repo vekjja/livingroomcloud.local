@@ -1,6 +1,6 @@
 // A player in one row: the picture and the name of what plays, and the
-// buttons there is room for. It is what is docked at the bottom of the page
-// while nothing else on it shows what plays.
+// buttons there is room for. On a phone it is docked at the bottom of the page
+// while nothing else on it shows what plays. A computer has FloatingPlayer.
 
 import React, { useEffect, useRef } from "react";
 import { Box, Typography } from "@mui/material";
@@ -9,13 +9,10 @@ import { MUTED } from "../../theme/colors";
 const plainButton = { p: 0, border: 0, background: "none", color: "inherit", font: "inherit", textAlign: "left", cursor: "pointer" };
 
 /**
- * PlayerDock holds a player to the bottom of the page. The dashboard and the
- * windows leave room there, so that what is under it can be scrolled clear.
- * @param {Object} props
- * @param {string} props.label
- * @param {boolean} props.phone - Edge to edge, on the tabs.
+ * PlayerDock holds a player to the bottom of a phone, on the tabs. The apps
+ * leave room there, so that what is under it can be scrolled clear.
  */
-export function PlayerDock({ label, phone, children }) {
+export function PlayerDock({ label, children }) {
   const sectionRef = useRef(null);
   useEffect(() => {
     const root = document.documentElement;
@@ -38,15 +35,10 @@ export function PlayerDock({ label, phone, children }) {
         position: "fixed",
         left: 0,
         right: 0,
-        // On a phone the tabs are along the bottom, and this sits on them.
+        // The tabs are along the bottom, and this sits on them.
         bottom: "var(--app-tabbar-height, 0px)",
         // Above the windows and a dialog (1300), below a message (1400).
         zIndex: 1350,
-        boxSizing: "border-box",
-        // Only the player itself takes clicks. Around it, what is under it does.
-        pointerEvents: "none",
-        px: phone ? 0 : 2,
-        pb: phone ? 0 : "calc(12px + env(safe-area-inset-bottom, 0px))",
         containerType: "inline-size",
       }}
     >
@@ -62,14 +54,6 @@ const looks = {
     bgcolor: "rgba(28, 30, 32, 0.98)",
     borderTop: "1px solid rgba(255,255,255,0.1)",
     boxShadow: "0 -6px 30px rgba(0,0,0,0.5)",
-  },
-  docked: {
-    maxWidth: 720,
-    mx: "auto",
-    borderRadius: 3,
-    bgcolor: "rgba(28, 30, 32, 0.97)",
-    border: "1px solid rgba(255,255,255,0.1)",
-    boxShadow: "0 8px 40px rgba(0,0,0,0.6)",
   },
   // Inside a window, in place of the player's own.
   embedded: { borderRadius: 2, bgcolor: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.06)" },
@@ -87,7 +71,7 @@ export function PlayedLine({ share }) {
 /**
  * MiniPlayer is the row.
  * @param {Object} props
- * @param {"phone"|"docked"|"embedded"} props.look
+ * @param {"phone"|"embedded"} props.look
  * @param {React.ReactNode} [props.line] - A PlayedLine.
  * @param {React.ReactNode} props.art
  * @param {string} props.title
@@ -100,7 +84,7 @@ export function PlayedLine({ share }) {
 export default function MiniPlayer({ look, line, art, title, subtitle, openLabel, onOpen, above, children }) {
   const Name = onOpen ? "button" : "div";
   return (
-    <Box sx={{ position: "relative", overflow: "hidden", pointerEvents: "auto", ...looks[look] }}>
+    <Box sx={{ position: "relative", overflow: "hidden", ...looks[look] }}>
       {line}
       {above}
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, p: "8px 6px 8px 10px" }}>

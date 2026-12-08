@@ -123,14 +123,14 @@ var besideSongs = map[string]bool{
 var litter = map[string]bool{".ds_store": true, "thumbs.db": true, "desktop.ini": true}
 
 // onlyLeftovers reports whether nothing is in a folder, or in the folders in
-// it, but what came with songs that have gone.
-func onlyLeftovers(dir string) bool {
+// it, but what came with songs that have gone, or are about to.
+func onlyLeftovers(dir string, going map[string]bool) bool {
 	only := true
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
+		if d.IsDir() || going[path] {
 			return nil
 		}
 		name := strings.ToLower(d.Name())
@@ -176,7 +176,7 @@ func (l *Library) Delete(paths []string) (int, error) {
 	for dir := range folders {
 		for _, root := range roots {
 			// Up to the music folder, and never that one itself.
-			for inside(root, dir) && onlyLeftovers(dir) {
+			for inside(root, dir) && onlyLeftovers(dir, nil) {
 				if err := os.RemoveAll(dir); err != nil {
 					slog.Warn("🎵 could not delete the folder", "path", dir, "err", err)
 					break

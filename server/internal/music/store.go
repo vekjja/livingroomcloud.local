@@ -15,7 +15,7 @@ import (
 )
 
 // What a song's tags and names leave out is asked of the iTunes Search API,
-// as OMDb is asked about videos: the album a loose song is from, and the
+// as The Movie Database is asked about videos: the album a loose song is from, and the
 // cover of an album that has none. It needs no key. Apple asks for about
 // twenty questions a minute at most, so they are asked one at a time, with
 // a pause between them, and every answer is kept.

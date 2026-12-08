@@ -93,6 +93,31 @@ func writable(dir string) bool {
 	return true
 }
 
+// canWrite is writable for a list that is asked for often. A drive that could
+// be written to is not tried again until it has been away: trying writes to
+// it, and keeps a disk from going to sleep.
+func (s *Server) canWrite(mount string) bool {
+	s.writableMu.Lock()
+	defer s.writableMu.Unlock()
+	drives := s.usbDrives()
+	for known := range s.writableAt {
+		if !driveMounted(drives, known) {
+			delete(s.writableAt, known)
+		}
+	}
+	if s.writableAt[mount] {
+		return true
+	}
+	can := writable(mount)
+	if can {
+		if s.writableAt == nil {
+			s.writableAt = map[string]bool{}
+		}
+		s.writableAt[mount] = true
+	}
+	return can
+}
+
 // drivePlaces is what the video library uses on USB drives: the download
 // folder and the shelf on each drive that has them, and the chosen drive's
 // shelf for new videos while it is plugged in. The chosen drives get their
@@ -246,7 +271,7 @@ func (s *Server) listDrives(w http.ResponseWriter, _ *http.Request) {
 		if d.USB && d.Mount != "" {
 			out = append(out, driveInfo{
 				Name: d.Name, Mount: d.Mount, Total: d.Total, Used: d.Used, Free: d.Free,
-				Writable: writable(d.Mount),
+				Writable: s.canWrite(d.Mount),
 			})
 		}
 		if d.Home {

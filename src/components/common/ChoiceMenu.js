@@ -4,6 +4,8 @@ import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 
 /** For a menu that opens upward, over a player's bar of controls. */
 export const playerMenu = {
+  // Above the mini player (1350), which some of them open from.
+  sx: { zIndex: 1360 },
   anchorOrigin: { vertical: "top", horizontal: "center" },
   transformOrigin: { vertical: "bottom", horizontal: "center" },
   slotProps: {

@@ -9,6 +9,7 @@ import AlbumOutlinedIcon from "@mui/icons-material/AlbumOutlined";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import DriveFileMoveRoundedIcon from "@mui/icons-material/DriveFileMoveRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import FavoriteBorderRoundedIcon from "@mui/icons-material/FavoriteBorderRounded";
 import FavoriteRoundedIcon from "@mui/icons-material/FavoriteRounded";
@@ -49,12 +50,13 @@ function Item({ icon: Icon, children, ...item }) {
  * @param {boolean} props.tv - A TV is plugged in, to play them on.
  * @param {boolean} props.queueable - Songs can be lined up. The TV takes a whole list, and has no queue to add to.
  * @param {boolean} props.admin - The files can be renamed and deleted.
+ * @param {boolean} props.movable - Some of them are on the device, and a drive is plugged in.
  * @param {Object} props.on - What each choice does. They are given the menu.
  */
-export function MusicMenu({ menu, onClose, playlists, liked, tv, queueable, admin, on }) {
+export function MusicMenu({ menu, onClose, playlists, liked, tv, queueable, admin, movable, on }) {
   // What it offers stays while it fades out.
-  const shown = useRef({ menu, liked });
-  if (menu) shown.current = { menu, liked };
+  const shown = useRef({ menu, liked, movable });
+  if (menu) shown.current = { menu, liked, movable };
   const { song, item, source, songs = [] } = shown.current.menu || {};
   // The playlists, in place of the choices.
   const [picking, setPicking] = useState(false);
@@ -146,6 +148,11 @@ export function MusicMenu({ menu, onClose, playlists, liked, tv, queueable, admi
             admin && what ? (
               <Item key="edit" icon={EditRoundedIcon} disabled={none} onClick={pick(on.edit)}>
                 {what === "song" ? "Edit the song" : what === "album" ? "Edit the album" : "Rename the artist"}
+              </Item>
+            ) : null,
+            admin && what && shown.current.movable ? (
+              <Item key="move" icon={DriveFileMoveRoundedIcon} onClick={pick(on.move)}>
+                Move to a drive
               </Item>
             ) : null,
             admin && what ? (

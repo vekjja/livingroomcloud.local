@@ -135,7 +135,8 @@ export const librarySx = {
     "&.quiet": { bgcolor: "rgba(0, 0, 0, 0.72)", color: "#fff" },
   },
   "& .lib-title": { ...lines(2), mt: 1, px: 0.25, fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.3 },
-  "& .lib-detail": { display: "flex", gap: 0.75, mt: 0.25, px: 0.25, fontSize: "0.75rem", lineHeight: 1.5, color: "text.secondary", whiteSpace: "nowrap" },
+  // In a narrow card the rating is under the rest.
+  "& .lib-detail": { display: "flex", flexWrap: "wrap", columnGap: 0.75, mt: 0.25, px: 0.25, fontSize: "0.75rem", lineHeight: 1.5, color: "text.secondary", whiteSpace: "nowrap" },
   "& .lib-rating": { display: "inline-flex", alignItems: "center", gap: 0.25, "& > svg": { fontSize: "1.05em", color: "#f5c518" } },
 
   "& .lib-menu": {
