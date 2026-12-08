@@ -57,8 +57,9 @@ func (s *Server) tvWallpaper(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The address carries the time the picture was chosen, so a new picture
-	// has a new address.
-	if r.URL.Query().Get("v") != "" {
+	// has a new address. The logo was never chosen, and an update can change
+	// it. A dashboard from before that was thought of asks for it as 0.
+	if v := r.URL.Query().Get("v"); v != "" && v != "0" {
 		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")

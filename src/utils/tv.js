@@ -233,8 +233,12 @@ export const useVideoOutput = output.use;
  */
 export const setTvPictures = (settings) => post("/api/tv/wallpaper/folder", { json: settings, timeoutMs: 0 });
 
-/** tvWallpaperUrl is the picture the TV shows while idle, for a preview. */
-export const tvWallpaperUrl = (chosen) => mediaUrl("/api/tv/wallpaper", { v: chosen || 0 });
+/**
+ * tvWallpaperUrl is the picture the TV shows while idle, for a preview. A
+ * picture that was chosen has an address of its own, which the browser keeps.
+ * The logo has one that is asked for again, as an update can change it.
+ */
+export const tvWallpaperUrl = (chosen) => mediaUrl("/api/tv/wallpaper", { v: chosen || "" });
 
 /** setTvWallpaper takes a JPEG as a Blob. */
 export const setTvWallpaper = (picture) =>

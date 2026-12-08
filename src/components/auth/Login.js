@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Box, Button, CircularProgress, IconButton, InputBase, Modal, Typography } from "@mui/material";
 import { alpha, keyframes } from "@mui/material/styles";
-import CloudCircleRoundedIcon from "@mui/icons-material/CloudCircleRounded";
 import LockRoundedIcon from "@mui/icons-material/LockRounded";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
@@ -9,6 +8,7 @@ import { MUTED } from "../../theme/colors";
 import { apiRequest } from "../../utils/api";
 import { setAuthToken } from "../../utils/auth";
 import { setRole } from "../../utils/access";
+import Logo from "../common/Logo";
 import { pillFieldSx, primaryPillSx } from "../common/controls";
 
 const SHAKE = [0, -6, 6, -6, 6, 0].map((x) => ({ transform: `translateX(${x}px)` }));
@@ -131,10 +131,8 @@ export default function Login({ onLoginSuccess }) {
             "@media (prefers-reduced-motion: no-preference)": { animation: `${rise} 320ms ease-out` },
           }}
         >
-          <CloudCircleRoundedIcon
-            sx={(theme) => ({ fontSize: 76, color: "primary.main", filter: `drop-shadow(0 0 22px ${alpha(theme.palette.primary.main, 0.45)})` })}
-          />
-          <Typography id="login-title" component="h1" sx={{ mt: 1.5, fontSize: "1.5rem", fontWeight: 700, lineHeight: 1.2 }}>
+          <Logo sx={(theme) => ({ fontSize: 112, filter: `drop-shadow(0 0 26px ${alpha(theme.palette.primary.main, 0.3)})` })} />
+          <Typography id="login-title" component="h1" sx={{ mt: 0.5, fontSize: "1.5rem", fontWeight: 700, lineHeight: 1.2 }}>
             Living Room Cloud
           </Typography>
           <Typography sx={{ mt: 0.75, mb: 3, fontSize: "0.9375rem", color: MUTED }}>Knock knock. What's the password?</Typography>
