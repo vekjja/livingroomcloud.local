@@ -14,7 +14,6 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import CloudCircleRoundedIcon from "@mui/icons-material/CloudCircleRounded";
 import RouterRoundedIcon from "@mui/icons-material/RouterRounded";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
@@ -34,6 +33,7 @@ import CustomizationCard from "./CustomizationCard";
 import UpdatePanel from "../update/UpdatePanel";
 import { useSessionState } from "../modules/moduleSession";
 import { pillSx } from "../common/controls";
+import Logo from "../common/Logo";
 import Prompt from "../common/Prompt";
 import { MUTED } from "../../theme/colors";
 import { apiJson } from "../../utils/api";
@@ -96,7 +96,7 @@ function Identity({ deviceInfo, config, onRestart, onShutdown, onLogout }) {
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
           <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
             <Typography sx={{ fontSize: "1.25rem", fontWeight: 700, lineHeight: 1.2 }}>{name}</Typography>
-            <CloudCircleRoundedIcon sx={{ fontSize: 24, color: "primary.main" }} />
+            <Logo small sx={{ fontSize: 28 }} />
           </Box>
           <Box
             component="span"

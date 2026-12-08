@@ -1,6 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Box, Typography, useTheme } from "@mui/material";
-import CloudCircleIcon from "@mui/icons-material/CloudCircle";
 import LeakAddIcon from "@mui/icons-material/LeakAdd";
 import MemoryIcon from "@mui/icons-material/Memory";
 import SpeedIcon from "@mui/icons-material/Speed";
@@ -8,6 +7,7 @@ import StorageIcon from "@mui/icons-material/Storage";
 import Module from "../Module";
 import { MUTED } from "../../../theme/colors";
 import { bannerTitle, bytesToHumanReadable, formatUptime } from "../../../utils/format";
+import Logo from "../../common/Logo";
 import { scrollbarSx } from "../../common/controls";
 
 function shareOf(used, total) {
@@ -266,7 +266,7 @@ function SystemBody({ deviceInfo, deviceName }) {
         <Typography sx={{ fontSize: "1rem", fontWeight: 700, minWidth: 0 }} noWrap>
           {name}
         </Typography>
-        <CloudCircleIcon sx={{ fontSize: 22, color: "primary.main", ml: -0.25 }} />
+        <Logo small sx={{ fontSize: 24, ml: -0.25 }} />
         <Typography sx={{ fontSize: "0.75rem", color: MUTED, ml: "auto" }} noWrap>
           {[uptime ? `Up ${uptime}` : "", deviceInfo.ip || ""].filter(Boolean).join(" · ")}
         </Typography>

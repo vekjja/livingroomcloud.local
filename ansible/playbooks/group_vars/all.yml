@@ -10,6 +10,7 @@ device_packages:
   - ntfs-3g           # ntfsfix, for an NTFS drive Windows did not eject
   - mpv               # plays on the TV
   - libgles2          # the player's way into the graphics chip
+  - rpd-plym-splash   # the screen the device starts with
 
 # Comforts for whoever logs in over SSH.
 unix_packages:

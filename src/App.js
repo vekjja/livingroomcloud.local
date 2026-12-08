@@ -3,13 +3,13 @@ import { ThemeColorsProvider } from "./theme/themeColors";
 import Box from "@mui/material/Box";
 import Container from "@mui/material/Container";
 import LinearProgress from "@mui/material/LinearProgress";
-import CloudCircleIcon from "@mui/icons-material/CloudCircle";
 import { bannerTitle } from "./utils/format";
 import { apiJson, UNAUTHORIZED_EVENT } from "./utils/api";
 import { getAuthToken } from "./utils/auth";
 import { setRole } from "./utils/access";
 import { notify } from "./utils/notify";
 import { loadWindows, saveWindows } from "./components/modules/windowLayout";
+import Logo from "./components/common/Logo";
 import Notifications from "./components/common/Notifications";
 
 // How often the server is asked whether it is still there. Each request
@@ -411,7 +411,7 @@ function App() {
           >
             {bannerTitle(deviceName)}
           </span>
-          <CloudCircleIcon sx={{ fontSize: "1.15em", flexShrink: 0 }} />
+          <Logo small plain sx={{ fontSize: "1.3em", flexShrink: 0 }} />
         </span>
       </Container>
 

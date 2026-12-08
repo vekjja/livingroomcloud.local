@@ -21,8 +21,9 @@ together. On a phone the same controls are also on the lock screen.
 
 `pnpm provision` sets this up. It installs [mpv](https://mpv.io), which plays
 straight on the HDMI output, and starts it in place of the desktop and its
-login screen. The server tells mpv what to play. While the Pi starts, the
-screen shows the logo in place of the Raspberry Pi OS welcome picture.
+login screen. The server tells mpv what to play. While the Pi starts, restarts
+and shuts down, the screen shows the logo in place of the start-up text and
+the Raspberry Pi OS welcome picture.
 
 **Settings › Appearance** has a **TV wallpaper**: what the TV shows in place
 of the logo while nothing plays. It is one picture of your own, or a folder of
