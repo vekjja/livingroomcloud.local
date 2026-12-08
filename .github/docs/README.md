@@ -14,7 +14,7 @@ How Living Room Cloud works, how to set it up, and how to work on it. The
 | [Playing on the TV](tv.md) | The HDMI player, the TV remote, wallpaper, and TV settings. |
 | [USB drives](usb-drives.md) | Mounting, choosing drives for downloads and videos, power, and Wi-Fi interference. |
 | [Remote access](remote-access.md) | Reaching the dashboard through livingroom.cloud, and sharing it. |
-| [Updates](updates.md) | How a device finds, verifies, and installs releases, and system packages. |
+| [Updates](updates.md) | How a device finds, verifies, and installs releases, upgrades its own system, and updates its packages. |
 
 ## Working on it
 

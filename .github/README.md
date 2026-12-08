@@ -50,7 +50,7 @@ screen, with tabs along the bottom.
 | 🧲 **Torrent downloader** | Search for a torrent, pick which of its files you want, and save them to your library or any folder. Use it for files you have the right to download, such as Linux images and freely licensed media. |
 | 📶 **Wi-Fi setup** | Join a network from the dashboard, or let the Pi share its own access point where there is no router. [More](docs/install.md#wi-fi-at-startup) |
 | 📊 **System cards** | Processor, memory, network, and storage at a glance, a live log viewer, and the queue of video conversions. |
-| ⬆️ **Updates from the dashboard** | The Pi finds new releases on its own and offers to install them, along with operating system updates. [More](docs/updates.md) |
+| ⬆️ **Updates from the dashboard** | The Pi finds new releases on its own and offers to install them, along with operating system updates. When a release needs more from the system around it, the Pi sees to that too. [More](docs/updates.md) |
 | 🌍 **Remote access** | Open the same dashboard from anywhere through [livingroom.cloud](https://livingroom.cloud), and share it with people you choose. Off until you turn it on. [More](docs/remote-access.md) |
 | 🔒 **Optional password** | An admin password for everything, and a viewer password for watching and listening. [More](docs/passwords.md) |
 

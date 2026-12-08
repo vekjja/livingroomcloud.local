@@ -66,7 +66,7 @@
 
     # For the TV's settings, and for the device's notes about itself.
     - name: Create the settings directory
-      tags: [config, tv, upgrade]
+      tags: [config, tv, splash, upgrade, server]
       become: true
       ansible.builtin.file:
         path: /etc/livingroom

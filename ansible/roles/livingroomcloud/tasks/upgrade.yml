@@ -10,7 +10,11 @@
     # What is different from one device to the next, for the steps of an
     # upgrade. Root runs them with these, so only root can write here. The
     # passwords are not in livingroomcloud, and so not in this file.
+    #
+    # The parts that use these have their tags here. One that is applied by
+    # itself with a new value would be put back by the next upgrade otherwise.
     - name: Note what an upgrade has to know about this device
+      tags: [tv, splash, server]
       ansible.builtin.copy:
         dest: /etc/livingroom/device.yml
         owner: root
