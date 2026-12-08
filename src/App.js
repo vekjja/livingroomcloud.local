@@ -10,6 +10,7 @@ import { setRole } from "./utils/access";
 import { notify } from "./utils/notify";
 import { loadWindows, saveWindows } from "./components/modules/windowLayout";
 import Logo from "./components/common/Logo";
+import { MusicDockGate, MusicProvider } from "./components/modules/music/MusicSession";
 import Notifications from "./components/common/Notifications";
 
 // How often the server is asked whether it is still there. Each request
@@ -425,6 +426,7 @@ function App() {
           />
         </Suspense>
 
+        <MusicProvider deviceOnline={serverOnline && authenticated} onPlaybackChange={setMusicPlayback}>
         <Container
           className="dashboard-scroll"
           maxWidth={false}
@@ -452,11 +454,13 @@ function App() {
               deviceOnline={serverOnline}
               saveConfigToDevice={saveConfig}
               onRefreshConfig={refreshConfig}
-              onMusicPlaybackChange={setMusicPlayback}
               onVideoPlaybackChange={setVideoPlayback}
             />
           </Suspense>
         </Container>
+        {/* What plays in this browser, while no Music window shows it. */}
+        {authenticated && authChecked && <MusicDockGate />}
+        </MusicProvider>
         {/* The remote for the screen plugged into the device. It shows on
             every dashboard while something plays there. */}
         {authenticated && authChecked && (

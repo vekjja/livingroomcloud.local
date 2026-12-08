@@ -23,6 +23,7 @@ use another file. Every setting is optional.
 | `log` | `livingroom.log` in the data folder | Log file. |
 | `database` | the local `livingroomcloud` database | PostgreSQL connection string for the library catalog. |
 | `omdbKey` | none | OMDb API key for posters and descriptions. |
+| `musicLookup` | `true` | Ask the iTunes Search API for the albums and covers that songs do not say themselves. `false` keeps the names of your music on the device. |
 | `qbitUrl`, `qbitUser`, `qbitPassword` | none | Where qBittorrent's WebUI is and how to sign in. |
 | `updateRepo` | `vekjja/livingroomcloud.local` | GitHub repository releases come from, as `owner/name`. |
 | `updateToken` | none | GitHub token with read access. Needed only for a private repository. |

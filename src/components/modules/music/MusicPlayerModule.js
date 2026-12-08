@@ -1,566 +1,310 @@
-import React, { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Box, IconButton, Skeleton, Slider, Tooltip, Typography } from "@mui/material";
-import { alpha } from "@mui/material/styles";
-import CastRoundedIcon from "@mui/icons-material/CastRounded";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Box, Chip, Typography } from "@mui/material";
+import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
 import LibraryMusicOutlinedIcon from "@mui/icons-material/LibraryMusicOutlined";
-import MusicNoteRoundedIcon from "@mui/icons-material/MusicNoteRounded";
-import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
-import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
-import RepeatOneRoundedIcon from "@mui/icons-material/RepeatOneRounded";
-import RepeatRoundedIcon from "@mui/icons-material/RepeatRounded";
-import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
-import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
-import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
-import StopRoundedIcon from "@mui/icons-material/StopRounded";
-import TvRoundedIcon from "@mui/icons-material/TvRounded";
-import VolumeDownRoundedIcon from "@mui/icons-material/VolumeDownRounded";
-import VolumeOffRoundedIcon from "@mui/icons-material/VolumeOffRounded";
-import VolumeUpRoundedIcon from "@mui/icons-material/VolumeUpRounded";
 import Module from "../Module";
 import { EmptyState, SearchField, scrollbarSx } from "../../common/controls";
-import { MUTED } from "../../../theme/colors";
-import { libraryLabel, listLibraryFiles } from "../../../utils/files";
-import { bytesToHumanReadable, plural } from "../../../utils/format";
-import { createStore } from "../../../utils/live";
+import { plural } from "../../../utils/format";
+import { addToPlaylist, removeFromPlaylist } from "../../../utils/musicLibrary";
 import { notify } from "../../../utils/notify";
-import { tvPlay, useTvHost, useTvStatus } from "../../../utils/tv";
-import { TvNowPlaying } from "../../tv/TvRemote";
-import { Scrubber, formatClock } from "../movie/PlayerControls";
+import { useTvHost } from "../../../utils/tv";
 import { useEvent } from "../../../utils/useEvent";
+import { TvNowPlaying } from "../../tv/TvRemote";
+import { onModuleHome } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
-import { ArtTile, Equalizer, parseTrack, trackHue } from "./musicUi";
-import { useAudio } from "./useAudio";
+import { chipLook } from "../movie/TitlePage";
+import { GridSkeleton, musicSx, nameOf } from "./MusicCards";
+import { DeletePlaylistDialog, MusicMenu, PlaylistDialog } from "./MusicMenus";
+import { Collection, Shelves } from "./MusicPages";
+import { useMusic, useMusicWindow } from "./MusicSession";
+import { NowPlaying, PlayerBar, Queue } from "./PlayerBar";
 
-// The library's short name, which the server knows.
-const FOLDER = "/Music";
-const EXTENSIONS = [".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac"];
+const FILTERS = [
+  ["all", "All"],
+  ["albums", "Albums"],
+  ["artists", "Artists"],
+  ["songs", "Songs"],
+  ["playlists", "Playlists"],
+];
 
-// "all" goes round the list. "one" plays the same song again, and "off" stops
-// after the last song.
-const REPEAT_NEXT = { all: "one", one: "off", off: "all" };
-const REPEAT_LABEL = { all: "Repeating all songs", one: "Repeating this song", off: "Repeat is off" };
+const NO_PAGES = [];
 
-// With room, what is playing stands beside the list and not over it.
-const WIDE = "@container music (min-width: 720px)";
+const sourceOf = (item) => ({ kind: item.kind, key: item.key, label: nameOf(item) });
 
-// Whether there is a TV, and whether it plays music: "absent", "unplugged",
-// "ready" or "music".
-const tvState = (tv) => (tv?.available ? (tv.kind === "music" ? "music" : "ready") : tv?.installed ? "unplugged" : "absent");
-
-const CAST_TROUBLE = {
-  Unavailable: "This browser cannot cast. Try Chrome or Edge on a computer.",
-  NotSupportedError: "This track cannot be cast. Try a different track.",
-  InvalidStateError: "Start playing the track before casting.",
-  NotAllowedError: "Casting was blocked. Check your browser permissions.",
-};
-
-// "320 kbps · 44.1 kHz", as far as the server could read it.
-function encodingLabel(info) {
-  const parts = [];
-  if (info?.bitrate > 0) parts.push(`${Math.round(info.bitrate / 1000)} kbps`);
-  if (info?.sampleRate > 0) parts.push(`${Number((info.sampleRate / 1000).toFixed(1))} kHz`);
-  return parts.join(" · ");
-}
-
-function SmallButton({ label, color, large, active, children, ...button }) {
-  return (
-    <Tooltip title={label} disableTouchListener>
-      <span>
-        <IconButton
-          aria-label={label}
-          {...button}
-          sx={{
-            width: 40,
-            height: 40,
-            color: active ? color || "primary.main" : large ? "#fff" : "rgba(255,255,255,0.75)",
-            "&:hover": { bgcolor: "rgba(255,255,255,0.08)" },
-            "&.Mui-disabled": { color: "rgba(255,255,255,0.25)" },
-            "& svg": { fontSize: large ? 28 : 22 },
-          }}
-        >
-          {children}
-        </IconButton>
-      </span>
-    </Tooltip>
-  );
-}
-
-// The seek bar and the times under it: the only part that moves as a song plays.
-function Clock({ time, duration, disabled, onSeek }) {
-  const now = time.use();
-  // Where the thumb is while it is dragged.
-  const [drag, setDrag] = useState(null);
-  const shown = Math.min(drag ?? now, duration);
-  return (
-    <Box sx={{ position: "relative" }}>
-      <Scrubber
-        value={shown}
-        duration={duration}
-        disabled={disabled || !(duration > 0)}
-        onScrub={setDrag}
-        onCommit={(seconds) => {
-          setDrag(null);
-          onSeek(seconds);
-        }}
-      />
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "space-between",
-          mt: -0.25,
-          fontSize: "0.75rem",
-          color: MUTED,
-          fontVariantNumeric: "tabular-nums",
-          opacity: duration > 0 ? 1 : 0.6,
-        }}
-      >
-        <span>{formatClock(shown)}</span>
-        <span>{formatClock(duration)}</span>
-      </Box>
-    </Box>
-  );
-}
-
-// The look of the songs, for the list that holds them. There can be thousands,
-// so the styles are made once here and not by each of them.
-const songsSx = {
-  "& .song": {
-    all: "unset",
-    boxSizing: "border-box",
-    width: "100%",
-    display: "flex",
-    alignItems: "center",
-    gap: "10px",
-    minHeight: 52,
-    padding: "6px 8px",
-    marginBottom: "2px",
-    borderRadius: "4.5px",
-    cursor: "pointer",
-    transition: "background-color 160ms ease",
-    contentVisibility: "auto",
-    containIntrinsicSize: "auto 52px",
-    "&:hover": { backgroundColor: "rgba(255,255,255,0.05)" },
-    "&:focus-visible": { outline: "2px solid", outlineColor: (theme) => theme.palette.primary.main, outlineOffset: -2 },
-    "&:hover .song-cover": { opacity: 1 },
-  },
-  "& .song-art": { position: "relative", flex: "0 0 auto", width: 40, height: 40 },
-  "& .song-cover": {
-    position: "absolute",
-    inset: 0,
-    borderRadius: "4px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    color: "#fff",
-    backgroundColor: "rgba(0,0,0,0.6)",
-    opacity: 0,
-    transition: "opacity 160ms ease",
-  },
-  "& .song-text": { flex: "1 1 auto", minWidth: 0 },
-  "& .song-text > *": { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-  "& .song-title": { fontSize: "0.9375rem", fontWeight: 600, lineHeight: 1.3 },
-  "& .song-artist": { fontSize: "0.8125rem", lineHeight: 1.35, color: MUTED },
-  "& .song-size": { flex: "0 0 auto", fontSize: "0.75rem", color: "rgba(255,255,255,0.45)", fontVariantNumeric: "tabular-nums" },
-  "& .song.on": {
-    backgroundColor: (theme) => alpha(theme.palette.primary.main, 0.1),
-    "&:hover": { backgroundColor: (theme) => alpha(theme.palette.primary.main, 0.14) },
-    "& .song-title, & .song-cover": { color: (theme) => theme.palette.primary.main },
-    "& .song-cover": { opacity: 1 },
-  },
-};
-
-const Song = memo(function Song({ song, on, moving, onPlay }) {
-  const { title, artist } = song.info;
-  return (
-    <button
-      type="button"
-      className={on ? "song on" : "song"}
-      aria-current={on ? "true" : undefined}
-      aria-label={`Play ${title}${artist ? ` by ${artist}` : ""}`}
-      onClick={() => onPlay(song)}
-    >
-      <span className="song-art">
-        <ArtTile info={song.info} size={40} />
-        <span className="song-cover">{on ? <Equalizer moving={moving} size={16} /> : <PlayArrowRoundedIcon sx={{ fontSize: 24 }} />}</span>
-      </span>
-      <span className="song-text">
-        <span className="song-title">{title}</span>
-        <span className="song-artist">{artist || "Unknown artist"}</span>
-      </span>
-      <span className="song-size">{bytesToHumanReadable(song.size)}</span>
-    </button>
-  );
-});
-
-/** The Music window: every song in the library, and a player for them. */
-export default function MusicPlayerModule({ module, deviceOnline, onClose, onPlaybackChange }) {
-  // The songs, or null until they have been read, so that an unread folder is
-  // not reported as empty. `root` is where the folder really is.
-  const [{ root, songs }, setLibrary] = useState({ root: FOLDER, songs: null });
+/**
+ * The Music window: the albums, artists and playlists of the library, their
+ * pages, and along the bottom what is playing. The music itself belongs to
+ * the session, so closing the window does not stop it.
+ */
+export default function MusicPlayerModule({ module, deviceOnline, onClose }) {
+  const { listed, failed, library, kept, keptRead, liked, queue, player, now, play, toggleLike, sendToTv } = useMusic();
+  useMusicWindow(!module.minimized);
   const [search, setSearch] = useSessionState("music", "searchQuery", "");
-  const [shuffle, setShuffle] = useSessionState("music", "shuffle", false);
-  const [repeat, setRepeat] = useSessionState("music", "repeat", "all");
-  const [sendingToTv, setSendingToTv] = useState(false);
-  const loudRef = useRef(0);
-  const time = useMemo(() => createStore(0), []);
+  const [filter, setFilter] = useSessionState("music", "filter", "all");
+  // The pages that are open over the shelves, the one in view last: each
+  // { kind, key }. Back closes that one.
+  const [pages, setPages] = useSessionState("music", "pages", NO_PAGES);
+  const [queueOpen, setQueueOpen] = useSessionState("music", "queueOpen", false);
+  // The big view of what plays, on a phone.
+  const [expanded, setExpanded] = useState(false);
+  // The menu of a song or of a page, and the dialog over everything.
+  const [menu, setMenu] = useState(null);
+  const [dialog, setDialog] = useState(null);
+  const scrollRef = useRef(null);
+  // How far down each page was when another was opened over it.
+  const topsRef = useRef([]);
+  const { playing, hasSongs } = player;
 
-  const audio = useAudio(time, {
-    // A song that reaches its end follows the repeat setting. The Next button
-    // always moves on.
-    onEnded: () => {
-      if (repeat === "one") audio.play(track);
-      else if (repeat === "off" && !shuffle && place >= songs.length - 1) audio.stop();
-      else next();
-    },
-    onFailed: () => notify(`Could not play ${track?.name || "that song"}.`, { severity: "error" }),
+  // The page in view, and what it is of.
+  const find = (page) => {
+    if (!page) return null;
+    if (page.kind === "album") return library.byAlbum.get(page.key);
+    if (page.kind === "artist") return library.byArtist.get(page.key);
+    if (page.kind === "liked") return kept.liked;
+    return kept.playlists.find((list) => list.id === page.key);
+  };
+  const page = pages[pages.length - 1];
+  const item = find(page) || null;
+  // A page of something that was deleted or renamed elsewhere closes.
+  const gone = Boolean(page && !item && listed?.looked && keptRead && !dialog);
+  useEffect(() => {
+    if (gone) setPages((open) => open.slice(0, -1));
+  }, [gone, setPages]);
+
+  // A page starts at its top, and what it was opened over is where it was left.
+  const depth = item ? pages.length : 0;
+  const pageKey = item ? `${page.kind} ${page.key}` : "";
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = topsRef.current[depth] || 0;
+  }, [depth, pageKey]);
+
+  const open = useEvent((target) => {
+    setExpanded(false);
+    if (item && target.kind === item.kind && target.key === item.key) return;
+    topsRef.current[depth] = scrollRef.current?.scrollTop || 0;
+    topsRef.current[depth + 1] = 0;
+    setPages([...pages.slice(0, depth), { kind: target.kind, key: target.key }]);
   });
-  const { track, duration, volume, casting } = audio;
-  const playing = audio.playing && !audio.paused;
+  const back = () => setPages(pages.slice(0, depth - 1));
+  const openArtist = useEvent((name) => {
+    const artist = library.byArtist.get(String(name).toLowerCase());
+    if (artist) open(artist);
+  });
+  const openAlbumOf = useEvent((target) => {
+    const album = library.byAlbum.get(target.albumKey);
+    if (album) open(album);
+    else openArtist(target.by);
+  });
 
-  // Every song in the library, folders included. It is read again when the
-  // device comes back.
-  useEffect(() => {
-    if (!deviceOnline) return undefined;
-    let current = true;
-    const show = (library) => current && setLibrary(library);
-    listLibraryFiles(FOLDER, EXTENSIONS).then(
-      (found) =>
-        show({
-          root: found.root,
-          songs: found.files.map((file) => ({
-            ...file,
-            info: parseTrack(file, found.root),
-            text: libraryLabel(file, found.root).toLowerCase(),
-          })),
-        }),
-      (err) => {
-        console.warn("🎵 Error loading music files:", err.message);
-        show({ root: FOLDER, songs: [] });
+  // Home is the shelves, from the top, with nothing searched for.
+  useEffect(
+    () =>
+      onModuleHome("musicPlayer", () => {
+        topsRef.current = [];
+        setPages(NO_PAGES);
+        setSearch("");
+        setExpanded(false);
+        scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      }),
+    [setPages, setSearch]
+  );
+
+  // The rows and cards are only drawn again when they change, so each kind
+  // of press gets a handler that stays.
+  const playSongs = useEvent((songs, index, source) => play(songs, index, source));
+  const isSource = (target) => now.source?.kind === target.kind && now.source.key === target.key;
+  const playItem = useEvent((target) => {
+    if (isSource(target) && now.on) now.toggle();
+    else play(target.songs, -1, sourceOf(target));
+  });
+  const shuffleItem = useEvent((target) => play(target.songs, -1, sourceOf(target), true));
+
+  const openSongMenu = useEvent((event, target, source) => setMenu({ anchor: event.currentTarget, songs: [target], song: target, source }));
+  const openItemMenu = useEvent((event, target) => setMenu({ anchor: event.currentTarget, songs: target.songs, item: target }));
+
+  const what = ({ song: one, item: all, songs }) => (one ? one.title : all ? nameOf(all) : plural(songs.length, "song"));
+  const menuDoes = {
+    playNext: ({ songs }) => queue.add(songs, true),
+    addToQueue: (chosen) => {
+      queue.add(chosen.songs, false);
+      notify(`${what(chosen)} is in the queue.`);
+    },
+    // Onto `list`, or onto a new playlist when there is none.
+    addTo: (chosen, list) => {
+      if (!list) {
+        setDialog({ kind: "new", songs: chosen.songs });
+        return;
       }
-    );
-    return () => {
-      current = false;
-    };
-  }, [deviceOnline]);
-
-  useEffect(() => {
-    onPlaybackChange({ isPlaying: audio.playing, isPaused: audio.paused });
-  }, [audio.playing, audio.paused, onPlaybackChange]);
-  useEffect(() => () => onPlaybackChange({ isPlaying: false, isPaused: false }), [onPlaybackChange]);
-
-  const hasSongs = Boolean(songs?.length);
-  const place = track && songs ? songs.findIndex((song) => song.path === track.path) : -1;
-  const query = search.trim().toLowerCase();
-  const found = useMemo(() => (query && songs ? songs.filter((song) => song.text.includes(query)) : songs), [songs, query]);
-
-  const next = () => {
-    if (!hasSongs) return;
-    // Any other song than this one.
-    const step = shuffle && songs.length > 1 ? 1 + Math.floor(Math.random() * (songs.length - 1)) : 1;
-    audio.play(songs[(Math.max(place, shuffle ? 0 : -1) + step) % songs.length]);
+      addToPlaylist(list.id, chosen.songs.map((entry) => entry.path)).then(
+        (added) => notify(added ? `${what(chosen)} is on ${list.title} now.` : `Already on ${list.title}.`),
+        (err) => notify(err.message, { severity: "error" })
+      );
+    },
+    like: (chosen) => toggleLike(chosen.song),
+    album: (chosen) => openAlbumOf(chosen.song),
+    artist: (chosen) => openArtist(chosen.song.by),
+    tv: (chosen) => sendToTv({ paths: chosen.songs.map((entry) => entry.path) }),
+    takeOff: (chosen) => removeFromPlaylist(chosen.source.key, chosen.song.path).catch((err) => notify(err.message, { severity: "error" })),
+    rename: (chosen) => setDialog({ kind: "rename", playlist: chosen.item }),
+    remove: (chosen) => setDialog({ kind: "delete", playlist: chosen.item }),
   };
 
-  // Previous goes back to the start of the song first, then to the song before.
-  const previous = () => {
-    if (time.get() > 3 && audio.playing) audio.seek(0);
-    else audio.play(songs[place > 0 ? place - 1 : songs.length - 1]);
-  };
-
-  const toggle = () => {
-    if (playing) audio.pause();
-    else if (!track) audio.play(songs[0]);
-    else if (!audio.resume()) audio.play(track);
-  };
-
-  const toggleMute = () => {
-    if (volume > 0) loudRef.current = volume;
-    audio.setVolume(volume > 0 ? 0 : loudRef.current || 0.7);
-  };
-
-  // The rows are only drawn again when they change, so they get a handler that
-  // stays.
-  const playSong = useEvent(audio.play);
-
-  const tv = useTvStatus(tvState);
-  const onTv = tv === "music";
+  const onTv = player.tv === "music";
   // A minimized player is out of sight, so the remote docked at the bottom
   // has the controls then.
   useTvHost(onTv && !module.minimized, "music");
 
-  // Play the list on the screen plugged into the device, from the song and
-  // the place it is at here, and pause it here. The TV goes on through the
-  // list by itself.
-  const playOnTv = async () => {
-    if (playing) audio.pause();
-    setSendingToTv(true);
-    try {
-      await tvPlay({
-        kind: "music",
-        paths: songs.map((song) => song.path),
-        index: Math.max(0, place),
-        position: audio.playing ? time.get() : 0,
-        shuffle,
-        repeat,
-      });
-    } catch (err) {
-      notify(err.message, { severity: "error", title: "TV" });
-    } finally {
-      setSendingToTv(false);
-    }
-  };
-
-  const cast = async () => {
-    try {
-      const state = await audio.cast();
-      if (state === "connecting") notify("Cast is connecting. Please wait.");
-      if (casting) notify("Already casting. Use your cast device to control playback.");
-    } catch (err) {
-      // Nothing was picked.
-      if (err.name === "AbortError") return;
-      console.error("🎵 Cast error:", err);
-      notify(CAST_TROUBLE[err.name] || `Could not cast: ${err.message || "unknown error"}.`, { severity: "error" });
-    }
-  };
-
-  const info = track?.info;
-  const VolumeIcon = volume === 0 ? VolumeOffRoundedIcon : volume < 0.5 ? VolumeDownRoundedIcon : VolumeUpRoundedIcon;
-  const detail = [casting ? "Casting" : "", encodingLabel(audio.info)].filter(Boolean).join(" · ");
-
-  const nowPlaying = (
-    <Box
-      sx={{
-        position: "relative",
-        overflow: "hidden",
-        flex: "0 0 auto",
-        boxSizing: "border-box",
-        display: "flex",
-        flexDirection: "column",
-        gap: 1,
-        p: 1.5,
-        borderRadius: 2,
-        bgcolor: "rgba(255,255,255,0.035)",
-        border: "1px solid rgba(255,255,255,0.06)",
-        [WIDE]: { width: 320, alignSelf: "stretch", justifyContent: "center", gap: 1.5, p: 2 },
-      }}
-    >
-      {info ? (
-        <Box
-          aria-hidden="true"
-          style={{ background: `radial-gradient(120% 90% at 0% 0%, hsl(${trackHue(info)} 70% 50%), transparent 60%)` }}
-          sx={{ position: "absolute", inset: 0, pointerEvents: "none", opacity: 0.22 }}
-        />
-      ) : null}
-      <Box
-        sx={{
-          position: "relative",
-          display: "flex",
-          alignItems: "center",
-          gap: 1.5,
-          minWidth: 0,
-          [WIDE]: { flexDirection: "column", textAlign: "center", gap: 2 },
-        }}
-      >
-        {info ? (
-          <ArtTile info={info} size={64} sx={{ [WIDE]: { width: 168, height: 168, fontSize: 64 } }} />
-        ) : (
-          <Box
-            sx={{
-              width: 64,
-              height: 64,
-              flex: "0 0 auto",
-              borderRadius: 2,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              bgcolor: "rgba(255,255,255,0.06)",
-              color: "rgba(255,255,255,0.4)",
-              "& svg": { fontSize: 30 },
-              [WIDE]: { width: 168, height: 168, "& svg": { fontSize: 64 } },
-            }}
-          >
-            <MusicNoteRoundedIcon />
-          </Box>
-        )}
-        <Box sx={{ minWidth: 0, flex: "1 1 auto", [WIDE]: { width: "100%" } }}>
-          <Typography
-            sx={{
-              fontSize: "1.0625rem",
-              fontWeight: 700,
-              lineHeight: 1.3,
-              overflow: "hidden",
-              display: "-webkit-box",
-              WebkitLineClamp: 2,
-              WebkitBoxOrient: "vertical",
-              overflowWrap: "anywhere",
-            }}
-          >
-            {info ? info.title : "Nothing playing"}
-          </Typography>
-          <Typography noWrap sx={{ fontSize: "0.875rem", color: MUTED }}>
-            {info ? info.artist || "Unknown artist" : hasSongs ? "Pick a song to start" : "Your songs will show up here"}
-          </Typography>
-          {detail ? (
-            <Typography noWrap sx={{ fontSize: "0.75rem", color: "rgba(255,255,255,0.45)", mt: 0.25, fontVariantNumeric: "tabular-nums" }}>
-              {detail}
-            </Typography>
-          ) : null}
-        </Box>
-        {playing ? (
-          <Box sx={{ color: "primary.main", display: "flex", [WIDE]: { display: "none" } }}>
-            <Equalizer size={18} />
-          </Box>
-        ) : null}
-      </Box>
-
-      <Clock time={time} duration={duration} disabled={!track} onSeek={audio.seek} />
-
-      <Box sx={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center", gap: 0.5 }}>
-        <SmallButton label={shuffle ? "Shuffle is on" : "Shuffle"} active={shuffle} disabled={!hasSongs} onClick={() => setShuffle(!shuffle)}>
-          <ShuffleRoundedIcon />
-        </SmallButton>
-        <SmallButton large label="Previous" disabled={!hasSongs || !track} onClick={previous}>
-          <SkipPreviousRoundedIcon />
-        </SmallButton>
-        <Tooltip title={playing ? "Pause" : "Play"} disableTouchListener>
-          <span>
-            <IconButton
-              aria-label={playing ? "Pause" : "Play"}
-              onClick={toggle}
-              disabled={!hasSongs}
-              sx={{
-                width: 56,
-                height: 56,
-                mx: 0.5,
-                bgcolor: "primary.main",
-                color: "#000",
-                boxShadow: "0 6px 18px rgba(0,0,0,0.4)",
-                transition: "transform 120ms ease, background-color 160ms ease",
-                "&:hover": { bgcolor: "primary.light", transform: "scale(1.05)" },
-                "&:active": { transform: "scale(0.96)" },
-                "&.Mui-disabled": { bgcolor: "rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.3)", boxShadow: "none" },
-                "& svg": { fontSize: 34 },
-              }}
-            >
-              {playing ? <PauseRoundedIcon /> : <PlayArrowRoundedIcon />}
-            </IconButton>
-          </span>
-        </Tooltip>
-        <SmallButton large label="Next" disabled={!hasSongs || !track} onClick={next}>
-          <SkipNextRoundedIcon />
-        </SmallButton>
-        <SmallButton label={REPEAT_LABEL[repeat]} active={repeat !== "off"} disabled={!hasSongs} onClick={() => setRepeat(REPEAT_NEXT[repeat])}>
-          {repeat === "one" ? <RepeatOneRoundedIcon /> : <RepeatRoundedIcon />}
-        </SmallButton>
-      </Box>
-
-      <Box sx={{ position: "relative", display: "flex", alignItems: "center", gap: 0.5, opacity: casting ? 0.6 : 1 }}>
-        {/* The volume of a cast device is set on that device. */}
-        <SmallButton label={volume === 0 ? "Unmute" : "Mute"} disabled={casting} onClick={toggleMute}>
-          <VolumeIcon />
-        </SmallButton>
-        <Slider
-          aria-label="Volume"
-          value={volume}
-          onChange={(_, level) => audio.setVolume(level)}
-          disabled={casting}
-          min={0}
-          max={1}
-          step={0.01}
-          size="small"
-          sx={{
-            flex: "1 1 auto",
-            minWidth: 0,
-            maxWidth: 160,
-            mx: 0.75,
-            color: "#fff",
-            "& .MuiSlider-rail": { opacity: 0.25 },
-            "& .MuiSlider-thumb": {
-              width: 12,
-              height: 12,
-              "&:hover, &.Mui-focusVisible, &.Mui-active": { boxShadow: "0 0 0 6px rgba(255,255,255,0.16)" },
-            },
-          }}
-        />
-        <Box sx={{ flex: "1 1 auto" }} />
-        <SmallButton label="Stop" disabled={!audio.playing} onClick={audio.stop}>
-          <StopRoundedIcon />
-        </SmallButton>
-        {tv === "absent" ? null : (
-          <SmallButton
-            label={tv === "unplugged" ? "No TV plugged in" : "Play on the TV"}
-            disabled={tv === "unplugged" || !hasSongs || sendingToTv}
-            onClick={playOnTv}
-          >
-            <TvRoundedIcon />
-          </SmallButton>
-        )}
-        <SmallButton label={casting ? "Casting" : "Cast to a device"} active={casting} color="success.main" disabled={!track} onClick={cast}>
-          <CastRoundedIcon />
-        </SmallButton>
-      </Box>
-    </Box>
+  const query = search.trim().toLowerCase();
+  const list = useMemo(
+    () => ({ current: now.path, moving: now.moving, liked, onPlay: playSongs, onLike: toggleLike, onMenu: openSongMenu }),
+    [now.path, now.moving, liked, playSongs, toggleLike, openSongMenu]
   );
 
-  return (
-    <Module
-      module={module}
-      online={deviceOnline}
-      playback={audio.playing ? (audio.paused ? "paused" : "playing") : undefined}
-      onClose={() => onClose(module.key)}
-      bodySx={{ containerType: "inline-size", containerName: "music" }}
-    >
-      <Box
-        sx={{
-          flex: "1 1 auto",
-          minWidth: 0,
-          minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
-          gap: 1.5,
-          [WIDE]: { flexDirection: "row", gap: 2 },
+  let body;
+  if (!listed?.looked) {
+    body = failed ? (
+      <EmptyState icon={CloudOffRoundedIcon} title="Can't reach your music" detail="Still trying. It'll show up once the device answers." />
+    ) : (
+      <GridSkeleton />
+    );
+  } else if (!hasSongs) {
+    body = listed.reading ? (
+      <EmptyState icon={LibraryMusicOutlinedIcon} title="Reading your music" detail={`${listed.read} of ${plural(listed.found, "song")} so far.`} />
+    ) : (
+      <EmptyState icon={LibraryMusicOutlinedIcon} title="No music yet" detail={`Add songs to ${library.root} and they will show up here.`} />
+    );
+  } else if (item) {
+    const before = find(pages[depth - 2]);
+    body = (
+      <Collection
+        item={item}
+        here={isSource(item) && now.on ? (now.moving ? "playing" : "paused") : ""}
+        backLabel={before ? nameOf(before) : query ? "Results" : "Library"}
+        onBack={back}
+        onOpen={open}
+        onOpenArtist={openArtist}
+        onPlay={playItem}
+        onShuffle={shuffleItem}
+        onMenu={openItemMenu}
+        onAddSongs={() => {
+          setPages(NO_PAGES);
+          setFilter("songs");
         }}
+        list={list}
+      />
+    );
+  } else {
+    body = (
+      <Shelves
+        library={library}
+        kept={kept}
+        filter={filter}
+        query={query}
+        onFilter={setFilter}
+        onOpen={open}
+        onPlay={playItem}
+        onNewPlaylist={() => setDialog({ kind: "new", songs: [], open: true })}
+        list={list}
+      />
+    );
+  }
+
+  const { albums } = library;
+  return (
+    <>
+      <Module
+        module={module}
+        online={deviceOnline}
+        playback={player.on ? (playing ? "playing" : "paused") : undefined}
+        onClose={() => onClose(module.key)}
+        bodySx={{ position: "relative", containerType: "inline-size", containerName: "music" }}
+        headerActions={
+          hasSongs ? (
+            <Typography component="span" sx={{ fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap" }}>
+              {[plural(library.songs.length, "song"), albums.length ? plural(albums.length, "album") : ""].filter(Boolean).join(" · ")}
+            </Typography>
+          ) : null
+        }
       >
-        {onTv ? <TvNowPlaying /> : nowPlaying}
-        <Box sx={{ flex: "1 1 auto", minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 1 }}>
-          {hasSongs ? (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1, flex: "0 0 auto" }}>
-              <SearchField value={search} onChange={setSearch} label="Search songs" placeholder="Search songs" sx={{ flex: "1 1 auto" }} />
-              <Typography sx={{ fontSize: "0.75rem", color: MUTED, whiteSpace: "nowrap", flex: "0 0 auto" }}>
-                {query ? `${found.length} of ${songs.length}` : plural(songs.length, "song")}
-              </Typography>
-            </Box>
-          ) : null}
-          <Box sx={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overflowX: "hidden", pr: 0.5, ...songsSx, ...scrollbarSx }}>
-            {!songs ? (
-              [0, 1, 2, 3, 4].map((key) => (
-                <Box key={key} sx={{ display: "flex", alignItems: "center", gap: 1.25, px: 1, py: 0.75 }}>
-                  <Skeleton variant="rounded" width={40} height={40} sx={{ borderRadius: 1.25, flex: "0 0 auto" }} />
-                  <Box sx={{ flex: "1 1 auto" }}>
-                    <Skeleton width="60%" />
-                    <Skeleton width="35%" />
-                  </Box>
-                </Box>
-              ))
-            ) : found.length === 0 ? (
-              <EmptyState
-                icon={LibraryMusicOutlinedIcon}
-                title={hasSongs ? "No songs match" : "No music yet"}
-                detail={hasSongs ? `Nothing matches “${search.trim()}”.` : `Add songs to ${root} and they will show up here.`}
-              />
-            ) : (
-              found.map((song) => (
-                <Song
-                  key={song.path}
-                  song={song}
-                  on={song.path === track?.path}
-                  moving={playing && song.path === track?.path}
-                  onPlay={playSong}
-                />
-              ))
+        {hasSongs && !item ? (
+          <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mb: 2, flex: "0 0 auto" }}>
+            <SearchField
+              value={search}
+              onChange={setSearch}
+              label="Search music"
+              placeholder="Search songs, albums, artists"
+              height={38}
+              sx={{ flex: "1 1 220px", maxWidth: 420 }}
+            />
+            {query ? null : (
+              <Box sx={{ display: "flex", gap: 0.75, minWidth: 0, overflowX: "auto", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
+                {FILTERS.map(([value, label]) => (
+                  <Chip key={value} label={label} onClick={() => setFilter(value)} {...chipLook(filter === value)} />
+                ))}
+              </Box>
             )}
+            {listed.reading ? (
+              <Chip size="small" label={`Reading your music · ${listed.read} of ${listed.found}`} sx={{ ml: "auto", bgcolor: "rgba(255, 255, 255, 0.08)" }} />
+            ) : null}
           </Box>
+        ) : null}
+        <Box sx={{ position: "relative", flex: "1 1 auto", minHeight: 0, display: "flex" }}>
+          <Box
+            ref={scrollRef}
+            sx={{ ...musicSx, ...scrollbarSx, flex: "1 1 auto", minWidth: 0, px: 0.5, mx: -0.5, overflowY: "auto", overflowX: "hidden", touchAction: "pan-y" }}
+          >
+            {body}
+          </Box>
+          {queueOpen && hasSongs ? <Queue player={player} queue={queue} onClose={() => setQueueOpen(false)} /> : null}
         </Box>
-      </Box>
-    </Module>
+        {!hasSongs ? null : onTv ? (
+          <Box sx={{ mt: 1, flex: "0 0 auto" }}>
+            <TvNowPlaying />
+          </Box>
+        ) : (
+          <PlayerBar
+            player={player}
+            queueOpen={queueOpen}
+            onQueue={() => setQueueOpen(!queueOpen)}
+            onExpand={() => setExpanded(true)}
+            onAlbum={openAlbumOf}
+            onArtist={(target) => openArtist(target.by)}
+          />
+        )}
+        {expanded && !onTv ? (
+          <NowPlaying
+            player={player}
+            onClose={() => setExpanded(false)}
+            onQueue={() => {
+              setExpanded(false);
+              setQueueOpen(true);
+            }}
+            onAlbum={openAlbumOf}
+            onArtist={(target) => openArtist(target.by)}
+          />
+        ) : null}
+      </Module>
+      <MusicMenu
+        menu={menu}
+        onClose={() => setMenu(null)}
+        playlists={kept.playlists}
+        liked={Boolean(menu?.song && liked.has(menu.song.path))}
+        tv={player.tv === "ready" || onTv}
+        queueable={!onTv}
+        on={menuDoes}
+      />
+      {dialog?.kind === "new" ? (
+        <PlaylistDialog
+          songs={dialog.songs}
+          onClose={() => setDialog(null)}
+          onDone={(made) => {
+            if (dialog.open) open({ kind: "playlist", key: made.id });
+            else notify(`${made.name} is ready.`);
+          }}
+        />
+      ) : null}
+      {dialog?.kind === "rename" ? <PlaylistDialog playlist={dialog.playlist} onClose={() => setDialog(null)} /> : null}
+      {dialog?.kind === "delete" ? <DeletePlaylistDialog playlist={dialog.playlist} onClose={() => setDialog(null)} /> : null}
+    </>
   );
 }

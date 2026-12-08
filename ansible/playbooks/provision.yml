@@ -12,14 +12,14 @@
 #    7. database      Postgres, for the video library
 #    8. downloads     qBittorrent
 #    9. server        the server's settings and systemd units
-#   10. tv            playing on a TV plugged into HDMI
+#   10. tv            playing on a TV plugged into HDMI, and the boot splash
 #   11. shell         a comfortable shell for whoever logs in
 #   12. deploy        build this checkout and install it
 #
 # Each part has its name as a tag. "config" is every part but deploy, which
-# is what "pnpm provision" runs, and "network" is link, firewall, and
-# access-point together. With no tag at all, the whole list runs: a new Pi
-# is set up and running the server in one go.
+# is what "pnpm provision" runs, "network" is link, firewall, and access-point
+# together, and "splash" is the boot splash alone. With no tag at all, the whole
+# list runs: a new Pi is set up and running the server in one go.
 #
 #   ansible-playbook playbooks/provision.yml --tags usb
 
@@ -42,7 +42,7 @@
     # The parts that need a package carry this step's tags too, so a part
     # applied by itself still finds what it needs.
     - name: Install the packages
-      tags: [config, packages, firewall, usb, database, downloads, tv, shell]
+      tags: [config, packages, firewall, usb, database, downloads, tv, splash, shell]
       ansible.builtin.import_role:
         name: packages
 
@@ -90,6 +90,12 @@
       ansible.builtin.import_role:
         name: livingroomcloud
         tasks_from: tv
+
+    - name: Set up the boot splash
+      tags: [config, tv, splash]
+      ansible.builtin.import_role:
+        name: livingroomcloud
+        tasks_from: splash
 
     - name: Set up the shell
       tags: [config, shell]

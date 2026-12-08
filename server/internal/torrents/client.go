@@ -2303,6 +2303,44 @@ func (c *Client) UnfinishedPaths(ctx context.Context) ([]string, error) {
 	return paths, nil
 }
 
+// IncompletePaths lists the files of unfinished downloads that are not all
+// there yet. A song is whole as soon as its own file is, whatever else the
+// torrent still has to fetch, so the music library takes each one then.
+func (c *Client) IncompletePaths(ctx context.Context) ([]string, error) {
+	if !c.Configured() {
+		return nil, nil
+	}
+	qb, err := c.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list, err := c.listTorrents(ctx, qb)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, t := range list {
+		if t.Hash == "" || finishedTorrent(t) {
+			continue
+		}
+		save := strings.TrimSpace(t.SavePath)
+		files, err := c.fileStates(ctx, qb, t.Hash)
+		if err != nil || len(files) == 0 {
+			// Without the list, nothing the torrent has counts as whole.
+			if path := strings.TrimSpace(t.ContentPath); path != "" {
+				paths = append(paths, filepath.Clean(path))
+			}
+			continue
+		}
+		for _, file := range files {
+			if file.Progress < 1 {
+				paths = append(paths, filepath.Clean(filepath.Join(save, filepath.FromSlash(file.Name))))
+			}
+		}
+	}
+	return paths, nil
+}
+
 func (c *Client) knownHashes(ctx context.Context, qb *qbit) (map[string]bool, error) {
 	list, err := c.listTorrents(ctx, qb)
 	if err != nil {

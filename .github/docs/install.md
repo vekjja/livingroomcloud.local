@@ -35,7 +35,7 @@ Each part has a tag, so it can be applied again on its own, for example
 | 7 | `database` | Postgres, for the video library. |
 | 8 | `downloads` | qBittorrent. |
 | 9 | `server` | The server's settings and systemd units. |
-| 10 | `tv` | Playing on a TV plugged into HDMI. See [TV](tv.md). |
+| 10 | `tv` | Playing on a TV plugged into HDMI, and the boot splash (`splash` for the splash alone). See [TV](tv.md). |
 | 11 | `shell` | zsh and dotfiles for the server's account and for root. |
 | 12 | `deploy` | Building this checkout and installing it. |
 

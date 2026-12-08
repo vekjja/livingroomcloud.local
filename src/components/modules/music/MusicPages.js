@@ -1,0 +1,326 @@
+// The pages of the music window: the shelves it opens with, and the page of
+// an album, an artist, a playlist or the liked songs.
+
+import React, { memo } from "react";
+import { Box, Button, IconButton, Tooltip, Typography } from "@mui/material";
+import AddRoundedIcon from "@mui/icons-material/AddRounded";
+import LibraryMusicOutlinedIcon from "@mui/icons-material/LibraryMusicOutlined";
+import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
+import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
+import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
+import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
+import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
+import { plural } from "../../../utils/format";
+import { coverUrl } from "../../../utils/musicLibrary";
+import { EmptyState, labelSx, pillSx, primaryPillSx, scrollbarSx } from "../../common/controls";
+import { dotted } from "../movie/libraryModel";
+import { BackButton } from "../movie/TitlePage";
+import { ItemArt, ItemCard, QuickTile, SongList, nameOf } from "./MusicCards";
+import { jumpBackIn, lastAdded, playTime, searchMusic } from "./musicModel";
+
+const NARROW = "@container (max-width: 459.95px)";
+
+// A search shows this many songs. More than that is a reason to type more.
+const MOST_FOUND = 200;
+
+const ALL_SONGS = { kind: "songs", key: "all", label: "All songs" };
+
+function Shelf({ title, action, onAction, children }) {
+  return (
+    <Box sx={{ mb: 3 }}>
+      <Box sx={{ display: "flex", alignItems: "center", minHeight: 28, mb: 1 }}>
+        <Typography sx={{ ...labelSx, fontSize: "0.75rem", flex: "1 1 auto" }}>{title}</Typography>
+        {action ? (
+          <Button size="small" onClick={onAction} sx={{ fontWeight: 600, color: "text.secondary", "&:hover": { color: "primary.main" } }}>
+            {action}
+          </Button>
+        ) : null}
+      </Box>
+      {children}
+    </Box>
+  );
+}
+
+function Cards({ items, row, onOpen, onPlay }) {
+  return (
+    <Box className={row ? "mu-row" : "mu-grid"} sx={row ? scrollbarSx : undefined}>
+      {items.map((item) => (
+        <ItemCard key={`${item.kind} ${item.key}`} item={item} onOpen={onOpen} onPlay={onPlay} />
+      ))}
+    </Box>
+  );
+}
+
+/**
+ * Shelves is what the window opens with, and what a search finds.
+ * @param {Object} props
+ * @param {Object} props.library - What readSongs made.
+ * @param {Object} props.kept - What readKept made.
+ * @param {"all"|"albums"|"artists"|"songs"|"playlists"} props.filter
+ * @param {string} props.query - What is searched for, in lower case.
+ * @param {(filter: string) => void} props.onFilter
+ * @param {(item: Object) => void} props.onOpen - Opens the page of an album, an artist or a playlist.
+ * @param {(item: Object) => void} props.onPlay - Plays it.
+ * @param {() => void} props.onNewPlaylist
+ * @param {Object} props.list - What every SongList is given.
+ */
+export const Shelves = memo(function Shelves({ library, kept, filter, query, onFilter, onOpen, onPlay, onNewPlaylist, list }) {
+  const cards = { onOpen, onPlay };
+  if (query) {
+    const found = searchMusic(library, kept, query);
+    const songs = found.songs.slice(0, MOST_FOUND);
+    if (!songs.length && !found.albums.length && !found.artists.length && !found.playlists.length) {
+      return <EmptyState icon={LibraryMusicOutlinedIcon} title="Nothing matches" detail={`No songs, albums, or artists match “${query}”.`} />;
+    }
+    return (
+      <>
+        {found.artists.length ? (
+          <Shelf title="Artists">
+            <Cards row items={found.artists} {...cards} />
+          </Shelf>
+        ) : null}
+        {found.albums.length ? (
+          <Shelf title="Albums">
+            <Cards row items={found.albums} {...cards} />
+          </Shelf>
+        ) : null}
+        {found.playlists.length ? (
+          <Shelf title="Playlists">
+            <Cards row items={found.playlists} {...cards} />
+          </Shelf>
+        ) : null}
+        {songs.length ? (
+          <Shelf title={found.songs.length > songs.length ? `Songs · the first ${songs.length} of ${found.songs.length}` : "Songs"}>
+            <SongList songs={songs} source={{ kind: "search", key: query, label: `“${query}”` }} {...list} />
+          </Shelf>
+        ) : null}
+      </>
+    );
+  }
+
+  const playlists = [kept.liked, ...kept.playlists];
+  if (filter === "albums") {
+    return library.albums.length ? (
+      <Cards items={library.albums} {...cards} />
+    ) : (
+      <EmptyState icon={LibraryMusicOutlinedIcon} title="No albums yet" detail="Songs that say which album they are from are gathered here." />
+    );
+  }
+  if (filter === "artists") return <Cards items={library.artists} {...cards} />;
+  if (filter === "songs") return <SongList songs={library.songs} source={ALL_SONGS} {...list} />;
+  if (filter === "playlists") {
+    return (
+      <Shelf title="Playlists" action="New playlist" onAction={onNewPlaylist}>
+        <Cards items={playlists} {...cards} />
+      </Shelf>
+    );
+  }
+
+  const quick = [...(kept.liked.songs.length ? [kept.liked] : []), ...jumpBackIn(library, kept.recent, 7)].slice(0, 8);
+  // A folder of loose songs has no albums to show, so it shows the songs.
+  const loose = library.albums.length === 0;
+  return (
+    <>
+      {quick.length > 1 ? (
+        <Box className="mu-quick" sx={{ mb: 3 }}>
+          {quick.map((item) => (
+            <QuickTile key={`${item.kind} ${item.key}`} item={item} {...cards} />
+          ))}
+        </Box>
+      ) : null}
+      {library.albums.length > 6 ? (
+        <Shelf title="Just added">
+          <Cards row items={lastAdded(library, 12)} {...cards} />
+        </Shelf>
+      ) : null}
+      {kept.playlists.length || kept.liked.songs.length ? (
+        <Shelf title="Playlists" action="New playlist" onAction={onNewPlaylist}>
+          <Cards row items={playlists} {...cards} />
+        </Shelf>
+      ) : null}
+      {library.artists.length > 1 ? (
+        <Shelf title="Artists" action={library.artists.length > 12 ? "Show all" : ""} onAction={() => onFilter("artists")}>
+          <Cards row items={library.artists.slice(0, 12)} {...cards} />
+        </Shelf>
+      ) : null}
+      {loose ? (
+        <Shelf title="Songs">
+          <SongList songs={library.songs} source={ALL_SONGS} {...list} />
+        </Shelf>
+      ) : (
+        <Shelf title="Albums">
+          <Cards items={library.albums} {...cards} />
+        </Shelf>
+      )}
+    </>
+  );
+});
+
+const KINDS = { album: "Album", artist: "Artist", playlist: "Playlist", liked: "Playlist" };
+
+function factsOf(item, onOpenArtist) {
+  const songs = plural(item.songs.length, "song");
+  if (item.kind === "artist") return dotted(item.genre, songs, item.albums.length ? plural(item.albums.length, "album") : "");
+  const rest = dotted(item.kind === "album" && item.year ? item.year : "", item.genre, songs, playTime(item.songs));
+  if (item.kind !== "album") return rest;
+  return (
+    <>
+      {item.by ? (
+        <Box
+          component="button"
+          type="button"
+          onClick={() => onOpenArtist(item.by)}
+          sx={{ p: 0, border: 0, background: "none", font: "inherit", fontWeight: 700, color: "#fff", cursor: "pointer", "&:hover": { textDecoration: "underline" } }}
+        >
+          {item.artist}
+        </Box>
+      ) : (
+        <b>{item.artist}</b>
+      )}
+      {` · ${rest}`}
+    </>
+  );
+}
+
+// The top of a page: the cover before a blurred copy of itself, what it
+// is, and the buttons. It looks like the top of a show's page.
+function Hero({ item, here, onPlay, onShuffle, onMenu, onOpenArtist }) {
+  const name = nameOf(item);
+  const art = coverUrl(item.kind === "playlist" ? item.covers[0] : item.cover);
+  const empty = !item.songs.length;
+  return (
+    <Box sx={{ position: "relative", overflow: "hidden", borderRadius: "12px", mb: 2 }}>
+      <Box
+        style={{ backgroundImage: art ? `url("${art}")` : "none" }}
+        sx={{
+          position: "absolute",
+          inset: -40,
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+          filter: "blur(28px) saturate(1.4)",
+          opacity: 0.7,
+          ...(art ? null : { background: (theme) => `linear-gradient(135deg, ${theme.palette.activity.paused}, ${theme.palette.primary.dark})`, opacity: 0.35 }),
+        }}
+      />
+      <Box
+        sx={{
+          position: "absolute",
+          inset: 0,
+          background: "linear-gradient(90deg, rgba(18,18,18,0.9) 0%, rgba(18,18,18,0.55) 55%, rgba(18,18,18,0.3) 100%)",
+        }}
+      />
+      <Box
+        sx={{
+          position: "relative",
+          display: "flex",
+          alignItems: "flex-end",
+          gap: 2.5,
+          p: 2.5,
+          "& .mu-art": { flex: "0 0 auto", width: 148, boxShadow: "0 8px 24px rgba(0, 0, 0, 0.5)" },
+          "& .hero-name": { fontSize: "1.75rem", fontWeight: 700, lineHeight: 1.15, overflowWrap: "anywhere" },
+          [NARROW]: { gap: 1.5, p: 1.5, "& .mu-art": { width: 96 }, "& .hero-name": { fontSize: "1.25rem" } },
+        }}
+      >
+        <ItemArt item={item} />
+        <Box sx={{ minWidth: 0, flex: "1 1 auto" }}>
+          <Typography sx={{ ...labelSx, color: "rgba(255, 255, 255, 0.75)" }}>{KINDS[item.kind]}</Typography>
+          <Typography component="h2" className="hero-name">
+            {name}
+          </Typography>
+          <Box sx={{ mt: 0.75, fontSize: "0.8125rem", color: "rgba(255, 255, 255, 0.75)" }}>{factsOf(item, onOpenArtist)}</Box>
+          <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mt: 1.75 }}>
+            <Button
+              variant="contained"
+              disabled={empty}
+              startIcon={here === "playing" ? <PauseRoundedIcon /> : <PlayArrowRoundedIcon />}
+              onClick={() => onPlay(item)}
+              sx={{ ...primaryPillSx, px: 2 }}
+            >
+              {here === "playing" ? "Pause" : "Play"}
+            </Button>
+            <Tooltip title="Play it shuffled">
+              <span>
+                <IconButton
+                  aria-label={`Play ${name} shuffled`}
+                  disabled={item.songs.length < 2}
+                  onClick={() => onShuffle(item)}
+                  sx={{ p: 0.75, border: "1px solid rgba(255,255,255,0.25)" }}
+                >
+                  <ShuffleRoundedIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+            {item.link ? (
+              <Button
+                variant="outlined"
+                href={item.link}
+                target="_blank"
+                rel="noopener noreferrer"
+                endIcon={<OpenInNewRoundedIcon />}
+                aria-label={`${name} on Apple Music`}
+                sx={{ ...pillSx, px: 1.75, color: "#fff", fontWeight: 600, borderColor: "rgba(255, 255, 255, 0.25)", "& .MuiButton-endIcon > svg": { fontSize: 15 } }}
+              >
+                Apple Music
+              </Button>
+            ) : null}
+            {item.kind === "liked" ? null : (
+              <Tooltip title="More">
+                <IconButton aria-label={`${name} actions`} onClick={(event) => onMenu(event, item)} sx={{ p: 0.75, border: "1px solid rgba(255,255,255,0.25)" }}>
+                  <MoreHorizRoundedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Box>
+        </Box>
+      </Box>
+    </Box>
+  );
+}
+
+const EMPTY = {
+  liked: ["No liked songs yet", "Press the heart on a song and it lands here."],
+  playlist: ["Nothing on this one yet", "Find a song, open its menu, and add it."],
+};
+
+/**
+ * Collection is the page of an album, an artist, a playlist or the liked
+ * songs.
+ * @param {Object} props
+ * @param {Object} props.item - What the page is of.
+ * @param {""|"playing"|"paused"} props.here - Whether it is what plays now.
+ * @param {string} props.backLabel
+ * @param {() => void} props.onBack
+ * @param {(item: Object) => void} props.onOpen
+ * @param {(name: string) => void} props.onOpenArtist
+ * @param {(item: Object) => void} props.onPlay - Plays it, or holds it when it plays.
+ * @param {(item: Object) => void} props.onShuffle
+ * @param {(event: Object, item: Object) => void} props.onMenu
+ * @param {() => void} props.onAddSongs - For an empty playlist: to where songs are found.
+ * @param {Object} props.list - What every SongList is given.
+ */
+export const Collection = memo(function Collection({ item, here, backLabel, onBack, onOpen, onOpenArtist, onPlay, onShuffle, onMenu, onAddSongs, list }) {
+  const source = { kind: item.kind, key: item.key, label: nameOf(item) };
+  return (
+    <>
+      <BackButton label={backLabel} onClick={onBack} />
+      <Hero item={item} here={here} onPlay={onPlay} onShuffle={onShuffle} onMenu={onMenu} onOpenArtist={onOpenArtist} />
+      {item.kind === "artist" && item.albums.length ? (
+        <Shelf title="Albums">
+          <Cards row items={item.albums} onOpen={onOpen} onPlay={onPlay} />
+        </Shelf>
+      ) : null}
+      {item.kind === "artist" ? <Typography sx={{ ...labelSx, fontSize: "0.75rem", mb: 1 }}>Songs</Typography> : null}
+      {item.songs.length ? (
+        <SongList songs={item.songs} source={source} numbered={item.kind === "album"} {...list} />
+      ) : (
+        <EmptyState icon={LibraryMusicOutlinedIcon} title={EMPTY[item.kind]?.[0] || "Nothing here"} detail={EMPTY[item.kind]?.[1]}>
+          {item.kind === "playlist" ? (
+            <Button variant="outlined" startIcon={<AddRoundedIcon />} onClick={onAddSongs} sx={{ mt: 2, borderRadius: 5 }}>
+              Find songs
+            </Button>
+          ) : null}
+        </EmptyState>
+      )}
+    </>
+  );
+});
