@@ -31,6 +31,11 @@ export function requestModuleClose(target) {
   ask(target, "close");
 }
 
+/** requestModuleReplace puts a player in the window of the other one, when that is in view and has nothing on. Nothing comes to the front. */
+export function requestModuleReplace(target) {
+  ask(target, "replace");
+}
+
 export function subscribeModuleToggle(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);

@@ -2,7 +2,7 @@
 // The desktop is the space under the toolbar. It does not scroll: a window
 // that hangs over its bottom edge is cut off there, as on a computer.
 
-import { appFor } from "../apps";
+import { PLAYERS, appFor } from "../apps";
 import { safeGetItem, safeSetItem } from "../../utils/storage";
 
 // The gap around each window. A window's box is the window and this gap.
@@ -133,12 +133,14 @@ function readJson(key) {
   }
 }
 
-/** loadWindows reads the windows that were open. A kind that is gone is left out. */
+/** loadWindows reads the windows that were open. A kind that is gone is left out, and there is one player. */
 export function loadWindows() {
   const saved = readJson(WINDOWS_KEY)?.modules;
   if (!Array.isArray(saved)) return [];
+  const players = saved.filter((module) => PLAYERS[module?.type]);
+  const player = players.find((module) => !module.minimized) || players[0];
   return saved
-    .filter((module) => appFor(module?.type, module?.info))
+    .filter((module) => appFor(module?.type, module?.info) && (!PLAYERS[module.type] || module === player))
     .map((module, index) => (typeof module.key === "number" ? module : { ...module, key: index }));
 }
 
@@ -146,7 +148,7 @@ export function saveWindows(modules) {
   safeSetItem(WINDOWS_KEY, JSON.stringify({ modules }));
 }
 
-const placeKey = (module) => (module.info ? `${module.type}:${module.info}` : module.type);
+const placeKey = (module) => (PLAYERS[module.type] ? "player" : module.info ? `${module.type}:${module.info}` : module.type);
 
 /** rememberPlace keeps where a window was, for when it is opened again. */
 export function rememberPlace({ x, y, size, width, height, ...module }) {

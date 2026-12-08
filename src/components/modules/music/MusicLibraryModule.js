@@ -23,7 +23,7 @@ import { AddSongsDialog, DeleteMusicDialog, DeletePlaylistDialog, EditMusicDialo
 import { Collection, Shelves } from "./MusicPages";
 import { useMusic, useMusicWindow } from "./MusicSession";
 import { musicPage } from "./musicPageRequest";
-import { placeMusic } from "./suggested";
+import { notInLibrary } from "./suggested";
 
 const FILTERS = [
   ["all", "All"],
@@ -180,11 +180,8 @@ export default function MusicLibraryModule({ module, deviceOnline }) {
 
   const shown = deviceOnline && !module.minimized;
   const canFetch = useCanFetch(shown && hasSongs);
-  const suggestions = useSuggestions(liveMusicSuggestions, shown && hasSongs);
-  const suggested = useMemo(() => {
-    const { here, away } = placeMusic(library, kept, suggestions, MOST_SUGGESTED);
-    return { here, away: canFetch ? away : [] };
-  }, [library, kept, suggestions, canFetch]);
+  const suggestions = useSuggestions(liveMusicSuggestions, shown && canFetch && hasSongs);
+  const suggested = useMemo(() => (canFetch ? notInLibrary(library, suggestions, MOST_SUGGESTED) : NO_SONGS), [library, suggestions, canFetch]);
 
   const onTv = player.tv === "music";
 
@@ -298,7 +295,7 @@ export default function MusicLibraryModule({ module, deviceOnline }) {
         <Box
           ref={tops.ref}
           onScroll={tops.onScroll}
-          sx={{ ...musicSx, ...scrollbarSx, flex: "1 1 auto", minHeight: 0, minWidth: 0, px: 0.5, mx: -0.5, overflowY: "auto", overflowX: "hidden", touchAction: "pan-y", overscrollBehavior: "contain" }}
+          sx={{ ...musicSx, ...scrollbarSx, flex: "1 1 auto", minHeight: 0, minWidth: 0, pl: 0.5, ml: -0.5, pr: 1.5, mr: -1.25, overflowY: "auto", overflowX: "hidden", touchAction: "pan-y", overscrollBehavior: "contain" }}
         >
           {body}
         </Box>

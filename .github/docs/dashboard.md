@@ -25,10 +25,10 @@ three buttons at its right end minimize it, maximize it, and close it. A
 double click on the title bar also maximizes it and puts it back. Windows
 stay where they were put, at the size they were given, in that browser.
 
-Videos and music each have a library and a player: **Video Library** and **Video
-Player**, **Music Library** and **Music Player**. Minimizing a player keeps it
-playing. Closing the video player stops it. Music carries on when its player is
-closed too.
+Videos and music each have a library, **Video Library** and **Music Library**, and
+share one **Player**, as one of them plays at a time. The player shows whichever is
+on, in the same window. Minimizing it keeps it playing. Closing it stops a video,
+and music carries on in the mini player.
 
 ### The mini player
 
@@ -53,9 +53,7 @@ One app fills the screen. The bar along the bottom has four apps, to start
 with **Videos**, **Music**, **Player**, and **Files**, and **More** for the
 rest. There are no windows to arrange.
 
-**Player** is one tab for videos, music, and what is on the TV, as one of them
-plays at a time. While another app is open, what plays is in a bar above the
-tabs. Pressing that opens the player over the app, and the arrow at its top, or
+While another app is open, what plays is in a bar above the tabs. Pressing that opens the player over the app, and the arrow at its top, or
 pulling the picture down, goes back to where you were.
 
 Pressing the tab of the app that is already showing takes it back to where it
@@ -76,8 +74,8 @@ video has ten seconds back and forward. Music has shuffle and repeat.
 The name of what plays leads to its page in the library.
 
 One of them plays at a time in a browser. Starting a video ends the music, and
-starting music ends the video, and its player goes away. The place in a video is
-saved, so it is under **Continue watching**. They share one volume, which the browser
+starting music ends the video. The place in a video is saved, so it is under
+**Continue watching**. They share one volume, which the browser
 remembers. An iPhone sets the volume with its side buttons only, so there the
 players can just mute.
 
@@ -125,8 +123,8 @@ device so it is asked once. An album or artist that was found has an
 [configuration](configuration.md) turns this off.
 
 What you play from the library is in the mini player, or on a phone in the bar
-above the tabs. Pressing the cover there opens **Music Player**, with the big
-cover, all the controls, and the queue. The system's own controls work too: the
+above the tabs. Pressing the cover there opens **Player**, with the big cover, all
+the controls, and the queue. The system's own controls work too: the
 lock screen, a headset's buttons, and a keyboard's media keys.
 
 - The heart on a song puts it in **Liked Songs**.

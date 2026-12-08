@@ -54,7 +54,7 @@ import {
 } from "../../../utils/videoLibrary";
 import { markWatched, peekResume, resumeAt, resumeIsFresh, saveWatchPosition } from "../../../utils/watchProgress";
 import { Art, librarySx } from "./LibraryCards";
-import { BigPlay, ConvertPanel, NothingPlaying, PlayerError, SkipFlash, TitleStrip, UpNext, Waiting, WatchNext, ownClicks } from "./PlayerScreens";
+import { BigPlay, ConvertPanel, PlayerError, SkipFlash, TitleStrip, UpNext, Waiting, WatchNext, ownClicks } from "./PlayerScreens";
 import { SuggestionRow, useSimilar } from "./SuggestionRows";
 import { directFailed, planDirect } from "./directPlay";
 import { leaveFullscreen, toggleFullscreen, useFullscreen } from "./fullscreen";
@@ -1020,10 +1020,11 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   }, [isPlaying, isPaused, onPlaybackChange]);
 
   // Music that starts ends the video, and a video that starts ends the music.
-  // The place is saved, so the video is among what can be continued.
+  // The place is saved, so the video is among what can be continued. A window
+  // that is in view stays, for the music.
   const end = useEvent(() => {
     letGo(true);
-    onClose(module.key);
+    if (module.minimized || desk.phone) onClose(module.key);
   });
   useEffect(() => (isPlaying ? soundPlayer("video", end) : undefined), [isPlaying, end]);
   const sounding = isPlaying && !isPaused;
@@ -1308,7 +1309,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     if (document.pictureInPictureElement === videoRef.current) document.exitPictureInPicture().catch(() => {});
   }, [module.minimized]);
   const mini = () => {
-    const about = { ...parts, openLabel: "Open the video player", onOpen: () => requestModuleOpen({ type: "moviePlayer" }) };
+    const about = { ...parts, openLabel: "Open the player", onOpen: () => requestModuleOpen({ type: "moviePlayer" }) };
     const art = (
       <Box sx={{ ...librarySx, flex: "0 0 auto", width: 72, "& .lib-art": { ...librarySx["& .lib-art"], height: 44, aspectRatio: "auto", borderRadius: "6px", boxShadow: "none" } }}>
         <Art src={stillArt(listed)} />
@@ -1355,7 +1356,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   const still = current && !playing && !opening && !buffering && !error && !upNext;
   const overlays = (
     <>
-      {!current && !opening ? desk.phone ? <NothingOn /> : <NothingPlaying /> : null}
+      {!current && !opening ? <NothingOn /> : null}
       {job && current ? (
         <ConvertPanel
           job={job}
@@ -1431,7 +1432,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
               // The question whether to convert a video takes more room.
               ...(strip ? { position: "sticky", top: 0, zIndex: 2, flex: "0 0 auto", ...(job ? { height: 300 } : { aspectRatio: "16 / 9" }) } : { flex: "1 1 0", minHeight: 0 }),
               containerType: "size",
-              bgcolor: stacked && (remote || !current) ? "transparent" : "black",
+              bgcolor: (stacked && remote) || (!current && !opening && !remote) ? "transparent" : "black",
               borderRadius: 1,
               overflow: "hidden",
               cursor: current && !controlsVisible ? "none" : "pointer",

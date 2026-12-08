@@ -17,8 +17,8 @@ import { dismissSuggestion, fetchSimilar, findToDownload, useCanFetch } from "..
 import { EmptyState, labelSx, pillSx, primaryPillSx, scrollbarSx } from "../../common/controls";
 import { dotted } from "../movie/libraryModel";
 import { BackButton } from "../movie/TitlePage";
-import { FoundCard, ItemArt, ItemCard, NewPlaylistCard, QuickTile, SongList, nameOf } from "./MusicCards";
-import { UNKNOWN, jumpBackIn, lastAdded, playTime, searchMusic } from "./musicModel";
+import { FoundCard, ItemArt, ItemCard, NewPlaylistCard, SongList, nameOf } from "./MusicCards";
+import { UNKNOWN, lastAdded, playTime, searchMusic } from "./musicModel";
 import { placeLike } from "./suggested";
 
 const NARROW = "@container (max-width: 459.95px)";
@@ -103,7 +103,7 @@ export function useLikeArtist(name, library) {
  * @param {(item: Object) => void} props.onPlay - Plays it.
  * @param {(event: Object, item: Object) => void} props.onMenu
  * @param {() => void} props.onNewPlaylist
- * @param {{here: Object[], away: Object[]}} props.suggested - From placeMusic.
+ * @param {Object[]} props.suggested - What is not on the device and goes with what was played.
  * @param {Object} props.list - What every SongList is given.
  */
 export const Shelves = memo(function Shelves({ library, kept, filter, query, onFilter, onOpen, onPlay, onMenu, onNewPlaylist, suggested, list }) {
@@ -159,27 +159,14 @@ export const Shelves = memo(function Shelves({ library, kept, filter, query, onF
     );
   }
 
-  const quick = [...(kept.liked.songs.length ? [kept.liked] : []), ...jumpBackIn(library, kept.recent, 7)].slice(0, 8);
   // A folder of loose songs has no albums to show, so it shows the songs.
   const loose = library.albums.length === 0;
   return (
     <>
-      {quick.length > 1 ? (
-        <Box className="mu-quick" sx={{ mb: 3 }}>
-          {quick.map((item) => (
-            <QuickTile key={`${item.kind} ${item.key}`} item={item} onOpen={onOpen} onPlay={onPlay} />
-          ))}
-        </Box>
-      ) : null}
-      {suggested.here.length ? (
+      {suggested.length ? (
         <Shelf title="You might like">
-          <Cards row loose items={suggested.here} {...cards} />
-        </Shelf>
-      ) : null}
-      {suggested.away.length ? (
-        <Shelf title="Not here yet">
           <Box className="mu-row loose" sx={scrollbarSx}>
-            {found(suggested.away, by, dismiss)}
+            {found(suggested, by, dismiss)}
           </Box>
         </Shelf>
       ) : null}

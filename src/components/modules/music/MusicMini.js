@@ -27,7 +27,7 @@ export default function MusicMini() {
 
 function Small({ player, phone }) {
   const { song } = player;
-  const about = { title: song.title, subtitle: song.artist, openLabel: "Open the music player", onOpen: () => requestModuleOpen({ type: "musicPlayer" }) };
+  const about = { title: song.title, subtitle: song.artist, openLabel: "Open the player", onOpen: () => requestModuleOpen({ type: "musicPlayer" }) };
   const art = (
     <Box sx={{ ...musicSx, flex: "0 0 auto", width: 44, "& .mu-art": { ...musicSx["& .mu-art"], borderRadius: "6px" } }}>
       <Cover cover={song.cover} info={song} small />

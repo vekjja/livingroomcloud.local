@@ -9,7 +9,7 @@ import { notify } from "../../../utils/notify";
 import { setVolume, soundPlayer, takeSound, toggleMute } from "../../../utils/sound";
 import { tvControl, tvPlay, useTvStatus } from "../../../utils/tv";
 import { useEvent } from "../../../utils/useEvent";
-import { requestModuleClose } from "../moduleFocus";
+import { requestModuleClose, requestModuleReplace } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
 import { musicSession } from "../movie/mediaSession";
 import { readKept, readSongs, shuffled, whatFollows } from "./musicModel";
@@ -145,7 +145,9 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
   });
   useEffect(() => (audio.playing ? soundPlayer("music", end) : undefined), [audio.playing, end]);
   useEffect(() => {
-    if (playing) takeSound("music");
+    if (!playing) return;
+    takeSound("music");
+    requestModuleReplace({ type: "musicPlayer" });
   }, [playing]);
 
   // A song counts as played once it has been on for a little while, so
@@ -193,6 +195,7 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
       await tvPlay({ kind: "music", index: 0, position: 0, shuffle: false, repeat, ...request });
       // It goes on there. What was held here is not in the way any more.
       audio.stop();
+      requestModuleReplace({ type: "musicPlayer" });
     } catch (err) {
       notify(err.message, { severity: "error", title: "TV" });
     } finally {
@@ -279,8 +282,6 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     source: queue.source,
     detail: [casting ? "Casting" : "", encodingLabel(audio.info)].filter(Boolean).join(" · "),
     toggle,
-    // Everything there is, in any order.
-    surprise: () => play(library.songs, -1, EVERYTHING, true),
     skip: queue.skip,
     previous: queue.previous,
     seek: audio.seek,
