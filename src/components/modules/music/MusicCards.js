@@ -47,7 +47,6 @@ const MORE = icon(
   "M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"
 );
 const ADD = icon("M18 13h-5v5c0 .55-.45 1-1 1s-1-.45-1-1v-5H6c-.55 0-1-.45-1-1s.45-1 1-1h5V6c0-.55.45-1 1-1s1 .45 1 1v5h5c.55 0 1 .45 1 1s-.45 1-1 1z");
-const CROSS = icon("M18.3 5.71a.9959.9959 0 0 0-1.41 0L12 10.59 7.11 5.7a.9959.9959 0 0 0-1.41 0c-.39.39-.39 1.02 0 1.41L10.59 12 5.7 16.89c-.39.39-.39 1.02 0 1.41.39.39 1.02.39 1.41 0L12 13.41l4.89 4.89c.39.39 1.02.39 1.41 0 .39-.39.39-1.02 0-1.41L13.41 12l4.89-4.89c.38-.38.38-1.02 0-1.4z");
 
 /** For the element that scrolls. What is in it fits itself to its width. */
 export const musicSx = {
@@ -345,9 +344,9 @@ export const ItemCard = memo(function ItemCard({ item, note, onOpen, onPlay, onM
 
 /**
  * An album or an artist that is suggested and not on the device. Pressing it
- * looks for it, and the cross takes it away for good.
+ * looks for it.
  */
-export const FoundCard = memo(function FoundCard({ item, note, onFind, onDismiss }) {
+export const FoundCard = memo(function FoundCard({ item, note, onFind }) {
   const { kind, title, artist, art } = item;
   const [failed, setFailed] = useState(false);
   const name = artist ? `${title} by ${artist}` : title;
@@ -367,11 +366,6 @@ export const FoundCard = memo(function FoundCard({ item, note, onFind, onDismiss
         <span className="mu-title">{title}</span>
         <span className="mu-note">{note || artist || "Not here yet"}</span>
       </button>
-      {onDismiss ? (
-        <button type="button" className="mu-menu" aria-label={`Don't suggest ${name}`} title="Not for me" onClick={() => onDismiss(item)}>
-          {CROSS}
-        </button>
-      ) : null}
     </div>
   );
 });

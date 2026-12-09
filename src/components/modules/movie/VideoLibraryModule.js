@@ -19,7 +19,6 @@ import { plural } from "../../../utils/format";
 import { useLive } from "../../../utils/live";
 import { notify } from "../../../utils/notify";
 import { useRequest } from "../../../utils/request";
-import { liveVideoSuggestions, useCanFetch, useSuggestions } from "../../../utils/suggestions";
 import { useTvStatus, useVideoOutput } from "../../../utils/tv";
 import { useEvent } from "../../../utils/useEvent";
 import { convertedPath, inLine, liveVideos, refreshVideoGroup } from "../../../utils/videoLibrary";
@@ -29,22 +28,16 @@ import { useSessionState } from "../moduleSession";
 import { usePageTops } from "../usePageTops";
 import { ContinueCard, EpisodeRow, GridSkeleton, PosterCard, librarySx } from "./LibraryCards";
 import ShowPage from "./ShowPage";
-import { SuggestionRow } from "./SuggestionRows";
 import { chipLook } from "./TitlePage";
 import { ConvertGroupDialog, DeleteVideoDialog, EditVideoDialog } from "./VideoDialogs";
 import VideoPage from "./VideoPage";
 import { continueWatching, dotted, groupLibrary, isEpisode, libraryTitle, pickAtRandom, searchLibrary, shortCode, startedFiles } from "./libraryModel";
 import { libraryPage } from "./libraryPageRequest";
-import { notInLibrary } from "./suggested";
 import { requestVideoPlay } from "./videoPlayRequest";
 
 const REFRESH_MS = 2000;
 const NO_FILES = [];
 const NO_PAGES = [];
-const MOST_SUGGESTED = 16;
-
-// Which suggestions go with a filter. A season is of a show.
-const ofKind = (filter) => (item) => filter === "all" || (item.kind === "movie") === (filter === "movies");
 
 const FILTERS = [
   ["all", "All"],
@@ -202,11 +195,6 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
       }),
     [setPages, setSearch, tops]
   );
-
-  // What is suggested and can be got. What is here is on the shelves anyway.
-  const canFetch = useCanFetch(shown);
-  const suggestions = useSuggestions(liveVideoSuggestions, shown && canFetch && Boolean(files?.length));
-  const suggested = useMemo(() => notInLibrary(library, suggestions.filter(ofKind(filter)), MOST_SUGGESTED), [library, suggestions, filter]);
 
   // The cards are only drawn again when they change, so each kind is given
   // one handler that stays.
@@ -369,7 +357,6 @@ export default function VideoLibraryModule({ module, onPlay, deviceOnline }) {
             </Box>
           </Box>
         ) : null}
-        {query || !canFetch ? null : <SuggestionRow title="You might like" away={suggested} dismissable onOpen={open} onPlay={play} />}
         {shelf.items.length ? (
           <>
             <Typography sx={shelfSx}>

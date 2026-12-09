@@ -12,7 +12,6 @@ import { plural } from "../../../utils/format";
 import { addToPlaylist, arrangePlaylist, removeFromPlaylist } from "../../../utils/musicLibrary";
 import { notify } from "../../../utils/notify";
 import { useRequest } from "../../../utils/request";
-import { liveMusicSuggestions, useCanFetch, useSuggestions } from "../../../utils/suggestions";
 import { useEvent } from "../../../utils/useEvent";
 import { onModuleHome } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
@@ -23,7 +22,6 @@ import { AddSongsDialog, DeleteMusicDialog, DeletePlaylistDialog, EditMusicDialo
 import { Collection, Shelves } from "./MusicPages";
 import { useMusic, useMusicWindow } from "./MusicSession";
 import { musicPage } from "./musicPageRequest";
-import { notInLibrary } from "./suggested";
 
 const FILTERS = [
   ["all", "All"],
@@ -35,7 +33,6 @@ const FILTERS = [
 
 const NO_PAGES = [];
 const NO_SONGS = [];
-const MOST_SUGGESTED = 16;
 
 // What the button beside the search plays, by what is being looked at.
 const AT_RANDOM = { all: "Shuffle all your music", songs: "Shuffle all your music", albums: "Play an album at random", artists: "Play an artist at random", playlists: "Play a playlist at random" };
@@ -178,11 +175,6 @@ export default function MusicLibraryModule({ module, deviceOnline }) {
     else play(library.songs, -1, { kind: "songs", key: "all", label: "All songs" }, true);
   };
 
-  const shown = deviceOnline && !module.minimized;
-  const canFetch = useCanFetch(shown && hasSongs);
-  const suggestions = useSuggestions(liveMusicSuggestions, shown && canFetch && hasSongs);
-  const suggested = useMemo(() => (canFetch ? notInLibrary(library, suggestions, MOST_SUGGESTED) : NO_SONGS), [library, suggestions, canFetch]);
-
   const onTv = player.tv === "music";
 
   const query = search.trim().toLowerCase();
@@ -236,7 +228,6 @@ export default function MusicLibraryModule({ module, deviceOnline }) {
         onPlay={playItem}
         onMenu={openItemMenu}
         onNewPlaylist={newPlaylist}
-        suggested={suggested}
         list={list}
       />
     );

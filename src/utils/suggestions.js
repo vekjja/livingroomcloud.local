@@ -1,45 +1,16 @@
-// What to watch and to play next. The device finds it from what was watched
-// and played. The dashboard knows what is on the device, and sorts them into
-// what can be started now and what would have to be fetched first.
+// What is like a film, a show or an artist. The device finds it. The dashboard
+// knows what is on the device, and sorts it into what can be started now and
+// what would have to be fetched first.
 
 import { useState } from "react";
 import { requestModuleOpen } from "../components/modules/moduleFocus";
 import { useCanDownload } from "./access";
 import { apiJson } from "./api";
 import { useLive } from "./live";
-import { polled } from "./polled";
 import { createRequest } from "./request";
 import { liveTorrents } from "./torrents";
 
-/** The suggestions: { items, asking }. Each is { key, kind, title, artist, year, season, about, art, link, because }. */
-export const liveVideoSuggestions = polled("/api/suggestions/videos", "the suggestions");
-export const liveMusicSuggestions = polled("/api/suggestions/music", "the suggestions");
-
 const NONE = [];
-
-/**
- * useSuggestions keeps a list of them. The device takes a while to find them
- * the first time, and is asked again until it has. After that they change
- * with what is watched, which is not worth asking for often.
- */
-export function useSuggestions(live, enabled) {
-  const [state, setState] = useState({ items: NONE, asking: true });
-  useLive(live, {
-    every: state.asking ? 8000 : 5 * 60 * 1000,
-    enabled,
-    onData: (next) => setState({ items: next.items || NONE, asking: Boolean(next.asking) }),
-    // They are an extra. Without them the library is as it was.
-    onError: (err) => console.warn("✨ Error loading suggestions:", err.message),
-  });
-  return state.items;
-}
-
-/** dismissSuggestion takes one away for good. */
-export async function dismissSuggestion(item) {
-  await apiJson("/api/suggestions/dismiss", { json: { key: item.key }, fallback: "Could not take that away" });
-  const live = item.kind === "artist" || item.kind === "album" ? liveMusicSuggestions : liveVideoSuggestions;
-  live.refresh().catch(() => {});
-}
 
 // What is like one thing does not change while the page is open.
 const similar = new Map();

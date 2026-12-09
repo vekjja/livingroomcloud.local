@@ -353,10 +353,10 @@ export const PosterCard = memo(function PosterCard({ item, note, onOpen, onPlay,
 
 /**
  * A film, a show or a season that is suggested and not on the device.
- * Pressing it looks for it, and the cross takes it away for good.
+ * Pressing it looks for it.
  */
-export const FoundCard = memo(function FoundCard({ item, onFind, onDismiss }) {
-  const { title, year, season, because, about } = item;
+export const FoundCard = memo(function FoundCard({ item, onFind }) {
+  const { title, year, season, about } = item;
   const name = season ? `${title}, season ${season}` : title;
   return (
     <div className="lib-card lib-away">
@@ -365,13 +365,8 @@ export const FoundCard = memo(function FoundCard({ item, onFind, onDismiss }) {
           <span className="lib-get">{DOWNLOAD}</span>
         </Art>
         <span className="lib-title">{title}</span>
-        <span className="lib-note">{season ? `Season ${season} is out` : because && onDismiss ? `Because you watched ${because}` : year || "Not here yet"}</span>
+        <span className="lib-note">{season ? `Season ${season} is out` : year || "Not here yet"}</span>
       </button>
-      {onDismiss ? (
-        <button type="button" className="lib-menu" aria-label={`Don't suggest ${name}`} title="Not for me" onClick={() => onDismiss(item)}>
-          <CloseIcon />
-        </button>
-      ) : null}
     </div>
   );
 });

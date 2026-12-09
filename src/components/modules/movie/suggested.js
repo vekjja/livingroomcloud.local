@@ -19,12 +19,6 @@ function findIn(library) {
   };
 }
 
-/** notInLibrary is the suggestions that are not on the device. */
-export function notInLibrary(library, suggestions, most) {
-  const find = findIn(library);
-  return suggestions.filter((suggestion) => !find(suggestion)).slice(0, most);
-}
-
 /**
  * placeSimilar sorts what is like one thing into `here`, [{ item, because }] of
  * what is in the library, and `away`, what is not.
