@@ -35,5 +35,8 @@ export default defineConfig({
     sourcemap: true,
     // The oldest browsers that the components still work in.
     target: ["chrome109", "edge121", "firefox115", "safari15.4"],
+    // Three.js, for the logo behind the windows, is one file of about 580 kB,
+    // which only a computer loads. The rest stays well under this.
+    chunkSizeWarningLimit: 600,
   },
 });
