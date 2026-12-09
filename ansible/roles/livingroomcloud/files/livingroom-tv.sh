@@ -21,6 +21,12 @@ chosen=/var/lib/livingroom-tv/mode
 # read keys either. The unit sets the keyboard back when this stops.
 kbd_mode -f -s -C "$console" 2>/dev/null || echo "livingroom-tv: could not turn the keyboard off" >&2
 
+# What the kernel hands on in this mode is each key's number, and the console
+# reads some of those as Ctrl keys: Enter's is Ctrl+\, which kills mpv, 2's is
+# Ctrl+C, and ['s is Ctrl+Z, which would freeze it. So the console takes them
+# as plain bytes nobody reads, and does not print them on the screen either.
+stty -F "$console" -isig -icanon -iexten -echo -ixon 2>/dev/null || echo "livingroom-tv: could not quiet the console" >&2
+
 # Wait for a screen. mpv gives up when it starts with none plugged in, and a
 # device that never gets one should only wait here.
 screen=""
