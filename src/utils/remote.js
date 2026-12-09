@@ -5,7 +5,9 @@ import { apiJson } from "./api";
 
 export const fetchRemote = (options) => apiJson("/api/remote", options);
 
-export const setRemoteEnabled = (enabled) => apiJson("/api/remote", { json: { enabled } });
+// Turning it on first checks the name with livingroom.cloud, which can take a
+// moment.
+export const setRemoteEnabled = (enabled) => apiJson("/api/remote", { json: { enabled }, timeoutMs: 25000 });
 
 // Asks for a code to type in at livingroom.cloud. It links the device to
 // the account of whoever enters it.

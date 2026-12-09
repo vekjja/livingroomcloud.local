@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -59,8 +60,11 @@ type Options struct {
 	File string
 	// Relay is the relay's address. Empty is DefaultRelay.
 	Relay string
-	// Name is what the device calls itself, shown in the owner's device list.
-	Name func() string
+	// Name is what the device calls itself, shown in the owner's device list,
+	// and Label the network name made from it, which its address under the
+	// relay is.
+	Name  func() string
+	Label func() string
 	// Version is this server's release.
 	Version string
 	// OnRelease is told when the relay says a release was just published,
@@ -94,6 +98,7 @@ type Client struct {
 	file    string
 	relay   *url.URL
 	name    func() string
+	label   func() string
 	version string
 	http    *http.Client
 	// onRelease is told about a release the relay announces.
@@ -109,9 +114,6 @@ type Client struct {
 	wake chan struct{}
 	// hangUp ends the connection that is open now.
 	hangUp context.CancelFunc
-	// again is set when that connection was ended to be made again at once,
-	// as it is after a rename.
-	again bool
 }
 
 type linkInfo struct {
@@ -135,14 +137,18 @@ func New(opts Options) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("remote access settings %s: %w", opts.File, err)
 	}
-	name := opts.Name
+	name, label := opts.Name, opts.Label
 	if name == nil {
 		name = func() string { return "" }
+	}
+	if label == nil {
+		label = func() string { return "" }
 	}
 	c := &Client{
 		file:      opts.File,
 		relay:     relay,
 		name:      name,
+		label:     label,
 		version:   opts.Version,
 		http:      &http.Client{Timeout: 20 * time.Second},
 		onRelease: opts.OnRelease,
@@ -198,38 +204,44 @@ func (c *Client) SetEnabled(on bool) error {
 	return nil
 }
 
-// renameWait is how long a rename waits before the device connects again. The
-// answer to whoever renamed it gets out first: they may be using the
-// connection that ends.
-var renameWait = 2 * time.Second
+// ErrNameTaken is the relay saying that another device already goes by the
+// network name.
+var ErrNameTaken = errors.New("another device already goes by that name")
 
-// Renamed tells the relay the device's new name. The relay hears the name when
-// the device connects, so a device that is online connects again. Whoever has
-// it open from afar loses it for a moment, and the dashboard comes back on its
-// own.
-func (c *Client) Renamed() {
-	time.AfterFunc(renameWait, func() {
-		c.mu.Lock()
-		hangUp := c.hangUp
-		online := c.state == StateOnline && hangUp != nil
-		c.again = online
-		c.mu.Unlock()
-		if online {
-			slog.Info("🌍 connecting to the relay again, with the new name")
-			hangUp()
-		}
-	})
+// CheckName asks the relay whether the device may go by a network name, before
+// remote access is turned on. A device that is in an account takes the name
+// then, and its address under livingroom.cloud changes with it. A relay from
+// before there were names lets any name through.
+func (c *Client) CheckName(ctx context.Context, label, name string) error {
+	header, err := c.proof(ctx)
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]string{"label": label, "name": name})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.relay.String()+"/v1/device/name", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header = header
+	req.Header.Set("Content-Type", "application/json")
+	res, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	switch {
+	case res.StatusCode == http.StatusConflict:
+		return ErrNameTaken
+	case res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusMethodNotAllowed:
+		return nil
+	case res.StatusCode < 200 || res.StatusCode > 299:
+		return fmt.Errorf("the relay answered %s", res.Status)
+	}
+	return nil
 }
 
-// takeAgain reports whether the connection that ended was ended to be made
-// again, and forgets it.
-func (c *Client) takeAgain() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	again := c.again
-	c.again = false
-	return again
-}
+// Enabled reports whether remote access is switched on.
+func (c *Client) Enabled() bool { return c.enabled() }
 
 func (c *Client) enabled() bool {
 	c.mu.Lock()
@@ -421,10 +433,6 @@ func (c *Client) Run(ctx context.Context, handler http.Handler) {
 		if !c.enabled() {
 			continue
 		}
-		if c.takeAgain() {
-			wait = firstRetry
-			continue
-		}
 		if time.Since(started) > settled {
 			wait = firstRetry
 		}
@@ -471,6 +479,7 @@ func (c *Client) serve(parent context.Context, handler http.Handler) error {
 		return err
 	}
 	header.Set("X-Device-Name", c.name())
+	header.Set("X-Device-Label", c.label())
 	ws, res, err := websocket.Dial(dialCtx, c.tunnelURL(), &websocket.DialOptions{
 		HTTPHeader:   header,
 		Subprotocols: []string{tunnelProtocol},

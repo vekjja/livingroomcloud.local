@@ -69,9 +69,23 @@ their own order.
 The device's name is in the header, with the logo after it, and at the top of
 **Settings** and **System**. A new device is called Living Room. An admin
 renames it by pressing the name at the top of **Settings**: Enter or tapping
-somewhere else keeps the new one, and Escape puts the old one back.
-livingroom.cloud shows the same name. The device connects to it again to say
-so, and whoever has it open from afar loses the page for a moment.
+somewhere else keeps the new one, and Escape puts the old one back. A name can
+be anything up to 40 letters, such as "Someone's New Cloud".
+
+The name makes the device's network name, `someones-new-cloud`. That is the
+machine's host name, and its address at home: `http://someones-new-cloud.local`.
+**Renaming changes the address at home.** The old one stops working, so
+bookmarks to it and anything that reaches the machine by it, such as SSH or
+`pnpm deploy`, need the new one. While a new name is typed, the line under it
+says what the address becomes. A page that was opened at the old address
+offers to open the new one, where you sign in again.
+
+The name only changes while remote access is off. Turning remote access on
+checks the network name with livingroom.cloud, where no two devices go by one,
+and the device's address there is that name:
+`https://someones-new-cloud.device.livingroom.cloud`. A name another device
+has already is refused, and remote access stays off until the device has a
+name of its own.
 
 ## Notifications
 

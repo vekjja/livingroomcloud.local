@@ -68,6 +68,33 @@
       ExecStart=/usr/local/sbin/livingroom-system-update
       TimeoutStartSec=2h
 
+# Renaming the device in the dashboard starts this unit with the network name
+# made from the new name after the "@", such as kevins-den. It sets the host
+# name, which the machine also answers to at home as kevins-den.local.
+- name: Install the helper that names the machine
+  become: true
+  ansible.builtin.copy:
+    src: livingroom-hostname.sh
+    dest: /usr/local/sbin/livingroom-hostname
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the unit that names the machine
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/livingroom-hostname@.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Name the Living Room Cloud machine %i
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/livingroom-hostname %i
+
 # "Restart" in the dashboard starts this unit. The short wait lets the
 # server answer the dashboard before the machine goes down.
 - name: Install the restart unit
@@ -105,10 +132,12 @@
       ExecStart=/usr/bin/systemctl --no-block poweroff
 
 # The server runs without root. This lets its account start those three
-# units and the one for a system upgrade, and nothing else, so "Update" in the
-# dashboard can run apt, and "Restart" and "Shut down" can reboot the machine
-# and power it off. The only thing the server gets to say about an upgrade is
-# which release it is to, as the part of the unit's name after the "@".
+# units, the one for a system upgrade and the one that names the machine, and
+# nothing else, so "Update" in the dashboard can run apt, "Restart" and "Shut
+# down" can reboot the machine and power it off, and a new name reaches the
+# network. The only thing the server gets to say about an upgrade is which
+# release it is to, and about a name the network name, as the part of the
+# unit's name after the "@".
 - name: Allow the app to start an update, an upgrade, a restart, or a shutdown
   become: true
   ansible.builtin.copy:
@@ -120,9 +149,10 @@
       polkit.addRule(function(action, subject) {
           var units = ["livingroom-system-update.service", "livingroom-reboot.service", "livingroom-poweroff.service"];
           var upgrade = /^livingroom-upgrade@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?\.service$/;
+          var hostname = /^livingroom-hostname@[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.service$/;
           var unit = action.lookup("unit");
           if (action.id == "org.freedesktop.systemd1.manage-units" &&
-              (units.indexOf(unit) >= 0 || upgrade.test(unit)) &&
+              (units.indexOf(unit) >= 0 || upgrade.test(unit) || hostname.test(unit)) &&
               action.lookup("verb") == "start" &&
               subject.user == "{{ device_account }}") {
               return polkit.Result.YES;
