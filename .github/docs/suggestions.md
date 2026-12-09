@@ -13,10 +13,10 @@ it for what you have the right to download.
 When the last episode on the device was watched and there is another season,
 that season comes first.
 
-The page of a film or a show has **More like this**, and the page of an artist
-has **Similar artists** and the albums that are missing. The player has them as
-well: under the controls on a phone, over the picture when a film has ended,
-and at the end of the queue for music.
+The page of a film or a show has **More like this**. The page of an artist or an
+album has **Similar artists** and more albums by the same artist. The player has
+them as well: under the controls on a phone, over the picture when a film has
+ended, and at the end of the queue for music.
 
 ## Where they come from
 

@@ -69,14 +69,21 @@ const found = (items, note, onDismiss) =>
 
 const by = ({ artist, because }) => (because && because !== artist ? `${artist} · like ${because}` : artist);
 
+// What was found, by the name of the artist. A page that is gone back to has
+// its rows at once. It is as long as it was then, and opens where it was left.
+const likeArtist = new Map();
+
 /** useLikeArtist answers with who is like an artist: { here, away }, of what can be got. An empty name is nobody. */
 export function useLikeArtist(name, library) {
-  const [found, setFound] = useState({ name: "", items: [] });
+  const [, setFound] = useState(null);
   useEffect(() => {
     if (!name || name === UNKNOWN) return undefined;
     let current = true;
     fetchSimilar({ kind: "artist", title: name }).then(
-      (items) => current && setFound({ name, items }),
+      (items) => {
+        likeArtist.set(name, items);
+        if (current) setFound(items);
+      },
       (err) => console.warn("✨ Could not look for similar artists:", err.message)
     );
     return () => {
@@ -84,7 +91,7 @@ export function useLikeArtist(name, library) {
     };
   }, [name]);
   const canFetch = useCanFetch(Boolean(name));
-  const items = found.name === name ? found.items : null;
+  const items = likeArtist.get(name);
   return useMemo(() => {
     const { here, away } = placeLike(library, items || [], MOST_SIMILAR);
     return { here, away: canFetch ? away : [] };
@@ -332,30 +339,35 @@ const EMPTY = {
   playlist: ["Nothing on this one yet", "Press Add songs and pick a few."],
 };
 
-// Who else to listen to, on the page of an artist.
-function SimilarArtists({ name, library, ...cards }) {
+// The other albums on the device by the artist of one. A collection that the
+// artist is only on is not by them.
+const othersBy = (album, library) => library.byArtist.get(album.by.toLowerCase())?.albums.filter((other) => other !== album && other.by.toLowerCase() === album.by.toLowerCase()) || [];
+
+// Who else to listen to, on the page of an artist or an album, and what else
+// there is by the artist. `own` is what of that is on the device and is not
+// on the page already.
+function SimilarArtists({ name, own, library, ...cards }) {
   const { here, away } = useLikeArtist(name, library);
   const artists = away.filter((item) => item.kind === "artist").slice(0, Math.max(4, MOST_SIMILAR - here.length));
   const albums = away.filter((item) => item.kind === "album");
+  if (!here.length && !artists.length && !own.length && !albums.length) return null;
   return (
-    <>
+    <Box sx={{ mt: 3 }}>
       {here.length || artists.length ? (
-        <Box sx={{ mt: 3 }}>
-          <Shelf title="Similar artists">
-            <Cards row loose items={here} {...cards}>
-              {found(artists, () => "Not here yet")}
-            </Cards>
-          </Shelf>
-        </Box>
-      ) : null}
-      {albums.length ? (
-        <Shelf title={`More by ${name}`}>
-          <Box className="mu-row" sx={scrollbarSx}>
-            {found(albums, (item) => item.year || "Not here yet")}
-          </Box>
+        <Shelf title="Similar artists">
+          <Cards row loose items={here} {...cards}>
+            {found(artists, () => "Not here yet")}
+          </Cards>
         </Shelf>
       ) : null}
-    </>
+      {own.length || albums.length ? (
+        <Shelf title={`More by ${name}`}>
+          <Cards row loose items={own} {...cards}>
+            {found(albums, (item) => item.year || "Not here yet")}
+          </Cards>
+        </Shelf>
+      ) : null}
+    </Box>
   );
 }
 
@@ -379,6 +391,8 @@ function SimilarArtists({ name, library, ...cards }) {
  */
 export const Collection = memo(function Collection({ item, here, backLabel, onBack, onOpen, onOpenArtist, onPlay, onShuffle, onMenu, onAddSongs, onArrange, library, list }) {
   const source = { kind: item.kind, key: item.key, label: nameOf(item) };
+  // A playlist, and an album by several artists, are not by anyone.
+  const artist = item.kind === "artist" ? item.name : item.by;
   return (
     <>
       <BackButton label={backLabel} onClick={onBack} />
@@ -400,7 +414,9 @@ export const Collection = memo(function Collection({ item, here, backLabel, onBa
       ) : (
         <EmptyState icon={LibraryMusicOutlinedIcon} title={EMPTY[item.kind]?.[0] || "Nothing here"} detail={EMPTY[item.kind]?.[1]} />
       )}
-      {item.kind === "artist" ? <SimilarArtists name={item.name} library={library} onOpen={onOpen} onPlay={onPlay} onMenu={onMenu} /> : null}
+      {artist && artist !== UNKNOWN ? (
+        <SimilarArtists name={artist} own={item.kind === "album" ? othersBy(item, library) : []} library={library} onOpen={onOpen} onPlay={onPlay} onMenu={onMenu} />
+      ) : null}
     </>
   );
 });
