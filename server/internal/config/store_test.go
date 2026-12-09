@@ -108,6 +108,31 @@ func TestSignInWithoutAPasswordIsTurnedOffOnLoad(t *testing.T) {
 	}
 }
 
+func TestTheOldDefaultNameLosesItsCloud(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"deviceName": "Living Room Cloud"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path, "/Music", "/Videos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Text("deviceName"); got != "Living Room" {
+		t.Fatalf("deviceName = %q", got)
+	}
+	// A name that was given by hand stays as it is.
+	if err := s.Merge(map[string]any{"deviceName": "Cloud Nine"}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(path, "/Music", "/Videos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Text("deviceName"); got != "Cloud Nine" {
+		t.Fatalf("deviceName = %q", got)
+	}
+}
+
 func TestBrowserOnlyKeysAreNotStored(t *testing.T) {
 	s, _ := openStore(t)
 	if err := s.Merge(map[string]any{"modules": []any{"x"}, "apiURL": "http://x", "deviceName": "Den"}); err != nil {

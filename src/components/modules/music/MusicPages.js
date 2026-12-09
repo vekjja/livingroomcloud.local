@@ -12,8 +12,7 @@ import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import { plural } from "../../../utils/format";
 import { coverUrl } from "../../../utils/musicLibrary";
-import { notify } from "../../../utils/notify";
-import { dismissSuggestion, fetchSimilar, findToDownload, useCanFetch } from "../../../utils/suggestions";
+import { fetchSimilar, findToDownload, useCanFetch } from "../../../utils/suggestions";
 import { EmptyState, labelSx, pillSx, primaryPillSx, scrollbarSx } from "../../common/controls";
 import { dotted } from "../movie/libraryModel";
 import { BackButton } from "../movie/TitlePage";
@@ -28,7 +27,6 @@ const MOST_ARRANGED = 400;
 
 const MOST_SIMILAR = 12;
 
-const dismiss = (item) => dismissSuggestion(item).catch((err) => notify(err.message, { severity: "error" }));
 
 // A search shows this many songs. More than that is a reason to type more.
 const MOST_FOUND = 200;
@@ -64,10 +62,7 @@ function Cards({ items, row, loose, first, children, ...card }) {
 }
 
 // What is suggested and is not on the device.
-const found = (items, note, onDismiss) =>
-  items.map((item) => <FoundCard key={item.key} item={item} note={note(item)} onFind={findToDownload} onDismiss={onDismiss} />);
-
-const by = ({ artist, because }) => (because && because !== artist ? `${artist} · like ${because}` : artist);
+const found = (items, note) => items.map((item) => <FoundCard key={item.key} item={item} note={note(item)} onFind={findToDownload} />);
 
 // What was found, by the name of the artist. A page that is gone back to has
 // its rows at once. It is as long as it was then, and opens where it was left.
@@ -110,10 +105,9 @@ export function useLikeArtist(name, library) {
  * @param {(item: Object) => void} props.onPlay - Plays it.
  * @param {(event: Object, item: Object) => void} props.onMenu
  * @param {() => void} props.onNewPlaylist
- * @param {Object[]} props.suggested - What is not on the device and goes with what was played.
  * @param {Object} props.list - What every SongList is given.
  */
-export const Shelves = memo(function Shelves({ library, kept, filter, query, onFilter, onOpen, onPlay, onMenu, onNewPlaylist, suggested, list }) {
+export const Shelves = memo(function Shelves({ library, kept, filter, query, onFilter, onOpen, onPlay, onMenu, onNewPlaylist, list }) {
   const cards = { onOpen, onPlay, onMenu };
   if (query) {
     const found = searchMusic(library, kept, query);
@@ -170,13 +164,6 @@ export const Shelves = memo(function Shelves({ library, kept, filter, query, onF
   const loose = library.albums.length === 0;
   return (
     <>
-      {suggested.length ? (
-        <Shelf title="You might like">
-          <Box className="mu-row loose" sx={scrollbarSx}>
-            {found(suggested, by, dismiss)}
-          </Box>
-        </Shelf>
-      ) : null}
       {library.albums.length > 6 ? (
         <Shelf title="Just added">
           <Cards row items={lastAdded(library, 12)} {...cards} />

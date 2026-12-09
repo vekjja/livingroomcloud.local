@@ -64,6 +64,22 @@ cleared.
 them: the top row of the grid is the tab bar. A phone and a computer each keep
 their own order.
 
+## The name of the device
+
+The device's name is in the header, with the logo after it, and at the top of
+**Settings** and **System**. A new device is called Living Room. An admin
+renames it by pressing the name at the top of **Settings**: Enter or tapping
+somewhere else keeps the new one, and Escape puts the old one back.
+livingroom.cloud shows the same name. The device connects to it again to say
+so, and whoever has it open from afar loses the page for a moment.
+
+## Notifications
+
+Messages about what just happened come down from the top, under the bar of
+apps on a computer and under the header on a phone, and slide back up after a
+few seconds. The newest is on top. Holding the pointer over one keeps it there.
+On a phone, a swipe up or to the side sends it away.
+
 ## The players
 
 Videos, music, and [the TV](tv.md) have the same controls in the same places:

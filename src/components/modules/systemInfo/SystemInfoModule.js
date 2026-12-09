@@ -6,8 +6,8 @@ import SpeedIcon from "@mui/icons-material/Speed";
 import StorageIcon from "@mui/icons-material/Storage";
 import Module from "../Module";
 import { MUTED } from "../../../theme/colors";
-import { bannerTitle, bytesToHumanReadable, formatUptime } from "../../../utils/format";
-import Logo from "../../common/Logo";
+import { bytesToHumanReadable, formatUptime } from "../../../utils/format";
+import DeviceName, { DEFAULT_NAME } from "../../common/DeviceName";
 import { scrollbarSx } from "../../common/controls";
 
 function shareOf(used, total) {
@@ -255,7 +255,7 @@ function SystemBody({ deviceInfo, deviceName }) {
   const total = Number(deviceInfo.memory_total) || 0;
   const used = Number(deviceInfo.memory_used) || 0;
   const disks = Array.isArray(deviceInfo.disks) ? deviceInfo.disks : [];
-  const name = bannerTitle(deviceName || deviceInfo.hostname || "Living Room Cloud");
+  const name = deviceName || DEFAULT_NAME;
   const uptime = formatUptime(deviceInfo.uptime);
   const busyCores = cores ? ((cpu / 100) * cores).toFixed(1) : "";
   const load = Number.isFinite(Number(deviceInfo.load1)) && deviceInfo.load1 != null ? Number(deviceInfo.load1).toFixed(2) : "";
@@ -263,10 +263,7 @@ function SystemBody({ deviceInfo, deviceName }) {
   return (
     <>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0, flexWrap: "wrap", flex: "0 0 auto" }}>
-        <Typography sx={{ fontSize: "1rem", fontWeight: 700, minWidth: 0 }} noWrap>
-          {name}
-        </Typography>
-        <Logo sx={{ fontSize: 24, ml: -0.25 }} />
+        <DeviceName name={name} logoSize={24} sx={{ fontSize: "1rem", fontWeight: 700, lineHeight: 1.5 }} />
         <Typography sx={{ fontSize: "0.75rem", color: MUTED, ml: "auto" }} noWrap>
           {[uptime ? `Up ${uptime}` : "", deviceInfo.ip || ""].filter(Boolean).join(" · ")}
         </Typography>

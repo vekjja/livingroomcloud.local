@@ -35,6 +35,9 @@ takes.
   **Downloader**, who can also find and download videos and ask for
   conversions, or an **Admin**, who can do what you can from outside; switch
   it beside their address. **Remove** ends their access at once.
+- **The name is the device's.** livingroom.cloud lists the device by the name
+  it has at the top of its **Settings**. Renaming it there renames it on the
+  site too.
 - **Admins change it from anywhere.** The switch, **Unlink**, and the couch
   work at home and through livingroom.cloud, for an admin: you, or a guest
   you made an admin. From outside, turning remote access off or unlinking

@@ -8,12 +8,34 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"livingroom.cloud/server/internal/remote"
 )
 
 func (s *Server) deviceName() string {
 	return s.Config.Text("deviceName")
+}
+
+// A device's name fits beside the logo on a phone, and in what the relay keeps
+// of it, which is 80 bytes.
+const (
+	mostNameLetters = 40
+	mostNameBytes   = 80
+)
+
+// cleanDeviceName is a name the device may be given, on one line and without
+// spaces around it. It answers with why not, in words for the dashboard.
+func cleanDeviceName(value any) (string, error) {
+	name, _ := value.(string)
+	name = strings.Join(strings.Fields(name), " ")
+	switch {
+	case name == "":
+		return "", errors.New("Give the device a name")
+	case utf8.RuneCountInString(name) > mostNameLetters || len(name) > mostNameBytes:
+		return "", errors.New("That name is a bit long. Keep it under 40 letters")
+	}
+	return name, nil
 }
 
 // localOnly keeps a handler for people on the device's own network. It is

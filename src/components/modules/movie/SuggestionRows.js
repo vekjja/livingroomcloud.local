@@ -1,17 +1,14 @@
-// The shelves of suggestions: in the library, on the page of a film or a
-// show, and in the player.
+// The shelves of suggestions: on the page of a film or a show, and in the
+// player.
 
 import React, { memo, useEffect, useMemo, useState } from "react";
 import { Box, Typography } from "@mui/material";
 import { labelSx, scrollbarSx } from "../../common/controls";
-import { notify } from "../../../utils/notify";
-import { dismissSuggestion, fetchSimilar, findToDownload, useCanFetch } from "../../../utils/suggestions";
+import { fetchSimilar, findToDownload, useCanFetch } from "../../../utils/suggestions";
 import { FoundCard, PosterCard } from "./LibraryCards";
 import { placeSimilar } from "./suggested";
 
 const MOST_SIMILAR = 12;
-
-const dismiss = (item) => dismissSuggestion(item).catch((err) => notify(err.message, { severity: "error" }));
 
 /**
  * SuggestionRow is one row of posters: first the ones on the device, which
@@ -21,11 +18,10 @@ const dismiss = (item) => dismissSuggestion(item).catch((err) => notify(err.mess
  * @param {string} props.title
  * @param {{item: Object, because: string}[]} [props.here]
  * @param {Object[]} [props.away]
- * @param {boolean} [props.dismissable]
  * @param {(item: Object) => void} props.onOpen
  * @param {(file: Object) => void} props.onPlay
  */
-export const SuggestionRow = memo(function SuggestionRow({ title, here = [], away = [], dismissable, onOpen, onPlay }) {
+export const SuggestionRow = memo(function SuggestionRow({ title, here = [], away = [], onOpen, onPlay }) {
   if (!here.length && !away.length) return null;
   return (
     <Box sx={{ mb: 3 }}>
@@ -35,7 +31,7 @@ export const SuggestionRow = memo(function SuggestionRow({ title, here = [], awa
           <PosterCard key={item.key} item={item} note={because ? `Because you watched ${because}` : ""} onOpen={onOpen} onPlay={onPlay} />
         ))}
         {away.map((item) => (
-          <FoundCard key={item.key} item={item} onFind={findToDownload} onDismiss={dismissable ? dismiss : undefined} />
+          <FoundCard key={item.key} item={item} onFind={findToDownload} />
         ))}
       </Box>
     </Box>

@@ -109,6 +109,9 @@ type Client struct {
 	wake chan struct{}
 	// hangUp ends the connection that is open now.
 	hangUp context.CancelFunc
+	// again is set when that connection was ended to be made again at once,
+	// as it is after a rename.
+	again bool
 }
 
 type linkInfo struct {
@@ -193,6 +196,39 @@ func (c *Client) SetEnabled(on bool) error {
 	}
 	slog.Info("🌍 remote access", "enabled", on)
 	return nil
+}
+
+// renameWait is how long a rename waits before the device connects again. The
+// answer to whoever renamed it gets out first: they may be using the
+// connection that ends.
+var renameWait = 2 * time.Second
+
+// Renamed tells the relay the device's new name. The relay hears the name when
+// the device connects, so a device that is online connects again. Whoever has
+// it open from afar loses it for a moment, and the dashboard comes back on its
+// own.
+func (c *Client) Renamed() {
+	time.AfterFunc(renameWait, func() {
+		c.mu.Lock()
+		hangUp := c.hangUp
+		online := c.state == StateOnline && hangUp != nil
+		c.again = online
+		c.mu.Unlock()
+		if online {
+			slog.Info("🌍 connecting to the relay again, with the new name")
+			hangUp()
+		}
+	})
+}
+
+// takeAgain reports whether the connection that ended was ended to be made
+// again, and forgets it.
+func (c *Client) takeAgain() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	again := c.again
+	c.again = false
+	return again
 }
 
 func (c *Client) enabled() bool {
@@ -383,6 +419,10 @@ func (c *Client) Run(ctx context.Context, handler http.Handler) {
 			return
 		}
 		if !c.enabled() {
+			continue
+		}
+		if c.takeAgain() {
+			wait = firstRetry
 			continue
 		}
 		if time.Since(started) > settled {

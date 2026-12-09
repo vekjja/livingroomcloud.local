@@ -1,12 +1,3 @@
-/** Banner and system label: "Living Room Cloud" reads as "Living Room". */
-export function bannerTitle(name) {
-  const cleaned = String(name || "Living Room")
-    .replace(/\bcloud\b/gi, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return cleaned || "Living Room";
-}
-
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
 
 /** "1.5 MB" for a number of bytes. */

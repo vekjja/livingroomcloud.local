@@ -383,6 +383,44 @@ func TestComesBackAfterTheRelayHangsUp(t *testing.T) {
 	})
 }
 
+func TestTellsTheRelayANewName(t *testing.T) {
+	was := renameWait
+	renameWait = 10 * time.Millisecond
+	t.Cleanup(func() { renameWait = was })
+	relay := newFakeRelay(t)
+	var mu sync.Mutex
+	name := "Living Room"
+	c, err := New(Options{File: filepath.Join(t.TempDir(), "remote.json"), Relay: relay.server.URL, Version: "1.2.3", Name: func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return name
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := c.SetEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	go c.Run(ctx, dashboard())
+	waitFor(t, "the device to come online", func() bool { return c.Status(ctx).State == StateOnline })
+
+	mu.Lock()
+	name = "Den"
+	mu.Unlock()
+	c.Renamed()
+	waitFor(t, "the relay to hear the new name", func() bool {
+		relay.mu.Lock()
+		defer relay.mu.Unlock()
+		return relay.name == "Den" && relay.tunnels == 2
+	})
+	waitFor(t, "the device to be online again", func() bool { return c.Status(ctx).State == StateOnline })
+	if problem := c.Status(ctx).Error; problem != "" {
+		t.Fatalf("a rename left a problem behind: %q", problem)
+	}
+}
+
 func TestKeepsItsIdentityAcrossRestarts(t *testing.T) {
 	relay := newFakeRelay(t)
 	file := filepath.Join(t.TempDir(), "remote.json")

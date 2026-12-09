@@ -45,12 +45,12 @@ export function boxOf({ at, sizes }, kind, view) {
   return keepInView({ x: at.right ? view.w - at.x - w : at.x, y: at.bottom ? view.h - at.y - h : at.y, w, h }, view);
 }
 
-/** liftFor is how far messages have to move up to be clear of the box, when it is in their corner. */
-export function liftFor(box, view) {
-  const there = box.x + box.w > view.w - 420 && box.y + box.h > view.h - 90;
-  const lift = view.h - box.y;
+/** belowFor is where messages start to be clear of the box, when it is in their corner, and 0 when it is not. */
+export function belowFor(box, view) {
+  const there = box.x + box.w > view.w - 420 && box.y < 200;
+  const below = box.y + box.h + 10;
   // A player that is as tall as the page leaves them nowhere to go.
-  return there && lift < view.h - 160 ? lift : 0;
+  return there && below < view.h - 160 ? below : 0;
 }
 
 /**
