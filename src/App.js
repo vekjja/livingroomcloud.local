@@ -49,6 +49,21 @@ function mediaState(...players) {
   return players.some((player) => player.isPlaying) ? "paused" : "";
 }
 
+// A page opened at the device's name at home stops working when the device
+// is renamed: the name goes with it. It says so once, with the new address.
+let movedTo = "";
+function noticeMove(local) {
+  const here = window.location.hostname;
+  if (!local || !here.endsWith(".local") || here === local || movedTo === local) return;
+  movedTo = local;
+  const port = window.location.port ? `:${window.location.port}` : "";
+  notify(`This device answers at ${local} on your network now, and ${here} stops working. You sign in again at the new address.`, {
+    title: "A new address at home",
+    duration: 60000,
+    action: { label: "Open", onClick: () => window.location.assign(`${window.location.protocol}//${local}${port}/`) },
+  });
+}
+
 function App() {
   // The device's settings, or null until they have been read.
   const [config, setConfig] = useState(null);
@@ -184,7 +199,11 @@ function App() {
       const wantInfo = watchSystemInfoRef.current;
       if (connected) {
         if (wantInfo) setDeviceInfo(await ask("/api/info"));
-        else setRole((await ask("/api/ping")).role);
+        else {
+          const ping = await ask("/api/ping");
+          setRole(ping.role);
+          noticeMove(ping.local);
+        }
         return;
       }
       // What this person may do can have changed while the server was away:
@@ -195,6 +214,7 @@ function App() {
         wantInfo ? ask("/api/info") : null,
       ]);
       setRole(ping.role);
+      noticeMove(ping.local);
       applyConfig(settings);
       if (info) setDeviceInfo(info);
     };

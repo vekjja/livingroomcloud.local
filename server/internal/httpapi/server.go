@@ -226,6 +226,7 @@ func New(layout Layout) (*Server, error) {
 		go s.Updates.Run(ctx)
 		go s.Updates.RunUpgrades(ctx)
 		go s.Remote.Run(ctx, s.Handler())
+		go s.catchUpName(ctx)
 		go s.TV.Run(ctx)
 		s.Videos.Run(ctx)
 	}()
@@ -505,7 +506,9 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 // is still there and still accepts its token.
 func (s *Server) ping(w http.ResponseWriter, r *http.Request) {
 	role, _ := s.role(r)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "role": role})
+	// The name at home, so a page opened at an old one can say where the
+	// device went.
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "role": role, "local": system.LocalName()})
 }
 
 func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {

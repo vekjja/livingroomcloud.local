@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"livingroom.cloud/server/internal/config"
 	"livingroom.cloud/server/internal/remote"
 	"livingroom.cloud/server/internal/system"
 )
@@ -91,6 +92,21 @@ func (s *Server) followName(ctx context.Context) {
 		return
 	}
 	slog.Info("🏷️ the machine is renamed", "name", label)
+}
+
+// catchUpName gives the machine the network name of a name given before it
+// could be renamed: on a device renamed before the unit that names it was
+// installed, the system upgrade that installs it starts the server again, and
+// this runs then. A device that keeps the name it came with keeps its host
+// name too.
+func (s *Server) catchUpName(ctx context.Context) {
+	if s.deviceName() == config.DefaultName {
+		return
+	}
+	if _, err := os.Stat(unitFolder + hostnameUnit); err != nil {
+		return
+	}
+	s.followName(ctx)
 }
 
 // hostnameUnit names the machine. The server runs without root, so it starts

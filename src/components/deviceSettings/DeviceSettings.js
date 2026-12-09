@@ -162,21 +162,6 @@ function Identity({ deviceInfo, config, locked, onRename, onRestart, onShutdown,
   const address = mdns || deviceInfo?.ip || "";
   const version = deviceInfo?.version ? `Version ${deviceInfo.version}` : "";
 
-  // A page that was opened at the old name at home has to be opened at the
-  // new one: the old one stops answering.
-  const rename = async (next) => {
-    if (!(await onRename(next))) return;
-    const moved = `${netNameOf(next)}.local`;
-    if (mdns && moved !== mdns && window.location.hostname === mdns) {
-      const port = window.location.port ? `:${window.location.port}` : "";
-      notify(`${next} is at ${moved} on your network now. Bookmarks to ${mdns} stop working, and you sign in again there.`, {
-        title: "A new address at home",
-        duration: 30000,
-        action: { label: "Open", onClick: () => window.location.assign(`${window.location.protocol}//${moved}${port}/`) },
-      });
-    }
-  };
-
   return (
     <Box
       sx={(theme) => ({
@@ -212,7 +197,7 @@ function Identity({ deviceInfo, config, locked, onRename, onRestart, onShutdown,
       </Box>
       <Box sx={{ minWidth: 0, flex: "1 1 200px" }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-          <NameField name={name} draft={draft} setDraft={setDraft} locked={locked} onRename={onRename ? rename : undefined} />
+          <NameField name={name} draft={draft} setDraft={setDraft} locked={locked} onRename={onRename} />
           <Box
             component="span"
             sx={(theme) => ({

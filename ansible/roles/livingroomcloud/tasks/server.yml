@@ -94,6 +94,7 @@
       [Service]
       Type=oneshot
       ExecStart=/usr/local/sbin/livingroom-hostname %i
+  register: hostname_unit
 
 # "Restart" in the dashboard starts this unit. The short wait lets the
 # server answer the dashboard before the machine goes down.
@@ -166,9 +167,11 @@
     enabled: true
     daemon_reload: true
 
-# A server that is not installed yet, or not running, is left as it is.
+# A server that is not installed yet, or not running, is left as it is. It
+# also starts again once the unit that names the machine is new, and gives
+# the machine the network name of a name it was given before.
 - name: Restart Living Room Cloud after a unit change
   become: true
-  when: livingroom_unit is changed
+  when: livingroom_unit is changed or hostname_unit is changed
   ansible.builtin.command: systemctl try-restart livingroom
   changed_when: true
