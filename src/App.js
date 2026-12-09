@@ -6,9 +6,9 @@ import LinearProgress from "@mui/material/LinearProgress";
 import { apiJson, UNAUTHORIZED_EVENT } from "./utils/api";
 import { getAuthToken } from "./utils/auth";
 import { setRole } from "./utils/access";
-import { notify } from "./utils/notify";
+import { dismissNotification, notify } from "./utils/notify";
 import { loadWindows, saveWindows } from "./components/modules/windowLayout";
-import DeviceName, { deviceNameOf } from "./components/common/DeviceName";
+import { deviceNameOf } from "./components/common/DeviceName";
 import { MusicDockGate, MusicProvider } from "./components/modules/music/MusicSession";
 import Notifications from "./components/common/Notifications";
 
@@ -100,7 +100,7 @@ function App() {
 
   const headerRef = useRef(null);
 
-  // Measure header height and expose as CSS var to avoid brittle vh math on mobile.
+  // The height of the room for a phone's notch, for what keeps clear of it.
   useEffect(() => {
     const el = headerRef.current;
     const measure = () =>
@@ -346,13 +346,24 @@ function App() {
   const starting = !connectionSettled && (!authChecked || authenticated);
   const connectionLost = !serverOnline && !starting;
   const media = mediaState(musicPlayback, videoPlayback);
-  const bannerColor = connectionLost
-    ? "error.main"
-    : !starting && media
-    ? media === "paused"
-      ? "activity.paused"
-      : "activity.main"
-    : "secondary.light";
+
+  // A lost connection is said in a notification, and so is its return. A
+  // blip of a second or two says nothing.
+  const lostNote = useRef(0);
+  useEffect(() => {
+    if (!connectionLost) {
+      if (lostNote.current) {
+        dismissNotification(lostNote.current);
+        lostNote.current = 0;
+        notify(`${deviceName} is back.`, { severity: "success" });
+      }
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      lostNote.current = notify(`Can't reach ${deviceName} right now. Still trying.`, { severity: "error", title: "Connection lost", duration: 15000 });
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [connectionLost, deviceName]);
 
   return (
     <ThemeColorsProvider>
@@ -381,40 +392,9 @@ function App() {
         />
       )}
 
-      <Container
-        ref={headerRef}
-        disableGutters
-        maxWidth={false}
-        sx={{
-          fontFamily: (theme) => theme.typography.fontFamily,
-          backgroundColor: bannerColor,
-          color: bannerColor === "secondary.light" ? "primary.main" : "white",
-          fontSize: { xs: "0.7rem", sm: "0.8rem" },
-          fontWeight: 500,
-          letterSpacing: { xs: "0.02em", md: "0.04em" },
-          lineHeight: 1,
-          minHeight: {
-            xs: "calc(18px + env(safe-area-inset-top, 0px))",
-            sm: "calc(24px + env(safe-area-inset-top, 0px))",
-          },
-          height: "auto",
-          px: 2,
-          pt: "env(safe-area-inset-top)",
-          zIndex: 1000,
-          textAlign: "center",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: "100%",
-          position: "sticky",
-          top: 0,
-          flexShrink: 0,
-          boxSizing: "border-box",
-          transition: "background-color 0.3s ease",
-        }}
-      >
-        <DeviceName name={deviceName} plain sx={{ gap: "6px", p: "2px 4px" }} />
-      </Container>
+      {/* Room for a phone's notch. The bar of apps and the windows keep clear of
+          it, by its height. */}
+      <Box ref={headerRef} sx={{ pt: "env(safe-area-inset-top)", flexShrink: 0, bgcolor: "background.default" }} />
 
         <Suspense fallback={null}>
           <SettingsButtonBar

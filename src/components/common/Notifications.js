@@ -33,6 +33,11 @@ function Note({ note, onDone }) {
     setLeaving(false);
   }, [note.stamp]);
 
+  // One taken away early leaves the way it would have anyway.
+  useEffect(() => {
+    if (note.gone) setLeaving(true);
+  }, [note.gone]);
+
   // The count restarts when the same message is sent again, and waits while
   // the pointer is over the message so it can be read.
   useEffect(() => {
@@ -210,6 +215,10 @@ export default function Notifications() {
   useEffect(
     () =>
       subscribeNotifications((note) => {
+        if (note.dismiss) {
+          setNotes((prev) => prev.map((item) => (item.id === note.dismiss || item.also?.includes(note.dismiss) ? { ...item, gone: true } : item)));
+          return;
+        }
         stampRef.current += 1;
         const stamp = stampRef.current;
         setNotes((prev) => {
@@ -219,7 +228,8 @@ export default function Notifications() {
           );
           if (repeat) {
             return prev.map((item) =>
-              item === repeat ? { ...item, stamp, count: (item.count || 1) + 1 } : item
+              // It answers to the id of the repeat too.
+              item === repeat ? { ...item, stamp, count: (item.count || 1) + 1, also: [...(item.also || []), note.id], gone: false } : item
             );
           }
           return [...prev, { ...note, stamp, count: 1 }].slice(-MAX_SHOWN);
