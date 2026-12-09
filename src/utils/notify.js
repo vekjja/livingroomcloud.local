@@ -13,6 +13,7 @@ let nextId = 1;
  * @param {string} [options.title] - A short heading above the message.
  * @param {{label: string, onClick: Function}} [options.action] - One button, such as "Open".
  * @param {number} [options.duration] - Milliseconds on screen. Errors stay longer by default.
+ * @returns {number} What dismissNotification takes to take it away early.
  */
 export function notify(message, { severity = "info", duration, title, action } = {}) {
   const text = String(message || "").trim();
@@ -26,6 +27,12 @@ export function notify(message, { severity = "info", duration, title, action } =
     duration: duration > 0 ? duration : severity === "error" || severity === "warning" ? 9000 : 6000,
   };
   listeners.forEach((listener) => listener(note));
+  return note.id;
+}
+
+/** dismissNotification takes a message away before its time, such as one that is no longer true. */
+export function dismissNotification(id) {
+  if (id) listeners.forEach((listener) => listener({ dismiss: id }));
 }
 
 export function subscribeNotifications(listener) {

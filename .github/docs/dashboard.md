@@ -7,7 +7,7 @@ computer and like an app on a phone.
 
 ## On a computer
 
-The toolbar under the header works as a taskbar does. Pressing an app's
+The toolbar along the top works as a taskbar does. Pressing an app's
 button:
 
 - opens its window when it is not open,
@@ -66,8 +66,8 @@ their own order.
 
 ## The name of the device
 
-The device's name is in the header, with the logo after it, and at the top of
-**Settings** and **System**. A new device is called Living Room. An admin
+The device's name is at the top of **Settings** and **System**, and is the
+title of the browser tab. A new device is called Living Room. An admin
 renames it by pressing the name at the top of **Settings**: Enter or tapping
 somewhere else keeps the new one, and Escape puts the old one back. A name can
 be anything up to 40 letters, such as "Someone's New Cloud".
@@ -90,9 +90,10 @@ name of its own.
 ## Notifications
 
 Messages about what just happened come down from the top, under the bar of
-apps on a computer and under the header on a phone, and slide back up after a
+apps on a computer and at the top on a phone, and slide back up after a
 few seconds. The newest is on top. Holding the pointer over one keeps it there.
-On a phone, a swipe up or to the side sends it away.
+On a phone, a swipe up or to the side sends it away. When the device cannot be
+reached for more than a moment, a message says so, and another when it is back.
 
 ## The players
 
