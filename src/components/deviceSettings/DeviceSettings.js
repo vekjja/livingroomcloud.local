@@ -4,10 +4,12 @@
  * content of the Settings window.
  */
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Box,
   Button,
+  ButtonBase,
+  InputBase,
   Skeleton,
   Tab,
   Tabs,
@@ -15,6 +17,7 @@ import {
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import RouterRoundedIcon from "@mui/icons-material/RouterRounded";
+import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
@@ -34,12 +37,12 @@ import CustomizationCard from "./CustomizationCard";
 import UpdatePanel from "../update/UpdatePanel";
 import { useSessionState } from "../modules/moduleSession";
 import { pillSx } from "../common/controls";
-import Logo from "../common/Logo";
+import DeviceName, { deviceNameOf } from "../common/DeviceName";
 import Prompt from "../common/Prompt";
 import { MUTED } from "../../theme/colors";
 import { apiJson } from "../../utils/api";
 import { clearAuthToken } from "../../utils/auth";
-import { bannerTitle, formatUptime } from "../../utils/format";
+import { formatUptime } from "../../utils/format";
 import { notify } from "../../utils/notify";
 import { useIsAdmin } from "../../utils/access";
 
@@ -53,8 +56,85 @@ const TABS = [
 
 const actionSx = { ...pillSx, borderColor: "rgba(255,255,255,0.25)", color: "text.primary" };
 
-function Identity({ deviceInfo, config, onRestart, onShutdown, onLogout }) {
-  const name = bannerTitle(config?.deviceName || "Living Room Cloud");
+const NAME_SX = { fontSize: "1.25rem", fontWeight: 700, lineHeight: 1.2 };
+
+// NameField is the name at the top of Settings. An admin presses it to rename
+// the device. Enter or leaving the field keeps the new name, and Escape puts
+// the old one back. The name is the one livingroom.cloud shows too.
+function NameField({ name, onRename }) {
+  const [draft, setDraft] = useState(null);
+  const keep = useRef(true);
+  if (!onRename) return <DeviceName name={name} logoSize={28} sx={NAME_SX} />;
+
+  const finish = () => {
+    const next = draft.replace(/\s+/g, " ").trim();
+    setDraft(null);
+    if (keep.current && next && next !== name) onRename(next);
+  };
+
+  if (draft !== null) {
+    return (
+      <DeviceName logoSize={28} sx={NAME_SX}>
+        {/* The hidden copy of the text makes the field as wide as what is in it. */}
+        <Box component="span" sx={{ display: "inline-grid", maxWidth: "100%", verticalAlign: "bottom", "& > *": { gridArea: "1 / 1" } }}>
+          <Box component="span" aria-hidden="true" sx={{ visibility: "hidden", whiteSpace: "pre", overflow: "hidden", pr: "2px" }}>
+            {draft || " "}
+          </Box>
+          <InputBase
+            autoFocus
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onFocus={(event) => event.target.select()}
+            onBlur={finish}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === "Escape") {
+                keep.current = event.key === "Enter";
+                event.currentTarget.blur();
+              }
+            }}
+            inputProps={{ maxLength: 40, "aria-label": "Device name", enterKeyHint: "done", spellCheck: false }}
+            // With no width of its own, it takes the width of the copy.
+            sx={(theme) => ({
+              font: "inherit",
+              color: "inherit",
+              width: 0,
+              minWidth: "100%",
+              "& input": { p: 0, width: "100%", height: "auto", boxShadow: `0 2px 0 ${theme.palette.primary.main}` },
+            })}
+          />
+        </Box>
+      </DeviceName>
+    );
+  }
+
+  return (
+    <ButtonBase
+      onClick={() => {
+        keep.current = true;
+        setDraft(name);
+      }}
+      aria-label={`Rename ${name}`}
+      title="Rename"
+      sx={{
+        gap: 0.75,
+        minWidth: 0,
+        maxWidth: "100%",
+        mx: -0.75,
+        px: 0.75,
+        borderRadius: 1.5,
+        textAlign: "left",
+        "&:hover, &.Mui-focusVisible": { bgcolor: "rgba(255,255,255,0.06)" },
+        "&:hover .rename, &.Mui-focusVisible .rename": { opacity: 1 },
+      }}
+    >
+      <DeviceName name={name} logoSize={28} sx={NAME_SX} />
+      <EditRoundedIcon className="rename" sx={{ fontSize: 16, color: MUTED, opacity: 0.6, transition: "opacity 120ms ease", flexShrink: 0 }} />
+    </ButtonBase>
+  );
+}
+
+function Identity({ deviceInfo, config, onRename, onRestart, onShutdown, onLogout }) {
+  const name = deviceNameOf(config);
   const uptime = formatUptime(deviceInfo?.uptime);
   const address = deviceInfo?.mdns || deviceInfo?.ip || "";
   const version = deviceInfo?.version ? `Version ${deviceInfo.version}` : "";
@@ -95,10 +175,7 @@ function Identity({ deviceInfo, config, onRestart, onShutdown, onLogout }) {
       </Box>
       <Box sx={{ minWidth: 0, flex: "1 1 200px" }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-          <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
-            <Typography sx={{ fontSize: "1.25rem", fontWeight: 700, lineHeight: 1.2 }}>{name}</Typography>
-            <Logo sx={{ fontSize: 28 }} />
-          </Box>
+          <NameField name={name} onRename={onRename} />
           <Box
             component="span"
             sx={(theme) => ({
@@ -197,8 +274,12 @@ const POWER = {
     title: "Restart?",
     button: "Restart",
     failed: "Could not restart",
-    detail: (name) =>
-      `${name} will take a quick nap and be back in about a minute. Playback, downloads and conversions pause until it wakes up.`,
+    detail: (name) => (
+      <>
+        <DeviceName name={name} sx={{ gap: 0.5 }} /> will take a quick nap and be back in about a minute. Playback, downloads and conversions pause until it
+        wakes up.
+      </>
+    ),
     done: (name) => {
       notify(`${name} is restarting. This page will reload when it's back.`, { title: "Back in a minute", duration: 60000 });
       waitForRestart(name);
@@ -209,8 +290,12 @@ const POWER = {
     title: "Shut down?",
     button: "Shut down",
     failed: "Could not shut down",
-    detail: (name) =>
-      `${name} will tidy up, save everything and power off. This dashboard can't wake it again, so when you want it back, unplug it and plug it in (or press the power button on a Pi 5).`,
+    detail: (name) => (
+      <>
+        <DeviceName name={name} sx={{ gap: 0.5 }} /> will tidy up, save everything and power off. This dashboard can&apos;t wake it again, so when you want it
+        back, unplug it and plug it in (or press the power button on a Pi 5).
+      </>
+    ),
     done: (name) =>
       notify(`${name} is shutting down. Give it half a minute before you unplug it. Good night!`, {
         title: "Shutting down",
@@ -282,6 +367,7 @@ export default function DeviceSettings({ config, deviceInfo, saveConfigToDevice 
       <Identity
         deviceInfo={deviceInfo}
         config={config}
+        onRename={isAdmin ? (deviceName) => saveConfigToDevice({ deviceName }) : undefined}
         onRestart={isAdmin ? () => setPower("restart") : undefined}
         onShutdown={isAdmin ? () => setPower("shutdown") : undefined}
         onLogout={config.auth?.enabled ? signOut : undefined}
@@ -333,7 +419,7 @@ export default function DeviceSettings({ config, deviceInfo, saveConfigToDevice 
           <CreditsCard />
         </>
       ) : null}
-      <PowerDialog action={power} name={config.deviceName || "Living Room Cloud"} onClose={() => setPower("")} />
+      <PowerDialog action={power} name={deviceNameOf(config)} onClose={() => setPower("")} />
     </>
   );
 }

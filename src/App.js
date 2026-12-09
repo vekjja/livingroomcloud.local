@@ -3,13 +3,12 @@ import { ThemeColorsProvider } from "./theme/themeColors";
 import Box from "@mui/material/Box";
 import Container from "@mui/material/Container";
 import LinearProgress from "@mui/material/LinearProgress";
-import { bannerTitle } from "./utils/format";
 import { apiJson, UNAUTHORIZED_EVENT } from "./utils/api";
 import { getAuthToken } from "./utils/auth";
 import { setRole } from "./utils/access";
 import { notify } from "./utils/notify";
 import { loadWindows, saveWindows } from "./components/modules/windowLayout";
-import Logo from "./components/common/Logo";
+import DeviceName, { deviceNameOf } from "./components/common/DeviceName";
 import { MusicDockGate, MusicProvider } from "./components/modules/music/MusicSession";
 import Notifications from "./components/common/Notifications";
 
@@ -78,7 +77,7 @@ function App() {
   const [deviceInfo, setDeviceInfo] = useState(null);
   const [musicPlayback, setMusicPlayback] = useState(STOPPED);
   const [videoPlayback, setVideoPlayback] = useState(STOPPED);
-  const deviceName = config?.deviceName || "Living Room Cloud";
+  const deviceName = deviceNameOf(config);
 
   useEffect(() => {
     document.title = deviceName;
@@ -394,27 +393,7 @@ function App() {
           transition: "background-color 0.3s ease",
         }}
       >
-        <span
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            maxWidth: "100%",
-            overflow: "hidden",
-            whiteSpace: "nowrap",
-            padding: "2px 4px",
-          }}
-        >
-          <span
-            style={{
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            }}
-          >
-            {bannerTitle(deviceName)}
-          </span>
-          <Logo plain sx={{ fontSize: "1.3em", flexShrink: 0 }} />
-        </span>
+        <DeviceName name={deviceName} plain sx={{ gap: "6px", p: "2px 4px" }} />
       </Container>
 
         <Suspense fallback={null}>

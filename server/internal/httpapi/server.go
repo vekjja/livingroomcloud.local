@@ -516,6 +516,16 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "The settings could not be read"})
 		return
 	}
+	renamed := false
+	if value, ok := patch["deviceName"]; ok {
+		name, err := cleanDeviceName(value)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		patch["deviceName"] = name
+		renamed = name != s.deviceName()
+	}
 	_, storageChanged := patch["storage"]
 	if storageChanged {
 		checked, err := s.checkStorage(patch["storage"])
@@ -539,6 +549,10 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("⚙️ config saved", "keys", len(patch))
+	if renamed && s.Remote != nil {
+		slog.Info("🏷️ device renamed", "name", s.deviceName())
+		s.Remote.Renamed()
+	}
 	if storageChanged && s.Videos != nil {
 		choice := s.storageChoice()
 		slog.Info("💽 storage chosen", "downloads", choice.Downloads, "videos", choice.Videos)

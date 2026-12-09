@@ -219,6 +219,11 @@ func (s *Store) load() error {
 	if pruneUnused(s.data) {
 		changed = true
 	}
+	if s.data["deviceName"] == oldDefaultName {
+		// The logo stands for "Cloud", and comes after the name.
+		s.data["deviceName"] = DefaultName
+		changed = true
+	}
 	if auth, ok := s.data["auth"].(map[string]any); ok {
 		enabled, _ := auth["enabled"].(bool)
 		password, _ := auth["password"].(string)
@@ -266,6 +271,14 @@ func (s *Store) saveLocked() error {
 	return os.Rename(tmp, s.path)
 }
 
+// DefaultName is what a device is called until it is given a name. The logo,
+// which comes after it, is the "Cloud" of Living Room Cloud.
+const DefaultName = "Living Room"
+
+// oldDefaultName is what devices were called before the logo stood for the
+// last word. A device with that name gets the new one.
+const oldDefaultName = "Living Room Cloud"
+
 func (s *Store) defaults() map[string]any {
 	music, movies := s.musicDir, s.movieDir
 	if music == "" {
@@ -275,7 +288,7 @@ func (s *Store) defaults() map[string]any {
 		movies = "/Videos"
 	}
 	return map[string]any{
-		"deviceName": "Living Room Cloud",
+		"deviceName": DefaultName,
 		"musicDir":   music,
 		"movieDir":   movies,
 		"auth": map[string]any{

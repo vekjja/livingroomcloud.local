@@ -784,3 +784,22 @@ func TestADownloaderFindsAndDownloadsAndNoMore(t *testing.T) {
 		t.Fatalf("a removed password still signs in: %d", res.StatusCode)
 	}
 }
+
+func TestRenamingTheDevice(t *testing.T) {
+	s, base := testServer(t)
+	if got := s.deviceName(); got != "Living Room" {
+		t.Fatalf("a new device is called %q", got)
+	}
+	for _, bad := range []string{`""`, `"   "`, `42`, `"` + strings.Repeat("a", 41) + `"`} {
+		if res, reply := send(t, http.MethodPut, base+"/api/config", "", `{"deviceName":`+bad+`}`); res.StatusCode != http.StatusBadRequest || reply["error"] == "" {
+			t.Fatalf("the name %s: %d %v", bad, res.StatusCode, reply)
+		}
+	}
+	res, reply := send(t, http.MethodPut, base+"/api/config", "", `{"deviceName":"  Kevin's   Den  "}`)
+	if res.StatusCode != http.StatusOK || reply["deviceName"] != "Kevin's Den" {
+		t.Fatalf("renaming: %d %v", res.StatusCode, reply)
+	}
+	if got := s.deviceName(); got != "Kevin's Den" {
+		t.Fatalf("the relay would be told %q", got)
+	}
+}
