@@ -1,14 +1,15 @@
 import React, { useId } from "react";
 import { SvgIcon } from "@mui/material";
 import { darken, lighten, useTheme } from "@mui/material/styles";
-import { LOGO, LOGO_SMALL } from "./logoPaths";
+import { LOGO } from "./logoPaths";
 
 /**
  * The logo: a cloud with a couch cut out of it, in the theme's primary color.
- * It is sized like any other icon. small is the simpler drawing for about 32
- * pixels and less, and plain draws it in the color of the text around it.
+ * It is sized like any other icon, and plain draws it in the color of the text
+ * around it. It is the same drawing everywhere, with both cushions and the
+ * feet, down to the icon in the browser tab.
  */
-export default function Logo({ small = false, plain = false, ...props }) {
+export default function Logo({ plain = false, ...props }) {
   const id = useId().replace(/\W/g, "");
   const { main } = useTheme().palette.primary;
   return (
@@ -22,7 +23,7 @@ export default function Logo({ small = false, plain = false, ...props }) {
           </linearGradient>
         </defs>
       )}
-      <path d={small ? LOGO_SMALL : LOGO} fill={plain ? "currentColor" : `url(#${id})`} fillRule="evenodd" />
+      <path d={LOGO} fill={plain ? "currentColor" : `url(#${id})`} fillRule="evenodd" />
     </SvgIcon>
   );
 }
