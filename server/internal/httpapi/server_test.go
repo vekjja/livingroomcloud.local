@@ -817,7 +817,7 @@ func TestTheMachineFollowsTheName(t *testing.T) {
 	if res, reply := send(t, http.MethodPut, base+"/api/config", "", `{"deviceName":"Someone's New Cloud"}`); res.StatusCode != http.StatusOK {
 		t.Fatalf("renaming: %d %v", res.StatusCode, reply)
 	}
-	if len(named) != 1 || named[0] != "someones-new-cloud" {
+	if len(named) != 1 || named[0] != "someonesnewcloud" {
 		t.Fatalf("the machine was named %v", named)
 	}
 

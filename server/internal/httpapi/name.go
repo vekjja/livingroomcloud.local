@@ -19,8 +19,8 @@ import (
 
 // The device's name is what it is called in the dashboard and on
 // livingroom.cloud, such as "Someone's New Cloud". Its network name is made
-// from that, someones-new-cloud: the machine's host name, its name at home as
-// someones-new-cloud.local, and its address under livingroom.cloud. No two
+// from that, someonesnewcloud: the machine's host name, its name at home as
+// someonesnewcloud.local, and its address under livingroom.cloud. No two
 // devices on livingroom.cloud go by one network name, so the name is checked
 // there as remote access is turned on, and can only change while it is off.
 
