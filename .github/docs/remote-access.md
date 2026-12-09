@@ -38,7 +38,7 @@ takes.
 - **The name is the device's, and no other device has it.** livingroom.cloud
   lists the device by the name at the top of its **Settings**, and opens it at
   an address made from that name, such as
-  `https://someones-new-cloud.device.livingroom.cloud`. Turning remote access
+  `https://someonesnewcloud.device.livingroom.cloud`. Turning remote access
   on checks that no other device goes by the name; one that does means picking
   another first. Renaming takes remote access being off. See
   [the name of the device](dashboard.md#the-name-of-the-device).

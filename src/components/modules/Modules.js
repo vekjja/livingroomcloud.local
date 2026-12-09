@@ -1,6 +1,5 @@
 import React, { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Box, Typography, useMediaQuery } from "@mui/material";
-import WidgetsOutlinedIcon from "@mui/icons-material/WidgetsOutlined";
+import { Box, useMediaQuery } from "@mui/material";
 import { KEPT_ON_PHONE, PLAYERS, appFor } from "../apps";
 import { useCanDownload, useIsAdmin, useMayOpen } from "../../utils/access";
 import { soundOwner } from "../../utils/sound";
@@ -17,6 +16,10 @@ import {
   windowBox,
   withRememberedPlace,
 } from "./windowLayout";
+
+// The logo behind the windows on a computer. Three.js is big, so a phone
+// never loads it.
+const Cloud = lazy(() => import("../three/Cloud"));
 
 // view loads an app the first time it is needed. Once it has been loaded it
 // draws at once, without the pause a lazy component takes even then: a phone
@@ -409,34 +412,33 @@ export default function Modules({
 
   return (
     <WindowContext.Provider value={windowApi}>
-      {ready && !phone && !showing ? (
+      {ready && !phone ? (
+        // The desktop has the logo behind the windows, spinning when it is
+        // touched where it shows. It is drawn in 3D, and loaded only for a
+        // computer.
         <Box
           sx={{
             position: "absolute",
             inset: 0,
+            // Under every window, which starts at 2. The board the windows
+            // are on lets the pointer through to it.
+            zIndex: 1,
             display: "flex",
-            flexDirection: "column",
             alignItems: "center",
             justifyContent: "center",
-            gap: 1,
-            px: 3,
-            textAlign: "center",
-            color: "rgba(255, 255, 255, 0.38)",
             pointerEvents: "none",
           }}
         >
-          <WidgetsOutlinedIcon sx={{ fontSize: 44, opacity: 0.7 }} />
-          <Typography sx={{ fontWeight: 600, color: "rgba(255, 255, 255, 0.6)" }}>
-            {open.length ? "Everything's tucked away" : "Nothing open yet"}
-          </Typography>
-          <Typography variant="body2">
-            Pick something from the toolbar to open it in a window.
-          </Typography>
+          <Box sx={{ width: "min(360px, 60vw)", height: "min(260px, 44vh)", pointerEvents: "auto" }}>
+            <Suspense fallback={null}>
+              <Cloud distance={2.6} />
+            </Suspense>
+          </Box>
         </Box>
       ) : null}
       <div style={{ padding: phone ? 0 : `0 ${GAP}px` }}>
         {/* What hangs over the bottom edge is cut off there. */}
-        <div ref={boardRef} style={{ position: "relative", height: desk.height, overflow: "hidden" }}>
+        <div ref={boardRef} style={{ position: "relative", height: desk.height, overflow: "hidden", pointerEvents: phone ? undefined : "none" }}>
           {open.map((module) => {
             const shown = !module.minimized && desk.width > 0 && (!phone || module.key === topKey);
             const box = draft?.key === module.key ? draft.box : windowBox(module, desk, phone);
@@ -467,6 +469,9 @@ export default function Modules({
                   // progress bar inside it, so that another window can cover it.
                   transform: "translate3d(0, 0, 0)",
                   outline: "none",
+                  // The board under it lets the pointer through; a window
+                  // takes it.
+                  pointerEvents: "auto",
                 }}
               >
                 <Content module={module} deviceOnline={deviceOnline} {...given[module.type]} />

@@ -15,7 +15,7 @@ pnpm deploy       # build this checkout and install it on the Pi
 After the first deploy the Pi keeps itself up to date from published releases,
 and its system too (see [Updates](updates.md)). `pnpm deploy` remains the way to
 put an unreleased build on a device, and `pnpm provision` the way to change what
-is in `host_vars`.
+is in [`group_vars/all.yml`](../../ansible/playbooks/group_vars/all.yml).
 
 `pnpm provision` works through the list below from the top, so a new Pi that
 stops part way has the most important parts, and running it again carries on

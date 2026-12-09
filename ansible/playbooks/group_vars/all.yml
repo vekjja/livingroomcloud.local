@@ -1,5 +1,15 @@
 # vim:ft=ansible
 
+# The access point the server shares when no saved network can be joined.
+# The server looks for the profile by this name, so ap_connection stays
+# livingroom-ap.
+wifi:
+  ap_prefix: 24
+  ap_password: ""
+  ap_address: 10.0.0.10
+  ap_connection: livingroom-ap
+  ap_ssid: Living Room Cloud
+
 # What the device needs from apt beyond what Raspberry Pi OS comes with.
 device_packages:
   - ffmpeg            # converts videos, and repackages them as they play
@@ -32,8 +42,8 @@ unix_directories:
 # The account the server runs as, and its home. Provisioning logs in as that
 # account. An upgrade runs as root on the device itself, and is told by
 # /etc/livingroom/device.yml.
-device_account: "{{ ansible_facts.user_id }}"
 device_home: "{{ ansible_facts.user_dir }}"
+device_account: "{{ ansible_facts.user_id }}"
 
 # The accounts that get the shell and the dotfiles.
 shell_accounts:
@@ -54,3 +64,80 @@ firewall_rules:
   - { port: '80', proto: 'tcp', comment: 'HTTP' }
   - { port: '443', proto: 'tcp', comment: 'HTTPS' }
   - { port: '5353', proto: 'udp', comment: 'mDNS' }
+
+files:
+  user:
+    - { src: 'dotfiles/.vimrc', dest: '~/.vimrc' }
+    - { src: 'dotfiles/.zshrc-linux', dest: '~/.zshrc' }
+    - { src: 'dotfiles/.zshrc-common', dest: '~/.zshrc-common' }
+    - { src: 'themes/oh-my-posh/kev.omp.json', dest: '~/.kev.omp.json' }
+
+livingroomcloud:
+  hostname: livingroomcloud
+  arch: arm64
+  listen: ":80"
+  music: "~/Music"
+  videos: "~/Videos"
+  data_dir: "~/.livingroom"
+  server_dir: "~/.livingroom/server"
+  log: "~/.livingroom/livingroom.log"
+  dashboard_dir: "~/.livingroom/dashboard"
+  database: "postgres:///livingroomcloud?host=/var/run/postgresql"
+  # Play on a TV plugged into HDMI. This replaces the desktop and its login
+  # screen with the player. tv_options are extra lines for mpv, such as
+  # "sub-font-size=60" for larger subtitles.
+  tv: true
+  tv_options: []
+  qbit_user: admin
+  qbit_url: "http://127.0.0.1:8080"
+  qbit_search_plugins:
+    - eztv.py
+    - torlock.py
+    - piratebay.py
+    - torrentscsv.py
+    - limetorrents.py
+    - solidtorrents.py
+    - torrentproject.py
+
+# Encrypted with Ansible Vault. These are kept apart from the rest because a
+# device has a copy of what is in livingroomcloud, for its system upgrades, and
+# no password to read these with.
+secrets:
+  qbit_password: !vault |
+            $ANSIBLE_VAULT;1.1;AES256
+            38313865363936626663363338353833653561666539333739316437303339633566653934633564
+            3731316162616634633932633661323131656232366130610a366138626466323564383566313039
+            34373965376165613433346565653362656265336565396334633031353338323534363236316132
+            3034633532346134340a333433396264336661306134323330626636353364386536323430326633
+            34626662626462343134633862313235356331363834303464376434346361303662366562393931
+            3764373435626138376263346361386439386333316361336534
+  # From the account at themoviedb.org: the read access token, which the server
+  # uses, and the API key, which is the older way to ask for the same.
+  tmdb_token: !vault |
+            $ANSIBLE_VAULT;1.1;AES256
+            61623139643332633965353763613461343336633764353736613263306134653666333665353635
+            3538626132306438326635333436343030623266336662660a303437333665643436663437613434
+            30313338336236356135363065336237646166656136316363653030313730333365633663613133
+            3665303238383966390a656435353035383539636266356462636562303238663565363663633863
+            64646133333831363365343230333933633063613764386261353636653564653033653734616663
+            34336265656661643335303763626235323439363932633930623933316562373066333162316338
+            32626638393061346634396439303261656530356366616631343763373438306461636462376634
+            64623330353035396233313065393736356233346630653537663834313565616330653637393865
+            33386532326135353430346339306262643762383534373330393233306564363065653530353230
+            35306163396234393162376561343630353330663039396235356534396638613365353266303134
+            35313339386132666265353638353736323239323265633832356234376534353832633231643364
+            30633236363262633939383739303065353164326439343233326537346133643838636563356538
+            61323930383835656263373162363536396164363066663839333462306137616436306264313331
+            37336666323431323863376562663732356265663032383235383435313037343637663430383961
+            61373161366538333662303630616639306433626366616136646361306437333536306665663264
+            39306164636638333032613235656566353434303434323438313233303830383337373636316262
+            6165
+  tmdb_key: !vault |
+            $ANSIBLE_VAULT;1.1;AES256
+            38336461366231616634353165363363663466666130383563646234306164623462616332646433
+            6233316335353235663464353966393361336432623665660a336463636430336638653361373766
+            63373233373036343830353333373031663434313630333136376534366236663235633835613337
+            3934373961383939620a663530336634646161393864336663636264323934383333316361383239
+            61363162366465343435343537366161393265633430313330396262333465633132633761373537
+            6431393337366363373865396166393062663636333435363766
+

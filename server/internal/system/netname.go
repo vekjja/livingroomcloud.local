@@ -2,37 +2,35 @@ package system
 
 import (
 	"strings"
-	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 )
 
 // DefaultNetName is the network name of a device whose name has no letters or
 // digits to make one from.
-const DefaultNetName = "living-room"
+const DefaultNetName = "livingroom"
 
 // NetName is the name a device goes by on the network, made from the name it
-// was given: "Someone's New Cloud" is someones-new-cloud. It is lower-case
-// letters, digits and hyphens, at most 63, so that it can be the machine's host
-// name, its name at home as someones-new-cloud.local, and its address under
-// livingroom.cloud. The dashboard makes it the same way, in DeviceName.js.
+// was given: "Someone's New Cloud" is someonesnewcloud. Letters and digits are
+// kept, accents come off them, and spaces and everything else are left out.
+// A hyphen that was typed stays. It is at most 63 long, so that it can be the
+// machine's host name, its name at home as someonesnewcloud.local, and its
+// address under livingroom.cloud. The dashboard makes it the same way, in
+// DeviceName.js.
 func NetName(name string) string {
 	var b strings.Builder
-	gap := false
+	hyphen := false
 	for _, r := range norm.NFKD.String(strings.ToLower(name)) {
 		switch {
-		case unicode.Is(unicode.Mn, r):
-			// The accent of a letter that had one: é is e.
-		case r == '\'' || r == '’' || r == 'ʼ' || r == '`':
-			// "Someone's" is one word.
 		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
-			if gap && b.Len() > 0 {
+			if hyphen && b.Len() > 0 {
 				b.WriteByte('-')
 			}
-			gap = false
+			hyphen = false
 			b.WriteRune(r)
-		default:
-			gap = true
+		case r == '-':
+			// One at a time, and never at either end.
+			hyphen = true
 		}
 	}
 	out := b.String()

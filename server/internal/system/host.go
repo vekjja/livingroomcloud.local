@@ -220,7 +220,7 @@ func (h *Host) refreshRSSI(iface string) {
 }
 
 // LocalName is the name the machine answers to at home, such as
-// kevins-den.local.
+// kevinsden.local.
 func LocalName() string {
 	host, _ := os.Hostname()
 	return mdnsName(host)

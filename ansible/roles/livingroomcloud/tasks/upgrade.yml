@@ -22,7 +22,7 @@
         mode: "0644"
         content: |
           # How this device was set up, for its system upgrades. Written by "pnpm
-          # provision" from host_vars, which is the place to change something.
+          # provision" from group_vars, which is the place to change something.
           device_account: {{ device_account | to_json }}
           device_home: {{ device_home | to_json }}
           update_repo: {{ update_repo | to_json }}

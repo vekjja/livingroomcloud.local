@@ -25,6 +25,10 @@ three buttons at its right end minimize it, maximize it, and close it. A
 double click on the title bar also maximizes it and puts it back. Windows
 stay where they were put, at the size they were given, in that browser.
 
+Behind the windows, the desktop has the logo in 3D. Where it shows, it turns
+while the pointer is over it and spins when pressed, and it stays still for
+anyone whose system asks for less motion.
+
 Videos and music each have a library, **Video Library** and **Music Library**, and
 share one **Player**, as one of them plays at a time. The player shows whichever is
 on, in the same window. Minimizing it keeps it playing. Closing it stops a video,
@@ -60,9 +64,10 @@ Pressing the tab of the app that is already showing takes it back to where it
 starts. In the library that is the shelves, from the top, with the search
 cleared.
 
-**More** shows every app in one grid. Hold a tile and drag it to rearrange
-them: the top row of the grid is the tab bar. A phone and a computer each keep
-their own order.
+The last tab is the logo, which spins when pressed and opens **More**: the
+apps that are not on the bar. While it is up, hold an app and drag it onto a
+tab to swap the two, or along its row to move it there. A phone and a
+computer each keep their own order.
 
 ## The name of the device
 
@@ -72,8 +77,10 @@ renames it by pressing the name at the top of **Settings**: Enter or tapping
 somewhere else keeps the new one, and Escape puts the old one back. A name can
 be anything up to 40 letters, such as "Someone's New Cloud".
 
-The name makes the device's network name, `someones-new-cloud`. That is the
-machine's host name, and its address at home: `http://someones-new-cloud.local`.
+The name makes the device's network name, `someonesnewcloud`: its letters and
+digits, without spaces, accents or anything else, and with any hyphen you
+typed. That is the machine's host name, and its address at home:
+`http://someonesnewcloud.local`.
 **Renaming changes the address at home.** The old one stops working, so
 bookmarks to it and anything that reaches the machine by it, such as SSH or
 `pnpm deploy`, need the new one. While a new name is typed, the line under it
@@ -83,7 +90,7 @@ offers to open the new one, where you sign in again.
 The name only changes while remote access is off. Turning remote access on
 checks the network name with livingroom.cloud, where no two devices go by one,
 and the device's address there is that name:
-`https://someones-new-cloud.device.livingroom.cloud`. A name another device
+`https://someonesnewcloud.device.livingroom.cloud`. A name another device
 has already is refused, and remote access stays off until the device has a
 name of its own.
 

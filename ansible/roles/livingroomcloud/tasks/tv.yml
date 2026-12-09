@@ -5,7 +5,7 @@
 # A device with no screen is not changed by this beyond starting without the
 # desktop: the player waits for one to be plugged in.
 #
-# Set "tv: false" under livingroomcloud in host_vars to skip all of this and
+# Set "tv: false" under livingroomcloud in group_vars to skip all of this and
 # leave the screen alone.
 
 - name: Play on the TV
@@ -32,7 +32,7 @@
         mode: "0644"
         content: |
           # How mpv plays on the TV. Written by "pnpm provision": to change a
-          # setting, list it under livingroomcloud.tv_options in host_vars.
+          # setting, list it under livingroomcloud.tv_options in group_vars.
           # Each line is an mpv option without the leading dashes.
 
           # Draw straight on the HDMI output. There is no desktop.
