@@ -266,7 +266,7 @@ function SystemBody({ deviceInfo, deviceName }) {
         <Typography sx={{ fontSize: "1rem", fontWeight: 700, minWidth: 0 }} noWrap>
           {name}
         </Typography>
-        <Logo small sx={{ fontSize: 24, ml: -0.25 }} />
+        <Logo sx={{ fontSize: 24, ml: -0.25 }} />
         <Typography sx={{ fontSize: "0.75rem", color: MUTED, ml: "auto" }} noWrap>
           {[uptime ? `Up ${uptime}` : "", deviceInfo.ip || ""].filter(Boolean).join(" · ")}
         </Typography>

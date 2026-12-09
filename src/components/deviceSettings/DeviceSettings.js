@@ -97,7 +97,7 @@ function Identity({ deviceInfo, config, onRestart, onShutdown, onLogout }) {
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
           <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
             <Typography sx={{ fontSize: "1.25rem", fontWeight: 700, lineHeight: 1.2 }}>{name}</Typography>
-            <Logo small sx={{ fontSize: 28 }} />
+            <Logo sx={{ fontSize: 28 }} />
           </Box>
           <Box
             component="span"

@@ -413,7 +413,7 @@ function App() {
           >
             {bannerTitle(deviceName)}
           </span>
-          <Logo small plain sx={{ fontSize: "1.3em", flexShrink: 0 }} />
+          <Logo plain sx={{ fontSize: "1.3em", flexShrink: 0 }} />
         </span>
       </Container>
 

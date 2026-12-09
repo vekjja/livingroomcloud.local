@@ -127,9 +127,8 @@ def couch(arm, reach, arm_top, seat, floor, corner, back, back_top, back_corner,
     return d
 
 
+# The same drawing at every size, the browser tab included.
 LOGO = cloud() + couch(22, 112, 272, 310, 350, 26, 92, 200, 32, 11, cushions=True, feet=True)
-# For a browser tab and the like: a wider gap, one back, and no feet.
-SMALL = cloud() + couch(27, 108, 268, 314, 360, 30, 86, 184, 38, 18)
 
 GRADIENT = (
     '<linearGradient id="cloud" x1="180" y1="100" x2="300" y2="400" gradientUnits="userSpaceOnUse">'
@@ -261,7 +260,7 @@ def save_png(picture, path):
 def device():
     public, boot = ROOT / "public", ROOT / "ansible/roles/livingroomcloud/files/boot"
     boot.mkdir(parents=True, exist_ok=True)
-    (public / "favicon.svg").write_text(icon(SMALL))
+    (public / "favicon.svg").write_text(icon(LOGO))
     save_icon(public / "favicon.ico")
     save_png(render(tile(0), 180).convert("RGB"), public / "apple-touch-icon.png")
     (ROOT / ".github/logo.svg").write_text(tile(116))
@@ -283,20 +282,20 @@ def device():
 
 def paths(made_by):
     return (
-        f"// Made by {made_by}. The logo in a square of 512, and the\n"
-        "// simpler one for small sizes. Both are filled by the even-odd rule.\n\n"
-        f'export const LOGO =\n  "{LOGO}";\nexport const LOGO_SMALL =\n  "{SMALL}";\n'
+        f"// Made by {made_by}. The logo in a square of 512,\n"
+        "// filled by the even-odd rule.\n\n"
+        f'export const LOGO =\n  "{LOGO}";\n'
     )
 
 
 def save_icon(path):
     sizes = [16, 32, 48, 64, 256]
-    pictures = [render(icon(LOGO if size > 64 else SMALL), size) for size in sizes]
+    pictures = [render(icon(LOGO), size) for size in sizes]
     pictures[-1].save(path, format="ICO", sizes=[(s, s) for s in sizes], append_images=pictures[:-1])
 
 
 def site(root):
-    (root / "src/app/icon.svg").write_text(icon(SMALL))
+    (root / "src/app/icon.svg").write_text(icon(LOGO))
     save_icon(root / "src/app/favicon.ico")
     save_png(render(tile(0), 180).convert("RGB"), root / "src/app/apple-icon.png")
     save_png(render(tile(116), 512), root / "public/livingroom-cloud.png")

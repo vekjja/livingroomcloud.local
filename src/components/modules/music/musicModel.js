@@ -51,7 +51,8 @@ function album(key, songs) {
     key,
     title: first.album,
     artist: first.albumArtist || (one ? first.artist : "Various artists"),
-    by: one || first.albumArtist ? first.by : "",
+    // The one artist it is by, if there is one.
+    by: one || (first.albumArtist && !VARIOUS.test(first.albumArtist)) ? first.by : "",
     year: Math.max(0, ...songs.map((song) => song.year || 0)),
     cover: songs.find((song) => song.cover)?.cover || "",
     added: Math.max(...songs.map((song) => song.modified || 0)),
