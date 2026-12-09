@@ -64,7 +64,7 @@ or at random.
 ## Settings
 
 Two settings under `livingroomcloud` in
-[`host_vars/livingroomcloud.yml`](../../ansible/playbooks/host_vars/livingroomcloud.yml)
+[`group_vars/all.yml`](../../ansible/playbooks/group_vars/all.yml)
 change this. `tv: false` skips setting up the TV when the Pi is provisioned,
 which leaves the screen and the desktop alone; it does not take the player
 off a Pi that already has it. `tv_options` lists extra

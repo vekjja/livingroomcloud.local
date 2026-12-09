@@ -2,7 +2,7 @@
 # shuts down. It shows from the next restart on. The pictures are made by
 # scripts/brand.py.
 #
-# "tv: false" under livingroomcloud in host_vars skips this as well.
+# "tv: false" under livingroomcloud in group_vars skips this as well.
 
 - name: Show the logo while the device starts
   when: livingroomcloud.tv | default(true)

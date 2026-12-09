@@ -11,7 +11,8 @@
 # On the device it changes a system somebody is using, with nobody looking on.
 # So a step in here
 #
-#   - needs no secret. Those are in host_vars, and a device cannot read them.
+#   - needs no secret. Those are in group_vars, encrypted, and a device has no
+#     key to read them.
 #   - uses the modules of ansible.builtin. A device has no other collection.
 #   - leaves alone what its owner may have changed: the name of the device, its
 #     networks and passwords, a firewall that was turned off. A step for one
