@@ -258,9 +258,9 @@ function HeldApp({ app }) {
   );
 }
 
-// The tab that opens "More": the logo, which spins when it is pressed. A
-// dot on it says an app in there is busy.
-function MoreTab({ open, active, activity, onPress }) {
+// The tab that opens "More": the logo, which spins when it is pressed, on
+// the bar as it is. A dot on it says an app in there is busy.
+function MoreTab({ activity, onPress }) {
   const flat = (
     <Box component="button" type="button" aria-label="More apps" onClick={onPress} sx={{ appearance: "none", border: 0, p: 0, background: "none", width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", WebkitTapHighlightColor: "transparent" }}>
       <Logo sx={{ fontSize: 34 }} />
@@ -268,16 +268,7 @@ function MoreTab({ open, active, activity, onPress }) {
   );
   return (
     <Box sx={{ flex: "1 1 0", minWidth: 0, display: "flex", alignItems: "center", justifyContent: "center", py: "4px" }}>
-      <Box
-        sx={(theme) => ({
-          position: "relative",
-          width: 60,
-          height: 44,
-          borderRadius: "14px",
-          transition: "background-color 160ms ease",
-          backgroundColor: open || active ? alpha(theme.palette.primary.main, 0.16) : "transparent",
-        })}
-      >
+      <Box sx={{ position: "relative", width: 60, height: 44 }}>
         <Suspense fallback={flat}>
           <Cloud distance={2.35} label="More apps" onPress={onPress} fallback={flat} />
         </Suspense>
@@ -442,7 +433,6 @@ export default function SettingsButtonBar({
     const rest = phoneBar.slice(PHONE_TABS);
     const onBar = (id) => tabs.some((app) => app.id === id);
     const moreStates = rest.map((app) => ({ app, state: stateOf(app) }));
-    const moreActive = moreStates.some(({ state }) => state.front);
     const moreActivity = moreStates.some(({ state }) => state.activity === "processing")
       ? "processing"
       : moreStates.some(({ state }) => state.activity === "paused")
@@ -524,7 +514,7 @@ export default function SettingsButtonBar({
               );
             })}
           </SortableContext>
-          <MoreTab open={moreOpen} active={moreActive} activity={moreActivity} onPress={tapped(() => setMoreOpen((on) => !on))} />
+          <MoreTab activity={moreActivity} onPress={tapped(() => setMoreOpen((on) => !on))} />
         </Paper>
         <Drawer
           anchor="bottom"
