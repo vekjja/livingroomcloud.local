@@ -132,6 +132,8 @@ function PhoneTab({ label, icon: Icon, active, activity, disabled, onClick, sort
         alignItems: "center",
         gap: "2px",
         cursor: disabled ? "default" : "pointer",
+        // The icons are in the logo's color, or a busy app's. The name says
+        // which tab is in front.
         color: disabled ? theme.palette.text.disabled : tabTone(theme, { active, activity }),
         WebkitTapHighlightColor: "transparent",
         transition: "color 160ms ease, transform 160ms ease, background-color 160ms ease, opacity 160ms ease",
@@ -153,7 +155,7 @@ function PhoneTab({ label, icon: Icon, active, activity, disabled, onClick, sort
           backgroundColor: active ? alpha(tabTone(theme, { active, activity }), 0.16) : "transparent",
         },
         "&:active .tab-pill": { backgroundColor: "rgba(255, 255, 255, 0.1)" },
-        "& svg": { fontSize: 22 },
+        "& svg": { fontSize: 22, color: disabled ? theme.palette.text.disabled : tabTone(theme, { active: true, activity }) },
       })}
     >
       <span className="tab-pill">
