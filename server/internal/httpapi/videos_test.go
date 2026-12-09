@@ -60,6 +60,26 @@ func videoServer(t *testing.T, clips int) (*Server, []string) {
 	return &Server{Videos: lib}, paths
 }
 
+func TestAVideoDeletedInFilesLeavesTheLibraryAtOnce(t *testing.T) {
+	s, paths := videoServer(t, 2)
+	full, err := s.Videos.Source(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(full); err != nil {
+		t.Fatal(err)
+	}
+	// The next scan is half a minute away. Files says what it changed.
+	s.filesChanged()
+	deadline := time.Now().Add(2 * time.Second)
+	for len(s.Videos.Items()) != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("still listed %d videos after the file was deleted", len(s.Videos.Items()))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func listVideosWith(s *Server, header map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, "/api/videos", nil)
 	for key, value := range header {
