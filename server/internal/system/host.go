@@ -219,6 +219,13 @@ func (h *Host) refreshRSSI(iface string) {
 	h.mu.Unlock()
 }
 
+// LocalName is the name the machine answers to at home, such as
+// kevins-den.local.
+func LocalName() string {
+	host, _ := os.Hostname()
+	return mdnsName(host)
+}
+
 func mdnsName(host string) string {
 	if host == "" {
 		return ""

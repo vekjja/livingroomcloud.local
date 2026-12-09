@@ -16,7 +16,6 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import RouterRoundedIcon from "@mui/icons-material/RouterRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
@@ -37,7 +36,8 @@ import CustomizationCard from "./CustomizationCard";
 import UpdatePanel from "../update/UpdatePanel";
 import { useSessionState } from "../modules/moduleSession";
 import { pillSx } from "../common/controls";
-import DeviceName, { deviceNameOf } from "../common/DeviceName";
+import { deviceNameOf, netNameOf } from "../common/DeviceName";
+import Logo from "../common/Logo";
 import Prompt from "../common/Prompt";
 import { MUTED } from "../../theme/colors";
 import { apiJson } from "../../utils/api";
@@ -45,6 +45,8 @@ import { clearAuthToken } from "../../utils/auth";
 import { formatUptime } from "../../utils/format";
 import { notify } from "../../utils/notify";
 import { useIsAdmin } from "../../utils/access";
+import { usePoll } from "../../utils/live";
+import { fetchRemote } from "../../utils/remote";
 
 const TABS = [
   { value: "network", label: "Network", icon: <WifiRoundedIcon /> },
@@ -58,13 +60,21 @@ const actionSx = { ...pillSx, borderColor: "rgba(255,255,255,0.25)", color: "tex
 
 const NAME_SX = { fontSize: "1.25rem", fontWeight: 700, lineHeight: 1.2 };
 
+// The hidden copy of the text makes the field as wide as what is in it.
+const growSx = { display: "inline-grid", minWidth: 0, maxWidth: "100%", verticalAlign: "bottom", "& > *": { gridArea: "1 / 1" } };
+
 // NameField is the name at the top of Settings. An admin presses it to rename
-// the device. Enter or leaving the field keeps the new name, and Escape puts
-// the old one back. The name is the one livingroom.cloud shows too.
-function NameField({ name, onRename }) {
-  const [draft, setDraft] = useState(null);
+// the device, while remote access is off: livingroom.cloud checks a new name
+// as remote access is turned on. Enter or leaving the field keeps the new name,
+// and Escape puts the old one back. `draft` is what is typed, or null.
+function NameField({ name, draft, setDraft, locked, onRename }) {
   const keep = useRef(true);
-  if (!onRename) return <DeviceName name={name} logoSize={28} sx={NAME_SX} />;
+  const shown = (
+    <Typography component="span" noWrap sx={{ ...NAME_SX, minWidth: 0 }}>
+      {name}
+    </Typography>
+  );
+  if (!onRename) return shown;
 
   const finish = () => {
     const next = draft.replace(/\s+/g, " ").trim();
@@ -74,47 +84,50 @@ function NameField({ name, onRename }) {
 
   if (draft !== null) {
     return (
-      <DeviceName logoSize={28} sx={NAME_SX}>
-        {/* The hidden copy of the text makes the field as wide as what is in it. */}
-        <Box component="span" sx={{ display: "inline-grid", maxWidth: "100%", verticalAlign: "bottom", "& > *": { gridArea: "1 / 1" } }}>
-          <Box component="span" aria-hidden="true" sx={{ visibility: "hidden", whiteSpace: "pre", overflow: "hidden", pr: "2px" }}>
-            {draft || " "}
-          </Box>
-          <InputBase
-            autoFocus
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onFocus={(event) => event.target.select()}
-            onBlur={finish}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === "Escape") {
-                keep.current = event.key === "Enter";
-                event.currentTarget.blur();
-              }
-            }}
-            inputProps={{ maxLength: 40, "aria-label": "Device name", enterKeyHint: "done", spellCheck: false }}
-            // With no width of its own, it takes the width of the copy.
-            sx={(theme) => ({
-              font: "inherit",
-              color: "inherit",
-              width: 0,
-              minWidth: "100%",
-              "& input": { p: 0, width: "100%", height: "auto", boxShadow: `0 2px 0 ${theme.palette.primary.main}` },
-            })}
-          />
+      <Box component="span" sx={{ ...growSx, ...NAME_SX }}>
+        <Box component="span" aria-hidden="true" sx={{ visibility: "hidden", whiteSpace: "pre", overflow: "hidden", pr: "2px" }}>
+          {draft || " "}
         </Box>
-      </DeviceName>
+        <InputBase
+          autoFocus
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onFocus={(event) => event.target.select()}
+          onBlur={finish}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === "Escape") {
+              keep.current = event.key === "Enter";
+              event.currentTarget.blur();
+            }
+          }}
+          inputProps={{ maxLength: 40, "aria-label": "Device name", enterKeyHint: "done", spellCheck: false }}
+          // With no width of its own, it takes the width of the copy.
+          sx={(theme) => ({
+            font: "inherit",
+            color: "inherit",
+            width: 0,
+            minWidth: "100%",
+            "& input": { p: 0, width: "100%", height: "auto", boxShadow: `0 2px 0 ${theme.palette.primary.main}` },
+          })}
+        />
+      </Box>
     );
   }
 
   return (
     <ButtonBase
       onClick={() => {
+        if (locked) {
+          notify(`Turn remote access off under Security to rename ${name}. The new name is checked with livingroom.cloud when you turn it back on.`, {
+            title: "Remote access is on",
+          });
+          return;
+        }
         keep.current = true;
         setDraft(name);
       }}
       aria-label={`Rename ${name}`}
-      title="Rename"
+      title={locked ? "Turn remote access off to rename" : "Rename"}
       sx={{
         gap: 0.75,
         minWidth: 0,
@@ -127,17 +140,28 @@ function NameField({ name, onRename }) {
         "&:hover .rename, &.Mui-focusVisible .rename": { opacity: 1 },
       }}
     >
-      <DeviceName name={name} logoSize={28} sx={NAME_SX} />
-      <EditRoundedIcon className="rename" sx={{ fontSize: 16, color: MUTED, opacity: 0.6, transition: "opacity 120ms ease", flexShrink: 0 }} />
+      {shown}
+      <EditRoundedIcon className="rename" sx={{ fontSize: 16, color: MUTED, opacity: locked ? 0.35 : 0.6, transition: "opacity 120ms ease", flexShrink: 0 }} />
     </ButtonBase>
   );
 }
 
-function Identity({ deviceInfo, config, onRename, onRestart, onShutdown, onLogout }) {
+// renameNote says, while a new name is typed, what the device will be called
+// on the home network, and that the address it has now stops working there.
+function renameNote(draft, mdns) {
+  const next = `${netNameOf(draft)}.local`;
+  if (!mdns || mdns === next) return `On your network it is ${next}`;
+  return `On your network it becomes ${next}, and ${mdns} stops working`;
+}
+
+function Identity({ deviceInfo, config, locked, onRename, onRestart, onShutdown, onLogout }) {
+  const [draft, setDraft] = useState(null);
   const name = deviceNameOf(config);
   const uptime = formatUptime(deviceInfo?.uptime);
-  const address = deviceInfo?.mdns || deviceInfo?.ip || "";
+  const mdns = deviceInfo?.mdns || "";
+  const address = mdns || deviceInfo?.ip || "";
   const version = deviceInfo?.version ? `Version ${deviceInfo.version}` : "";
+
   return (
     <Box
       sx={(theme) => ({
@@ -167,15 +191,13 @@ function Identity({ deviceInfo, config, onRename, onRestart, onShutdown, onLogou
           alignItems: "center",
           justifyContent: "center",
           bgcolor: alpha(theme.palette.primary.main, 0.15),
-          color: "primary.main",
-          "& svg": { fontSize: 32 },
         })}
       >
-        <RouterRoundedIcon />
+        <Logo sx={{ fontSize: 40 }} />
       </Box>
       <Box sx={{ minWidth: 0, flex: "1 1 200px" }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-          <NameField name={name} onRename={onRename} />
+          <NameField name={name} draft={draft} setDraft={setDraft} locked={locked} onRename={onRename} />
           <Box
             component="span"
             sx={(theme) => ({
@@ -195,8 +217,8 @@ function Identity({ deviceInfo, config, onRename, onRestart, onShutdown, onLogou
             Online
           </Box>
         </Box>
-        <Typography sx={{ fontSize: "0.8125rem", color: MUTED, mt: 0.5 }}>
-          {[address, uptime ? `Up ${uptime}` : "", version].filter(Boolean).join(" · ")}
+        <Typography sx={{ fontSize: "0.8125rem", color: draft !== null ? "primary.main" : MUTED, mt: 0.5 }}>
+          {draft !== null ? renameNote(draft, mdns) : [address, uptime ? `Up ${uptime}` : "", version].filter(Boolean).join(" · ")}
         </Typography>
       </Box>
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, flex: "0 1 auto" }}>
@@ -274,12 +296,8 @@ const POWER = {
     title: "Restart?",
     button: "Restart",
     failed: "Could not restart",
-    detail: (name) => (
-      <>
-        <DeviceName name={name} sx={{ gap: 0.5 }} /> will take a quick nap and be back in about a minute. Playback, downloads and conversions pause until it
-        wakes up.
-      </>
-    ),
+    detail: (name) =>
+      `${name} will take a quick nap and be back in about a minute. Playback, downloads and conversions pause until it wakes up.`,
     done: (name) => {
       notify(`${name} is restarting. This page will reload when it's back.`, { title: "Back in a minute", duration: 60000 });
       waitForRestart(name);
@@ -290,12 +308,8 @@ const POWER = {
     title: "Shut down?",
     button: "Shut down",
     failed: "Could not shut down",
-    detail: (name) => (
-      <>
-        <DeviceName name={name} sx={{ gap: 0.5 }} /> will tidy up, save everything and power off. This dashboard can&apos;t wake it again, so when you want it
-        back, unplug it and plug it in (or press the power button on a Pi 5).
-      </>
-    ),
+    detail: (name) =>
+      `${name} will tidy up, save everything and power off. This dashboard can't wake it again, so when you want it back, unplug it and plug it in (or press the power button on a Pi 5).`,
     done: (name) =>
       notify(`${name} is shutting down. Give it half a minute before you unplug it. Good night!`, {
         title: "Shutting down",
@@ -349,6 +363,9 @@ export default function DeviceSettings({ config, deviceInfo, saveConfigToDevice 
   // are kept in this browser, are theirs to change.
   const isAdmin = useIsAdmin();
   const tabs = isAdmin ? TABS : TABS.filter((entry) => entry.value === "appearance");
+  // The name only changes while remote access is off.
+  const [remote, setRemote] = useState(null);
+  usePoll(fetchRemote, { every: 10000, enabled: isAdmin, onData: setRemote });
 
   if (!deviceInfo || !config) {
     return (
@@ -367,6 +384,7 @@ export default function DeviceSettings({ config, deviceInfo, saveConfigToDevice 
       <Identity
         deviceInfo={deviceInfo}
         config={config}
+        locked={Boolean(remote?.enabled)}
         onRename={isAdmin ? (deviceName) => saveConfigToDevice({ deviceName }) : undefined}
         onRestart={isAdmin ? () => setPower("restart") : undefined}
         onShutdown={isAdmin ? () => setPower("shutdown") : undefined}

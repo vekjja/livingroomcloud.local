@@ -32,8 +32,11 @@ type fakeRelay struct {
 	session   *yamux.Session
 	device    string
 	name      string
-	linked    bool
-	tunnels   int
+	label     string
+	// noNames is a relay from before devices had network names.
+	noNames bool
+	linked  bool
+	tunnels int
 	// guests is the couch, roles what each may do, and noCouch a relay
 	// from before there was one.
 	guests  []string
@@ -68,10 +71,31 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			return
 		}
 		f.mu.Lock()
-		f.session, f.device, f.name = session, id, r.Header.Get("X-Device-Name")
+		f.session, f.device, f.name, f.label = session, id, r.Header.Get("X-Device-Name"), r.Header.Get("X-Device-Label")
 		f.tunnels++
 		f.mu.Unlock()
 		<-session.CloseChan()
+	})
+	mux.HandleFunc("POST /v1/device/name", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := f.prove(w, r); !ok {
+			return
+		}
+		f.mu.Lock()
+		old := f.noNames
+		f.mu.Unlock()
+		var body struct {
+			Label string `json:"label"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch {
+		case old:
+			http.NotFound(w, r)
+		case body.Label == "taken":
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Another device already goes by that name"})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"label": body.Label, "linked": false})
+		}
 	})
 	mux.HandleFunc("GET /v1/device", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := f.prove(w, r)
@@ -383,42 +407,39 @@ func TestComesBackAfterTheRelayHangsUp(t *testing.T) {
 	})
 }
 
-func TestTellsTheRelayANewName(t *testing.T) {
-	was := renameWait
-	renameWait = 10 * time.Millisecond
-	t.Cleanup(func() { renameWait = was })
+func TestChecksItsNameWithTheRelay(t *testing.T) {
 	relay := newFakeRelay(t)
-	var mu sync.Mutex
-	name := "Living Room"
-	c, err := New(Options{File: filepath.Join(t.TempDir(), "remote.json"), Relay: relay.server.URL, Version: "1.2.3", Name: func() string {
-		mu.Lock()
-		defer mu.Unlock()
-		return name
-	}})
+	c, err := New(Options{File: filepath.Join(t.TempDir(), "remote.json"), Relay: relay.server.URL, Version: "1.2.3",
+		Name: func() string { return "Kevin's Den" }, Label: func() string { return "kevins-den" }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx := context.Background()
+	if err := c.CheckName(ctx, "kevins-den", "Kevin's Den"); err != nil {
+		t.Fatalf("a free name: %v", err)
+	}
+	if err := c.CheckName(ctx, "taken", "Taken"); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("a taken name: %v", err)
+	}
+	relay.mu.Lock()
+	relay.noNames = true
+	relay.mu.Unlock()
+	if err := c.CheckName(ctx, "taken", "Taken"); err != nil {
+		t.Fatalf("a relay from before names: %v", err)
+	}
+
+	// The relay hears the network name as the device connects.
+	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if err := c.SetEnabled(true); err != nil {
 		t.Fatal(err)
 	}
-	go c.Run(ctx, dashboard())
-	waitFor(t, "the device to come online", func() bool { return c.Status(ctx).State == StateOnline })
-
-	mu.Lock()
-	name = "Den"
-	mu.Unlock()
-	c.Renamed()
-	waitFor(t, "the relay to hear the new name", func() bool {
+	go c.Run(runCtx, dashboard())
+	waitFor(t, "the relay to hear the network name", func() bool {
 		relay.mu.Lock()
 		defer relay.mu.Unlock()
-		return relay.name == "Den" && relay.tunnels == 2
+		return relay.label == "kevins-den" && relay.name == "Kevin's Den"
 	})
-	waitFor(t, "the device to be online again", func() bool { return c.Status(ctx).State == StateOnline })
-	if problem := c.Status(ctx).Error; problem != "" {
-		t.Fatalf("a rename left a problem behind: %q", problem)
-	}
 }
 
 func TestKeepsItsIdentityAcrossRestarts(t *testing.T) {

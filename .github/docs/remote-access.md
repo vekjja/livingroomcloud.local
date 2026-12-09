@@ -35,9 +35,13 @@ takes.
   **Downloader**, who can also find and download videos and ask for
   conversions, or an **Admin**, who can do what you can from outside; switch
   it beside their address. **Remove** ends their access at once.
-- **The name is the device's.** livingroom.cloud lists the device by the name
-  it has at the top of its **Settings**. Renaming it there renames it on the
-  site too.
+- **The name is the device's, and no other device has it.** livingroom.cloud
+  lists the device by the name at the top of its **Settings**, and opens it at
+  an address made from that name, such as
+  `https://someones-new-cloud.device.livingroom.cloud`. Turning remote access
+  on checks that no other device goes by the name; one that does means picking
+  another first. Renaming takes remote access being off. See
+  [the name of the device](dashboard.md#the-name-of-the-device).
 - **Admins change it from anywhere.** The switch, **Unlink**, and the couch
   work at home and through livingroom.cloud, for an admin: you, or a guest
   you made an admin. From outside, turning remote access off or unlinking

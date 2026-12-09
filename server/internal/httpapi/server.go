@@ -80,6 +80,8 @@ type Server struct {
 	Reboot func(ctx context.Context) error
 	// PowerOff shuts the machine down. Tests replace it.
 	PowerOff func(ctx context.Context) error
+	// NameMachine gives the machine a host name. Tests replace it.
+	NameMachine func(ctx context.Context, label string) error
 	// Disks finds the disks the file browser may open. Tests replace it.
 	Disks func() []system.Disk
 	// USBPower says whether the board is short of power for USB drives.
@@ -150,24 +152,25 @@ func New(layout Layout) (*Server, error) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	s := &Server{
-		Config:    store,
-		Files:     roots,
-		Data:      dataAbs,
-		Host:      &system.Host{},
-		Videos:    newVideoLibrary(videoRoot, layout.videoVirtual(), dataAbs, layout.Database, titles),
-		Music:     music.Open(musicRoot, filepath.Join(dataAbs, "music")),
-		Torrents:  torrents.New(layout.QbitURL, layout.QbitUser, layout.QbitPassword),
-		Terminals: terminal.NewManager(),
-		LogFile:   logFile,
-		Dashboard: dash,
-		Reboot:    rebootHost,
-		PowerOff:  powerOffHost,
-		Disks:     func() []system.Disk { return system.Discover(system.Home()) },
-		USBPower:  system.ReadUSBPower,
-		life:      ctx,
-		stop:      stop,
-		stopped:   make(chan struct{}),
-		restart:   make(chan struct{}),
+		Config:      store,
+		Files:       roots,
+		Data:        dataAbs,
+		Host:        &system.Host{},
+		Videos:      newVideoLibrary(videoRoot, layout.videoVirtual(), dataAbs, layout.Database, titles),
+		Music:       music.Open(musicRoot, filepath.Join(dataAbs, "music")),
+		Torrents:    torrents.New(layout.QbitURL, layout.QbitUser, layout.QbitPassword),
+		Terminals:   terminal.NewManager(),
+		LogFile:     logFile,
+		Dashboard:   dash,
+		Reboot:      rebootHost,
+		PowerOff:    powerOffHost,
+		NameMachine: nameMachine,
+		Disks:       func() []system.Disk { return system.Discover(system.Home()) },
+		USBPower:    system.ReadUSBPower,
+		life:        ctx,
+		stop:        stop,
+		stopped:     make(chan struct{}),
+		restart:     make(chan struct{}),
 	}
 	s.Music.Lookup = layout.MusicLookup
 	if layout.Suggestions {
@@ -185,6 +188,7 @@ func New(layout Layout) (*Server, error) {
 		File:    filepath.Join(dataAbs, "remote.json"),
 		Relay:   layout.Relay,
 		Name:    s.deviceName,
+		Label:   s.deviceLabel,
 		Version: system.Version,
 		// A release announced through the relay is looked for soon, not at
 		// the next twice-daily check.
@@ -222,6 +226,7 @@ func New(layout Layout) (*Server, error) {
 		go s.Updates.Run(ctx)
 		go s.Updates.RunUpgrades(ctx)
 		go s.Remote.Run(ctx, s.Handler())
+		go s.catchUpName(ctx)
 		go s.TV.Run(ctx)
 		s.Videos.Run(ctx)
 	}()
@@ -501,7 +506,9 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 // is still there and still accepts its token.
 func (s *Server) ping(w http.ResponseWriter, r *http.Request) {
 	role, _ := s.role(r)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "role": role})
+	// The name at home, so a page opened at an old one can say where the
+	// device went.
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "role": role, "local": system.LocalName()})
 }
 
 func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
@@ -525,6 +532,10 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		patch["deviceName"] = name
 		renamed = name != s.deviceName()
+		if renamed && s.Remote != nil && s.Remote.Enabled() {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": errRenameWhileRemote.Error()})
+			return
+		}
 	}
 	_, storageChanged := patch["storage"]
 	if storageChanged {
@@ -549,9 +560,9 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("⚙️ config saved", "keys", len(patch))
-	if renamed && s.Remote != nil {
+	if renamed {
 		slog.Info("🏷️ device renamed", "name", s.deviceName())
-		s.Remote.Renamed()
+		s.followName(r.Context())
 	}
 	if storageChanged && s.Videos != nil {
 		choice := s.storageChoice()

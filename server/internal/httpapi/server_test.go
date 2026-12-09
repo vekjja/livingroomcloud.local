@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -39,6 +40,8 @@ func testServerIn(t *testing.T, dir, data string) (*Server, string) {
 			Aliases: []string{"movies", "videos"},
 		},
 		Dashboard: filepath.Join(dir, "Dashboard"),
+		// No relay answers here, so remote access never reaches the public one.
+		Relay: "http://127.0.0.1:1",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -801,5 +804,35 @@ func TestRenamingTheDevice(t *testing.T) {
 	}
 	if got := s.deviceName(); got != "Kevin's Den" {
 		t.Fatalf("the relay would be told %q", got)
+	}
+}
+
+func TestTheMachineFollowsTheName(t *testing.T) {
+	s, base := testServer(t)
+	var named []string
+	s.NameMachine = func(_ context.Context, label string) error {
+		named = append(named, label)
+		return nil
+	}
+	if res, reply := send(t, http.MethodPut, base+"/api/config", "", `{"deviceName":"Someone's New Cloud"}`); res.StatusCode != http.StatusOK {
+		t.Fatalf("renaming: %d %v", res.StatusCode, reply)
+	}
+	if len(named) != 1 || named[0] != "someones-new-cloud" {
+		t.Fatalf("the machine was named %v", named)
+	}
+
+	// With remote access on, the name stays: a new one would not have been
+	// checked with livingroom.cloud. No relay answers in tests, which is no
+	// reason to stay off.
+	if res, reply := send(t, http.MethodPost, base+"/api/remote", "", `{"enabled":true}`); res.StatusCode != http.StatusOK {
+		t.Fatalf("turning remote access on: %d %v", res.StatusCode, reply)
+	}
+	res, reply := send(t, http.MethodPut, base+"/api/config", "", `{"deviceName":"Den"}`)
+	if res.StatusCode != http.StatusConflict || reply["error"] == "" || s.deviceName() != "Someone's New Cloud" || len(named) != 1 {
+		t.Fatalf("renaming with remote access on: %d %v, now %q", res.StatusCode, reply, s.deviceName())
+	}
+	// The same name again, with other settings, is no rename.
+	if res, reply := send(t, http.MethodPut, base+"/api/config", "", `{"deviceName":"Someone's New Cloud"}`); res.StatusCode != http.StatusOK {
+		t.Fatalf("saving the same name: %d %v", res.StatusCode, reply)
 	}
 }
