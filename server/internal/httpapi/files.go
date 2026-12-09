@@ -181,7 +181,21 @@ func (s *Server) fileResult(w http.ResponseWriter, op string, err error, attrs .
 		return
 	}
 	slog.Info("📁 "+op, attrs...)
+	s.filesChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// filesChanged tells the libraries that a folder changed in Files. The videos
+// are looked at now rather than at the next scan, so a film that was deleted
+// leaves the library at once, and the songs the next time the music is asked
+// for.
+func (s *Server) filesChanged() {
+	if s.Videos != nil {
+		s.Videos.Wake()
+	}
+	if s.Music != nil {
+		s.Music.Changed()
+	}
 }
 
 // upload stores the request body as the file name in the folder path.
@@ -249,6 +263,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	kept = true
 	slog.Info("📁 upload", "path", target, "size", n)
+	s.filesChanged()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": target, "size": n})
 }
 

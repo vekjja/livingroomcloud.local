@@ -143,6 +143,17 @@ func (l *Library) Status() Status {
 	}
 }
 
+// Changed says the folder changed outside the library, as when files are
+// deleted, renamed or moved in the dashboard's Files. The next time the
+// catalog is asked for, the folder is looked at again.
+func (l *Library) Changed() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.looked.IsZero() {
+		l.looked = time.Now().Add(-lookEvery)
+	}
+}
+
 // Wait returns once the folder is not being looked at and the store is not
 // being asked. Tests use it.
 func (l *Library) Wait() {

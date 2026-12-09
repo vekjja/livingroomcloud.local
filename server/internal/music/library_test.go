@@ -571,3 +571,21 @@ func TestAStoreThatKnowsNothingOrIsAwayChangesNothing(t *testing.T) {
 		t.Error("no answer was kept as an answer")
 	}
 }
+
+func TestChangedLooksAgainAtTheNextAsk(t *testing.T) {
+	l := Open(t.TempDir(), t.TempDir())
+	// A library that was never looked at still says so.
+	l.Changed()
+	if !l.looked.IsZero() {
+		t.Fatal("a library never looked at counts as looked at")
+	}
+	l.Status()
+	l.Wait()
+	if time.Since(l.looked) >= lookEvery {
+		t.Fatal("the first ask did not look at the folder")
+	}
+	l.Changed()
+	if time.Since(l.looked) < lookEvery {
+		t.Fatal("the next ask would not look at the folder again")
+	}
+}
