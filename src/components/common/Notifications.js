@@ -11,6 +11,8 @@ import { subscribeNotifications } from "../../utils/notify";
 const MAX_SHOWN = 4;
 const LEAVE_MS = 220;
 const SWIPE_DISMISS = 90;
+// An upward swipe needs less: that is the way they leave anyway.
+const SWIPE_UP = 36;
 
 const TONES = {
   info: { Icon: InfoRoundedIcon, palette: "primary" },
@@ -22,7 +24,7 @@ const TONES = {
 function Note({ note, onDone }) {
   const [leaving, setLeaving] = useState(false);
   const [held, setHeld] = useState(false);
-  const [dragX, setDragX] = useState(0);
+  const [drag, setDrag] = useState({ x: 0, y: 0 });
   const dragRef = useRef(null);
   const tone = TONES[note.severity] || TONES.info;
 
@@ -45,23 +47,25 @@ function Note({ note, onDone }) {
     return () => clearTimeout(timer);
   }, [leaving, note.id, onDone]);
 
-  // A sideways swipe dismisses the message on touch screens.
+  // A swipe up or to the side dismisses the message on touch screens.
   const onPointerDown = (event) => {
     if (event.pointerType === "mouse" || event.target.closest("button")) return;
-    dragRef.current = { x: event.clientX, id: event.pointerId };
+    dragRef.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
     event.currentTarget.setPointerCapture?.(event.pointerId);
     setHeld(true);
   };
   const onPointerMove = (event) => {
     if (!dragRef.current || dragRef.current.id !== event.pointerId) return;
-    setDragX(event.clientX - dragRef.current.x);
+    const y = event.clientY - dragRef.current.y;
+    // It only gives a little the other way, down the page.
+    setDrag({ x: event.clientX - dragRef.current.x, y: y > 0 ? y / 4 : y });
   };
   const onPointerUp = (event) => {
     if (!dragRef.current || dragRef.current.id !== event.pointerId) return;
     dragRef.current = null;
     setHeld(false);
-    if (Math.abs(dragX) > SWIPE_DISMISS) setLeaving(true);
-    else setDragX(0);
+    if (Math.abs(drag.x) > SWIPE_DISMISS || drag.y < -SWIPE_UP) setLeaving(true);
+    else setDrag({ x: 0, y: 0 });
   };
 
   return (
@@ -75,8 +79,8 @@ function Note({ note, onDone }) {
       onPointerCancel={onPointerUp}
       // These follow the finger, so they are not worth a class each.
       style={{
-        transform: `translateX(${dragX}px)${leaving ? " translateY(8px) scale(0.98)" : ""}`,
-        opacity: leaving ? 0 : 1 - Math.min(0.6, Math.abs(dragX) / 300),
+        transform: `translate(${drag.x}px, ${drag.y}px)${leaving ? " translateY(calc(-100% - 16px)) scale(0.98)" : ""}`,
+        opacity: leaving ? 0 : 1 - Math.min(0.6, Math.max(Math.abs(drag.x) / 300, -drag.y / 120)),
         transition: dragRef.current ? "none" : `opacity ${LEAVE_MS}ms ease, transform ${LEAVE_MS}ms ease`,
       }}
       sx={(theme) => {
@@ -98,10 +102,11 @@ function Note({ note, onDone }) {
           backdropFilter: "blur(14px) saturate(1.4)",
           border: `1px solid ${alpha(color, 0.35)}`,
           boxShadow: `0 12px 32px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.04) inset`,
-          touchAction: "pan-y",
-          animation: "noteIn 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2)",
+          touchAction: "none",
+          // It comes down from above the top of the page.
+          animation: "noteIn 300ms cubic-bezier(0.2, 0.9, 0.3, 1.15)",
           "@keyframes noteIn": {
-            from: { opacity: 0, transform: "translateY(16px) scale(0.97)" },
+            from: { opacity: 0, transform: "translateY(calc(-100% - 16px)) scale(0.97)" },
             to: { opacity: 1, transform: "translateY(0) scale(1)" },
           },
         };
@@ -195,7 +200,8 @@ function Note({ note, onDone }) {
 }
 
 /**
- * Shows messages sent with notify(). Mounted once, above every window.
+ * Shows messages sent with notify(). Mounted once, above every window, at the
+ * top of the page with the newest first.
  */
 export default function Notifications() {
   const [notes, setNotes] = useState([]);
@@ -234,9 +240,10 @@ export default function Notifications() {
       sx={{
         position: "fixed",
         zIndex: (theme) => theme.zIndex.snackbar,
-        // The mini player lifts them when it is in their corner.
-        bottom: "calc(max(16px, env(safe-area-inset-bottom)) + var(--notes-lift, 0px))",
-        transition: "bottom 160ms ease",
+        // Just under the bar of apps, which they would hide otherwise, and
+        // under the mini player when it is in their corner.
+        top: "max(calc(var(--app-chrome-bottom, 0px) + 10px), var(--notes-below, 0px))",
+        transition: "top 160ms ease",
         left: "50%",
         transform: "translateX(-50%)",
         width: "min(400px, calc(100vw - 24px))",
@@ -251,7 +258,7 @@ export default function Notifications() {
         },
       }}
     >
-      {notes.map((note) => (
+      {[...notes].reverse().map((note) => (
         <Note key={note.id} note={note} onDone={remove} />
       ))}
     </Box>

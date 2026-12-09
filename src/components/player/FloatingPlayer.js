@@ -14,7 +14,7 @@ import { notify } from "../../utils/notify";
 import { useEvent } from "../../utils/useEvent";
 import { EdgeHandles, MOVE_THRESHOLD, followPointer, swallowClick } from "../common/pointer";
 import { PlayerButton } from "./PlayerControls";
-import { boxOf, keepInView, liftFor, placeOf, pulled, readPlace, savePlace } from "./floatingPlace";
+import { belowFor, boxOf, keepInView, placeOf, pulled, readPlace, savePlace } from "./floatingPlace";
 import { canPopOut, openCard } from "./pictureCard";
 
 // A press on one of these is for it. Anywhere else grabs the player.
@@ -45,12 +45,12 @@ function usePlace(kind) {
     savePlace(next);
   };
   const box = draft || boxOf(place, kind, view);
-  const lift = liftFor(box, view);
+  const below = belowFor(box, view);
   useEffect(() => {
     const root = document.documentElement;
-    root.style.setProperty("--notes-lift", `${lift}px`);
-    return () => root.style.removeProperty("--notes-lift");
-  }, [lift]);
+    root.style.setProperty("--notes-below", `${below}px`);
+    return () => root.style.removeProperty("--notes-below");
+  }, [below]);
   return { box, setDraft, keep };
 }
 
