@@ -404,6 +404,22 @@ export default function SettingsButtonBar({
     if (!phone) setMoreOpen(false);
   }, [phone]);
 
+  // A player docked on the tabs moves up onto "More" while it is open, so
+  // it does not cover the apps there. This tells it how tall that is.
+  const [sheet, setSheet] = useState(null);
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!moreOpen || !sheet) return undefined;
+    const set = () => root.style.setProperty("--app-more-height", `${Math.round(sheet.offsetHeight)}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(sheet);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--app-more-height");
+    };
+  }, [moreOpen, sheet]);
+
   // On a phone: the app that is held, the one under it, and until when a tap
   // is the end of a drag and opens nothing.
   const [dragging, setDragging] = useState(null);
@@ -526,6 +542,7 @@ export default function SettingsButtonBar({
           // and apps can be dragged onto it.
           sx={{ zIndex: 1199 }}
           PaperProps={{
+            ref: setSheet,
             sx: {
               borderRadius: "18px 18px 0 0",
               backgroundImage: "none",
