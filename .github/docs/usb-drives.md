@@ -31,9 +31,9 @@ An admin can move what is on the SD card to a drive that is plugged in:
 - one film or episode, from the button with three dots,
 - a season or a show, from its menu,
 - a song, an album, or an artist, from its menu in Music,
-- or everything, with the button beside the search in either library. In the
-  video library that is all of the shows or the movies when one of those is
-  picked.
+- or everything, with the button beside the search in **Videos** or
+  **Music**. In **Videos** that is all of the shows or the movies when one of
+  those is picked.
 
 It asks which drive, and says when there is not enough room. Moving goes on in
 the background, also with the dashboard closed, and the library shows how far it

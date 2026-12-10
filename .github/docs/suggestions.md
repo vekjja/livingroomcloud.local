@@ -1,6 +1,6 @@
 # Suggestions
 
-The video library and Music suggest what is like what you are looking at.
+The library suggests what is like what you are looking at.
 
 The page of a film or a show has **More like this**. The page of an artist or an
 album has **Similar artists** and more albums by the same artist. The player has

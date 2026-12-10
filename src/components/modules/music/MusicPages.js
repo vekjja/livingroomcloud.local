@@ -14,6 +14,7 @@ import { plural } from "../../../utils/format";
 import { coverUrl } from "../../../utils/musicLibrary";
 import { fetchSimilar, findToDownload, useCanFetch } from "../../../utils/suggestions";
 import { EmptyState, labelSx, pillSx, primaryPillSx, scrollbarSx } from "../../common/controls";
+import Shelf from "../library/Shelf";
 import { dotted } from "../movie/libraryModel";
 import { BackButton } from "../movie/TitlePage";
 import { FoundCard, ItemArt, ItemCard, NewPlaylistCard, SongList, nameOf } from "./MusicCards";
@@ -27,27 +28,10 @@ const MOST_ARRANGED = 400;
 
 const MOST_SIMILAR = 12;
 
-
 // A search shows this many songs. More than that is a reason to type more.
 const MOST_FOUND = 200;
 
 const ALL_SONGS = { kind: "songs", key: "all", label: "All songs" };
-
-function Shelf({ title, action, onAction, children }) {
-  return (
-    <Box sx={{ mb: 3 }}>
-      <Box sx={{ display: "flex", alignItems: "center", minHeight: 28, mb: 1 }}>
-        <Typography sx={{ ...labelSx, fontSize: "0.75rem", flex: "1 1 auto" }}>{title}</Typography>
-        {action ? (
-          <Button size="small" onClick={onAction} sx={{ fontWeight: 600, color: "text.secondary", "&:hover": { color: "primary.main" } }}>
-            {action}
-          </Button>
-        ) : null}
-      </Box>
-      {children}
-    </Box>
-  );
-}
 
 function Cards({ items, row, loose, first, children, ...card }) {
   return (
@@ -184,6 +168,79 @@ export const Shelves = memo(function Shelves({ library, kept, filter, query, onF
       ) : (
         <Shelf title="Albums">
           <Cards items={library.albums} {...cards} />
+        </Shelf>
+      )}
+    </>
+  );
+});
+
+// A row in "All" has this many, and "Show all" has the rest. A search there
+// lists this many songs before it.
+const MOST_IN_ROW = 12;
+const MOST_LISTED = 6;
+
+/**
+ * MusicRows is the music in "All", beside the videos: a row of each kind, or
+ * of each kind that a search found, and the rest a press away.
+ * @param {Object} props
+ * @param {Object} props.library - What readSongs made.
+ * @param {Object} props.kept - What readKept made.
+ * @param {string} props.query - What is searched for, in lower case.
+ * @param {Object} [props.found] - What searchMusic found for it.
+ * @param {(filter: string) => void} props.onMore - Shows all of the music, of one kind of it, or "" for what was searched for.
+ */
+export const MusicRows = memo(function MusicRows({ library, kept, query, found, onMore, onOpen, onPlay, onMenu, onNewPlaylist, list }) {
+  const cards = { onOpen, onPlay, onMenu };
+  const more = (count, filter) => (count > MOST_IN_ROW ? { action: "Show all", onAction: () => onMore(filter) } : null);
+  // Only the first few songs show, and a press plays on past them.
+  const from = (whole) => ({ ...list, onPlay: (_, index, source) => list.onPlay(whole, index, source) });
+  if (query) {
+    const songs = found.songs.slice(0, MOST_LISTED);
+    return (
+      <>
+        {found.artists.length ? (
+          <Shelf title="Artists">
+            <Cards row items={found.artists} {...cards} />
+          </Shelf>
+        ) : null}
+        {found.albums.length ? (
+          <Shelf title="Albums">
+            <Cards row items={found.albums} {...cards} />
+          </Shelf>
+        ) : null}
+        {found.playlists.length ? (
+          <Shelf title="Playlists">
+            <Cards row items={found.playlists} {...cards} />
+          </Shelf>
+        ) : null}
+        {songs.length ? (
+          <Shelf title="Songs" action={found.songs.length > songs.length ? "Show all" : ""} onAction={() => onMore("")}>
+            <SongList songs={songs} source={{ kind: "search", key: query, label: `“${query}”` }} {...from(found.songs)} />
+          </Shelf>
+        ) : null}
+      </>
+    );
+  }
+
+  const { albums, artists, songs } = library;
+  return (
+    <>
+      <Shelf title="Playlists">
+        <Cards row items={kept.liked.songs.length ? [kept.liked, ...kept.playlists] : kept.playlists} first={<NewPlaylistCard onPress={onNewPlaylist} />} {...cards} />
+      </Shelf>
+      {artists.length > 1 ? (
+        <Shelf title="Artists" {...more(artists.length, "artists")}>
+          <Cards row items={artists.slice(0, MOST_IN_ROW)} {...cards} />
+        </Shelf>
+      ) : null}
+      {albums.length ? (
+        <Shelf title="Albums" {...more(albums.length, "albums")}>
+          <Cards row items={albums.slice(0, MOST_IN_ROW)} {...cards} />
+        </Shelf>
+      ) : (
+        // A folder of loose songs has no albums to show, so it shows the songs.
+        <Shelf title="Songs" action={songs.length > MOST_LISTED ? "Show all" : ""} onAction={() => onMore("songs")}>
+          <SongList songs={songs.slice(0, MOST_LISTED)} source={ALL_SONGS} {...from(songs)} />
         </Shelf>
       )}
     </>

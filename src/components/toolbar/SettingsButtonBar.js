@@ -35,7 +35,7 @@ const Cloud = lazy(() => import("../three/Cloud"));
 // How many apps the phone's bar holds, beside "More".
 const PHONE_TABS = 4;
 // The tabs a phone starts with. The rest follow in the order of APPS.
-const PHONE_START = ["library", "music", "player", "files"];
+const PHONE_START = ["player", "library", "search", "downloads"];
 
 // The order a new browser starts with is the order of APPS.
 function loadOrder(key, start = []) {

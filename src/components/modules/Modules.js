@@ -4,6 +4,7 @@ import { KEPT_ON_PHONE, PLAYERS, appFor } from "../apps";
 import { useCanDownload, useIsAdmin, useMayOpen } from "../../utils/access";
 import { soundOwner } from "../../utils/sound";
 import { MOVE_THRESHOLD, followPointer, swallowClick } from "../common/pointer";
+import { openLibrary } from "./library/libraryRequests";
 import { announceWindows, sendModuleHome, subscribeModuleToggle } from "./moduleFocus";
 import { TITLE_BAR_CONTROLS, WindowContext } from "./windowContext";
 import {
@@ -47,9 +48,8 @@ const device = () => import("./device");
 
 const VIEWS = {
   musicPlayer: view(media, "MusicPlayer"),
-  musicLibrary: view(media, "MusicLibrary"),
   moviePlayer: view(media, "MoviePlayer"),
-  videoLibrary: view(media, "VideoLibrary"),
+  library: view(media, "Library"),
   files: view(transfers, "Files"),
   torrents: view(transfers, "Torrents"),
   torrentDownloads: view(transfers, "Downloads"),
@@ -84,6 +84,9 @@ const allowed = (modules, mayOpen) => modules.filter((module) => mayOpen(appFor(
 
 // Where a window is, for the one that takes its place.
 const placeOf = ({ x, y, size, width, height, ...module }) => ({ x, y, size, width, height, maximized: Boolean(module.minimized ? module.restoreMaximized : module.maximized) });
+
+// The video player, with nothing on, sends its person to the videos.
+const openVideos = () => openLibrary("videos");
 
 // A film ends when its window goes. The music is not in its window's hands.
 const endsWithWindow = (module) => module.type === "moviePlayer" && soundOwner() === "video";
@@ -284,7 +287,7 @@ export default function Modules({
   const leave = useCallback(
     (key) => {
       const player = nowRef.current.modules.find((module) => module.key === key);
-      activate(underRef.current || { type: PLAYERS[player?.type] || "videoLibrary" }, "open");
+      activate(underRef.current || { type: PLAYERS[player?.type] || "library" }, "open");
     },
     [activate]
   );
@@ -393,14 +396,13 @@ export default function Modules({
     );
   };
 
-  const openLibrary = useCallback(() => activate({ type: "videoLibrary" }, "open"), [activate]);
   const openPlayer = useCallback(() => activate({ type: "moviePlayer" }, "open"), [activate]);
 
   // What each app is given besides its own window.
   const given = {
     terminal: { onClose: close },
-    moviePlayer: { onClose: close, onUpdate: update, onOpenLibrary: openLibrary, onPlaybackChange: onVideoPlaybackChange },
-    videoLibrary: { onPlay: openPlayer },
+    moviePlayer: { onClose: close, onUpdate: update, onOpenLibrary: openVideos, onPlaybackChange: onVideoPlaybackChange },
+    library: { onPlay: openPlayer },
     systemInfo: { deviceInfo, deviceName: config?.deviceName },
     settings: { config, deviceInfo, saveConfigToDevice, onRefreshConfig },
   };

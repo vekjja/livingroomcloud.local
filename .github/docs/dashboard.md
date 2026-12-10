@@ -1,7 +1,7 @@
 # The dashboard
 
-The dashboard is where everything is opened: the video library and player,
-music, files, torrent search, downloads, conversions, logs, a terminal, the
+The dashboard is where everything is opened: the library of videos and music,
+the player, files, torrent search, downloads, conversions, logs, a terminal, the
 system monitor, and settings. Each of these is an app. It works like a desktop on a
 computer and like an app on a phone.
 
@@ -29,8 +29,8 @@ Behind the windows, the desktop has the logo in 3D. Where it shows, it turns
 while the pointer is over it and spins when pressed, and it stays still for
 anyone whose system asks for less motion.
 
-Videos and music each have a library, **Video Library** and **Music Library**, and
-share one **Player**, as one of them plays at a time. The player shows whichever is
+Videos and music share one **Library** and one **Player**, as one of them plays
+at a time. The player shows whichever is
 on, in the same window. Minimizing it keeps it playing. Closing it stops a video,
 and music carries on in the mini player.
 
@@ -54,8 +54,8 @@ The button is there in browsers that let a page do this, such as Chrome and Edge
 ## On a phone
 
 One app fills the screen. The bar along the bottom has four apps, to start
-with **Videos**, **Music**, **Player**, and **Files**, and **More** for the
-rest. There are no windows to arrange.
+with **Player**, **Library**, **Search**, and **Downloads**, and **More** for
+the rest. There are no windows to arrange.
 
 While another app is open, what plays is in a bar above the tabs. Pressing that opens the player over the app, and the arrow at its top, or
 pulling the picture down, goes back to where you were.
@@ -122,14 +122,29 @@ left and right skip ten seconds, N and P go to the next one and the one before,
 M mutes, and F fills the screen with a video. The arrows up and down change the
 volume.
 
+## The library
+
+**Library** has the videos and the music. **All** shows both: what to continue
+watching, then a row each of shows, movies, playlists, artists, and albums,
+with **Show all** where a row has more. **Videos** and **Music** show one of
+them, and then **Shows** and **Movies**, or **Albums**, **Artists**, **Songs**
+and **Playlists**, pick one kind of it. Pressing a picked one again goes back
+to all of it. The browser remembers which was picked last. With only videos or
+only music on the device, the library shows that, and there is nothing to
+pick.
+
+One search finds both. What it finds is in the same place a page opens, and
+**Back** returns to it. **Videos** and **Music** on an empty player open the
+library at that part of it.
+
 ## Music
 
-**Music Library** has the songs in the music folder: albums with their
-covers, artists, playlists, and every song. A search finds all four. Pressing
+The music is the songs in the music folder: albums with their covers,
+artists, playlists, and every song. A search finds all four. Pressing
 an album, an artist, or a playlist opens its page, and pressing a song plays
-the list it is in from that song. The shuffle button beside the search plays
-all your music in random order, or an album, an artist or a playlist at random
-when one of those is being looked at.
+the list it is in from that song. The shuffle button beside the search, in
+**Music**, plays all your music in random order, or an album, an artist or a
+playlist at random when one of those is being looked at.
 
 An album on several discs is one album. Its page lists the songs disc by disc,
 and it plays from one disc into the next. Discs that are named as albums of
