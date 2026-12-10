@@ -1,52 +1,57 @@
 // A player in one row: the picture and the name of what plays, and the
-// buttons there is room for. On a phone it is docked at the bottom of the page
-// while nothing else on it shows what plays. A computer has FloatingPlayer.
+// buttons there is room for. On a phone it is part of the bar at the bottom
+// while nothing else on the page shows what plays. A computer has
+// FloatingPlayer.
 
 import React, { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { Box, Typography } from "@mui/material";
 import { MUTED } from "../../theme/colors";
+import { barSx, playerSlot } from "./playerSlot";
 
 /**
- * PlayerDock holds a player to the bottom of a phone, on the tabs. The apps
- * leave room there, so that what is under it can be scrolled clear.
+ * PlayerDock makes a player part of a phone's bar, as a row over the tabs. It
+ * takes its room from the page, so nothing on the page is under it, and
+ * dialogs and menus open over it as they do over the tabs.
  */
 export function PlayerDock({ label, children }) {
+  const slot = playerSlot.use();
   const sectionRef = useRef(null);
   useEffect(() => {
     const root = document.documentElement;
     const node = sectionRef.current;
-    const measure = () => root.style.setProperty("--tv-remote-height", `${Math.ceil(node.getBoundingClientRect().height)}px`);
+    if (!node) return undefined;
+    const measure = () => root.style.setProperty("--app-player-height", `${Math.ceil(node.getBoundingClientRect().height)}px`);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => {
       observer.disconnect();
-      root.style.removeProperty("--tv-remote-height");
+      root.style.removeProperty("--app-player-height");
     };
-  }, []);
-  return (
+  }, [slot]);
+  if (!slot) return null;
+  return createPortal(
     <Box
       component="section"
       aria-label={label}
       ref={sectionRef}
       sx={{
-        position: "fixed",
-        left: 0,
-        right: 0,
-        // The tabs are along the bottom, and this sits on them, or on
-        // "More" while that is open, moving as it slides.
-        bottom: "var(--app-more-height, var(--app-tabbar-height, 0px))",
-        transition: "bottom 225ms cubic-bezier(0, 0, 0.2, 1)",
-        // Above the windows and a dialog (1300), below a message (1400).
-        zIndex: 1350,
-        "@keyframes dock-up": { from: { transform: "translateY(100%)" }, to: { transform: "translateY(0)" } },
-        animation: "dock-up 200ms cubic-bezier(0.2, 0.8, 0.2, 1)",
-        "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+        // "More" opens between the tabs and the player. The player rides up
+        // on it, and is then the top of it, with its round corners.
+        transform: "translateY(calc(var(--app-tabbar-height, 0px) - var(--app-more-height, var(--app-tabbar-height, 0px))))",
+        borderRadius: "min(18px, var(--app-more-height, 0px)) min(18px, var(--app-more-height, 0px)) 0 0",
+        overflow: "hidden",
+        transition: "transform 225ms cubic-bezier(0, 0, 0.2, 1), border-radius 225ms ease",
         containerType: "inline-size",
+        "@keyframes dock-up": { from: { transform: "translateY(100%)" }, to: { transform: "translateY(0)" } },
+        "& > *": { animation: "dock-up 200ms cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        "@media (prefers-reduced-motion: reduce)": { transition: "none", "& > *": { animation: "none" } },
       }}
     >
       {children}
-    </Box>
+    </Box>,
+    slot
   );
 }
 
@@ -60,8 +65,8 @@ export function PlayedLine({ share }) {
 }
 
 /**
- * MiniPlayer is the row, edge to edge along the bottom of a phone. Pressing the
- * picture or the name opens the big player.
+ * MiniPlayer is the row, edge to edge, in the colors of the bar it is part of.
+ * Pressing the picture or the name opens the big player.
  * @param {Object} props
  * @param {React.ReactNode} props.line - A PlayedLine.
  * @param {React.ReactNode} props.art
@@ -73,7 +78,7 @@ export function PlayedLine({ share }) {
  */
 export default function MiniPlayer({ line, art, title, subtitle, openLabel, onOpen, children }) {
   return (
-    <Box sx={{ position: "relative", overflow: "hidden", borderRadius: "16px 16px 0 0", bgcolor: "rgba(28, 30, 32, 0.98)", borderTop: "1px solid rgba(255,255,255,0.1)", boxShadow: "0 -6px 30px rgba(0,0,0,0.5)" }}>
+    <Box sx={{ ...barSx, position: "relative" }}>
       {line}
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, pr: 0.75 }}>
         <Box

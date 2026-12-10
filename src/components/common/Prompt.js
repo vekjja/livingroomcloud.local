@@ -96,9 +96,7 @@ export default function Prompt(props) {
           width,
           maxWidth: "calc(100% - 32px)",
           m: 2,
-          // The TV's remote floats above a dialog, so it stays clear of that.
-          maxHeight: "calc(100% - 32px - var(--tv-remote-height, 0px))",
-          mb: "calc(16px + var(--tv-remote-height, 0px))",
+          maxHeight: "calc(100% - 32px)",
         },
       }}
     >

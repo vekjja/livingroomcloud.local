@@ -113,17 +113,16 @@ const Content = memo(function Content({ module, ...props }) {
   );
 });
 
-// The size of the desktop: what the toolbar, and the TV's remote when it
-// shows, leave of the page.
+// The size of the desktop: what the toolbar, with the player on it when there
+// is one, leaves of the page.
 function useDesk(boardRef) {
   const [desk, setDesk] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const board = boardRef.current;
     const page = board.closest(".dashboard-scroll");
     const measure = () => {
-      const pad = parseFloat(getComputedStyle(page).paddingBottom) || 0;
       const width = board.clientWidth;
-      const height = Math.max(160, Math.round(page.clientHeight - pad));
+      const height = Math.max(160, page.clientHeight);
       setDesk((known) => (known.width === width && known.height === height ? known : { width, height }));
     };
     measure();
