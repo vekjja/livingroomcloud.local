@@ -841,9 +841,13 @@ func (c *Client) Begin(ctx context.Context, hash, dir string, indexes []int) err
 			return fmt.Errorf("could not choose the files")
 		}
 	}
-	// The chosen files download one at a time, first in name order first.
+	// The chosen files download first in name order first. What was just
+	// left out may not show as such yet, so the choice is what counts.
 	if states, err := c.fileStates(ctx, qb, hash); err == nil {
-		c.oneAtATime(ctx, qb, hash, states)
+		for i := range states {
+			states[i].Wanted = want[states[i].Index]
+		}
+		c.inTurn(ctx, qb, hash, states)
 	}
 	if _, err := c.form(ctx, qb, http.MethodPost, "torrents/setLocation", url.Values{
 		"hashes": {hash}, "location": {dir},
@@ -1382,6 +1386,9 @@ type fileState struct {
 	Progress float64
 	// Wanted is false for a file qBittorrent has been told not to download.
 	Wanted bool
+	// Priority is qBittorrent's: 0 to skip it, 1 for normal, 6 for high and
+	// 7 for the highest.
+	Priority int
 }
 
 func (c *Client) fileStates(ctx context.Context, qb *qbit, hash string) ([]fileState, error) {
@@ -1408,23 +1415,38 @@ func (c *Client) fileStates(ctx context.Context, qb *qbit, hash string) ([]fileS
 		if file.Index != nil {
 			index = *file.Index
 		}
+		priority := normalPriority
+		if file.Priority != nil {
+			priority = *file.Priority
+		}
 		files = append(files, fileState{
 			Index: index, Name: file.Name, Size: file.Size, Progress: file.Progress,
-			Wanted: file.Priority == nil || *file.Priority > 0,
+			Wanted: priority > 0, Priority: priority,
 		})
 	}
 	return files, nil
 }
 
-// A download with several videos fetches them one at a time, and gives each
-// one to the library as it finishes, while the rest carry on. qBittorrent
-// has an "in order" setting, but it only leans that way: files still arrive
-// side by side. So only one file is wanted at a time, and three marks on the
-// torrent, kept in qBittorrent so they outlast a restart, say where the
-// others stand:
+// File priorities in qBittorrent.
+const (
+	normalPriority = 1
+	highPriority   = 6
+	topPriority    = 7
+)
+
+// A download with several videos fetches them all at once, first in name
+// order first, and gives each one to the library as it finishes, while the
+// rest carry on. The first video has qBittorrent's highest priority and the
+// one after it high, so they come in order and the rest fill what they leave
+// of the bandwidth. Waiting for one file to finish before the next began left
+// the bandwidth idle while its last pieces came from slow peers, and lost the
+// peers between files.
 //
-//   - wait-<n>: file n was chosen and is waiting for its turn. qBittorrent
-//     has been told not to download it yet.
+// Marks on the torrent, kept in qBittorrent so they outlast a restart, say
+// where its files stand:
+//
+//   - wait-<n>: file n was chosen and was waiting for its turn, from when
+//     files took turns. It is started at the next look.
 //   - ready-<n>: file n finished and qBittorrent was told to let go of it.
 //     It stays where it was downloaded, and the library lists it there.
 //   - taken-<n>: file n has since left that place, because it was converted
@@ -1510,7 +1532,7 @@ func naturalLess(a, b string) bool {
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // takesTurns reports whether a file is a video. Subtitles, pictures and
-// notes are small, so they arrive alongside whichever video is downloading.
+// notes are small, so they come along with the first video.
 func takesTurns(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".wmv", ".flv", ".ts", ".m2ts", ".mpg", ".mpeg", ".ogv", ".3gp":
@@ -1519,55 +1541,63 @@ func takesTurns(name string) bool {
 	return false
 }
 
-// behindTheFirst is the unfinished videos of a download after the first, in
-// the order they will take their turns.
-func behindTheFirst(files []fileState) []int {
-	var later []int
-	first := true
+// turnPriorities is the priority each chosen file that is still coming
+// should have: the first video the highest, the next one high, and the rest
+// normal. Small files have the highest.
+func turnPriorities(files []fileState) map[int]int {
+	out := map[int]int{}
+	videos := 0
 	for _, file := range inOrder(files) {
-		if !file.Wanted || file.Progress >= 1 || !takesTurns(file.Name) {
+		if !file.Wanted || file.Progress >= 1 {
 			continue
 		}
-		if first {
-			first = false
+		switch {
+		case !takesTurns(file.Name), videos == 0:
+			out[file.Index] = topPriority
+		case videos == 1:
+			out[file.Index] = highPriority
+		default:
+			out[file.Index] = normalPriority
+		}
+		if takesTurns(file.Name) {
+			videos++
+		}
+	}
+	return out
+}
+
+// inTurn gives the files of a download the priorities of turnPriorities,
+// where qBittorrent has others, and notes them in `files`.
+func (c *Client) inTurn(ctx context.Context, qb *qbit, hash string, files []fileState) {
+	want := turnPriorities(files)
+	change := map[int][]int{}
+	for _, file := range files {
+		if priority, ok := want[file.Index]; ok && file.Priority != priority {
+			change[priority] = append(change[priority], file.Index)
+		}
+	}
+	for _, priority := range []int{topPriority, highPriority, normalPriority} {
+		indexes := change[priority]
+		if len(indexes) == 0 {
 			continue
 		}
-		later = append(later, file.Index)
+		if _, err := c.form(ctx, qb, http.MethodPost, "torrents/filePrio", url.Values{
+			"hash": {hash}, "id": {fileIDs(indexes)}, "priority": {strconv.Itoa(priority)},
+		}); err != nil {
+			slog.Warn("🧲 could not put a download's files in order", "hash", hash, "err", err)
+			return
+		}
 	}
-	return later
+	for i := range files {
+		if priority, ok := want[files[i].Index]; ok {
+			files[i].Priority = priority
+		}
+	}
 }
 
-// oneAtATime leaves the first unfinished video of a download wanted and
-// puts the other videos in line behind it. It returns the ones it put in
-// line.
-func (c *Client) oneAtATime(ctx context.Context, qb *qbit, hash string, files []fileState) []int {
-	later := behindTheFirst(files)
-	if len(later) == 0 {
-		return nil
-	}
-	// The mark goes on first: a file that is neither wanted nor waiting
-	// would look like one that was left out.
-	if _, err := c.form(ctx, qb, http.MethodPost, "torrents/addTags", url.Values{
-		"hashes": {hash}, "tags": {marks(waitMark, later)},
-	}); err != nil {
-		slog.Warn("🧲 could not line up a download's files", "hash", hash, "err", err)
-		return nil
-	}
-	if _, err := c.form(ctx, qb, http.MethodPost, "torrents/filePrio", url.Values{
-		"hash": {hash}, "id": {fileIDs(later)}, "priority": {"0"},
-	}); err != nil {
-		_, _ = c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
-			"hashes": {hash}, "tags": {marks(waitMark, later)},
-		})
-		slog.Warn("🧲 could not line up a download's files", "hash", hash, "err", err)
-		return nil
-	}
-	return later
-}
-
-// handOver keeps a download with several files to one file at a time. It
-// starts the next file when one finishes, lets go of the finished one so the
-// library can take it, and tidies up after the library has.
+// handOver keeps the files of a download with several in order, lets go of
+// each one that finishes so the library can take it, and tidies up after the
+// library has.
 func (c *Client) handOver(ctx context.Context, qb *qbit, list []remoteTorrent) {
 	c.handMu.Lock()
 	defer c.handMu.Unlock()
@@ -1606,17 +1636,40 @@ func (c *Client) handOver(ctx context.Context, qb *qbit, list []remoteTorrent) {
 			}
 		}
 
-		// A download that began before files took turns, or was added
-		// without choosing files, is lined up here.
-		if !checking && len(waiting) == 0 {
-			for _, index := range c.oneAtATime(ctx, qb, t.Hash, files) {
-				waiting[index] = true
-				wanted(index, false)
+		// Files still waiting for their turn, from when files took turns,
+		// are started now, and the files that are coming are put in order.
+		if !checking {
+			if len(waiting) > 0 {
+				later := make([]int, 0, len(waiting))
+				for index := range waiting {
+					later = append(later, index)
+				}
+				sort.Ints(later)
+				if _, err := c.form(ctx, qb, http.MethodPost, "torrents/filePrio", url.Values{
+					"hash": {t.Hash}, "id": {fileIDs(later)}, "priority": {strconv.Itoa(normalPriority)},
+				}); err != nil {
+					slog.Warn("🧲 could not start the waiting files", "hash", t.Hash, "err", err)
+				} else {
+					_, _ = c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
+						"hashes": {t.Hash}, "tags": {marks(waitMark, later)},
+					})
+					for _, index := range later {
+						delete(waiting, index)
+						wanted(index, true)
+						for i := range files {
+							if files[i].Index == index {
+								files[i].Priority = normalPriority
+							}
+						}
+					}
+					slog.Info("🧲 waiting files started", "download", t.Name, "files", len(later))
+				}
 			}
+			c.inTurn(ctx, qb, t.Hash, files)
 		}
 
 		var done []int
-		left, videos := 0, 0
+		left := 0
 		for _, file := range files {
 			switch {
 			case !file.Wanted:
@@ -1624,32 +1677,6 @@ func (c *Client) handOver(ctx context.Context, qb *qbit, list []remoteTorrent) {
 				done = append(done, file.Index)
 			default:
 				left++
-				if takesTurns(file.Name) {
-					videos++
-				}
-			}
-		}
-
-		// The video whose turn it was has finished: the next one starts.
-		if videos == 0 && len(waiting) > 0 && !checking {
-			for _, file := range inOrder(files) {
-				if !waiting[file.Index] {
-					continue
-				}
-				if _, err := c.form(ctx, qb, http.MethodPost, "torrents/filePrio", url.Values{
-					"hash": {t.Hash}, "id": {strconv.Itoa(file.Index)}, "priority": {"1"},
-				}); err != nil {
-					slog.Warn("🧲 could not start the next file", "hash", t.Hash, "err", err)
-					break
-				}
-				_, _ = c.form(ctx, qb, http.MethodPost, "torrents/removeTags", url.Values{
-					"hashes": {t.Hash}, "tags": {waitMark + strconv.Itoa(file.Index)},
-				})
-				delete(waiting, file.Index)
-				wanted(file.Index, true)
-				left++
-				slog.Info("🧲 next file started", "download", t.Name, "file", filepath.Base(file.Name), "waiting", len(waiting))
-				break
 			}
 		}
 

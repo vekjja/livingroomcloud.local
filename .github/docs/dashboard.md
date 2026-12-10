@@ -231,12 +231,14 @@ stopped download has **Start again** in place of Stop.
 Press a download to see its files, each with its size and how far along it
 is. Press it again to fold it away.
 
-A download with several videos, such as a season, fetches them one at a time,
-in the order of their names, so episode 1 comes before episode 2. The ones
-behind read **Up next**. Each video is in the library within a few seconds
-of finishing, while the rest carry on: its line then reads **In your
-library**. It stays in the download's folder, where **Files** shows it. Subtitles and other small files come along with
-whichever video is downloading.
+A download with several videos, such as a season, fetches them together, in
+the order of their names: episode 1 has the most of the bandwidth, episode 2
+the next most, and the rest share what is left. So episode 1 comes first, and
+the connection never sits idle while its last pieces trickle in. Each video
+is in the library within a few seconds of finishing, while the rest carry on:
+its line then reads **In your library**. It stays in the download's folder,
+where **Files** shows it. Subtitles and other small files come along with the
+first video.
 
 **Conversions** lists only videos that were asked to be converted. A video
 that is still downloading is not in it. A video that could not be added to

@@ -95,8 +95,9 @@ function fileLabel(path) {
 function FileLine({ file }) {
   const done = file.progress >= 1;
   const percent = Math.floor(Math.max(0, Math.min(1, file.progress || 0)) * 100);
-  // Videos download one at a time. One that has finished is in the library
-  // while the rest carry on, and the ones behind it wait for their turn.
+  // One that has finished is in the library while the rest carry on. A file
+  // still waiting for its turn is from when videos came one at a time, and
+  // starts within seconds.
   const state = file.saved
     ? "In your library"
     : file.waiting && !done
