@@ -1,5 +1,6 @@
 // The mini player on a computer: what plays and its controls in a little
-// window of their own, above all the others. It shows while no window does.
+// window of their own, above all the others. It shows while no window does,
+// and goes behind a dialog, which is there to be answered.
 // Dragged out of the page it goes into the browser's picture-in-picture, which
 // stays on top of the other programs too.
 
@@ -220,9 +221,8 @@ function FloatingBox({ kind, label, picture, art, title, subtitle, openLabel, on
       style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
       sx={{
         position: "fixed",
-        // Above the windows and a dialog (1300), below a menu of its own and a
-        // message (1400).
-        zIndex: 1350,
+        // Above the windows, and below a dialog or a menu (1300).
+        zIndex: 1250,
         boxSizing: "border-box",
         overflow: "hidden",
         display: "flex",

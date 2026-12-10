@@ -37,7 +37,7 @@ and music carries on in the mini player.
 ### The mini player
 
 While something plays and no window shows it, its controls float over the other
-windows in a mini player, which is always on top. Drag it by anything that is
+windows in a mini player, which is on top of all but a dialog. Drag it by anything that is
 not a button, and pull its edges and corners to resize it. Small, it has the
 name, the time line and the buttons. Made taller, it also has the picture: the
 video itself, the cover of the album, or the poster of what is on the TV.
@@ -57,7 +57,9 @@ One app fills the screen. The bar along the bottom has four apps, to start
 with **Player**, **Library**, **Search**, and **Downloads**, and **More** for
 the rest. There are no windows to arrange.
 
-While another app is open, what plays is in a bar above the tabs. Pressing that opens the player over the app, and the arrow at its top, or
+While another app is open, what plays is part of the bar, in a row over the
+tabs. The app ends above it, so it covers nothing, and dialogs and menus open
+over it. Pressing it opens the player over the app, and the arrow at its top, or
 pulling the picture down, goes back to where you were.
 
 Pressing the tab of the app that is already showing takes it back to where it
@@ -65,7 +67,7 @@ starts. In the library that is the shelves, from the top, with the search
 cleared.
 
 The last tab is the logo, which spins when pressed and opens **More**: the
-apps that are not on the bar. While it is up, hold an app and drag it onto a
+apps that are not on the bar, with what plays on top of them. While it is up, hold an app and drag it onto a
 tab to swap the two, or along its row to move it there. A phone and a
 computer each keep their own order.
 

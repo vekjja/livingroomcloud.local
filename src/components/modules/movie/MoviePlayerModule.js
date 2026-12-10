@@ -1,5 +1,4 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Box } from "@mui/material";
 import AudiotrackRoundedIcon from "@mui/icons-material/AudiotrackRounded";
 import ClosedCaptionRoundedIcon from "@mui/icons-material/ClosedCaptionRounded";
@@ -1337,7 +1336,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         />
       );
     }
-    return createPortal(
+    return (
       <PlayerDock label="Video player">
         <MiniPlayer line={<DockLine clock={clock} duration={duration} />} art={art} {...about}>
           <PlayButton playing={playing} onClick={playPause} />
@@ -1346,8 +1345,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
           </PlayerButton>
           {end}
         </MiniPlayer>
-      </PlayerDock>,
-      document.body
+      </PlayerDock>
     );
   };
 

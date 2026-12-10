@@ -419,9 +419,6 @@ function App() {
             overflow: "auto",
             scrollbarWidth: "thin",
             scrollbarColor: "rgba(255, 255, 255, 0.3) transparent",
-            // The TV remote floats over the bottom of the dashboard. This is
-            // room to scroll the last cards clear of it.
-            pb: "var(--tv-remote-height, 0px)",
           }}
         >
           <Suspense fallback={<LinearProgress color="inherit" />}>

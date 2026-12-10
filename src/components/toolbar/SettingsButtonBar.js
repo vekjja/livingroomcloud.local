@@ -8,6 +8,7 @@ import { APPS, isApp } from "../apps";
 import { requestModuleToggle, useWindows } from "../modules/moduleFocus";
 import ToolbarButton from "./ToolbarButton";
 import Logo from "../common/Logo";
+import { barSx, playerSlot } from "../player/playerSlot";
 import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
 import { useCanDownload, useIsAdmin, useMayOpen } from "../../utils/access";
 import { lastSound, useSoundOwner } from "../../utils/sound";
@@ -371,8 +372,8 @@ export default function SettingsButtonBar({
   // A long press picks a button up to move it. A plain press still clicks.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { delay: 250, tolerance: 6 } }));
 
-  // Windows and the TV's remote keep clear of the header and the bar. This
-  // tells them where the bar ends.
+  // Windows and messages keep clear of the header and the bar. This tells
+  // them where the bar ends. The player's row on a phone is not counted.
   const barRef = useRef(null);
   useEffect(() => {
     const el = barRef.current;
@@ -404,8 +405,8 @@ export default function SettingsButtonBar({
     if (!phone) setMoreOpen(false);
   }, [phone]);
 
-  // A player docked on the tabs moves up onto "More" while it is open, so
-  // it does not cover the apps there. This tells it how tall that is.
+  // The player over the tabs moves up onto "More" while it is open, so it
+  // does not cover the apps there. This tells it how tall that is.
   const [sheet, setSheet] = useState(null);
   useEffect(() => {
     const root = document.documentElement;
@@ -488,52 +489,68 @@ export default function SettingsButtonBar({
         }}
         onDragEnd={moveOnPhone}
       >
-        <Paper
-          ref={barRef}
-          component="nav"
-          aria-label="Apps"
-          elevation={0}
+        <Box
           sx={{
-            // After the dashboard: the tabs are along the bottom.
+            // After the dashboard: the bar is along the bottom.
             order: 1,
             flexShrink: 0,
             position: "relative",
             // Under a dialog or a menu, which may reach the bottom edge.
             zIndex: 1200,
-            display: "flex",
-            alignItems: "stretch",
-            backgroundColor: "background.paper",
-            backgroundImage: "linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06))",
-            borderTop: "1px solid rgba(255, 255, 255, 0.08)",
-            borderRadius: 0,
-            px: "max(4px, env(safe-area-inset-left))",
-            pb: "env(safe-area-inset-bottom)",
+            // The player leaves its place empty while it is up on "More",
+            // and the apps that show through there can be pressed.
+            pointerEvents: "none",
+            "& > *, & > .player-slot > *": { pointerEvents: "auto" },
+            "& > .player-slot": { pointerEvents: "none" },
           }}
         >
-          <SortableContext items={tabs.map((app) => app.id)} strategy={horizontalListSortingStrategy}>
-            {tabs.map((app) => {
-              const state = stateOf(app);
-              return (
-                <SortableTab
-                  key={app.id}
-                  app={app}
-                  editing={moreOpen}
-                  look={lookOf(app)}
-                  label={app.short}
-                  icon={app.icon}
-                  active={state.front}
-                  activity={state.activity}
-                  disabled={!deviceOnline && !state.open}
-                  onClick={tapped(() => {
-                    setMoreOpen(false);
-                    press(app);
-                  })}
-                />
-              );
-            })}
-          </SortableContext>
-          <MoreTab activity={moreActivity} onPress={tapped(() => setMoreOpen((on) => !on))} />
-        </Paper>
+          {/* What plays, while no app in view shows it. */}
+          <Box className="player-slot" ref={playerSlot.set} />
+          <Paper
+            ref={barRef}
+            component="nav"
+            aria-label="Apps"
+            elevation={0}
+            sx={{
+              ...barSx,
+              // The player comes up from behind the tabs.
+              position: "relative",
+              zIndex: 1,
+              display: "flex",
+              alignItems: "stretch",
+              borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+              borderRadius: 0,
+              px: "max(4px, env(safe-area-inset-left))",
+              pb: "env(safe-area-inset-bottom)",
+              // With the player over them the two are one bar.
+              ".player-slot:not(:empty) + &": { borderTopColor: "transparent" },
+            }}
+          >
+            <SortableContext items={tabs.map((app) => app.id)} strategy={horizontalListSortingStrategy}>
+              {tabs.map((app) => {
+                const state = stateOf(app);
+                return (
+                  <SortableTab
+                    key={app.id}
+                    app={app}
+                    editing={moreOpen}
+                    look={lookOf(app)}
+                    label={app.short}
+                    icon={app.icon}
+                    active={state.front}
+                    activity={state.activity}
+                    disabled={!deviceOnline && !state.open}
+                    onClick={tapped(() => {
+                      setMoreOpen(false);
+                      press(app);
+                    })}
+                  />
+                );
+              })}
+            </SortableContext>
+            <MoreTab activity={moreActivity} onPress={tapped(() => setMoreOpen((on) => !on))} />
+          </Paper>
+        </Box>
         <Drawer
           anchor="bottom"
           open={moreOpen}
@@ -544,7 +561,8 @@ export default function SettingsButtonBar({
           PaperProps={{
             ref: setSheet,
             sx: {
-              borderRadius: "18px 18px 0 0",
+              // Round on top, but with a player there, which is round instead.
+              borderRadius: "max(0px, 18px - var(--app-player-height, 0px)) max(0px, 18px - var(--app-player-height, 0px)) 0 0",
               backgroundImage: "none",
               bgcolor: "background.paper",
               px: 2,

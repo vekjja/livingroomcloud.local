@@ -4,12 +4,12 @@ import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import FolderOpenOutlinedIcon from "@mui/icons-material/FolderOpenOutlined";
 import FileBrowser from "./FileBrowser";
 
-// What the TV's remote and the phone's tabs take of the bottom of the page.
-const PHONE_HEIGHT = "calc(100% - var(--tv-remote-height, 0px) - var(--app-tabbar-height, 0px))";
+// What the player and the tabs leave of a phone's page.
+const PHONE_HEIGHT = "calc(100% - var(--app-player-height, 0px) - var(--app-tabbar-height, 0px))";
 
 /**
  * FolderPicker is the file browser in a dialog, to pick a folder on the device.
- * On a phone it fills the page, but for the remote and the tabs.
+ * On a phone it fills the page, but for the bar.
  * @param {Object} props
  * @param {string} props.title
  * @param {string} [props.startPath] - The folder it opens at.
@@ -30,7 +30,7 @@ export default function FolderPicker({ title, startPath, pickVerb, onPick, onClo
       PaperProps={{
         sx: phone
           ? { height: PHONE_HEIGHT, maxHeight: PHONE_HEIGHT, border: 0, borderRadius: 0 }
-          : { width: 620, maxWidth: "95vw", height: "78vh", maxHeight: "calc(100% - 32px - var(--tv-remote-height, 0px))", m: 2, mb: "calc(16px + var(--tv-remote-height, 0px))" },
+          : { width: 620, maxWidth: "95vw", height: "78vh", maxHeight: "calc(100% - 32px)", m: 2 },
       }}
       sx={phone ? { "& .MuiDialog-container": { alignItems: "flex-start" } } : undefined}
     >
