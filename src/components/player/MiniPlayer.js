@@ -33,8 +33,10 @@ export function PlayerDock({ label, children }) {
         position: "fixed",
         left: 0,
         right: 0,
-        // The tabs are along the bottom, and this sits on them.
-        bottom: "var(--app-tabbar-height, 0px)",
+        // The tabs are along the bottom, and this sits on them, or on
+        // "More" while that is open, moving as it slides.
+        bottom: "var(--app-more-height, var(--app-tabbar-height, 0px))",
+        transition: "bottom 225ms cubic-bezier(0, 0, 0.2, 1)",
         // Above the windows and a dialog (1300), below a message (1400).
         zIndex: 1350,
         "@keyframes dock-up": { from: { transform: "translateY(100%)" }, to: { transform: "translateY(0)" } },
