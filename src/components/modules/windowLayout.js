@@ -21,9 +21,8 @@ const STEP = 36;
 // no height of its own. It is as tall as what it shows.
 const SIZES = {
   moviePlayer: { width: 760, height: 520 },
-  videoLibrary: { width: 900, height: 660 },
   musicPlayer: { width: 760, height: 520 },
-  musicLibrary: { width: 900, height: 660 },
+  library: { width: 900, height: 660 },
   files: { width: 820, height: 580 },
   torrents: { width: 560, height: 620 },
   torrentDownloads: { width: 500, height: 580 },
@@ -133,14 +132,22 @@ function readJson(key) {
   }
 }
 
-/** loadWindows reads the windows that were open. A kind that is gone is left out, and there is one player. */
+// The videos and the music had a library each. Either one that was open is
+// the library now.
+const RENAMED = { videoLibrary: "library", musicLibrary: "library" };
+
+// The one of `list` that shows, else the first.
+const oneOf = (list) => list.find((module) => !module.minimized) || list[0];
+
+/** loadWindows reads the windows that were open. A kind that is gone is left out, and there is one player and one library. */
 export function loadWindows() {
   const saved = readJson(WINDOWS_KEY)?.modules;
   if (!Array.isArray(saved)) return [];
-  const players = saved.filter((module) => PLAYERS[module?.type]);
-  const player = players.find((module) => !module.minimized) || players[0];
-  return saved
-    .filter((module) => appFor(module?.type, module?.info) && (!PLAYERS[module.type] || module === player))
+  const known = saved.map((module) => (RENAMED[module?.type] ? { ...module, type: RENAMED[module.type] } : module));
+  const player = oneOf(known.filter((module) => PLAYERS[module?.type]));
+  const library = oneOf(known.filter((module) => module?.type === "library"));
+  return known
+    .filter((module) => appFor(module?.type, module?.info) && (!PLAYERS[module.type] || module === player) && (module.type !== "library" || module === library))
     .map((module, index) => (typeof module.key === "number" ? module : { ...module, key: index }));
 }
 

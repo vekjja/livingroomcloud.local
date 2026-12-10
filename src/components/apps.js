@@ -5,7 +5,6 @@ import AutorenewIcon from "@mui/icons-material/Autorenew";
 import DescriptionIcon from "@mui/icons-material/Description";
 import DownloadingIcon from "@mui/icons-material/Downloading";
 import FolderOpenIcon from "@mui/icons-material/FolderOpen";
-import LibraryMusicIcon from "@mui/icons-material/LibraryMusic";
 import PlayCircleIcon from "@mui/icons-material/PlayCircle";
 import QueryStatsIcon from "@mui/icons-material/QueryStats";
 import SearchIcon from "@mui/icons-material/Search";
@@ -30,19 +29,12 @@ export const APPS = [
   },
   {
     id: "library",
-    title: "Video Library",
-    short: "Videos",
+    title: "Library",
+    short: "Library",
     icon: VideoLibraryIcon,
-    module: { type: "videoLibrary", name: "Video Library" },
+    // The videos and the music, in one window.
+    module: { type: "library", name: "Library" },
   },
-  {
-    id: "music",
-    title: "Music Library",
-    short: "Music",
-    icon: LibraryMusicIcon,
-    module: { type: "musicLibrary", name: "Music Library" },
-  },
-  { id: "files", title: "Files", short: "Files", icon: FolderOpenIcon, module: { type: "files", name: "Files" } },
   {
     id: "search",
     title: "Torrent Search",
@@ -60,6 +52,7 @@ export const APPS = [
     activity: "downloads",
     module: { type: "torrentDownloads", name: "Downloads" },
   },
+  { id: "files", title: "Files", short: "Files", icon: FolderOpenIcon, module: { type: "files", name: "Files" } },
   {
     id: "conversions",
     title: "Conversions",
@@ -95,12 +88,12 @@ export const APPS = [
 ];
 
 /**
- * The player of videos and the player of music, and the library each plays
- * from. One has something on at a time, so they are one app with one window,
- * which holds the one that is needed. On a phone it lies over the app it was
- * opened from.
+ * The player of videos and the player of music, and where each plays from.
+ * One has something on at a time, so they are one app with one window, which
+ * holds the one that is needed. On a phone it lies over the app it was opened
+ * from.
  */
-export const PLAYERS = { moviePlayer: "videoLibrary", musicPlayer: "musicLibrary" };
+export const PLAYERS = { moviePlayer: "library", musicPlayer: "library" };
 
 const ofType = (app, type) => app.module.type === type || Boolean(app.players && PLAYERS[type]);
 
@@ -114,6 +107,6 @@ export function appFor(type, info) {
   return APPS.find((app) => ofType(app, type) && (app.module.info == null || info == null || app.module.info === info)) || null;
 }
 
-// What a phone keeps while another app is in front. The film carries on, and a
-// library is where it was left. The music is not in its player's hands.
-export const KEPT_ON_PHONE = new Set(["moviePlayer", "videoLibrary", "musicLibrary"]);
+// What a phone keeps while another app is in front. The film carries on, and
+// the library is where it was left. The music is not in its player's hands.
+export const KEPT_ON_PHONE = new Set(["moviePlayer", "library"]);

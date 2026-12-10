@@ -5,7 +5,7 @@ import PlayCircleOutlineRoundedIcon from "@mui/icons-material/PlayCircleOutlineR
 import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
 import { MUTED } from "../../theme/colors";
 import { pillSx } from "../common/controls";
-import { requestModuleOpen } from "../modules/moduleFocus";
+import { openLibrary } from "../modules/library/libraryRequests";
 
 // A click here is not one on the video behind it.
 const keep = (event) => event.stopPropagation();
@@ -20,10 +20,10 @@ export default function NothingOn() {
       <Typography sx={{ fontSize: "1.125rem", fontWeight: 700 }}>Nothing playing</Typography>
       <Typography sx={{ fontSize: "0.875rem", color: MUTED }}>Put something on, and it's right here.</Typography>
       <Box sx={{ display: "flex", gap: 1.25, mt: 2 }}>
-        <Button variant="contained" startIcon={<VideoLibraryRoundedIcon />} onClick={() => requestModuleOpen({ type: "videoLibrary" })} sx={{ ...buttonSx, color: "#000" }}>
+        <Button variant="contained" startIcon={<VideoLibraryRoundedIcon />} onClick={() => openLibrary("videos")} sx={{ ...buttonSx, color: "#000" }}>
           Videos
         </Button>
-        <Button variant="contained" startIcon={<LibraryMusicRoundedIcon />} onClick={() => requestModuleOpen({ type: "musicLibrary" })} sx={{ ...buttonSx, color: "#000" }}>
+        <Button variant="contained" startIcon={<LibraryMusicRoundedIcon />} onClick={() => openLibrary("music")} sx={{ ...buttonSx, color: "#000" }}>
           Music
         </Button>
       </Box>
