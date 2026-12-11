@@ -70,6 +70,9 @@ type Options struct {
 	// OnRelease is told when the relay says a release was just published,
 	// with its tag, such as "v0.6.0". It is called on its own goroutine.
 	OnRelease func(tag string)
+	// Sharing reports whether there are links out, for people without an
+	// account to open. The relay lets them through to the device only then.
+	Sharing func() bool
 }
 
 // Status is what the dashboard shows about remote access.
@@ -103,6 +106,7 @@ type Client struct {
 	http    *http.Client
 	// onRelease is told about a release the relay announces.
 	onRelease func(tag string)
+	sharing   func() bool
 
 	mu      sync.Mutex
 	saved   saved
@@ -114,6 +118,8 @@ type Client struct {
 	wake chan struct{}
 	// hangUp ends the connection that is open now.
 	hangUp context.CancelFunc
+	// toldSharing is what the relay was last told about links.
+	toldSharing bool
 }
 
 type linkInfo struct {
@@ -144,6 +150,10 @@ func New(opts Options) (*Client, error) {
 	if label == nil {
 		label = func() string { return "" }
 	}
+	sharing := opts.Sharing
+	if sharing == nil {
+		sharing = func() bool { return false }
+	}
 	c := &Client{
 		file:      opts.File,
 		relay:     relay,
@@ -152,6 +162,7 @@ func New(opts Options) (*Client, error) {
 		version:   opts.Version,
 		http:      &http.Client{Timeout: 20 * time.Second},
 		onRelease: opts.OnRelease,
+		sharing:   sharing,
 		saved:     state,
 		state:     StateOff,
 		wake:      make(chan struct{}, 1),
@@ -336,6 +347,41 @@ func (c *Client) Unlink(ctx context.Context) error {
 	return nil
 }
 
+// TellSharing has the relay know whether there are links out, when that is
+// not what it was told. It is told as the device connects too.
+func (c *Client) TellSharing(ctx context.Context) error {
+	c.mu.Lock()
+	open, online := c.sharing(), c.state == StateOnline
+	same := c.toldSharing == open
+	c.mu.Unlock()
+	if same || !online {
+		return nil
+	}
+	header, err := c.proof(ctx)
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]bool{"open": open})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.relay.String()+"/v1/device/shares", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header = header
+	req.Header.Set("Content-Type", "application/json")
+	res, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode > 299 {
+		return fmt.Errorf("the relay answered %s", res.Status)
+	}
+	c.mu.Lock()
+	c.toldSharing = open
+	c.mu.Unlock()
+	return nil
+}
+
 // proof asks the relay for a challenge and signs it. The headers it returns
 // show the relay which device is calling. Each proof works once.
 func (c *Client) proof(ctx context.Context) (http.Header, error) {
@@ -480,6 +526,10 @@ func (c *Client) serve(parent context.Context, handler http.Handler) error {
 	}
 	header.Set("X-Device-Name", c.name())
 	header.Set("X-Device-Label", c.label())
+	sharing := c.sharing()
+	if sharing {
+		header.Set("X-Device-Shares", "1")
+	}
 	ws, res, err := websocket.Dial(dialCtx, c.tunnelURL(), &websocket.DialOptions{
 		HTTPHeader:   header,
 		Subprotocols: []string{tunnelProtocol},
@@ -513,6 +563,9 @@ func (c *Client) serve(parent context.Context, handler http.Handler) error {
 		IdleTimeout:       2 * time.Minute,
 		// No write timeout: a film is one response that lasts for hours.
 	}
+	c.mu.Lock()
+	c.toldSharing = sharing
+	c.mu.Unlock()
 	c.setState(StateOnline, "")
 	if key, err := c.signer(); err == nil {
 		slog.Info("🌍 reachable through the relay", "relay", c.relay.Host, "device", deviceID(key.Public().(ed25519.PublicKey)))
@@ -633,6 +686,17 @@ func Role(r *http.Request) string {
 		return "viewer"
 	}
 	return "admin"
+}
+
+// headerShare is "1" on a request from somebody who opened a link to one
+// video or song, and has no account. The relay sets or removes it on every
+// request it forwards.
+const headerShare = "X-Livingroom-Remote-Share"
+
+// Visitor reports whether a request is from somebody with a link, who may
+// have what the link is for and nothing else.
+func Visitor(r *http.Request) bool {
+	return Via(r) && r.Header.Get(headerShare) != ""
 }
 
 // relayPrefix is where the relay itself talks to the device. The relay

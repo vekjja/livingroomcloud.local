@@ -28,6 +28,7 @@ import (
 	"livingroom.cloud/server/internal/fsys"
 	"livingroom.cloud/server/internal/music"
 	"livingroom.cloud/server/internal/remote"
+	"livingroom.cloud/server/internal/share"
 	"livingroom.cloud/server/internal/suggest"
 	"livingroom.cloud/server/internal/system"
 	"livingroom.cloud/server/internal/terminal"
@@ -70,6 +71,12 @@ type Server struct {
 	// Remote keeps the connection that makes the dashboard reachable from
 	// outside the network, when the owner has turned that on.
 	Remote *remote.Client
+	// Shares is the links that open one video or song to somebody without
+	// an account.
+	Shares *share.Book
+	// shareBase is the address links are under, or why there can be none.
+	// Tests replace it.
+	shareBase func(ctx context.Context) (base, reason string)
 	// TV plays on the screen plugged into the device, when there is one.
 	TV *tv.Player
 	// Terminals are the shells open in the dashboard's terminal.
@@ -190,12 +197,20 @@ func New(layout Layout) (*Server, error) {
 	})
 	s.TerminalGate = auth.NewGate(store.TerminalHash)
 	s.terminalCheck = terminalCheck
+	s.shareBase = s.remoteBase
+	s.Shares, err = share.Open(filepath.Join(dataAbs, "shares.json"))
+	if err != nil {
+		// A file that cannot be read is no reason not to start. The links in
+		// it open nothing, and the next one that is made takes its place.
+		slog.Error("🔗 could not read the shared links", "err", err)
+	}
 	s.Remote, err = remote.New(remote.Options{
 		File:    filepath.Join(dataAbs, "remote.json"),
 		Relay:   layout.Relay,
 		Name:    s.deviceName,
 		Label:   s.deviceLabel,
 		Version: system.Version,
+		Sharing: s.Shares.Any,
 		// A release announced through the relay is looked for soon, not at
 		// the next twice-daily check.
 		OnRelease: func(tag string) {
@@ -209,9 +224,11 @@ func New(layout Layout) (*Server, error) {
 		return nil, err
 	}
 	s.refreshDisks()
+	s.Shares.Changed = s.sharesChanged
 	if s.Videos != nil {
 		// Download folders and video shelves on USB drives.
 		s.Videos.Drives = s.drivePlaces
+		s.Videos.Moved = s.Shares.Moved
 	}
 	s.Music.Drives = s.driveMusicDirs
 	s.TV = s.newTV(layout)
@@ -232,6 +249,7 @@ func New(layout Layout) (*Server, error) {
 		go s.Updates.Run(ctx)
 		go s.Updates.RunUpgrades(ctx)
 		go s.Remote.Run(ctx, s.Handler())
+		go s.keepShares(ctx)
 		go s.catchUpName(ctx)
 		go s.TV.Run(ctx)
 		s.Videos.Run(ctx)
@@ -345,6 +363,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stream", s.authed(s.stream))
 	mux.HandleFunc("GET /api/audio/info", s.authed(s.audioInfo))
 	s.musicRoutes(mux)
+	s.shareRoutes(mux)
 	s.suggestRoutes(mux)
 	s.moveRoutes(mux)
 	mux.HandleFunc("GET /api/videos", s.authed(s.listVideos))
@@ -409,7 +428,7 @@ func (s *Server) Handler() http.Handler {
 	if s.Dashboard != "" {
 		mux.Handle("GET /", s.dashboard())
 	}
-	return s.accessLog(s.withCORS(s.recover(mux)))
+	return s.accessLog(s.withCORS(s.recover(visitorsOnly(mux))))
 }
 
 func (s *Server) accessLog(next http.Handler) http.Handler {
@@ -460,6 +479,9 @@ func logHTTP(r *http.Request) bool {
 		return false
 	}
 	p := r.URL.Path
+	if strings.HasPrefix(p, "/s/api/") {
+		return true
+	}
 	// The viewer polls this. Logging it would fill the file with itself.
 	// The TV's status is asked for every second while something plays there.
 	if p == "/api/logs" || (p == "/api/tv" && r.Method == http.MethodGet) {
@@ -722,7 +744,8 @@ func (s *Server) recover(next http.Handler) http.Handler {
 func (s *Server) withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if origin != "" && allowOrigin(origin) {
+		// No other page has any business with what a link is for.
+		if origin != "" && allowOrigin(origin) && !strings.HasPrefix(r.URL.Path, "/s/") {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range, If-None-Match")

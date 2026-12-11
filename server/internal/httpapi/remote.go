@@ -100,6 +100,8 @@ func (s *Server) remoteUnlink(w http.ResponseWriter, r *http.Request) {
 		s.remoteFailure(w, "🌍 could not unlink", err)
 		return
 	}
+	// The links were that account's to give out.
+	s.Shares.RemoveAll()
 	s.remoteStatus(w, r)
 }
 
