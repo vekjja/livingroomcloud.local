@@ -31,6 +31,7 @@ import CreditsCard from "./CreditsCard";
 import AuthInfoCard from "./AuthInfoCard";
 import WifiCard from "./WifiCard";
 import RemoteAccessCard from "./RemoteAccessCard";
+import TerminalCard from "./TerminalCard";
 import StorageCard from "./StorageCard";
 import CustomizationCard from "./CustomizationCard";
 import UpdatePanel from "../update/UpdatePanel";
@@ -427,6 +428,7 @@ export default function DeviceSettings({ config, deviceInfo, saveConfigToDevice 
       {current === "security" ? (
         <>
           <AuthInfoCard config={config} onSave={saveConfigToDevice} />
+          <TerminalCard />
           <RemoteAccessCard />
         </>
       ) : null}

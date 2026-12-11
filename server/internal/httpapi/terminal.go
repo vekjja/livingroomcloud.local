@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -11,8 +12,10 @@ import (
 	"net/url"
 	"os"
 	"os/user"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -26,7 +29,13 @@ import (
 // before it opens than of anything else:
 //
 //   - Only an admin gets it.
-//   - Only on the device's own network. It is not offered through the relay.
+//   - It can have a password of its own, which is asked for each time.
+//   - Through the relay it is only offered when it has one. The same password
+//     is what hidden files take there: see hiddenBar. Whoever gets
+//     into the owner's account at livingroom.cloud does not get a shell with
+//     that alone. Only somebody on the device's own network can set, change
+//     or remove the password, or they would choose one and walk in. While
+//     remote access is on that also takes the password there is now.
 //   - The page that asks must be the dashboard itself. A WebSocket is not
 //     held back by the rules that keep other websites from reading this
 //     one, so the origin is checked here, and the token travels in the
@@ -50,12 +59,16 @@ const terminalHello = 10 * time.Second
 // that its sign-in still holds.
 const terminalCheck = 30 * time.Second
 
-// terminalBar is why the terminal is not offered for this request: "remote",
-// or "address" on a device without a password that was reached by a name
-// that is not a local one. Empty is no reason.
+// terminalBar is why the terminal is not offered for this request: "remote"
+// through the relay while the terminal has no password, or "address" on a
+// device without a password that was reached by a name that is not a local
+// one. Empty is no reason.
 func (s *Server) terminalBar(r *http.Request) string {
 	if remote.Via(r) {
-		return "remote"
+		if !s.TerminalGate.Closed() {
+			return "remote"
+		}
+		return ""
 	}
 	if !s.Auth.Enabled() && !localAddress(r.Host) {
 		return "address"
@@ -98,8 +111,12 @@ func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		s.admin(func(w http.ResponseWriter, r *http.Request) {
 			bar := s.terminalBar(r)
-			// Without a password the dashboard asks before it goes on.
-			writeJSON(w, http.StatusOK, map[string]any{"available": bar == "", "reason": bar, "password": s.Auth.Enabled()})
+			// Without a password the dashboard asks before it goes on. A
+			// terminal that is locked has a password of its own.
+			writeJSON(w, http.StatusOK, map[string]any{
+				"available": bar == "", "reason": bar, "password": s.Auth.Enabled(),
+				"locked": s.TerminalGate.Closed(), "remote": remote.Via(r), "kept": s.terminalPasswordKept(),
+			})
 		})(w, r)
 		return
 	}
@@ -124,7 +141,9 @@ func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 }
 
 // ownPage reports whether a WebSocket was opened by the dashboard this
-// server serves. A page under development on this same computer counts too.
+// server serves. A page under development on this same computer counts too,
+// but not through the relay: there "this same computer" is the browser's, and
+// any other device's page is on a name next to this one's.
 func ownPage(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
@@ -138,6 +157,9 @@ func ownPage(r *http.Request) bool {
 	if strings.EqualFold(u.Host, r.Host) {
 		return true
 	}
+	if remote.Via(r) {
+		return false
+	}
 	host := u.Hostname()
 	ip := net.ParseIP(host)
 	return host == "localhost" || (ip != nil && ip.IsLoopback())
@@ -149,10 +171,15 @@ type terminalMessage struct {
 	Type string `json:"type"`
 	// From the dashboard.
 	Token string `json:"token,omitempty"`
-	Cols  int    `json:"cols,omitempty"`
-	Rows  int    `json:"rows,omitempty"`
+	// Password is the terminal's own.
+	Password string `json:"password,omitempty"`
+	Cols     int    `json:"cols,omitempty"`
+	Rows     int    `json:"rows,omitempty"`
+	// From both. Pass is what the server gives for the password, and what
+	// the dashboard comes back with.
+	Pass string `json:"pass,omitempty"`
+	ID   string `json:"id,omitempty"`
 	// From the server.
-	ID      string `json:"id,omitempty"`
 	Resumed bool   `json:"resumed,omitempty"`
 	User    string `json:"user,omitempty"`
 	Host    string `json:"host,omitempty"`
@@ -160,6 +187,8 @@ type terminalMessage struct {
 	Sudo    *bool  `json:"sudo,omitempty"`
 	Code    *int   `json:"code,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// Wait is how many seconds it is until another password is looked at.
+	Wait int `json:"wait,omitempty"`
 }
 
 func (s *Server) serveTerminal(r *http.Request, conn *websocket.Conn) {
@@ -171,10 +200,11 @@ func (s *Server) serveTerminal(r *http.Request, conn *websocket.Conn) {
 		defer done()
 		return conn.Write(writeCtx, websocket.MessageText, body)
 	}
-	refuse := func(reason string) {
-		_ = say(terminalMessage{Type: "error", Error: reason})
+	refuseFor := func(reason string, wait int) {
+		_ = say(terminalMessage{Type: "error", Error: reason, Wait: wait})
 		_ = conn.Close(websocket.StatusPolicyViolation, reason)
 	}
+	refuse := func(reason string) { refuseFor(reason, 0) }
 
 	// The first message says who this is and which shell they want.
 	helloCtx, helloDone := context.WithTimeout(ctx, terminalHello)
@@ -188,11 +218,38 @@ func (s *Server) serveTerminal(r *http.Request, conn *websocket.Conn) {
 	// On a device without a password this is everybody, until one is set.
 	signedIn := func() bool {
 		role, ok := s.Auth.Valid(hello.Token)
+		if remote.Via(r) {
+			// The relay's word on who this is, as for any other request.
+			role = auth.Lesser(role, remote.Role(r))
+		}
 		return ok && role == auth.Admin
 	}
 	if !signedIn() {
 		slog.Warn("⌨️ terminal refused", "reason", "unauthorized", "client", clientIP(r))
 		refuse("unauthorized")
+		return
+	}
+
+	// The terminal's own password, or the pass that was given for it.
+	pass := hello.Pass
+	unlocked := func() bool { return !s.TerminalGate.Closed() || s.TerminalGate.Valid(pass) }
+	if hello.Password != "" && s.TerminalGate.Closed() {
+		var locked *auth.LockedError
+		pass, err = s.TerminalGate.Enter(terminalGuesser(r), hello.Password)
+		switch {
+		case errors.As(err, &locked):
+			slog.Warn("⌨️ terminal password locked", "client", clientIP(r), "remote", remote.Via(r), "wait_seconds", waitSeconds(locked))
+			refuseFor("locked", waitSeconds(locked))
+			return
+		case err != nil:
+			slog.Warn("⌨️ terminal password wrong", "client", clientIP(r), "remote", remote.Via(r))
+			refuse("password")
+			return
+		}
+	}
+	hello.Password = ""
+	if !unlocked() {
+		refuse("password")
 		return
 	}
 
@@ -210,11 +267,11 @@ func (s *Server) serveTerminal(r *http.Request, conn *websocket.Conn) {
 		}
 	}
 	short := session.ID[:8]
-	slog.Info("⌨️ terminal opened", "session", short, "resumed", resumed, "shell", session.Shell, "client", clientIP(r))
+	slog.Info("⌨️ terminal opened", "session", short, "resumed", resumed, "shell", session.Shell, "client", clientIP(r), "remote", remote.Via(r))
 	defer slog.Info("⌨️ terminal left", "session", short, "client", clientIP(r))
 
 	sudo := canSudo()
-	if err := say(terminalMessage{Type: "ready", ID: session.ID, Resumed: resumed, User: userName(), Host: hostName(), Shell: session.Shell, Sudo: &sudo}); err != nil {
+	if err := say(terminalMessage{Type: "ready", ID: session.ID, Resumed: resumed, User: userName(), Host: hostName(), Shell: session.Shell, Sudo: &sudo, Pass: pass}); err != nil {
 		return
 	}
 	stream := session.Watch()
@@ -251,9 +308,10 @@ func (s *Server) serveTerminal(r *http.Request, conn *websocket.Conn) {
 	}()
 
 	// A phone that walks away says nothing, and its connection would stay
-	// for good. A sign-in that has ended, by a changed password, ends this.
+	// for good. A sign-in that has ended, by a changed password, ends this,
+	// and so does a terminal password that was set, changed or removed.
 	go func() {
-		ticker := time.NewTicker(terminalCheck)
+		ticker := time.NewTicker(s.terminalCheck)
 		defer ticker.Stop()
 		for {
 			select {
@@ -264,7 +322,7 @@ func (s *Server) serveTerminal(r *http.Request, conn *websocket.Conn) {
 			pingCtx, done := context.WithTimeout(ctx, 10*time.Second)
 			err := conn.Ping(pingCtx)
 			done()
-			if err != nil || !signedIn() {
+			if err != nil || !signedIn() || !unlocked() || s.terminalBar(r) != "" {
 				cancel()
 				_ = conn.Close(websocket.StatusPolicyViolation, "gone")
 				return
@@ -295,6 +353,132 @@ func (s *Server) serveTerminal(r *http.Request, conn *websocket.Conn) {
 			session.End()
 		}
 	}
+}
+
+// terminalGuesser is who a guess at the terminal's password is counted
+// against. Everybody outside counts as one: an address there is easily
+// changed for another, and what is being guessed at is a shell.
+func terminalGuesser(r *http.Request) string {
+	if remote.Via(r) {
+		return "relay"
+	}
+	return clientIP(r)
+}
+
+// terminalPass is the pass a request carries. A browser that loads a file by
+// itself, as a link does, cannot send a header.
+func terminalPass(r *http.Request) string {
+	if pass := r.Header.Get("X-Terminal-Pass"); pass != "" {
+		return pass
+	}
+	return r.URL.Query().Get("pass")
+}
+
+// wrongTerminalPassword answers a request whose password did not open the
+// gate.
+func wrongTerminalPassword(w http.ResponseWriter, r *http.Request, err error, wrong string) {
+	var locked *auth.LockedError
+	if errors.As(err, &locked) {
+		seconds := waitSeconds(locked)
+		slog.Warn("⌨️ terminal password locked", "client", clientIP(r), "remote", remote.Via(r), "wait_seconds", seconds)
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": fmt.Sprintf("That's a lot of guesses. Try again in %d seconds", seconds)})
+		return
+	}
+	slog.Warn("⌨️ terminal password wrong", "client", clientIP(r), "remote", remote.Via(r))
+	// Not a 401, which would have the dashboard ask for a sign-in.
+	writeJSON(w, http.StatusForbidden, map[string]string{"error": wrong})
+}
+
+// unlockTerminal takes the terminal's password and answers with a pass, for
+// what asks for it besides a terminal: hidden files, away from home.
+func (s *Server) unlockTerminal(w http.ResponseWriter, r *http.Request) {
+	if !ownPage(r) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin"})
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "The password could not be read"})
+		return
+	}
+	if !s.TerminalGate.Closed() {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "The terminal has no password"})
+		return
+	}
+	pass, err := s.TerminalGate.Enter(terminalGuesser(r), body.Password)
+	if err != nil {
+		wrongTerminalPassword(w, r, err, "That's not it. Have another go")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"pass": pass})
+}
+
+// The shortest password the terminal may have.
+const shortestTerminalPassword = 8
+
+// terminalPasswordKept reports whether changing the terminal's password takes
+// the one there is now. While remote access is off it does not: the terminal
+// cannot be reached from outside then, and an owner who has forgotten the
+// password has a way back in.
+func (s *Server) terminalPasswordKept() bool {
+	return s.TerminalGate.Closed() && s.Remote != nil && s.Remote.Enabled()
+}
+
+// setTerminalPassword sets, changes or removes the terminal's password, at
+// home. An empty new one removes it.
+func (s *Server) setTerminalPassword(w http.ResponseWriter, r *http.Request) {
+	fail := func(status int, message string) { writeJSON(w, status, map[string]string{"error": message}) }
+	if remote.Via(r) {
+		fail(http.StatusForbidden, "The terminal's password can only be changed at home")
+		return
+	}
+	// On a device without a password this is the only thing that tells the
+	// dashboard from a website: see terminalBar.
+	if s.terminalBar(r) != "" || !ownPage(r) {
+		fail(http.StatusForbidden, "Open the dashboard at the device's own address to change this")
+		return
+	}
+	var body struct {
+		Current  string `json:"current"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&body); err != nil {
+		fail(http.StatusBadRequest, "The password could not be read")
+		return
+	}
+	if n := utf8.RuneCountInString(body.Password); body.Password != "" && (n < shortestTerminalPassword || len(body.Password) > 512) {
+		fail(http.StatusBadRequest, fmt.Sprintf("Make it at least %d characters", shortestTerminalPassword))
+		return
+	}
+	if s.terminalPasswordKept() {
+		if err := s.TerminalGate.Check(terminalGuesser(r), body.Current); err != nil {
+			wrongTerminalPassword(w, r, err, "That's not the current terminal password")
+			return
+		}
+	}
+	hash := ""
+	if body.Password != "" {
+		var err error
+		if hash, err = auth.HashPassword(body.Password); err != nil {
+			slog.Error("⌨️ could not hash the terminal password", "err", err)
+			fail(http.StatusInternalServerError, "The password could not be saved")
+			return
+		}
+	}
+	if err := s.Config.SetTerminalHash(hash); err != nil {
+		slog.Error("⌨️ could not save the terminal password", "err", err)
+		fail(http.StatusInternalServerError, "The password could not be saved")
+		return
+	}
+	slog.Info("⌨️ terminal password saved", "set", hash != "", "client", clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"locked": hash != ""})
+}
+
+func waitSeconds(locked *auth.LockedError) int {
+	return max(1, int(locked.Wait.Round(time.Second)/time.Second))
 }
 
 func userName() string {

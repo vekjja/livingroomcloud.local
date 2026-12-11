@@ -215,6 +215,9 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   const openedAtRef = useRef(-1);
   // The video of the last visit has been put back, or another was picked.
   const restoredRef = useRef(false);
+  // Whether there is one has been looked at. Until then a window that has
+  // just opened does not say that nothing is playing.
+  const [looked, setLooked] = useState(false);
   // "Play here" was pressed: when the TV lets go, the video plays here.
   const playHereRef = useRef(false);
 
@@ -302,7 +305,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
       if (!primedRef.current && !sameRanges(ranges, buffer.get())) buffer.set(ranges);
     },
     onTime: (time, total) => {
-      if (seekingRef.current || primedRef.current) return;
+      if (seekingRef.current || primedRef.current || planningRef.current) return;
       const second = Math.floor(time);
       watchTimeRef.current = time;
       if (second !== shownSecondRef.current) {
@@ -414,6 +417,19 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     playerRef.current?.setSubtitle(track ? videoSubtitleUrl(path, index) : "", track?.label, track?.language);
   };
 
+  // announce has the window name a video that is on its way, with nothing of
+  // the one before it left.
+  const announce = (file) => {
+    setCurrent(file);
+    show({ ...IDLE, opening: true });
+    placeAt(0);
+    buffer.set([]);
+    setLength(0);
+    // The last video's subtitles are not this one's.
+    setTracks(NO_TRACKS);
+    playerRef.current?.setSubtitle("");
+  };
+
   // openVideo starts the file before any track probe. Audio and subtitle
   // menus fill in once the picture is already moving. autoplay calls play()
   // in this turn so the browser begins the download on the click. Without it
@@ -423,13 +439,24 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     if (!player || !file?.path) return;
     const choice = ++openCountRef.current;
     let direct = null;
+    planningRef.current = file.convert ? file.path : "";
     if (file.convert) {
       // Not converted. This browser may play it as it is; if not, the player
-      // asks before anything is converted.
-      planningRef.current = file.path;
+      // asks before anything is converted. The device takes a moment to look
+      // at a file it has not looked at before, and the window says meanwhile
+      // which video is coming. The one that was on is held, with its place
+      // saved. One that is asked about already stays as it is.
+      if (jobRef.current?.from !== file.path) {
+        if (autoplay) saveWatch();
+        watchPathRef.current = "";
+        if (jobRef.current) setJob(null);
+        announce(file);
+        player.pause();
+      }
       direct = await planDirect(file);
       if (planningRef.current === file.path) planningRef.current = "";
-      if (choice !== openCountRef.current) return;
+      // Another was picked meanwhile, or the player was stopped or closed.
+      if (choice !== openCountRef.current || playerRef.current !== player) return;
       if (!direct) {
         holdForConvert(file, autoplay);
         return;
@@ -445,15 +472,8 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     }
     const seq = ++seqRef.current;
     const replaced = () => seq !== seqRef.current;
-    setCurrent(file);
-    show({ ...IDLE, opening: true });
+    announce(file);
     watchPathRef.current = file.path;
-    placeAt(0);
-    buffer.set([]);
-    setLength(0);
-    // The last video's subtitles are not this one's.
-    setTracks(NO_TRACKS);
-    player.setSubtitle("");
     // The position in hand opens the video at once. When it is not recent,
     // the database has the last word: another device may have watched on.
     const hinted = peekResume(file.path, file);
@@ -571,8 +591,10 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   });
 
   // letGo empties the player: the element lets go of its file, and nothing
-  // is followed or saved any more. `save` records the place first.
+  // is followed or saved any more, or still on its way. `save` records the
+  // place first.
   const letGo = (save) => {
+    openCountRef.current += 1;
     dropRemux();
     directRef.current = null;
     if (save && !primedRef.current) saveWatch();
@@ -775,6 +797,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   });
 
   useEffect(() => {
+    setLooked(true);
     if (!deviceOnline) return undefined;
     const waiting = takeVideoPlay();
     const last = module.lastVideo;
@@ -1351,10 +1374,11 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
 
   // What lies over the picture while the video is here and not on the TV.
   const nextOffered = through && !stacked && similar.here.length + similar.away.length > 0;
+  const nothing = looked && !current && !opening;
   const still = current && !playing && !opening && !buffering && !error && !upNext;
   const overlays = (
     <>
-      {!current && !opening ? <NothingOn /> : null}
+      {nothing ? <NothingOn /> : null}
       {job && current ? (
         <ConvertPanel
           job={job}
@@ -1430,7 +1454,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
               // The question whether to convert a video takes more room.
               ...(strip ? { position: "sticky", top: 0, zIndex: 2, flex: "0 0 auto", ...(job ? { height: 300 } : { aspectRatio: "16 / 9" }) } : { flex: "1 1 0", minHeight: 0 }),
               containerType: "size",
-              bgcolor: (stacked && remote) || (!current && !opening && !remote) ? "transparent" : "black",
+              bgcolor: (stacked && remote) || (nothing && !remote) ? "transparent" : "black",
               borderRadius: 1,
               overflow: "hidden",
               cursor: current && !controlsVisible ? "none" : "pointer",
@@ -1446,7 +1470,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
                 the other can cover it. Full screen uses the element itself,
                 which leaves the filter behind. */}
             <video ref={videoRef} playsInline preload="metadata" style={front ? undefined : { filter: "saturate(1)" }} />
-            {remote ? tvStage() : overlays}
+            {!remote ? overlays : looked ? tvStage() : null}
           </Box>
           {strip ? panel() : null}
         </Box>

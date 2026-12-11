@@ -166,7 +166,7 @@ func logQuery(u *url.URL) string {
 		return ""
 	}
 	q := u.Query()
-	for _, key := range []string{"token", "password", "secret", "authorization"} {
+	for _, key := range []string{"token", "pass", "password", "secret", "authorization"} {
 		if _, ok := q[key]; ok {
 			q.Set(key, "redacted")
 		}

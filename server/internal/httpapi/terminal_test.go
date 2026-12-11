@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -259,6 +260,409 @@ func TestTerminalTurnsAway(t *testing.T) {
 	refused("a token from before the password changed", admin)
 	if s.Terminals.Count() != 0 {
 		t.Errorf("%d shells were started", s.Terminals.Count())
+	}
+}
+
+// open says hello to a new connection and returns what comes back: "ready",
+// or the error.
+func open(t *testing.T, base string, hello terminalMessage, header http.Header) (*websocket.Conn, terminalMessage) {
+	t.Helper()
+	if header == nil {
+		header = http.Header{}
+	}
+	header.Set("Origin", base)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(base, "http")+"/api/terminal", &websocket.DialOptions{HTTPHeader: header})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.CloseNow() })
+	hello.Type, hello.Cols, hello.Rows = "open", 80, 24
+	tell(t, conn, hello)
+	for {
+		typ, body, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m terminalMessage
+		if typ == websocket.MessageText && json.Unmarshal(body, &m) == nil && (m.Type == "ready" || m.Type == "error") {
+			return conn, m
+		}
+	}
+}
+
+// closes waits for the server to hang up.
+func closes(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		if _, _, err := conn.Read(ctx); err != nil {
+			if ctx.Err() != nil {
+				t.Error("the terminal stayed open")
+			}
+			return
+		}
+	}
+}
+
+func TestTheTerminalsOwnPassword(t *testing.T) {
+	s, base, admin, viewer := terminalServer(t)
+	s.terminalCheck = 50 * time.Millisecond
+	tunneled := httptest.NewServer(remote.Tunneled(s.Handler()))
+	t.Cleanup(tunneled.Close)
+	put := func(where, token, body string) (int, map[string]any) {
+		t.Helper()
+		res, got := send(t, http.MethodPut, where+"/api/terminal/password", token, body)
+		return res.StatusCode, got
+	}
+	status := func(where string) map[string]any {
+		t.Helper()
+		_, got := send(t, http.MethodGet, where+"/api/terminal", admin, "")
+		return got
+	}
+
+	// A shell opened while there is no password.
+	early, ready := open(t, base, terminalMessage{Token: admin}, nil)
+	if ready.Type != "ready" {
+		t.Fatalf("with no terminal password: %+v", ready)
+	}
+
+	// Who cannot set one.
+	for name, got := range map[string]int{
+		"a viewer":            first(put(base, viewer, `{"password":"open sesame"}`)),
+		"nobody":              first(put(base, "", `{"password":"open sesame"}`)),
+		"an admin, from away": first(put(tunneled.URL, admin, `{"password":"open sesame"}`)),
+		"a short one":         first(put(base, admin, `{"password":"sesame"}`)),
+	} {
+		if got < 400 {
+			t.Errorf("%s set the terminal's password: %d", name, got)
+		}
+	}
+	if status(base)["locked"] != false {
+		t.Fatal("it was set all the same")
+	}
+
+	if code, body := put(base, admin, `{"password":"open sesame"}`); code != http.StatusOK || body["locked"] != true {
+		t.Fatalf("set: %d %#v", code, body)
+	}
+	if got := status(base); got["locked"] != true || got["available"] != true {
+		t.Fatalf("status: %#v", got)
+	}
+	// The shell from before ends.
+	closes(t, early)
+	// The settings neither show it nor change it.
+	_, cfg := send(t, http.MethodPut, base+"/api/config", admin, `{"auth":{"terminalPasswordHash":""}}`)
+	if text, _ := json.Marshal(cfg); strings.Contains(string(text), "terminalPassword") || strings.Contains(string(text), "pbkdf2") {
+		t.Errorf("the settings show it: %s", text)
+	}
+
+	// It is asked for, here and from away.
+	for _, where := range []string{base, tunneled.URL} {
+		if got := status(where); got["available"] != true || got["locked"] != true || got["remote"] != (where != base) {
+			t.Errorf("status at %s: %#v", where, got)
+		}
+		for name, hello := range map[string]terminalMessage{
+			"none":         {Token: admin},
+			"a wrong one":  {Token: admin, Password: "open barley"},
+			"a wrong pass": {Token: admin, Pass: "0123456789abcdef"},
+		} {
+			if _, m := open(t, where, hello, nil); m.Error != "password" {
+				t.Errorf("with %s: %+v", name, m)
+			}
+		}
+		// The right one is no use to somebody who is not an admin.
+		if _, m := open(t, where, terminalMessage{Token: viewer, Password: "open sesame"}, nil); m.Error != "unauthorized" {
+			t.Errorf("a viewer with the password: %+v", m)
+		}
+	}
+	guest := http.Header{"X-Livingroom-Remote-Role": {"viewer"}}
+	if _, m := open(t, tunneled.URL, terminalMessage{Token: admin, Password: "open sesame"}, guest); m.Error != "unauthorized" {
+		t.Errorf("a guest on the couch, with every password: %+v", m)
+	}
+	// Away from home only this device's own page gets one.
+	for _, origin := range []string{"http://localhost:3000", "https://other.device.livingroom.cloud"} {
+		if _, res, err := dial(t, tunneled.URL, origin); err == nil || res == nil || res.StatusCode != http.StatusForbidden {
+			t.Errorf("a page at %s got in through the relay", origin)
+		}
+	}
+
+	away, m := open(t, tunneled.URL, terminalMessage{Token: admin, Password: "open sesame"}, nil)
+	if m.Type != "ready" || m.Pass == "" {
+		t.Fatalf("from away with the password: %+v", m)
+	}
+	typeIn(t, away, "echo away-$((40+2))\n")
+	printed(t, away, "away-42")
+	// It is not asked for again by a page that lost its connection.
+	away.CloseNow()
+	away, back := open(t, tunneled.URL, terminalMessage{Token: admin, Pass: m.Pass, ID: m.ID}, nil)
+	if back.Type != "ready" || !back.Resumed {
+		t.Fatalf("back with the pass: %+v", back)
+	}
+
+	// With remote access on, changing it takes the one there is, at home. The
+	// old one's pass ends.
+	if err := s.Remote.SetEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := put(tunneled.URL, admin, `{"current":"open sesame","password":"another one"}`); code != http.StatusForbidden {
+		t.Errorf("changed from away: %d", code)
+	}
+	if code, _ := put(base, admin, `{"current":"open barley","password":"another one"}`); code != http.StatusForbidden {
+		t.Errorf("changed with a wrong one: %d", code)
+	}
+	if code, _ := put(base, admin, `{"password":""}`); code != http.StatusForbidden {
+		t.Errorf("removed without it: %d", code)
+	}
+	if code, body := put(base, admin, `{"current":"open sesame","password":"another one"}`); code != http.StatusOK {
+		t.Fatalf("change: %d %#v", code, body)
+	}
+	closes(t, away)
+	if _, m := open(t, tunneled.URL, terminalMessage{Token: admin, Pass: m.Pass}, nil); m.Error != "password" {
+		t.Errorf("the old password's pass: %+v", m)
+	}
+
+	// Without one the terminal stays at home again, also the one that is open.
+	away, m = open(t, tunneled.URL, terminalMessage{Token: admin, Password: "another one"}, nil)
+	if m.Type != "ready" {
+		t.Fatalf("with the new one: %+v", m)
+	}
+	if code, body := put(base, admin, `{"current":"another one","password":""}`); code != http.StatusOK || body["locked"] != false {
+		t.Fatalf("remove: %d %#v", code, body)
+	}
+	closes(t, away)
+	if got := status(tunneled.URL); got["available"] != false || got["reason"] != "remote" {
+		t.Errorf("from away without a password: %#v", got)
+	}
+	if _, m := open(t, base, terminalMessage{Token: admin}, nil); m.Type != "ready" {
+		t.Errorf("at home without a password: %+v", m)
+	}
+}
+
+func first(code int, _ map[string]any) int { return code }
+
+// Somebody outside who keeps guessing is stopped, whatever address each
+// guess comes from, and does not stop the people at home.
+func TestGuessingTheTerminalsPassword(t *testing.T) {
+	s, base, admin, _ := terminalServer(t)
+	tunneled := httptest.NewServer(remote.Tunneled(s.Handler()))
+	t.Cleanup(tunneled.Close)
+	if res, _ := send(t, http.MethodPut, base+"/api/terminal/password", admin, `{"password":"open sesame"}`); res.StatusCode != http.StatusOK {
+		t.Fatal(res.Status)
+	}
+	var last terminalMessage
+	for _, address := range []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4", "198.51.100.5"} {
+		_, last = open(t, tunneled.URL, terminalMessage{Token: admin, Password: "guess"}, http.Header{"X-Forwarded-For": {address}})
+	}
+	if last.Error != "locked" || last.Wait < 1 {
+		t.Fatalf("the fifth guess: %+v", last)
+	}
+	// Signing in again does not wipe the slate.
+	send(t, http.MethodPost, tunneled.URL+"/api/auth/login", "", `{"password":"secret"}`)
+	if _, m := open(t, tunneled.URL, terminalMessage{Token: admin, Password: "open sesame"}, http.Header{"X-Forwarded-For": {"198.51.100.9"}}); m.Error != "locked" {
+		t.Errorf("the right one, during the wait: %+v", m)
+	}
+	if _, m := open(t, base, terminalMessage{Token: admin, Password: "open sesame"}, nil); m.Type != "ready" {
+		t.Errorf("at home meanwhile: %+v", m)
+	}
+}
+
+// The shell reads files whose names start with a dot. Away from home they
+// take the password the terminal takes, or they would be a way around it.
+func TestHiddenFilesAwayFromHomeTakeTheTerminalsPassword(t *testing.T) {
+	s, base, admin, viewer := terminalServer(t)
+	disk, _ := onDisk(t, s)
+	tunneled := httptest.NewServer(remote.Tunneled(s.Handler()))
+	t.Cleanup(tunneled.Close)
+	rc := filepath.Join(disk, ".bashrc")
+	if err := os.WriteFile(rc, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(method, url, token, pass, body string) (int, map[string]any) {
+		t.Helper()
+		req, _ := http.NewRequest(method, url, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		if pass != "" {
+			req.Header.Set("X-Terminal-Pass", pass)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var got map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&got)
+		return res.StatusCode, got
+	}
+	// list is how many files are shown, and why hidden ones are not.
+	list := func(where, token, pass string) (int, any) {
+		t.Helper()
+		_, got := ask(http.MethodGet, where+"/api/files?hidden=1&path="+disk, token, pass, "")
+		files, _ := got["files"].([]any)
+		return len(files), got["hiddenBar"]
+	}
+	// reach is every other way to one, none of which may work.
+	reach := func(name, token, pass string) {
+		t.Helper()
+		at := tunneled.URL
+		for what, code := range map[string]int{
+			"read":    first(ask(http.MethodGet, at+"/api/stream?hidden=1&path="+rc, token, pass, "")),
+			"replace": first(ask(http.MethodPut, at+"/api/files/upload?hidden=1&name=.bashrc&path="+disk, token, pass, "theirs")),
+			"delete":  first(ask(http.MethodPost, at+"/api/files/delete?hidden=1", token, pass, `{"path":"`+rc+`"}`)),
+			"rename":  first(ask(http.MethodPost, at+"/api/files/rename?hidden=1", token, pass, `{"path":"`+rc+`","name":"x"}`)),
+			"move":    first(ask(http.MethodPost, at+"/api/files/move?hidden=1", token, pass, `{"path":"`+rc+`","to":"`+disk+`"}`)),
+			"mkdir":   first(ask(http.MethodPost, at+"/api/files/mkdir?hidden=1", token, pass, `{"path":"`+disk+`","name":".config"}`)),
+		} {
+			if code < 400 {
+				t.Errorf("%s: could %s a hidden file: %d", name, what, code)
+			}
+		}
+		if body, err := os.ReadFile(rc); err != nil || string(body) != "mine" {
+			t.Fatalf("%s: the file is %q %v", name, body, err)
+		}
+	}
+
+	// With no terminal password they stay at home.
+	if n, bar := list(base, admin, ""); n != 1 || bar != nil {
+		t.Errorf("at home: %d %v", n, bar)
+	}
+	if n, bar := list(tunneled.URL, admin, ""); n != 0 || bar != "home" {
+		t.Errorf("away, with no password set: %d %v", n, bar)
+	}
+	reach("no password set", admin, "")
+	if code, _ := ask(http.MethodPost, tunneled.URL+"/api/terminal/unlock", admin, "", `{"password":"open sesame"}`); code != http.StatusConflict {
+		t.Errorf("unlocked with none set: %d", code)
+	}
+
+	if code, _ := ask(http.MethodPut, base+"/api/terminal/password", admin, "", `{"password":"open sesame"}`); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if n, bar := list(base, admin, ""); n != 1 || bar != nil {
+		t.Errorf("at home, with one set: %d %v", n, bar)
+	}
+	for name, pass := range map[string]string{"no pass": "", "a made-up pass": "0123456789abcdef"} {
+		if n, bar := list(tunneled.URL, admin, pass); n != 0 || bar != "password" {
+			t.Errorf("%s: %d %v", name, n, bar)
+		}
+		reach(name, admin, pass)
+	}
+	if code, got := ask(http.MethodPost, tunneled.URL+"/api/terminal/unlock", admin, "", `{"password":"open barley"}`); code != http.StatusForbidden || got["pass"] != nil {
+		t.Errorf("a wrong password: %d %v", code, got)
+	}
+	if code, _ := ask(http.MethodPost, tunneled.URL+"/api/terminal/unlock", viewer, "", `{"password":"open sesame"}`); code != http.StatusForbidden {
+		t.Errorf("a viewer with the password: %d", code)
+	}
+
+	_, got := ask(http.MethodPost, tunneled.URL+"/api/terminal/unlock", admin, "", `{"password":"open sesame"}`)
+	pass, _ := got["pass"].(string)
+	if pass == "" {
+		t.Fatalf("unlock: %v", got)
+	}
+	if n, bar := list(tunneled.URL, admin, pass); n != 1 || bar != nil {
+		t.Errorf("with the password: %d %v", n, bar)
+	}
+	// A link carries it in its address.
+	if code, _ := ask(http.MethodGet, tunneled.URL+"/api/stream?hidden=1&pass="+pass+"&path="+rc, admin, "", ""); code != http.StatusOK {
+		t.Errorf("a link with the pass: %d", code)
+	}
+	// It is the password that makes the difference, not who has the pass.
+	if n, bar := list(tunneled.URL, viewer, pass); n != 0 || bar != "role" {
+		t.Errorf("a viewer with the pass: %d %v", n, bar)
+	}
+	reach("a viewer with the pass", viewer, pass)
+
+	// Another password ends it.
+	if code, _ := ask(http.MethodPut, base+"/api/terminal/password", admin, "", `{"current":"open sesame","password":"another one"}`); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	reach("the old password's pass", admin, pass)
+}
+
+func TestThePassStaysOutOfTheLog(t *testing.T) {
+	u, _ := url.Parse("/api/stream?hidden=1&pass=abc123&path=%2Fx")
+	if got := logQuery(u); strings.Contains(got, "abc123") {
+		t.Errorf("logged %q", got)
+	}
+}
+
+// On a device without a sign-in, a website that has pointed a name of its own
+// at it must not choose the terminal's password, and neither must a page on
+// another site.
+func TestOnlyTheDashboardSetsTheTerminalsPassword(t *testing.T) {
+	s, base := testServer(t)
+	for name, change := range map[string]func(*http.Request){
+		"a name of its own": func(r *http.Request) {
+			r.Host = "rebound.example.com"
+			r.Header.Set("Origin", "http://rebound.example.com")
+		},
+		"another site": func(r *http.Request) { r.Header.Set("Origin", "https://example.com") },
+	} {
+		req, _ := http.NewRequest(http.MethodPut, base+"/api/terminal/password", strings.NewReader(`{"password":"open sesame"}`))
+		change(req)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusForbidden || s.TerminalGate.Closed() {
+			t.Errorf("%s: %d", name, res.StatusCode)
+		}
+	}
+	if res, _ := send(t, http.MethodPut, base+"/api/terminal/password", "", `{"password":"open sesame"}`); res.StatusCode != http.StatusOK {
+		t.Errorf("the dashboard: %d", res.StatusCode)
+	}
+}
+
+// At home, with remote access off, a forgotten password is replaced or
+// removed without it.
+func TestAForgottenTerminalPassword(t *testing.T) {
+	s, base, admin, viewer := terminalServer(t)
+	tunneled := httptest.NewServer(remote.Tunneled(s.Handler()))
+	t.Cleanup(tunneled.Close)
+	put := func(where, token, body string) int {
+		t.Helper()
+		res, _ := send(t, http.MethodPut, where+"/api/terminal/password", token, body)
+		return res.StatusCode
+	}
+	kept := func() any {
+		t.Helper()
+		_, got := send(t, http.MethodGet, base+"/api/terminal", admin, "")
+		return got["kept"]
+	}
+	if code := put(base, admin, `{"password":"open sesame"}`); code != http.StatusOK || kept() != false {
+		t.Fatalf("set: %d, kept %v", code, kept())
+	}
+	if code := put(tunneled.URL, admin, `{"password":"another one"}`); code != http.StatusForbidden {
+		t.Errorf("replaced from away: %d", code)
+	}
+	if code := put(base, viewer, `{"password":"another one"}`); code != http.StatusForbidden {
+		t.Errorf("replaced by a viewer: %d", code)
+	}
+	if code := put(base, admin, `{"password":"another one"}`); code != http.StatusOK {
+		t.Errorf("replaced at home: %d", code)
+	}
+	if _, m := open(t, base, terminalMessage{Token: admin, Password: "another one"}, nil); m.Type != "ready" {
+		t.Errorf("with the new one: %+v", m)
+	}
+
+	// With remote access on it takes the one there is.
+	if err := s.Remote.SetEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	if kept() != true {
+		t.Error("the dashboard is not told that it takes the current one")
+	}
+	for _, body := range []string{`{"password":"a third one"}`, `{"password":""}`, `{"current":"open sesame","password":""}`} {
+		if code := put(base, admin, body); code != http.StatusForbidden {
+			t.Errorf("%s with remote access on: %d", body, code)
+		}
+	}
+	if err := s.Remote.SetEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if code := put(base, admin, `{"password":""}`); code != http.StatusOK || s.TerminalGate.Closed() {
+		t.Errorf("removed at home: %d", code)
 	}
 }
 

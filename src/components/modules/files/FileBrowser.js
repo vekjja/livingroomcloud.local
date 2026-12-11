@@ -33,6 +33,7 @@ import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
 import UploadRoundedIcon from "@mui/icons-material/UploadRounded";
 import VisibilityOffRoundedIcon from "@mui/icons-material/VisibilityOffRounded";
 import VisibilityRoundedIcon from "@mui/icons-material/VisibilityRounded";
+import { PasswordField } from "../../deviceSettings/settingsUi";
 import { EmptyState, SearchField, labelSx, pillSx, primaryPillSx, scrollbarSx } from "../../common/controls";
 import Prompt from "../../common/Prompt";
 import { MUTED } from "../../../theme/colors";
@@ -41,6 +42,7 @@ import { deleteFile, fetchStorage, fileUrl, listFiles, makeFolder, moveFile, ren
 import { bytesToHumanReadable, compareNames, plural } from "../../../utils/format";
 import { notify } from "../../../utils/notify";
 import { safeGetItem, safeSetItem } from "../../../utils/storage";
+import { unlockFiles } from "../../../utils/terminal";
 import { fileKind } from "./fileKinds";
 // The two files name each other. Each only uses the other while it draws.
 import FolderPicker from "./FolderPicker";
@@ -236,6 +238,11 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
   // Hidden files are an admin's to see, and the chooser has no use for them.
   const [wantsHidden, setWantsHidden] = useState(() => safeGetItem(HIDDEN_KEY) === "1");
   const showHidden = wantsHidden && canChange && !picking;
+  // Away from home they take the terminal's password, which is being asked
+  // for. It is only asked for when the button was pressed, and not by a
+  // browser that had them on the last time.
+  const [unlocking, setUnlocking] = useState(false);
+  const pressedRef = useRef(false);
 
   const [disks, setDisks] = useState([]);
   // The folder that is open, and what is in it.
@@ -277,6 +284,13 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
       try {
         const listed = await listFiles(next, showHidden);
         if (turn !== asked.current) return true;
+        const pressed = showHidden && pressedRef.current;
+        if (showHidden) pressedRef.current = false;
+        if (listed.hiddenBar) {
+          setWantsHidden(false);
+          if (pressed && listed.hiddenBar === "password") setUnlocking(true);
+          if (pressed && listed.hiddenBar === "home") notify("Hidden files stay at home until the terminal has a password. Set one there, under Settings › Security.");
+        }
         if (next === ROOT) setDisks(listed.files.filter((file) => file.isDirectory));
         pathRef.current = next;
         setFolder({ path: next, files: listed.files });
@@ -317,6 +331,7 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
 
   const toggleHidden = () => {
     safeSetItem(HIDDEN_KEY, wantsHidden ? "0" : "1");
+    pressedRef.current = !wantsHidden;
     setWantsHidden(!wantsHidden);
   };
 
@@ -882,6 +897,16 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
         </Menu>
       ) : null}
 
+      {unlocking ? (
+        <UnlockDialog
+          onCancel={() => setUnlocking(false)}
+          onDone={() => {
+            setUnlocking(false);
+            pressedRef.current = true;
+            setWantsHidden(true);
+          }}
+        />
+      ) : null}
       {ask ? <AskDialog ask={ask} folderName={folderName} onChange={setAsk} onCancel={() => setAsk(null)} onGo={finish} /> : null}
       {moving ? (
         <FolderPicker
@@ -896,6 +921,51 @@ export default function FileBrowser({ deviceOnline, onPickFolder, onCancelPick, 
         />
       ) : null}
     </Box>
+  );
+}
+
+// UnlockDialog asks for the terminal's password, which is what hidden files
+// take away from home.
+function UnlockDialog({ onCancel, onDone }) {
+  const [password, setPassword] = useState("");
+  const [shown, setShown] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const unlock = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await unlockFiles(password);
+      onDone();
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Prompt
+      icon={VisibilityRoundedIcon}
+      title="Show hidden files"
+      detail="You're away from home, so this one takes the terminal password."
+      onClose={onCancel}
+      go="Show them"
+      going="Checking"
+      busy={busy}
+      ready={password !== ""}
+      onGo={unlock}
+      error={error}
+    >
+      <PasswordField
+        label="Terminal password"
+        value={password}
+        onChange={setPassword}
+        shown={shown}
+        onToggle={() => setShown(!shown)}
+        disabled={busy}
+        autoComplete="current-password"
+        autoFocus
+      />
+    </Prompt>
   );
 }
 

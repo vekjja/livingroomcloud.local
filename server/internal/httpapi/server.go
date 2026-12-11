@@ -74,8 +74,12 @@ type Server struct {
 	TV *tv.Player
 	// Terminals are the shells open in the dashboard's terminal.
 	Terminals *terminal.Manager
-	LogFile   string
-	Dashboard string
+	// TerminalGate asks for the terminal's own password, when it has one.
+	TerminalGate *auth.Gate
+	// terminalCheck is how often a terminal's connection is checked.
+	terminalCheck time.Duration
+	LogFile       string
+	Dashboard     string
 	// Reboot restarts the machine. Tests replace it.
 	Reboot func(ctx context.Context) error
 	// PowerOff shuts the machine down. Tests replace it.
@@ -184,6 +188,8 @@ func New(layout Layout) (*Server, error) {
 		required, admin, downloader, viewer := store.Auth()
 		return auth.Passwords{Required: required, Admin: admin, Downloader: downloader, Viewer: viewer}
 	})
+	s.TerminalGate = auth.NewGate(store.TerminalHash)
+	s.terminalCheck = terminalCheck
 	s.Remote, err = remote.New(remote.Options{
 		File:    filepath.Join(dataAbs, "remote.json"),
 		Relay:   layout.Relay,
@@ -389,6 +395,8 @@ func (s *Server) Handler() http.Handler {
 	// The terminal checks who is asking itself: a WebSocket cannot carry the
 	// token the way other requests do.
 	mux.HandleFunc("GET /api/terminal", s.terminal)
+	mux.HandleFunc("PUT /api/terminal/password", s.admin(s.setTerminalPassword))
+	mux.HandleFunc("POST /api/terminal/unlock", s.admin(s.unlockTerminal))
 	mux.HandleFunc("GET /api/remote", s.authed(s.remoteStatus))
 	// An admin changes remote access at home or through livingroom.cloud.
 	// A code to link the device is only given out at home.

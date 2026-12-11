@@ -14,6 +14,7 @@ import (
 	"livingroom.cloud/server/internal/auth"
 	"livingroom.cloud/server/internal/fsys"
 	"livingroom.cloud/server/internal/media"
+	"livingroom.cloud/server/internal/remote"
 	"livingroom.cloud/server/internal/system"
 )
 
@@ -28,16 +29,34 @@ func (s *Server) refreshDisks() {
 }
 
 // files is the disks as this request may use them. hidden=1 adds the names
-// that start with ".", for an admin only: a viewer who asks gets what
-// everybody gets.
+// that start with ".", for whoever may have them: anybody else who asks gets
+// what everybody gets.
 func (s *Server) files(r *http.Request) fsys.Access {
-	if r.URL.Query().Get("hidden") == "" {
-		return s.Files.Plain()
-	}
-	if role, ok := s.role(r); !ok || role != auth.Admin {
+	if r.URL.Query().Get("hidden") == "" || s.hiddenBar(r) != "" {
 		return s.Files.Plain()
 	}
 	return s.Files.WithHidden()
+}
+
+// hiddenBar is why a request does not get hidden names: "role" for anybody
+// but an admin. Through the relay it takes the terminal's password as well,
+// which is "password" until it is given, and "home" while there is none: the
+// shell's own files, such as .bashrc, are among those names, and whoever
+// writes them has what the password guards. Empty is no reason.
+func (s *Server) hiddenBar(r *http.Request) string {
+	if role, ok := s.role(r); !ok || role != auth.Admin {
+		return "role"
+	}
+	if !remote.Via(r) {
+		return ""
+	}
+	if !s.TerminalGate.Closed() {
+		return "home"
+	}
+	if !s.TerminalGate.Valid(terminalPass(r)) {
+		return "password"
+	}
+	return ""
 }
 
 // resolve turns a path from the dashboard into a real one. A player asks
@@ -88,8 +107,8 @@ func (s *Server) storage(w http.ResponseWriter, r *http.Request) {
 // listFiles lists one folder, or with recursive=1 every file below it.
 // ext narrows a recursive listing to the given extensions, comma separated.
 // path in the answer is the real folder, which matters when the request
-// named a library by its short name. hidden=1 lists hidden names too, for an
-// admin.
+// named a library by its short name. hidden=1 lists hidden names too, and the
+// answer says when it does not: see hiddenBar.
 func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 	s.refreshDisks()
 	q := r.URL.Query()
@@ -118,7 +137,11 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 		dir = full
 	}
 	slog.Debug("📁 list files", "path", dir, "count", len(files))
-	writePolledJSON(w, r, map[string]any{"path": dir, "files": files})
+	answer := map[string]any{"path": dir, "files": files}
+	if q.Get("hidden") != "" && !access.Hidden {
+		answer["hiddenBar"] = s.hiddenBar(r)
+	}
+	writePolledJSON(w, r, answer)
 }
 
 type fileRequest struct {
