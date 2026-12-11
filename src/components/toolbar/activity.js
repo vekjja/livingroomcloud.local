@@ -14,16 +14,10 @@ export function mediaActivity(state) {
 export const downloadRunning = (item) => Boolean(item.active && !item.paused && !item.stopped);
 
 /**
- * downloadPaused says whether a download counts as paused: one that was
- * paused, and also one that has made some progress and is not downloading
- * now. One that was stopped, or has not started, is not.
+ * downloadPaused says whether somebody paused a download. One that got part
+ * of the way and waits for its turn again is not paused: it goes on by itself.
  */
-export function downloadPaused(item) {
-  if (!item || item.stopped) return false;
-  if (item.paused) return true;
-  const progress = Number(item.progress) || 0;
-  return !item.active && progress > 0 && progress < 1;
-}
+export const downloadPaused = (item) => Boolean(item?.paused && !item.stopped);
 
 function downloadActivity(items) {
   if (items.some(downloadRunning)) return "processing";

@@ -48,7 +48,6 @@ function speedLabel(bytes) {
 function downloadState(item) {
   if ((item.progress || 0) >= 1) return { tone: "done", label: "Done", icon: <CheckCircleRoundedIcon /> };
   if (item.stopped) return { tone: "waiting", label: "Stopped", icon: <StopRoundedIcon /> };
-  // One that got part of the way and is not downloading now is paused too.
   if (downloadPaused(item)) return { tone: "paused", label: "Paused", icon: <PauseRoundedIcon /> };
   if (!item.active) return { tone: "waiting", label: "Queued", icon: <ScheduleRoundedIcon /> };
   if (!(item.speed > 0)) return { tone: "active", label: "Connecting", icon: <DownloadRoundedIcon /> };
@@ -271,7 +270,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
   const active = downloads.filter(downloadRunning);
 
   // One download runs at a time, so one control at the top starts and
-  // pauses it: the one that is running, or the paused one that holds the line.
+  // pauses it: the one that is running, or the first one that is paused.
   // With nothing running or paused it starts the first one in line.
   const current =
     listed.find(downloadRunning) || listed.find(downloadPaused) || listed.find((item) => !item.stopped) || null;
@@ -371,7 +370,7 @@ export default function TorrentDownloadsModule({ module, deviceOnline }) {
                             disabled={pending}
                             onClick={() => control(item.hash, "resume")}
                           />
-                        ) : item.active || downloadPaused(item) ? (
+                        ) : item.active || (item.progress || 0) > 0 ? (
                           <QueueAction
                             label="Stop and delete what has downloaded"
                             icon={<StopRoundedIcon fontSize="small" />}
