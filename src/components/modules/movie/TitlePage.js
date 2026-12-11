@@ -4,6 +4,7 @@ import React from "react";
 import { Box, Button, Chip, IconButton, Tooltip, Typography } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
+import IosShareRoundedIcon from "@mui/icons-material/IosShareRounded";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
@@ -52,10 +53,11 @@ export const plotSx = { maxWidth: "68ch", mb: 3, px: 0.5, fontSize: "0.9375rem",
  * @param {Object} props.file - What the play button plays.
  * @param {string} props.playLabel
  * @param {(file: Object) => void} props.onPlay
- * @param {(event: Object) => void} [props.onMenu] - For an admin.
+ * @param {() => void} [props.onShare] - For an admin, as is the next.
+ * @param {(event: Object) => void} [props.onMenu]
  * @param {React.ReactNode} [props.children] - Under the buttons.
  */
-export function TitleHero({ about, facts, wide, over, watched, file, playLabel, onPlay, onMenu, children }) {
+export function TitleHero({ about, facts, wide, over, watched, file, playLabel, onPlay, onShare, onMenu, children }) {
   const { title, art, rating, genre } = about;
   const link = imdbUrl(about.imdbId);
   return (
@@ -171,6 +173,13 @@ export function TitleHero({ about, facts, wide, over, watched, file, playLabel, 
               >
                 IMDb
               </Button>
+            ) : null}
+            {onShare ? (
+              <Tooltip title="Share">
+                <IconButton aria-label={`Share ${title}`} onClick={onShare} sx={{ p: 0.75, border: "1px solid rgba(255,255,255,0.25)" }}>
+                  <IosShareRoundedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
             ) : null}
             {onMenu ? (
               <Tooltip title="More">

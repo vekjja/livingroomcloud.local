@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import { defineConfig, transformWithOxc } from "vite";
 
@@ -18,8 +19,18 @@ const jsxInJs = () => {
   };
 };
 
+// The page of a shared link shows the logo before any script has loaded, so
+// the drawing is in the page itself.
+const logoInPage = {
+  name: "logo-in-page",
+  transformIndexHtml(html) {
+    const paths = readFileSync(new URL("src/components/common/logoPaths.js", import.meta.url), "utf8");
+    return html.replaceAll("%LOGO%", /LOGO =\s*"([^"]+)"/.exec(paths)[1]);
+  },
+};
+
 export default defineConfig({
-  plugins: [jsxInJs(), react()],
+  plugins: [jsxInJs(), react(), logoInPage],
   // Looking for packages to prepare, the dev server reads the sources itself.
   optimizeDeps: { rolldownOptions: { moduleTypes: { ".js": "jsx" } } },
   server: {
@@ -30,6 +41,8 @@ export default defineConfig({
   },
   build: {
     outDir: "build",
+    // The dashboard, and the page that a shared link opens.
+    rolldownOptions: { input: ["index.html", "share.html"] },
     // The server tells browsers to keep what is in here for good.
     assetsDir: "static",
     sourcemap: true,

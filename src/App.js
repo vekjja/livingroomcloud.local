@@ -35,6 +35,7 @@ const STARTUP_GRACE_MS = 12000;
 const onDesktop = (name) => lazy(() => import("./components/desktop").then((code) => ({ default: code[name] })));
 const Modules = onDesktop("Modules");
 const SettingsButtonBar = onDesktop("SettingsButtonBar");
+const ShareHost = onDesktop("ShareHost");
 const UpdatePrompt = onDesktop("UpdatePrompt");
 const TvRemote = onDesktop("TvRemote");
 const TvLockScreen = onDesktop("TvLockScreen");
@@ -445,6 +446,8 @@ function App() {
             <TvRemote />
             {/* The same remote on a phone's lock screen. */}
             <TvLockScreen localPlaying={media === "playing"} />
+            {/* Sharing a video or a song, from wherever that was asked for. */}
+            <ShareHost />
           </Suspense>
         )}
 

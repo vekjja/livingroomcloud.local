@@ -208,11 +208,17 @@ export function videoRepackageUrl(path, seconds = 0, audio = -1) {
 export const switchVideoAudio = (path, audio) => post("audio", { path, audio }, "Could not switch the audio");
 
 export async function fetchVideoTracks(path) {
-  const body = await apiJson("/api/videos/tracks", {
-    query: { path },
-    fallback: "Could not read the tracks",
-    timeoutMs: 0,
-  });
+  return readTracks(
+    await apiJson("/api/videos/tracks", {
+      query: { path },
+      fallback: "Could not read the tracks",
+      timeoutMs: 0,
+    })
+  );
+}
+
+/** readTracks is the device's answer about the tracks of a video, with nothing missing. */
+export function readTracks(body) {
   return {
     audios: Array.isArray(body?.audios) ? body.audios : [],
     subs: Array.isArray(body?.subs) ? body.subs : [],

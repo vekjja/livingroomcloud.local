@@ -328,6 +328,14 @@ func (b *Book) Peek(token string) (Link, bool) {
 	return *link, true
 }
 
+// Locked reports whether a token is for a link that has a password.
+func (b *Book) Locked(token string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	link := b.byToken(token)
+	return link != nil && link.Hash != "" && b.opens(link)
+}
+
 // Enter opens a link, and answers with a pass. have is the pass this browser
 // was given before, which saves it giving the password again. client is who
 // is asking, which guesses at a password are counted by.

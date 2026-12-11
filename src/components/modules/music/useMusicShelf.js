@@ -13,6 +13,7 @@ import { notify } from "../../../utils/notify";
 import { useRequest } from "../../../utils/request";
 import { useEvent } from "../../../utils/useEvent";
 import { GridSkeleton, musicSx, nameOf } from "./MusicCards";
+import { shareSong } from "../../share/ShareButton";
 import { AddSongsDialog, DeleteMusicDialog, DeletePlaylistDialog, EditMusicDialog, MusicMenu, PlaylistDialog } from "./MusicMenus";
 import { Collection, MusicRows, Shelves } from "./MusicPages";
 import { useMusic, useMusicWindow } from "./MusicSession";
@@ -117,6 +118,7 @@ export function useMusicShelf({ inView, shown, page, query, nav, storage }) {
       );
     },
     like: (chosen) => toggleLike(chosen.song),
+    share: (chosen) => shareSong(chosen.song),
     album: (chosen) => openAlbumOf(chosen.song),
     artist: (chosen) => openArtist(chosen.song.by),
     tv: (chosen) => sendToTv({ paths: chosen.songs.map((entry) => entry.path) }),

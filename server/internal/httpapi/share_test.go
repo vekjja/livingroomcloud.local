@@ -33,7 +33,7 @@ func newSharer(t *testing.T) *sharer {
 	song := filepath.Join(dir, "media", "Music", "Low", "Low - Sunflower.mp3")
 	for file, body := range map[string][]byte{
 		song: append([]byte{0xFF, 0xFB, 0x90, 0x00}, make([]byte, 16000)...),
-		filepath.Join(dir, "Dashboard", "share.html"):    []byte("<html><head><title>Living Room Cloud</title></head></html>"),
+		filepath.Join(dir, "Dashboard", "share.html"):    []byte("<html lang=\"en\"><head><title>Living Room Cloud</title></head></html>"),
 		filepath.Join(dir, "Dashboard", "index.html"):    []byte("the dashboard"),
 		filepath.Join(dir, "Dashboard", "static/app.js"): []byte("the script"),
 	} {
@@ -249,8 +249,8 @@ func TestALinkWithAPasswordSaysNothingWithoutIt(t *testing.T) {
 	if !view.Password {
 		t.Fatal("the link has no password")
 	}
-	if page := h.ask("visitor", http.MethodGet, "/s/"+token, nil).Body.String(); strings.Contains(page, "Clip") {
-		t.Errorf("the page says what it is: %s", page)
+	if page := h.ask("visitor", http.MethodGet, "/s/"+token, nil).Body.String(); strings.Contains(page, "Clip") || !strings.Contains(page, "<html data-locked lang") {
+		t.Errorf("the page says what it is, or not that it is locked: %s", page)
 	}
 	if rec := h.ask("visitor", http.MethodGet, "/s/"+token+"/picture", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("the preview: %d", rec.Code)

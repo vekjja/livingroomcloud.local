@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -321,7 +322,12 @@ func (s *Server) sharePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	title, tags := "Living Room Cloud", ""
-	if link, ok := s.Shares.Peek(r.PathValue("token")); ok {
+	token := r.PathValue("token")
+	if s.Shares.Locked(token) {
+		// The password is asked for before anything else is seen.
+		body = bytes.Replace(body, []byte("<html "), []byte("<html data-locked "), 1)
+	}
+	if link, ok := s.Shares.Peek(token); ok {
 		if about := s.finder()(link); about.found {
 			title = about.Title
 			full := title

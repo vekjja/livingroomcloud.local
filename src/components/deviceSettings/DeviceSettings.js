@@ -31,6 +31,7 @@ import CreditsCard from "./CreditsCard";
 import AuthInfoCard from "./AuthInfoCard";
 import WifiCard from "./WifiCard";
 import RemoteAccessCard from "./RemoteAccessCard";
+import SharedLinks from "./SharedLinks";
 import TerminalCard from "./TerminalCard";
 import StorageCard from "./StorageCard";
 import CustomizationCard from "./CustomizationCard";
@@ -430,6 +431,7 @@ export default function DeviceSettings({ config, deviceInfo, saveConfigToDevice 
           <AuthInfoCard config={config} onSave={saveConfigToDevice} />
           <TerminalCard />
           <RemoteAccessCard />
+          <SharedLinks />
         </>
       ) : null}
       {current === "about" ? (

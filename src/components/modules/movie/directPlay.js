@@ -80,15 +80,20 @@ function preferredAudio(audios) {
 // list is a video that has to be converted.
 const ways = new Map();
 
-function waysFor(file, tracks) {
+/**
+ * waysFor is every way this browser may play a video without its being
+ * converted, best first. `name` is the file's, `tracks` what is in it, and
+ * `original` the address of the file itself.
+ */
+export function waysFor(name, tracks, original) {
   const out = [];
   if (typeof document === "undefined") return out;
   const probe = document.createElement("video");
   const audio = preferredAudio(tracks.audios);
   // The file plays its own first sound track. When another is the one to
   // hear, the device has to pick it.
-  if (canShow(tracks.video, probe) && opens(file.path, probe) && audio === 0 && playsSound(tracks.audios[0], probe)) {
-    out.push({ mode: "file", url: videoOriginalUrl(file.path, file.size) });
+  if (canShow(tracks.video, probe) && opens(name, probe) && audio === 0 && playsSound(tracks.audios[0], probe)) {
+    out.push({ mode: "file", url: original });
   }
   const codec = pictureCodec(tracks.video);
   if (tracks.repackage && tracks.duration > 0 && codec) {
@@ -107,7 +112,7 @@ export async function planDirect(file) {
   if (!file?.path) return null;
   if (!ways.has(file.path)) {
     try {
-      ways.set(file.path, waysFor(file, await fetchVideoTracks(file.path)));
+      ways.set(file.path, waysFor(file.path, await fetchVideoTracks(file.path), videoOriginalUrl(file.path, file.size)));
     } catch (err) {
       console.warn("🎬 Could not read the video's tracks:", err?.message || err);
       // Not remembered: the next try may reach the device.

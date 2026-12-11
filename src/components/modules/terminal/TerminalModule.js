@@ -37,13 +37,14 @@ import { rememberSession } from "../moduleSession";
 import { EmptyState, labelSx, pillSx, primaryPillSx } from "../../common/controls";
 import Prompt from "../../common/Prompt";
 import { MONO, MUTED } from "../../../theme/colors";
+import { copyText } from "../../../utils/clipboard";
 import { notify } from "../../../utils/notify";
 import { safeGetItem, safeSetItem } from "../../../utils/storage";
 import { forgetTerminalPass, hasTerminalPass, openTerminal, terminalStatus } from "../../../utils/terminal";
 import { useEvent } from "../../../utils/useEvent";
 import KeyBar from "./KeyBar";
 import TerminalLock from "./TerminalLock";
-import { attachGestures, copyText, keySequence, withModifiers } from "./terminalKeys";
+import { attachGestures, keySequence, withModifiers } from "./terminalKeys";
 
 const BACKGROUND = "#0b0c0f";
 // The terminal's own font, which has the icons that prompts and programs draw
