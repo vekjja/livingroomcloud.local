@@ -6,6 +6,7 @@ import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import { MUTED } from "../../theme/colors";
+import { copyText } from "../../utils/clipboard";
 
 // A scrollbar shows while its list is under the pointer.
 const thumb = (theme) => alpha(theme.palette.primary.main, 0.45);
@@ -101,23 +102,15 @@ export function EmptyState({ icon: Icon, title, detail, children }) {
   );
 }
 
-/**
- * CopyButton puts `text` on the clipboard, and says so for a moment. A
- * browser only offers the clipboard to a secure page, so on others there is
- * no button.
- */
+/** CopyButton puts `text` on the clipboard, and says so for a moment. */
 export function CopyButton({ text, label = "Copy", size = "small" }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
-  if (!text || !navigator.clipboard) return null;
+  if (!text) return null;
   const copy = async (event) => {
     event.stopPropagation();
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      return;
-    }
+    if (!(await copyText(text))) return;
     setCopied(true);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), 1500);

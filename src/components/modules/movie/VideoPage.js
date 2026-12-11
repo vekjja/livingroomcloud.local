@@ -3,6 +3,7 @@ import { Box, ButtonBase, Typography } from "@mui/material";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { inLine, shownRating } from "../../../utils/videoLibrary";
 import { CopyButton, labelSx } from "../../common/controls";
+import { shareVideo } from "../../share/ShareButton";
 import { MUTED } from "../../../theme/colors";
 import { MoreLikeThis } from "./SuggestionRows";
 import { BackButton, TitleHero, plotSx } from "./TitlePage";
@@ -101,6 +102,7 @@ export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, lib
         file={file}
         playLabel={left ? "Resume" : "Play"}
         onPlay={onPlay}
+        onShare={onEdit ? () => shareVideo(file) : undefined}
         onMenu={onEdit ? () => onEdit(file) : undefined}
       >
         {left ? (

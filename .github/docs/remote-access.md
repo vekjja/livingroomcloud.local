@@ -35,6 +35,8 @@ takes.
   **Downloader**, who can also find and download videos and ask for
   conversions, or an **Admin**, who can do what you can from outside; switch
   it beside their address. **Remove** ends their access at once.
+- **One video or song can be shared with a link**, for people without an
+  account. See [Sharing](sharing.md).
 - **The name is the device's, and no other device has it.** livingroom.cloud
   lists the device by the name at the top of its **Settings**, and opens it at
   an address made from that name, such as

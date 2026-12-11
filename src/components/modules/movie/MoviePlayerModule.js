@@ -17,13 +17,15 @@ import FloatingPlayer from "../../player/FloatingPlayer";
 import LivePicture from "../../player/LivePicture";
 import MiniPlayer, { PlayedLine, PlayerDock } from "../../player/MiniPlayer";
 import NothingOn from "../../player/NothingOn";
+import { BigPlay, PlayerError, SkipFlash, Waiting, ownClicks } from "../../player/PictureSigns";
 import { ControlBar, PlayButton, PlayerButton, PlayerPortal, Timeline, Transport, VolumeControl } from "../../player/PlayerControls";
 import PlayerPanel from "../../player/PlayerPanel";
+import ShareButton, { shareVideo } from "../../share/ShareButton";
 import { canPopOut } from "../../player/pictureCard";
 import { useDocked } from "../../player/useDocked";
 import { usePlayerKeys } from "../../player/usePlayerKeys";
 import TvStage from "../../tv/TvStage";
-import { useCanDownload } from "../../../utils/access";
+import { useCanDownload, useIsAdmin } from "../../../utils/access";
 import { createStore, useLive } from "../../../utils/live";
 import { notify } from "../../../utils/notify";
 import { canSetVolume, setVolume, soundLevel, soundPlayer, takeSound, toggleMute } from "../../../utils/sound";
@@ -53,7 +55,7 @@ import {
 } from "../../../utils/videoLibrary";
 import { markWatched, peekResume, resumeAt, resumeIsFresh, saveWatchPosition } from "../../../utils/watchProgress";
 import { Art, librarySx } from "./LibraryCards";
-import { BigPlay, ConvertPanel, PlayerError, SkipFlash, TitleStrip, UpNext, Waiting, WatchNext, ownClicks } from "./PlayerScreens";
+import { ConvertPanel, TitleStrip, UpNext, WatchNext } from "./PlayerScreens";
 import { SuggestionRow, useSimilar } from "./SuggestionRows";
 import { directFailed, planDirect } from "./directPlay";
 import { leaveFullscreen, toggleFullscreen, useFullscreen } from "./fullscreen";
@@ -147,6 +149,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   const front = desk.frontKey === module.key;
   // Converting changes the library, so it is an admin's to ask for.
   const canConvert = useCanDownload();
+  const isAdmin = useIsAdmin();
   const [files, setFiles] = useState(NO_FILES);
   const movies = useMemo(() => inShelfOrder(files), [files]);
   const library = useMemo(() => groupLibrary(files), [files]);
@@ -1244,6 +1247,8 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
       ) : null}
     </>
   );
+  // The dialog it opens is not part of what fills the screen.
+  const share = isAdmin && current && !fullscreen ? <ShareButton className="pc-mode" onClick={() => shareVideo(listed)} /> : null;
   const screens = (
     <>
       {canPopOut ? (
@@ -1284,6 +1289,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     >
       <ControlBar timeline={timeline()} choices={choices} transport={transport()}>
         {volume}
+        {share}
         {screens}
       </ControlBar>
     </Box>
@@ -1300,6 +1306,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
           onTitle={openTitle}
           subtitle={parts.subtitle}
           onSubtitle={isEpisode(listed) ? () => openLibraryPage({ file: listed }) : undefined}
+          aside={isAdmin ? <ShareButton size={44} onClick={() => shareVideo(listed)} /> : null}
           timeline={timeline({ under: true })}
           transport={transport({ large: true })}
           tools={

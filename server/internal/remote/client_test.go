@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,6 +45,10 @@ type fakeRelay struct {
 	noCouch bool
 	// minVersion, when set, is the oldest device release this relay serves.
 	minVersion string
+	// shares is whether the device said that it has links out, and told how
+	// often it said so since it connected.
+	shares bool
+	told   int
 }
 
 func newFakeRelay(t *testing.T) *fakeRelay {
@@ -72,9 +77,24 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		}
 		f.mu.Lock()
 		f.session, f.device, f.name, f.label = session, id, r.Header.Get("X-Device-Name"), r.Header.Get("X-Device-Label")
+		f.shares = r.Header.Get("X-Device-Shares") == "1"
 		f.tunnels++
 		f.mu.Unlock()
 		<-session.CloseChan()
+	})
+	mux.HandleFunc("POST /v1/device/shares", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := f.prove(w, r); !ok {
+			return
+		}
+		var body struct {
+			Open bool `json:"open"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		f.shares = body.Open
+		f.told++
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /v1/device/name", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := f.prove(w, r); !ok {
@@ -627,5 +647,60 @@ func TestHearsAboutReleasesFromTheRelay(t *testing.T) {
 	case tag := <-heard:
 		t.Fatalf("the device heard %q from a request that was not an announcement", tag)
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestTheRelayKnowsWhetherThereAreLinks(t *testing.T) {
+	relay := newFakeRelay(t)
+	var out atomic.Bool
+	out.Store(true)
+	c, err := New(Options{File: filepath.Join(t.TempDir(), "remote.json"), Relay: relay.server.URL, Sharing: out.Load})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// While remote access is off there is nobody to tell.
+	if err := c.TellSharing(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	go c.Run(ctx, dashboard())
+	waitFor(t, "the device to connect", func() bool { return c.Status(ctx).State == StateOnline })
+	says := func(open bool, told int, when string) {
+		t.Helper()
+		if err := c.TellSharing(ctx); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		relay.mu.Lock()
+		defer relay.mu.Unlock()
+		if relay.shares != open || relay.told != told {
+			t.Fatalf("%s: the relay was told %v, %d times", when, relay.shares, relay.told)
+		}
+	}
+	// It said so as it connected.
+	says(true, 0, "at first")
+	out.Store(false)
+	says(false, 1, "when the last link ends")
+	says(false, 1, "again")
+	out.Store(true)
+	says(true, 2, "when a link is made")
+}
+
+func TestAVisitorIsToldApart(t *testing.T) {
+	seen := ""
+	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = fmt.Sprint(Visitor(r)) })
+	req := httptest.NewRequest(http.MethodGet, "/s/abc", nil)
+	req.Header.Set("X-Livingroom-Remote-Share", "1")
+	if handler.ServeHTTP(nil, req); seen != "false" {
+		t.Error("somebody at home is taken for a visitor")
+	}
+	if Tunneled(handler).ServeHTTP(nil, req); seen != "true" {
+		t.Error("a visitor is not")
+	}
+	if Tunneled(handler).ServeHTTP(nil, httptest.NewRequest(http.MethodGet, "/", nil)); seen != "false" {
+		t.Error("everybody from outside is taken for a visitor")
 	}
 }

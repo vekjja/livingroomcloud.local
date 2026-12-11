@@ -3,6 +3,7 @@ import { Box, Typography } from "@mui/material";
 import QueueMusicRoundedIcon from "@mui/icons-material/QueueMusicRounded";
 import Module from "../Module";
 import { MUTED } from "../../../theme/colors";
+import { useIsAdmin } from "../../../utils/access";
 import { coverUrl } from "../../../utils/musicLibrary";
 import { notify } from "../../../utils/notify";
 import { canSetVolume, setVolume, soundLevel } from "../../../utils/sound";
@@ -12,6 +13,7 @@ import NothingOn from "../../player/NothingOn";
 import { PlayerButton } from "../../player/PlayerControls";
 import PlayerPanel from "../../player/PlayerPanel";
 import { usePlayerKeys } from "../../player/usePlayerKeys";
+import ShareButton, { shareSong } from "../../share/ShareButton";
 import { useTvMedia } from "../../tv/tvMedia";
 import { useTvPlayer } from "../../tv/useTvPlayer";
 import { useSessionState } from "../moduleSession";
@@ -146,6 +148,7 @@ function useQueueShown(ref) {
  */
 export default function MusicPlayerModule({ module, deviceOnline }) {
   const { phone } = useContext(WindowContext);
+  const isAdmin = useIsAdmin();
   const { library, queue, player, now } = useMusic();
   useMusicWindow(!module.minimized, true);
   // The songs a playlist is made of.
@@ -205,7 +208,12 @@ export default function MusicPlayerModule({ module, deviceOnline }) {
           onTitle: openAlbum,
           subtitle: song.artist,
           onSubtitle: openArtist,
-          aside: <Like player={player} size={44} />,
+          aside: (
+            <>
+              {isAdmin ? <ShareButton size={44} onClick={() => shareSong(song)} /> : null}
+              <Like player={player} size={44} />
+            </>
+          ),
           timeline: <SongTimeline player={player} under />,
           transport: <SongTransport player={player} large />,
           tools: (

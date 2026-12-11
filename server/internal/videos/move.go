@@ -222,6 +222,7 @@ func (l *Library) Move(ctx context.Context, virtual, mount, shelf string, copied
 	rec := e.record(next)
 	l.mu.Unlock()
 
+	l.moved(virtual, next)
 	if next != virtual && l.Catalog != nil {
 		_ = l.Catalog.Relocate(ctx, virtual, next)
 		_ = l.Catalog.Delete(ctx, virtual)

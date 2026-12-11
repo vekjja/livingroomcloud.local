@@ -249,6 +249,9 @@ type Library struct {
 	// A paused or partial download stays out of the converter until it is gone
 	// from this list. Nil means the library has no download client to ask.
 	Unfinished func(context.Context) ([]string, error)
+	// Moved is told when a video goes by another path: it was renamed,
+	// converted, or moved to a drive. Nil means nobody is told.
+	Moved func(from, to string)
 	// OnDemand leaves a video a browser cannot play as it arrived, and
 	// converts it when Convert is called for it.
 	OnDemand bool
@@ -960,6 +963,7 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 	delete(l.tried, "meta:"+next)
 	l.mu.Unlock()
 
+	l.moved(virtual, next)
 	if l.Catalog != nil {
 		if next != virtual {
 			_ = l.Catalog.Relocate(ctx, virtual, next)
@@ -971,6 +975,13 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 	}
 	slog.Info("🎬 video renamed", "path", next, "title", rel.Title, "year", rel.Year)
 	return next, nil
+}
+
+// moved says that a video goes by another path now.
+func (l *Library) moved(from, to string) {
+	if from != to && l.Moved != nil {
+		l.Moved(from, to)
+	}
 }
 
 func relocateVideo(src, dst string) error {
@@ -2443,6 +2454,9 @@ func (l *Library) convert(ctx context.Context, e *entry) {
 	// A library video that was converted where it stands has a new name:
 	// the place it was watched to and its catalog row follow it there.
 	moved := err == nil && e.asked && l.virtualOf(e.target) != e.Path
+	if moved {
+		l.moved(e.Path, l.virtualOf(e.target))
+	}
 	if moved && l.Catalog != nil {
 		if err := l.Catalog.Relocate(ctx, e.Path, l.virtualOf(e.target)); err != nil {
 			slog.Warn("🗄️ could not move the watch position", "path", e.Path, "err", err)

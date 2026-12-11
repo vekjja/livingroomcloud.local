@@ -13,6 +13,7 @@ import DriveFileMoveRoundedIcon from "@mui/icons-material/DriveFileMoveRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import FavoriteBorderRoundedIcon from "@mui/icons-material/FavoriteBorderRounded";
 import FavoriteRoundedIcon from "@mui/icons-material/FavoriteRounded";
+import IosShareRoundedIcon from "@mui/icons-material/IosShareRounded";
 import PersonOutlineRoundedIcon from "@mui/icons-material/PersonOutlineRounded";
 import PlaylistAddRoundedIcon from "@mui/icons-material/PlaylistAddRounded";
 import PlaylistPlayRoundedIcon from "@mui/icons-material/PlaylistPlayRounded";
@@ -49,7 +50,7 @@ function Item({ icon: Icon, children, ...item }) {
  * @param {boolean} props.liked - Whether the song is liked.
  * @param {boolean} props.tv - A TV is plugged in, to play them on.
  * @param {boolean} props.queueable - Songs can be lined up. The TV takes a whole list, and has no queue to add to.
- * @param {boolean} props.admin - The files can be renamed and deleted.
+ * @param {boolean} props.admin - A song can be shared, and the files renamed and deleted.
  * @param {boolean} props.movable - Some of them are on the device, and a drive is plugged in.
  * @param {Object} props.on - What each choice does. They are given the menu.
  */
@@ -115,6 +116,11 @@ export function MusicMenu({ menu, onClose, playlists, liked, tv, queueable, admi
             song ? (
               <Item key="like" icon={shown.current.liked ? FavoriteRoundedIcon : FavoriteBorderRoundedIcon} onClick={pick(on.like)}>
                 {shown.current.liked ? "Take out of Liked Songs" : "Like"}
+              </Item>
+            ) : null,
+            admin && song ? (
+              <Item key="share" icon={IosShareRoundedIcon} onClick={pick(on.share)}>
+                Share
               </Item>
             ) : null,
             song ? <Divider key="line" sx={{ my: "6px !important" }} /> : null,
