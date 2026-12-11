@@ -2,13 +2,23 @@
 // shows both, or one of them, and over them the page of whatever is opened.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Chip, Divider, IconButton, Tooltip, Typography } from "@mui/material";
+import { Box, Chip, IconButton, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import AlbumRoundedIcon from "@mui/icons-material/AlbumRounded";
+import AppsRoundedIcon from "@mui/icons-material/AppsRounded";
 import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
 import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
+import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
+import HeadphonesRoundedIcon from "@mui/icons-material/HeadphonesRounded";
 import LibraryMusicOutlinedIcon from "@mui/icons-material/LibraryMusicOutlined";
 import MovieOutlinedIcon from "@mui/icons-material/MovieOutlined";
+import MovieRoundedIcon from "@mui/icons-material/MovieRounded";
+import MusicNoteRoundedIcon from "@mui/icons-material/MusicNoteRounded";
+import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
+import QueueMusicRoundedIcon from "@mui/icons-material/QueueMusicRounded";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
+import SmartDisplayRoundedIcon from "@mui/icons-material/SmartDisplayRounded";
+import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import VideoLibraryOutlinedIcon from "@mui/icons-material/VideoLibraryOutlined";
 import Module from "../Module";
 import { MoveButton, MoveStatus } from "../../common/MoveToDrive";
@@ -21,43 +31,46 @@ import { useRequest } from "../../../utils/request";
 import { safeGetItem, safeSetItem } from "../../../utils/storage";
 import { onModuleHome, requestModuleOpen } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
-import { chipLook } from "../movie/TitlePage";
 import { VIDEO_PAGES, useVideoShelf } from "../movie/useVideoShelf";
 import { MUSIC_PAGES, useMusicShelf } from "../music/useMusicShelf";
 import { usePageTops } from "../usePageTops";
+import { FilterBar, KindSwitch } from "./LibraryNav";
 import { libraryKind } from "./libraryRequests";
 
 const NO_PAGES = [];
 
 const KINDS = [
-  ["all", "All"],
-  ["videos", "Videos"],
-  ["music", "Music"],
+  { value: "all", label: "All", icon: GridViewRoundedIcon },
+  { value: "videos", label: "Videos", icon: SmartDisplayRoundedIcon },
+  { value: "music", label: "Music", icon: HeadphonesRoundedIcon },
 ];
 
-// Within the videos or the music. None picked is all of it, and a picked one
-// is pressed again to go back to that.
+// Within the videos or the music.
+const EVERYTHING = { value: "all", label: "Everything", icon: AppsRoundedIcon };
 const FILTERS = {
-  videos: [
-    ["shows", "Shows"],
-    ["movies", "Movies"],
-  ],
+  videos: [EVERYTHING, { value: "shows", label: "Shows", icon: TvRoundedIcon }, { value: "movies", label: "Movies", icon: MovieRoundedIcon }],
   music: [
-    ["albums", "Albums"],
-    ["artists", "Artists"],
-    ["songs", "Songs"],
-    ["playlists", "Playlists"],
+    EVERYTHING,
+    { value: "albums", label: "Albums", icon: AlbumRoundedIcon },
+    { value: "artists", label: "Artists", icon: PersonRoundedIcon },
+    { value: "songs", label: "Songs", icon: MusicNoteRoundedIcon },
+    { value: "playlists", label: "Playlists", icon: QueueMusicRoundedIcon },
   ],
 };
+const NO_FILTERS = [];
 
 // Which of them was picked last is kept in this browser.
 const KIND_KEY = "livingroom.libraryKind";
 const readKind = () => {
   const saved = safeGetItem(KIND_KEY);
-  return KINDS.some(([value]) => value === saved) ? saved : "all";
+  return KINDS.some(({ value }) => value === saved) ? saved : "all";
 };
 
-const roundButtonSx = { width: 38, height: 38, color: "primary.main", bgcolor: "rgba(255, 255, 255, 0.07)", "&:hover": { bgcolor: "rgba(255, 255, 255, 0.14)" } };
+// With this much room the switch and the search are beside each other, and
+// otherwise above one another.
+const ROOMY = "@container (min-width: 640px)";
+
+const roundButtonSx = { flex: "0 0 auto", width: 42, height: 42, color: "primary.main", bgcolor: "rgba(255, 255, 255, 0.07)", "&:hover": { bgcolor: "rgba(255, 255, 255, 0.14)" } };
 
 /**
  * viewOf is what the library shows: what was picked when there are videos
@@ -86,7 +99,7 @@ function nothingHere(videos, music) {
 
 /** The Library window: the videos and the music, with what to continue on top. */
 export default function LibraryModule({ module, onPlay, deviceOnline }) {
-  const [kind, pickKind] = useState(readKind);
+  const [kind, keepKind] = useState(readKind);
   const [search, setSearch] = useSessionState("library", "searchQuery", "");
   const [filters, setFilters] = useSessionState("library", "filters", { videos: "all", music: "all" });
   // The pages that are open over the shelves, the one in view last: each
@@ -101,7 +114,7 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
   const page = pages[pages.length - 1];
 
   const setKind = useCallback((next) => {
-    pickKind(next);
+    keepKind(next);
     safeSetItem(KIND_KEY, next);
   }, []);
   const setFilter = (of, value) => setFilters((now) => ({ ...now, [of]: value }));
@@ -168,6 +181,16 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
     if (page && !(next === "videos" ? VIDEO_PAGES : MUSIC_PAGES).has(page.kind)) setPages(NO_PAGES);
   });
 
+  // What is picked starts at its top.
+  const pickKind = (next) => {
+    if (next !== kind) tops.reset();
+    setKind(next);
+  };
+  const pickFilter = (value) => {
+    if (value !== filters[view]) tops.reset();
+    setFilter(view, value);
+  };
+
   // "Show all" in "All" goes to the videos or the music, picked as it says.
   const showAll = (of) => (filter) => {
     setKind(of);
@@ -186,7 +209,7 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
   } else if (view === "videos") {
     body = videos.shelves(search.trim());
   } else if (view === "music") {
-    body = music.shelves(filters.music, (value) => setFilter("music", value));
+    body = music.shelves(filters.music, pickFilter);
   } else if (query && !videos.matches && !music.matches) {
     body = <EmptyState icon={VideoLibraryOutlinedIcon} title="Nothing matches" detail={`No shows, movies, songs, or artists match “${search.trim()}”.`} />;
   } else {
@@ -200,71 +223,68 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
 
   const both = videos.here && music.here;
   // The music's own kinds are not for a search, which finds all of them.
-  const filtersHere = view === "videos" ? (videos.mixed ? FILTERS.videos : []) : view === "music" && !query ? FILTERS.music : [];
-  const filter = filters[view];
+  const filtersHere = view === "videos" ? (videos.mixed ? FILTERS.videos : NO_FILTERS) : view === "music" && !query ? FILTERS.music : NO_FILTERS;
   const loose = view === "videos" ? videos.loose : view === "music" ? music.loose : [];
   const moveLabel = view === "music" ? "Move all your music to a drive" : `Move ${{ all: "all your videos", shows: "all shows", movies: "all movies" }[filters.videos]} to a drive`;
   const shuffleLabel = view === "music" ? music.shuffleLabel(filters.music) : "Play something at random";
   const reading = music.reading && (view !== "videos" || !music.here) ? music.reading : null;
 
+  // What the device is at work on, at the end of the filters.
+  const converting = videos.converting && (view !== "music" || !videos.here) ? videos.converting : 0;
+  const busyWith =
+    converting || reading ? (
+      <Box sx={{ flex: "0 0 auto", ml: "auto", display: "flex", gap: 0.75 }}>
+        {converting ? (
+          <Tooltip title={isAdmin ? "Open Conversions" : ""}>
+            <Chip
+              size="small"
+              icon={<AutorenewRoundedIcon />}
+              label={`${converting} converting`}
+              onClick={isAdmin ? () => requestModuleOpen({ type: "videoConversions" }) : undefined}
+              sx={{ bgcolor: (theme) => alpha(theme.palette.activity.main, 0.16), "& .MuiChip-icon": { fontSize: 16, color: "inherit" } }}
+            />
+          </Tooltip>
+        ) : null}
+        {reading ? <Chip size="small" label={`Reading your music · ${reading.read} of ${reading.found}`} sx={{ bgcolor: "rgba(255, 255, 255, 0.08)" }} /> : null}
+      </Box>
+    ) : null;
+
   return (
     <>
       <Module module={module} online={deviceOnline} note={view === "all" ? dotted(videos.note, music.here && plural(music.library.songs.length, "song")) : view === "music" ? music.note : videos.note}>
         {!on && (videos.here || music.here) ? (
-          <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mb: 2, flex: "0 0 auto" }}>
-            <SearchField
-              value={search}
-              onChange={setSearch}
-              label="Search your library"
-              placeholder={view === "videos" ? "Search shows, movies, episodes" : view === "music" ? "Search songs, albums, artists" : "Search shows, movies, music"}
-              height={38}
-              sx={{ flex: "1 1 220px", maxWidth: 420 }}
-            />
-            {view === "videos" || view === "music" ? (
-              <Tooltip title={shuffleLabel}>
-                <IconButton aria-label={shuffleLabel} onClick={view === "music" ? () => music.shuffle(filters.music) : videos.shuffle} sx={roundButtonSx}>
-                  <ShuffleRoundedIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
-            ) : null}
-            {loose.length ? <MoveButton label={moveLabel} onClick={view === "music" ? music.askToMoveAll : videos.askToMoveAll} /> : null}
-            {both || filtersHere.length ? (
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0, overflowX: "auto", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
-                {both
-                  ? KINDS.map(([value, label]) => (
-                      <Chip
-                        key={value}
-                        label={label}
-                        onClick={() => {
-                          if (value !== kind) tops.reset();
-                          setKind(value);
-                        }}
-                        {...chipLook(kind === value)}
-                      />
-                    ))
-                  : null}
-                {both && filtersHere.length ? <Divider orientation="vertical" flexItem sx={{ mx: 0.25, my: 0.75, borderColor: "rgba(255, 255, 255, 0.16)" }} /> : null}
-                {filtersHere.map(([value, label]) => (
-                  <Chip key={value} label={label} onClick={() => setFilter(view, filter === value ? "all" : value)} {...chipLook(filter === value)} />
-                ))}
-              </Box>
-            ) : null}
-            {videos.converting && (view !== "music" || !videos.here) ? (
-              <Tooltip title={isAdmin ? "Open Conversions" : ""}>
-                <Chip
-                  size="small"
-                  icon={<AutorenewRoundedIcon />}
-                  label={`${videos.converting} converting`}
-                  onClick={isAdmin ? () => requestModuleOpen({ type: "videoConversions" }) : undefined}
-                  sx={{
-                    ml: "auto",
-                    bgcolor: (theme) => alpha(theme.palette.activity.main, 0.16),
-                    "& .MuiChip-icon": { fontSize: 16, color: "inherit" },
-                  }}
+          <Box sx={{ containerType: "inline-size", flex: "0 0 auto", mb: 2 }}>
+            <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 1.5, rowGap: 1.25 }}>
+              {both ? (
+                <KindSwitch label="What to show" options={KINDS} value={kind} onPick={pickKind} sx={{ order: 2, flex: "1 1 100%", [ROOMY]: { order: 0, flex: "0 0 auto" } }} />
+              ) : null}
+              <Box sx={{ order: 1, flex: "1 1 100%", minWidth: 0, display: "flex", alignItems: "center", gap: 1, [ROOMY]: { flex: "1 1 260px", justifyContent: both ? "flex-end" : "flex-start" } }}>
+                <SearchField
+                  value={search}
+                  onChange={setSearch}
+                  label="Search your library"
+                  placeholder={view === "videos" ? "Search shows, movies, episodes" : view === "music" ? "Search songs, albums, artists" : "Search shows, movies, music"}
+                  height={42}
+                  sx={{ flex: "1 1 auto", borderRadius: "21px", [ROOMY]: { maxWidth: both ? 340 : 420 } }}
                 />
-              </Tooltip>
-            ) : null}
-            {reading ? <Chip size="small" label={`Reading your music · ${reading.read} of ${reading.found}`} sx={{ ml: "auto", bgcolor: "rgba(255, 255, 255, 0.08)" }} /> : null}
+                {view === "videos" || view === "music" ? (
+                  <Tooltip title={shuffleLabel}>
+                    <IconButton aria-label={shuffleLabel} onClick={view === "music" ? () => music.shuffle(filters.music) : videos.shuffle} sx={roundButtonSx}>
+                      <ShuffleRoundedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                ) : null}
+                {loose.length ? <MoveButton label={moveLabel} onClick={view === "music" ? music.askToMoveAll : videos.askToMoveAll} /> : null}
+              </Box>
+              {filtersHere.length || busyWith ? (
+                <Box sx={{ order: 3, flex: "1 1 100%", minWidth: 0, display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 1.5, rowGap: 1, [ROOMY]: { flexWrap: "nowrap" } }}>
+                  {filtersHere.length ? (
+                    <FilterBar label={view === "music" ? "Which music" : "Which videos"} options={filtersHere} value={filters[view]} onPick={pickFilter} sx={{ flex: "1 1 auto" }} />
+                  ) : null}
+                  {busyWith}
+                </Box>
+              ) : null}
+            </Box>
           </Box>
         ) : null}
         <MoveStatus enabled={shown && isAdmin} />

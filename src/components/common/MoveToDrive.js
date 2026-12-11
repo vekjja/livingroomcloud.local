@@ -89,7 +89,7 @@ export function MoveDialog({ kind, name, files, storage, onClose }) {
 export function MoveButton({ label, onClick }) {
   return (
     <Tooltip title={label}>
-      <IconButton aria-label={label} onClick={onClick} sx={{ width: 38, height: 38, color: "primary.main", bgcolor: "rgba(255, 255, 255, 0.07)", "&:hover": { bgcolor: "rgba(255, 255, 255, 0.14)" } }}>
+      <IconButton aria-label={label} onClick={onClick} sx={{ flex: "0 0 auto", width: 42, height: 42, color: "primary.main", bgcolor: "rgba(255, 255, 255, 0.07)", "&:hover": { bgcolor: "rgba(255, 255, 255, 0.14)" } }}>
         <DriveFileMoveRoundedIcon fontSize="small" />
       </IconButton>
     </Tooltip>
