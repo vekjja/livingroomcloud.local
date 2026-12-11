@@ -56,7 +56,7 @@ func (q *counted) serve(t *testing.T) *httptest.Server {
 		}
 		defer q.mu.Unlock()
 		switch path {
-		case "app/setPreferences", "search/enablePlugin", "search/installPlugin", "search/stop":
+		case "app/setPreferences", "torrents/start", "search/enablePlugin", "search/installPlugin", "search/stop":
 			_, _ = io.WriteString(w, "Ok.")
 		case "app/preferences":
 			_, _ = io.WriteString(w, `{}`)
@@ -82,7 +82,7 @@ func (q *counted) serve(t *testing.T) *httptest.Server {
 
 const twoDownloads = `[
 	{"hash":"aaa","name":"First","progress":0.4,"state":"downloading","size":10,"priority":1},
-	{"hash":"bbb","name":"Second","progress":0,"state":"queuedDL","size":10,"priority":2}
+	{"hash":"bbb","name":"Second","progress":0,"state":"stoppedDL","size":10,"priority":2}
 ]`
 
 // The dashboard asks for the list every couple of seconds. While nothing
@@ -123,16 +123,16 @@ func TestAPollOfTheListAsksQBittorrentOnce(t *testing.T) {
 // When something is tidied, the answer must come from a list read after it.
 func TestAPollReadsAgainAfterItChangedSomething(t *testing.T) {
 	q := &counted{torrents: `[
-		{"hash":"aaa","name":"Paused","progress":0.4,"state":"pausedDL","size":10,"priority":1},
-		{"hash":"bbb","name":"Waiting","progress":0,"state":"queuedDL","size":10,"priority":2}
+		{"hash":"aaa","name":"Waiting","progress":0.4,"state":"stoppedDL","size":10,"priority":1},
+		{"hash":"bbb","name":"Waiting too","progress":0,"state":"stoppedDL","size":10,"priority":2}
 	]`}
 	c := New(q.serve(t).URL, "admin", "secret")
 	if _, err := c.Downloads(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// The waiting one was set aside for the paused one, which is a change.
-	if got := q.count("torrents/addTags"); got != 1 {
-		t.Fatalf("the waiting download was tagged %d times", got)
+	// Nothing was running, so the first one was started.
+	if got := q.count("torrents/start"); got != 1 {
+		t.Fatalf("%d downloads were started", got)
 	}
 	if got := q.count("torrents/info"); got != 2 {
 		t.Errorf("the torrents were read %d times, want once before the change and once after", got)

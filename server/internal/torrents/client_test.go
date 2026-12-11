@@ -340,7 +340,7 @@ func TestStageListsFilesAndBeginsTheOnesChosen(t *testing.T) {
 		case "/api/v2/app/setPreferences":
 			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/torrents/info":
-			_, _ = io.WriteString(w, `[{"hash":"`+hash+`","name":"Show"}]`)
+			_, _ = io.WriteString(w, `[{"hash":"`+hash+`","name":"Show","state":"stoppedDL"}]`)
 		case "/api/v2/torrents/add":
 			_ = r.ParseForm()
 			if r.PostForm.Get("stopped") != "true" || r.PostForm.Get("tags") != "staged" {
@@ -404,7 +404,7 @@ func TestStageReadsFilesAfterResume(t *testing.T) {
 		case "/api/v2/app/setPreferences":
 			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/torrents/info":
-			_, _ = io.WriteString(w, `[{"hash":"`+hash+`","name":"Show"}]`)
+			_, _ = io.WriteString(w, `[{"hash":"`+hash+`","name":"Show","state":"stoppedDL"}]`)
 		case "/api/v2/torrents/add":
 			_, _ = io.WriteString(w, "Ok.")
 		case "/api/v2/torrents/files":
@@ -492,6 +492,10 @@ func TestPauseResumeStopAndRemove(t *testing.T) {
 		case "/api/v2/torrents/delete":
 			_ = r.ParseForm()
 			got = "delete:" + r.PostForm.Get("deleteFiles")
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			_, _ = io.WriteString(w, `[{"hash":"abc","name":"Show","progress":0.4,"state":"downloading","priority":1}]`)
+		case "/api/v2/torrents/addTags", "/api/v2/torrents/removeTags":
 			_, _ = io.WriteString(w, "Ok.")
 		default:
 			http.NotFound(w, r)
@@ -582,297 +586,6 @@ func TestStopDeletesFilesAndKeepsTheTorrent(t *testing.T) {
 	}
 	if len(items) != 1 || !items[0].Stopped || items[0].Paused || items[0].Hash != "abc" {
 		t.Fatalf("queue = %+v", items)
-	}
-}
-
-func TestPriorityMovesQueuedAheadOfPaused(t *testing.T) {
-	var tops []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v2/auth/login":
-			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
-			_, _ = io.WriteString(w, "Ok.")
-		case "/api/v2/app/setPreferences":
-			_, _ = io.WriteString(w, "Ok.")
-		case "/api/v2/torrents/info":
-			_, _ = io.WriteString(w, `[
-				{"hash":"paused","name":"Paused","progress":0.4,"state":"pausedDL","priority":0},
-				{"hash":"queued","name":"Queued","progress":0,"state":"queuedDL","priority":1}
-			]`)
-		case "/api/v2/torrents/topPrio":
-			_ = r.ParseForm()
-			tops = append(tops, r.PostForm.Get("hashes"))
-			_, _ = io.WriteString(w, "Ok.")
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	c := New(srv.URL, "admin", "secret")
-	if err := c.Prioritize(context.Background(), "paused", "down"); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(tops, ",") != "paused,queued" {
-		t.Fatalf("top = %v", tops)
-	}
-	items, err := c.Downloads(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(items) != 2 || items[0].Hash != "queued" || items[1].Hash != "paused" {
-		t.Fatalf("queue = %+v", items)
-	}
-	tops = nil
-	if err := c.Prioritize(context.Background(), "queued", "down"); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(tops, ",") != "queued,paused" {
-		t.Fatalf("top after down = %v", tops)
-	}
-}
-
-func TestMovingToTheTopStartsIt(t *testing.T) {
-	var actions []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v2/auth/login":
-			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
-			_, _ = io.WriteString(w, "Ok.")
-		case "/api/v2/app/setPreferences":
-			_ = r.ParseForm()
-			if strings.Contains(r.PostForm.Get("json"), `"max_active_downloads":0`) {
-				t.Errorf("zero means unlimited in qBittorrent: %s", r.PostForm.Get("json"))
-			}
-			_, _ = io.WriteString(w, "Ok.")
-		case "/api/v2/torrents/info":
-			_, _ = io.WriteString(w, `[
-				{"hash":"active","name":"Active","progress":0.4,"state":"downloading","priority":0},
-				{"hash":"queued","name":"Queued","progress":0.3,"state":"queuedDL","priority":1},
-				{"hash":"paused","name":"Paused","progress":0.2,"state":"pausedDL","priority":2}
-			]`)
-		case "/api/v2/torrents/topPrio", "/api/v2/torrents/stop", "/api/v2/torrents/start", "/api/v2/torrents/addTags", "/api/v2/torrents/removeTags":
-			_ = r.ParseForm()
-			actions = append(actions, r.URL.Path+":"+r.PostForm.Get("hashes")+r.PostForm.Get("tags"))
-			_, _ = io.WriteString(w, "Ok.")
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	c := New(srv.URL, "admin", "secret")
-	if err := c.Prioritize(context.Background(), "paused", "up"); err != nil {
-		t.Fatal(err)
-	}
-	joined := strings.Join(actions, ",")
-	if strings.Contains(joined, "/api/v2/torrents/start") || strings.Contains(joined, "/api/v2/torrents/stop") {
-		t.Fatalf("a download that is not first was started: %s", joined)
-	}
-	actions = nil
-	if err := c.Prioritize(context.Background(), "paused", "up"); err != nil {
-		t.Fatal(err)
-	}
-	joined = strings.Join(actions, ",")
-	if !strings.Contains(joined, "/api/v2/torrents/start:paused") {
-		t.Fatalf("top download was not started: %s", joined)
-	}
-	if !strings.Contains(joined, "/api/v2/torrents/stop:active") || !strings.Contains(joined, "/api/v2/torrents/stop:queued") {
-		t.Fatalf("the other downloads kept the slot: %s", joined)
-	}
-	if strings.Contains(joined, "/api/v2/torrents/stop:paused") || strings.Contains(joined, "/api/v2/torrents/start:active") || strings.Contains(joined, "/api/v2/torrents/start:queued") {
-		t.Fatalf("start reached the wrong download: %s", joined)
-	}
-	actions = nil
-	if _, err := c.Downloads(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	joined = strings.Join(actions, ",")
-	if strings.Contains(joined, "/api/v2/torrents/start") || strings.Contains(joined, "/api/v2/torrents/stop:paused") {
-		t.Fatalf("refresh started another download: %s", joined)
-	}
-}
-
-func TestMoveToTopStartsTheDownload(t *testing.T) {
-	var actions []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v2/auth/login":
-			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
-			_, _ = io.WriteString(w, "Ok.")
-		case "/api/v2/app/setPreferences":
-			_, _ = io.WriteString(w, "Ok.")
-		case "/api/v2/torrents/info":
-			_, _ = io.WriteString(w, `[
-				{"hash":"active","name":"Active","progress":0.4,"state":"downloading","priority":0},
-				{"hash":"queued","name":"Queued","progress":0.3,"state":"queuedDL","priority":1},
-				{"hash":"paused","name":"Paused","progress":0.2,"state":"pausedDL","priority":2}
-			]`)
-		case "/api/v2/torrents/topPrio", "/api/v2/torrents/stop", "/api/v2/torrents/start", "/api/v2/torrents/addTags", "/api/v2/torrents/removeTags":
-			_ = r.ParseForm()
-			actions = append(actions, r.URL.Path+":"+r.PostForm.Get("hashes")+r.PostForm.Get("tags"))
-			_, _ = io.WriteString(w, "Ok.")
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	c := New(srv.URL, "admin", "secret")
-	if err := c.Prioritize(context.Background(), "paused", "top"); err != nil {
-		t.Fatal(err)
-	}
-	joined := strings.Join(actions, ",")
-	if !strings.Contains(joined, "/api/v2/torrents/start:paused") {
-		t.Fatalf("top download was not started: %s", joined)
-	}
-	if !strings.Contains(joined, "/api/v2/torrents/stop:active") || !strings.Contains(joined, "/api/v2/torrents/stop:queued") {
-		t.Fatalf("the other downloads kept the slot: %s", joined)
-	}
-}
-
-func TestPausedDownloadHoldsTheQueue(t *testing.T) {
-	var prefs []string
-	var actions []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v2/auth/login":
-			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
-			_, _ = io.WriteString(w, "Ok.")
-		case "/api/v2/app/setPreferences":
-			_ = r.ParseForm()
-			prefs = append(prefs, r.PostForm.Get("json"))
-			_, _ = io.WriteString(w, "Ok.")
-		case "/api/v2/torrents/info":
-			_, _ = io.WriteString(w, `[
-				{"hash":"paused","name":"Paused","progress":0.2,"state":"pausedDL","priority":1},
-				{"hash":"active","name":"Active","progress":0.4,"state":"downloading","priority":2},
-				{"hash":"queued","name":"Queued","progress":0,"state":"queuedDL","priority":3}
-			]`)
-		case "/api/v2/torrents/stop", "/api/v2/torrents/start", "/api/v2/torrents/addTags":
-			_ = r.ParseForm()
-			actions = append(actions, r.URL.Path+":"+r.PostForm.Get("hashes")+r.PostForm.Get("tags"))
-			_, _ = io.WriteString(w, "Ok.")
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	c := New(srv.URL, "admin", "secret")
-	if err := c.Pause(context.Background(), "active"); err != nil {
-		t.Fatal(err)
-	}
-	joined := strings.Join(actions, ",")
-	if strings.Contains(joined, "/api/v2/torrents/start") {
-		t.Fatalf("pause started another download: %s", joined)
-	}
-	if !strings.Contains(joined, "/api/v2/torrents/stop:queued") || !strings.Contains(joined, "/api/v2/torrents/stop:active") {
-		t.Fatalf("actions = %s", joined)
-	}
-	if strings.Contains(joined, "/api/v2/torrents/stop:paused") {
-		t.Fatalf("pause changed the other paused download: %s", joined)
-	}
-	for _, pref := range prefs {
-		if strings.Contains(pref, `"max_active_downloads":0`) {
-			t.Fatalf("zero means unlimited in qBittorrent: %s", pref)
-		}
-	}
-	actions = nil
-	if err := c.Resume(context.Background(), "active"); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(actions, ","); got != "/api/v2/torrents/addTags:activechosen,/api/v2/torrents/start:active" {
-		t.Fatalf("resume actions = %s", got)
-	}
-}
-
-// A download that was held back while another was paused carries a mark.
-// Starting it by hand has to take that mark off, or the list goes on
-// showing it as waiting while it downloads.
-func TestStartingAHeldBackDownloadShowsItRunning(t *testing.T) {
-	tags := map[string]string{"held": "parked"}
-	state := map[string]string{"paused": "stoppedDL", "held": "stoppedDL"}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
-		hash, tag := r.PostForm.Get("hashes"), r.PostForm.Get("tags")
-		switch r.URL.Path {
-		case "/api/v2/auth/login":
-			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
-		case "/api/v2/app/setPreferences":
-		case "/api/v2/torrents/info":
-			_, _ = fmt.Fprintf(w, `[
-				{"hash":"paused","name":"Paused","progress":0.2,"state":%q,"priority":1,"tags":%q},
-				{"hash":"held","name":"Held","progress":0.3,"state":%q,"priority":2,"tags":%q}
-			]`, state["paused"], tags["paused"], state["held"], tags["held"])
-			return
-		case "/api/v2/torrents/addTags":
-			tags[hash] = strings.Trim(tags[hash]+","+tag, ",")
-		case "/api/v2/torrents/removeTags":
-			for key := range tags {
-				if hash != "all" && hash != key {
-					continue
-				}
-				var kept []string
-				for _, have := range strings.Split(tags[key], ",") {
-					if have != "" && have != tag {
-						kept = append(kept, have)
-					}
-				}
-				tags[key] = strings.Join(kept, ",")
-			}
-		case "/api/v2/torrents/start":
-			state[hash] = "downloading"
-		case "/api/v2/torrents/stop":
-			state[hash] = "stoppedDL"
-		default:
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = io.WriteString(w, "Ok.")
-	}))
-	defer srv.Close()
-
-	running := func(c *Client) map[string]bool {
-		t.Helper()
-		list, err := c.Downloads(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		out := map[string]bool{}
-		for _, item := range list {
-			out[item.Hash] = item.Active
-		}
-		return out
-	}
-
-	c := New(srv.URL, "admin", "secret")
-	if err := c.Resume(context.Background(), "held"); err != nil {
-		t.Fatal(err)
-	}
-	if got := running(c); !got["held"] || got["paused"] {
-		t.Fatalf("after starting it: running = %v, tags = %v, state = %v", got, tags, state)
-	}
-
-	// The server restarts and remembers nothing. The download the user
-	// started is still the one that runs, though another is paused.
-	again := New(srv.URL, "admin", "secret")
-	if got := running(again); !got["held"] || state["held"] != "downloading" {
-		t.Fatalf("after a restart: running = %v, tags = %v, state = %v", got, tags, state)
-	}
-
-	// Pausing it is the user's pause: it is not started again by itself.
-	if err := again.Pause(context.Background(), "held"); err != nil {
-		t.Fatal(err)
-	}
-	list, err := again.Downloads(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range list {
-		if item.Active || !item.Paused {
-			t.Fatalf("after pausing: %+v, tags = %v", item, tags)
-		}
 	}
 }
 

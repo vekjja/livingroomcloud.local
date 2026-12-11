@@ -219,14 +219,15 @@ Music can live on a [USB drive](usb-drives.md). What to play next is under
 Each row in **Downloads** and in **Conversions** has a grip at its left edge.
 Drag it to move the row to another place in line.
 
-One download runs at a time, so **Downloads** has one button at the top that
-pauses and resumes it, beside the download speed, which stay in view while
-the list scrolls. With nothing running or paused, the button starts the
-first download in line. Starting a download holds the others back until it
-is paused, stopped, or done, and it is still the one that runs after the
-device restarts. A download that got part of the way and is not downloading
-now counts as paused. Each download has its own **Stop**, which also deletes
-what has not finished downloading, and **Delete**, which asks first. Videos
+One download runs at a time: the first in line. When it is done the next one
+starts by itself, and dragging another to the front starts that one instead.
+
+**Downloads** has one button at the top that pauses and resumes it, beside
+the download speed, which stay in view while the list scrolls. Pausing what
+is downloading pauses the whole line, also after a restart. It goes on when
+that download is resumed, stopped, or deleted, or when another is started,
+which then passes the paused one over. Each download has its own **Stop**,
+which also deletes what has not finished downloading, and **Delete**, which asks first. Videos
 of that download that already finished stay in the library either way. A
 stopped download has **Start again** in place of Stop.
 
