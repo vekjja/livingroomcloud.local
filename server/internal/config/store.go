@@ -64,6 +64,7 @@ func (s *Store) Public() map[string]any {
 	delete(auth, "password")
 	delete(auth, "downloaderPassword")
 	delete(auth, "viewerPassword")
+	delete(auth, terminalHash)
 	// Devices set up before there were two passwords had a username too.
 	// Only the password is asked for now.
 	delete(auth, "username")
@@ -124,6 +125,8 @@ func mergeAuth(stored, patch any) (map[string]any, error) {
 		switch k {
 		case "passwordSet", "downloaderPasswordSet", "viewerPasswordSet", "username":
 			// Reported by Public, or no longer asked for. Never stored.
+		case terminalHash:
+			// Only SetTerminalHash changes it.
 		case "password", "downloaderPassword", "viewerPassword":
 			// An empty one keeps the one that is stored.
 			if password, _ := v.(string); password != "" {
@@ -172,6 +175,46 @@ func (s *Store) Auth() (required bool, admin, downloader, viewer string) {
 	downloader, _ = auth["downloaderPassword"].(string)
 	viewer, _ = auth["viewerPassword"].(string)
 	return required, admin, downloader, viewer
+}
+
+// terminalHash is where the hash of the terminal's password is, beside the
+// other passwords.
+const terminalHash = "terminalPasswordHash"
+
+// TerminalHash is the hash of the terminal's password, or empty when it has
+// none.
+func (s *Store) TerminalHash() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	auth, _ := s.data["auth"].(map[string]any)
+	hash, _ := auth[terminalHash].(string)
+	return hash
+}
+
+// SetTerminalHash changes the terminal's password, by its hash. An empty one
+// removes it. It is apart from Merge, so that saving other settings cannot
+// touch what guards a shell.
+func (s *Store) SetTerminalHash(hash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := clone(s.data)
+	auth, _ := next["auth"].(map[string]any)
+	if auth == nil {
+		auth = map[string]any{}
+		next["auth"] = auth
+	}
+	if hash == "" {
+		delete(auth, terminalHash)
+	} else {
+		auth[terminalHash] = hash
+	}
+	previous := s.data
+	s.data = next
+	if err := s.saveLocked(); err != nil {
+		s.data = previous
+		return err
+	}
+	return nil
 }
 
 // Text is one setting that is a piece of text, such as "deviceName". It is

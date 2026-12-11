@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { Box, Button, CircularProgress, IconButton, InputBase, Modal, Typography } from "@mui/material";
 import { alpha, keyframes } from "@mui/material/styles";
 import LockRoundedIcon from "@mui/icons-material/LockRounded";
@@ -8,6 +8,7 @@ import { MUTED } from "../../theme/colors";
 import { apiRequest } from "../../utils/api";
 import { setAuthToken } from "../../utils/auth";
 import { setRole } from "../../utils/access";
+import { useCountdown, waitWords } from "../../utils/countdown";
 import Logo from "../common/Logo";
 import { pillFieldSx, primaryPillSx } from "../common/controls";
 
@@ -16,29 +17,6 @@ const SHAKE = [0, -6, 6, -6, 6, 0].map((x) => ({ transform: `translateX(${x}px)`
 const rise = keyframes`
   from { opacity: 0; transform: translateY(12px); }
 `;
-
-const waitWords = (seconds) => {
-  if (seconds >= 90) return `${Math.ceil(seconds / 60)} minutes`;
-  return seconds === 1 ? "1 second" : `${seconds} seconds`;
-};
-
-// useCountdown counts whole seconds down to zero. start() begins again.
-function useCountdown() {
-  const [until, setUntil] = useState(0);
-  const [left, setLeft] = useState(0);
-  useEffect(() => {
-    if (!until) return undefined;
-    const tick = () => {
-      const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-      setLeft(seconds);
-      if (!seconds) setUntil(0);
-    };
-    tick();
-    const timer = setInterval(tick, 250);
-    return () => clearInterval(timer);
-  }, [until]);
-  return [left, (seconds) => setUntil(Date.now() + seconds * 1000)];
-}
 
 /** Login is the door: the page behind it opens with the admin's, the downloader's or the viewer's password. */
 export default function Login({ onLoginSuccess }) {

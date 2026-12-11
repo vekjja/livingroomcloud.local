@@ -39,9 +39,10 @@ import Prompt from "../../common/Prompt";
 import { MONO, MUTED } from "../../../theme/colors";
 import { notify } from "../../../utils/notify";
 import { safeGetItem, safeSetItem } from "../../../utils/storage";
-import { openTerminal, terminalStatus } from "../../../utils/terminal";
+import { forgetTerminalPass, hasTerminalPass, openTerminal, terminalStatus } from "../../../utils/terminal";
 import { useEvent } from "../../../utils/useEvent";
 import KeyBar from "./KeyBar";
+import TerminalLock from "./TerminalLock";
 import { attachGestures, copyText, keySequence, withModifiers } from "./terminalKeys";
 
 const BACKGROUND = "#0b0c0f";
@@ -108,8 +109,8 @@ const note = (text) => `\x1b[2m\x1b[3m${text}\x1b[0m\r\n`;
 const BLOCKED = {
   remote: {
     icon: HomeRoundedIcon,
-    title: "This one's for home",
-    detail: "The terminal only opens on the same network as the device. It will be here when you're back.",
+    title: "This one's for home, for now",
+    detail: "Give the terminal a password and it opens from anywhere. Next time you're home, that's under Settings › Security.",
   },
   // Without a password there is no sign-in to tell this page from another
   // website's, so the device only answers at an address of its own.
@@ -223,8 +224,9 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
   const linkRef = useRef(null);
   const retryRef = useRef({ timer: 0, tries: 0 });
   const aliveRef = useRef(true);
-  // "checking", then "blocked" (why), "warned" (no password: go on?), or a
-  // shell: "connecting", "open", "lost" (trying again) or "ended" (how).
+  // "checking", then "blocked" (why), "warned" (no password: go on?),
+  // "locked" (the terminal's own password), or a shell: "connecting", "open",
+  // "lost" (trying again) or "ended" (how).
   const [state, setState] = useState({ phase: "checking" });
   const [who, setWho] = useState(null);
   const [fontSize, setFontSize] = useState(savedFontSize);
@@ -275,7 +277,7 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
 
   // connect asks whether a terminal may open here, and then opens this
   // tab's shell, or a new one.
-  const connect = useEvent(async (fresh) => {
+  const connect = useEvent(async (fresh, password = "") => {
     const term = termRef.current;
     if (!term || !aliveRef.current) return;
     linkRef.current?.close();
@@ -296,15 +298,21 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
       setState({ phase: "blocked", reason: status.reason });
       return;
     }
-    if (status.password === false && !wasWarned()) {
+    if (status.locked && !password && !hasTerminalPass()) {
+      setState({ phase: "locked" });
+      return;
+    }
+    // Behind a password of its own there is nothing to warn about.
+    if (!status.locked && status.password === false && !wasWarned()) {
       setState({ phase: "warned" });
       return;
     }
-    setState((now) => (now.phase === "lost" ? now : { phase: "connecting" }));
+    setState((now) => (now.phase === "lost" ? now : password ? { phase: "locked", busy: true } : { phase: "connecting" }));
     const link = openTerminal({
       cols: term.cols,
       rows: term.rows,
       fresh,
+      password,
       onReady: (info) => {
         retryRef.current.tries = 0;
         // A shell that was here before prints again what it printed.
@@ -314,7 +322,6 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
         setWho(info);
         setState({ phase: "open" });
         link.resize(term.cols, term.rows);
-        if (!touch) term.focus();
       },
       onOutput: (bytes) => term.write(bytes),
       onEnd: (end) => {
@@ -323,6 +330,8 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
         if (end.reason === "lost") {
           setState({ phase: "lost" });
           again();
+        } else if (end.reason === "password" || end.reason === "locked") {
+          setState({ phase: "locked", answer: { wrong: Boolean(password), wait: end.wait || 0 } });
         } else {
           setState({ phase: "ended", ...end });
         }
@@ -337,6 +346,19 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
     setState({ phase: "connecting" });
     connect(fresh);
   });
+
+  const unlock = useEvent((password) => {
+    clearTimeout(retryRef.current.timer);
+    retryRef.current.tries = 0;
+    setState({ phase: "locked", busy: true });
+    connect(false, password);
+  });
+
+  // It has the keyboard once it can be seen.
+  const open = state.phase === "open";
+  useEffect(() => {
+    if (open && !touch) termRef.current?.focus();
+  }, [open]);
 
   const fit = useEvent(() => {
     const holder = holderRef.current;
@@ -528,8 +550,9 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
   };
 
   const close = () => {
-    // Closing the window is leaving the shell for good.
+    // Closing the window is leaving the shell for good, and locking up.
     linkRef.current?.end();
+    forgetTerminalPass();
     onClose(module.key);
   };
 
@@ -545,10 +568,11 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
 
   const shell = ["connecting", "open", "lost", "ended"].includes(state.phase);
   const warned = state.phase === "warned";
+  const locked = state.phase === "locked";
   // What stands in place of the terminal: why there is none, or the warning.
   const blocked = warned ? UNLOCKED : state.phase === "blocked" ? BLOCKED[state.reason] || BLOCKED.remote : null;
   const ending = state.phase === "ended" ? endingOf(state) : null;
-  const live = state.phase === "open";
+  const live = open;
   const dot = live ? "success.main" : state.phase === "ended" ? "text.disabled" : "warning.main";
   const status = live ? "Connected" : state.phase === "lost" ? "Reconnecting" : state.phase === "ended" ? "Ended" : "Connecting";
 
@@ -596,6 +620,13 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
           ) : null
         }
       >
+        {locked ? (
+          <Box sx={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", display: "flex", p: 2 }}>
+            <Box sx={{ m: "auto", width: "100%", maxWidth: 420 }}>
+              <TerminalLock busy={Boolean(state.busy)} answer={state.answer} onUnlock={unlock} />
+            </Box>
+          </Box>
+        ) : null}
         {blocked ? (
           <Box sx={{ flex: "1 1 auto", display: "flex", alignItems: "center", justifyContent: "center", p: 2 }}>
             <Box sx={{ maxWidth: 420 }}>
@@ -627,7 +658,7 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
             flex: "1 1 auto",
             minHeight: 0,
             minWidth: 0,
-            display: blocked ? "none" : "flex",
+            display: blocked || locked ? "none" : "flex",
             flexDirection: "column",
           }}
         >

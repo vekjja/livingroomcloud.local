@@ -107,7 +107,7 @@ type Service struct {
 	now    func() time.Time
 	mu     sync.Mutex
 	tokens map[string]tokenRec
-	misses map[string]*missRec
+	misses lockout
 }
 
 // New binds the service to the current passwords.
@@ -116,7 +116,7 @@ func New(creds func() Passwords) *Service {
 		creds:  creds,
 		now:    time.Now,
 		tokens: map[string]tokenRec{},
-		misses: map[string]*missRec{},
+		misses: lockout{},
 	}
 }
 
@@ -138,12 +138,11 @@ func (s *Service) Login(client, password string) (string, string, error) {
 	}
 	now := s.now()
 	s.mu.Lock()
-	if rec := s.misses[client]; rec != nil && now.Before(rec.until) {
-		wait := rec.until.Sub(now)
-		s.mu.Unlock()
+	wait := s.misses.wait(client, now)
+	s.mu.Unlock()
+	if wait > 0 {
 		return "", "", &LockedError{Wait: wait}
 	}
-	s.mu.Unlock()
 
 	// An empty password cannot succeed: requiring a password needs one. It
 	// is not a guess either, so it is not held against the client.
@@ -159,7 +158,10 @@ func (s *Service) Login(client, password string) (string, string, error) {
 	case p.Viewer != "" && same(password, p.Viewer):
 		role = Viewer
 	default:
-		if wait := s.miss(client, now); wait > 0 {
+		s.mu.Lock()
+		wait := s.misses.miss(client, now)
+		s.mu.Unlock()
+		if wait > 0 {
 			return "", "", &LockedError{Wait: wait}
 		}
 		return "", "", ErrInvalid
@@ -181,18 +183,27 @@ func (s *Service) Login(client, password string) (string, string, error) {
 	return token, role, nil
 }
 
+// lockout is the wrong passwords of each client.
+type lockout map[string]*missRec
+
+// wait is how long the client still has to wait before its next try.
+func (l lockout) wait(client string, now time.Time) time.Duration {
+	if rec := l[client]; rec != nil && now.Before(rec.until) {
+		return rec.until.Sub(now)
+	}
+	return 0
+}
+
 // miss records a wrong password and returns how long the client is locked
 // out, which is zero for the first few.
-func (s *Service) miss(client string, now time.Time) time.Duration {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rec := s.misses[client]
+func (l lockout) miss(client string, now time.Time) time.Duration {
+	rec := l[client]
 	if rec == nil || now.Sub(rec.last) > forgetAfter {
-		if len(s.misses) >= maxClients {
-			s.forgetOldest(now)
+		if len(l) >= maxClients {
+			l.forgetOldest(now)
 		}
 		rec = &missRec{}
-		s.misses[client] = rec
+		l[client] = rec
 	}
 	rec.misses++
 	rec.last = now
@@ -210,20 +221,20 @@ func (s *Service) miss(client string, now time.Time) time.Duration {
 	return wait
 }
 
-func (s *Service) forgetOldest(now time.Time) {
-	for client, rec := range s.misses {
+func (l lockout) forgetOldest(now time.Time) {
+	for client, rec := range l {
 		if now.Sub(rec.last) > forgetAfter {
-			delete(s.misses, client)
+			delete(l, client)
 		}
 	}
-	for len(s.misses) >= maxClients {
+	for len(l) >= maxClients {
 		oldest, at := "", now
-		for client, rec := range s.misses {
+		for client, rec := range l {
 			if !rec.last.After(at) {
 				oldest, at = client, rec.last
 			}
 		}
-		delete(s.misses, oldest)
+		delete(l, oldest)
 	}
 }
 

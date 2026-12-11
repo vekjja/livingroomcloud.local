@@ -51,6 +51,10 @@ takes.
 - **The password still applies.** With one required under Security, the
   dashboard asks for it remotely too, and a guest gets the lesser of what
   the password and the couch allow.
+- **The terminal needs a password of its own.** It opens from outside, for an
+  admin, once one is set at home under **Settings › Security › Terminal**.
+  Hidden files in **Files** take the same password. See
+  [the terminal's password](passwords.md#the-terminals-password).
 - **Videos that are not converted play there too.** The device repackages
   them as they are watched, the same as at home; see
   [Videos](videos.md#what-plays-where). Only a video whose picture no browser

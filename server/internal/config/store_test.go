@@ -183,6 +183,36 @@ func TestTheViewerPassword(t *testing.T) {
 }
 
 // The readers that do not copy the settings must say what the copy says.
+// The hash of the terminal's password guards a shell. It is not shown, and
+// saving settings does not touch it.
+func TestTheTerminalsPasswordIsApart(t *testing.T) {
+	s, path := openStore(t)
+	if s.TerminalHash() != "" {
+		t.Fatal("a new device's terminal has a password")
+	}
+	if err := s.SetTerminalHash("hash-one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := authOf(s.Public())["terminalPasswordHash"]; ok {
+		t.Fatalf("the hash was handed out: %#v", s.Public())
+	}
+	for _, value := range []any{"hash-two", "", nil} {
+		if err := s.Merge(map[string]any{"auth": map[string]any{"terminalPasswordHash": value, "enabled": false}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.TerminalHash(); got != "hash-one" {
+			t.Fatalf("saving settings changed it to %q", got)
+		}
+	}
+	again, err := Open(path, "/Music", "/Videos")
+	if err != nil || again.TerminalHash() != "hash-one" {
+		t.Fatalf("after a restart: %q %v", again.TerminalHash(), err)
+	}
+	if err := again.SetTerminalHash(""); err != nil || again.TerminalHash() != "" {
+		t.Fatalf("removed: %q %v", again.TerminalHash(), err)
+	}
+}
+
 func TestReadingOneSettingMatchesTheWhole(t *testing.T) {
 	s, _ := openStore(t)
 	if err := s.Merge(map[string]any{

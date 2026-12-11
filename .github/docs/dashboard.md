@@ -129,8 +129,8 @@ volume.
 **Library** has the videos and the music. **All** shows both: what to continue
 watching, then a row each of shows, movies, playlists, artists, and albums,
 with **Show all** where a row has more. **Videos** and **Music** show one of
-them, and then **Shows** and **Movies**, or **Albums**, **Artists**, **Songs**
-and **Playlists**, pick one kind of it. Pressing a picked one again goes back
+them. Under that, **Shows** and **Movies**, or **Albums**, **Artists**,
+**Songs** and **Playlists**, pick one kind of it, and **Everything** goes back
 to all of it. The browser remembers which was picked last. With only videos or
 only music on the device, the library shows that, and there is nothing to
 pick.
@@ -258,7 +258,9 @@ nothing that is already there is replaced.
 
 The eye button shows hidden files, the ones whose names start with a dot, so
 that what a computer or a camera left on a drive can be cleared away. It is
-there for an admin, and each browser remembers its own setting. The places
+there for an admin, and each browser remembers its own setting. Through
+[remote access](remote-access.md) it asks for
+[the terminal's password](passwords.md#the-terminals-password). The places
 where keys and passwords are kept, such as `.ssh` and the server's own
 settings, are never shown or opened, with the button on or off.
 
@@ -278,8 +280,11 @@ server runs as.
   **Proceed anyway** goes on. It then only opens at the device's local
   address, such as `livingroom.local` or its IP number, so that a website
   cannot pose as the dashboard.
-- **It is for the home network.** It is not offered through
-  [remote access](remote-access.md).
+- **It can have a password of its own**, under **Settings › Security ›
+  Terminal**, which it then asks for each time. See
+  [the terminal's password](passwords.md#the-terminals-password).
+- **It is for the home network**, until it has that password. With one, it
+  opens through [remote access](remote-access.md) too.
 - **The shell outlives the window.** A phone that locks, a page that is
   loaded again, or a connection that drops comes back to the same shell and
   to what it printed in the meantime. A shell that nobody has come back to
@@ -301,9 +306,11 @@ dashboard, so the icons of a prompt such as oh-my-posh or starship show on
 every device, with or without the font installed and with or without the
 internet.
 
-The server speaks HTTP, so what is typed in the terminal crosses the network
-unencrypted, as a [password](passwords.md) does. Do not type secrets into it
-on a network you do not trust.
+At home the server speaks HTTP, so what is typed in the terminal crosses the
+network unencrypted, as a [password](passwords.md) does. Do not type secrets
+into it on a network you do not trust. Through livingroom.cloud it is
+encrypted on the way there and on the way from there, and the relay in between
+passes it on.
 
 ## While the TV plays
 

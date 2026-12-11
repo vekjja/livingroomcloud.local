@@ -17,6 +17,7 @@ the others:
 
 The [terminal](dashboard.md#terminal) is for an admin. Without a password
 that is everyone on the network, and the dashboard warns before it opens one.
+It can have [a password of its own](#the-terminals-password).
 
 Every request then needs the token a sign-in returns, which lasts a day and
 stops working when its password changes.
@@ -31,3 +32,30 @@ stops working when its password changes.
 
 Through [remote access](remote-access.md) the password still applies, and a
 guest gets the lesser of what the password and the couch allow.
+
+## The terminal's password
+
+**Settings › Security › Terminal** sets a password for the terminal alone, of
+at least eight characters. It is apart from the three above, and works with or
+without **Require password**.
+
+- The terminal asks for it each time it is opened. A page that is loaded
+  again, or a connection that drops, is let back in for 15 minutes. Closing
+  the window locks it.
+- With one, the terminal also opens through
+  [remote access](remote-access.md), for an admin. Without one it stays at
+  home.
+- It also guards hidden files. Through remote access they show once it is
+  given, and not at all while there is none. At home nothing is asked for.
+- It is only set, changed, or removed on the device's own network. While
+  remote access is on, changing or removing it also takes the one there is
+  now. Somebody who gets into your account at livingroom.cloud cannot choose
+  one and walk in.
+- **Forgotten it?** At home, turn remote access off. The password can then be
+  replaced or removed without it, by an admin, and remote access turned back
+  on.
+- Setting, changing, or removing it closes the terminals it no longer allows
+  within half a minute.
+- Five wrong ones lock that device out, as at the sign-in. Everybody outside
+  counts as one, whatever address they come from.
+- The Pi keeps a hash of it, not the password.

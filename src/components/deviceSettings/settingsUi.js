@@ -140,7 +140,7 @@ export function SettingsNote({ tone = "muted", children }) {
 }
 
 // PasswordField is a password with a button that shows what was typed.
-export function PasswordField({ label, helperText, value, onChange, shown, onToggle, disabled }) {
+export function PasswordField({ label, helperText, value, onChange, shown, onToggle, disabled, autoFocus, autoComplete = "new-password" }) {
   return (
     <TextField
       fullWidth
@@ -151,7 +151,8 @@ export function PasswordField({ label, helperText, value, onChange, shown, onTog
       value={value}
       onChange={(event) => onChange(event.target.value)}
       disabled={disabled}
-      autoComplete="new-password"
+      autoFocus={autoFocus}
+      autoComplete={autoComplete}
       InputProps={{
         endAdornment: (
           <InputAdornment position="end">
