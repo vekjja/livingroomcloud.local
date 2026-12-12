@@ -147,12 +147,19 @@ func TestOneShowGoesByOneName(t *testing.T) {
 	add("/b/2", "The Boys", 1, false)
 	add("/b/3", "THE BOYS", 2, false)
 	add("/b/4", "THE BOYS", 2, false)
+	add("/d/1", "Euphoria US", 1, false)
+	add("/d/2", "Euphoria US", 1, false)
+	lib.entries["/d/1"].full = filepath.Join("Series", "Euphoria", "Euphoria.US.S01E01.mkv")
+	lib.entries["/d/2"].full = filepath.Join("Series", "Euphoria", "Euphoria.US.S01E02.mkv")
+	// The Movie Database's name for the second one.
+	lib.entries["/d/2"].Title, lib.entries["/d/2"].show.IMDbID = "Euphoria", "tt8772296"
 	add("/c/1", "Heat", 0, false)
 	add("/c/2", "HEAT", 0, false)
 	lib.nameShows()
 	for path, want := range map[string]string{
 		"/a/1": "Key & Peele", "/a/3": "Key & Peele", "/a/4": "Key & Peele",
 		"/b/1": "The Boys", "/b/3": "The Boys", "/b/4": "The Boys",
+		"/d/1": "Euphoria", "/d/2": "Euphoria",
 		// Two films of one name are two films.
 		"/c/1": "Heat", "/c/2": "HEAT",
 	} {

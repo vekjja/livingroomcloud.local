@@ -1561,6 +1561,9 @@ func (l *Library) Run(ctx context.Context) {
 				break
 			}
 		}
+		// What was just found may be a show's name, which is all its
+		// episodes' then.
+		l.nameShows()
 		l.saveNextPoster(ctx)
 		l.fixOnePoster(ctx)
 		l.saveOneSeasonArt(ctx)
@@ -2001,42 +2004,48 @@ func staleRow(rec Record, now release) bool {
 // nameShows gives the episodes of one show one name. They are read from
 // files that spell it in their own ways, as "Key.and.Peele", "Key.And.Peele"
 // and "Key & Peele", in folders that may be far apart, and found at The Movie
-// Database one after another. The show goes by the name that was found
-// there, or else by the one most of its episodes have, and one written with
-// capitals and small letters before one in only either.
+// Database one after another, which may call the show something else again:
+// "Euphoria" for what the files call "Euphoria US". The episodes that the
+// files call the same, and those that are called the same, are one show. It
+// goes by the name that was found there, or else by the one most of its
+// episodes have, and one written with capitals and small letters before one
+// in only either.
 func (l *Library) nameShows() {
-	type spellings struct{ found, read map[string]int }
+	type spellings struct{ found, all map[string]int }
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	shows := map[string]*spellings{}
-	for _, e := range l.entries {
-		if e.Season <= 0 || e.Title == "" {
-			continue
+	// Once by what the files call the show, and then by what it is called.
+	for _, byFile := range []bool{true, false} {
+		keys := map[*entry]string{}
+		shows := map[string]*spellings{}
+		for _, e := range l.entries {
+			if e.Season <= 0 || e.Title == "" {
+				continue
+			}
+			key := tmdb.Plain(e.Title)
+			if byFile && e.full != "" {
+				if now := l.releaseOf(e.full); now.Season > 0 && now.Title != "" {
+					key = tmdb.Plain(now.Title)
+				}
+			}
+			if shows[key] == nil {
+				shows[key] = &spellings{found: map[string]int{}, all: map[string]int{}}
+			}
+			keys[e] = key
+			shows[key].all[e.Title]++
+			if e.show.IMDbID != "" || e.IMDbID != "" {
+				shows[key].found[e.Title]++
+			}
 		}
-		key := tmdb.Plain(e.Title)
-		if shows[key] == nil {
-			shows[key] = &spellings{found: map[string]int{}, read: map[string]int{}}
-		}
-		if e.show.IMDbID != "" || e.IMDbID != "" {
-			shows[key].found[e.Title]++
-		} else {
-			shows[key].read[e.Title]++
-		}
-	}
-	names := map[string]string{}
-	for key, show := range shows {
-		if len(show.found)+len(show.read) < 2 {
-			continue
-		}
-		if names[key] = commonest(show.found); names[key] == "" {
-			names[key] = commonest(show.read)
-		}
-	}
-	for _, e := range l.entries {
-		if e.Season <= 0 || e.Title == "" {
-			continue
-		}
-		if name := names[tmdb.Plain(e.Title)]; name != "" && e.Title != name {
+		for e, key := range keys {
+			show := shows[key]
+			if len(show.all) < 2 {
+				continue
+			}
+			name := commonest(show.found)
+			if name == "" {
+				name = commonest(show.all)
+			}
 			e.Title = name
 		}
 	}
