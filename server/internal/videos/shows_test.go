@@ -177,13 +177,14 @@ func TestARowFromAnEarlierReadingGivesWay(t *testing.T) {
 		now  release
 		want bool
 	}{
-		"a film's row for an episode":       {Record{Title: "1e01a Stimpy's Big Day"}, episode, true},
-		"another name nobody confirmed":     {Record{Title: "ATHF", Season: 1, Episode: 1}, episode, true},
-		"an episode that is a special":      {Record{Title: "Attack On Titan OAD OVA", Season: 1, Episode: 1}, special, true},
-		"the same show spelled another way": {Record{Title: "aqua teen hunger force", Season: 1, Episode: 1}, episode, false},
-		"a name The Movie Database gave":    {Record{Title: "Aqua Teen", Season: 1, Episode: 1, Show: ShowInfo{IMDbID: "tt0297494"}}, episode, false},
-		"a video that is read as a film":    {Record{Title: "Note", Season: 1, Episode: 2}, release{Title: "Note Confrontation"}, false},
-		"a special's row for a special":     {Record{Title: "Attack On Titan", Season: Specials}, special, false},
+		"a film's row for an episode":            {Record{Title: "1e01a Stimpy's Big Day"}, episode, true},
+		"another name nobody confirmed":          {Record{Title: "ATHF", Season: 1, Episode: 1}, episode, true},
+		"an episode that is a special":           {Record{Title: "Attack On Titan OAD OVA", Season: 1, Episode: 1}, special, true},
+		"the same show spelled another way":      {Record{Title: "aqua teen hunger force", Season: 1, Episode: 1}, episode, false},
+		"a name The Movie Database gave":         {Record{Title: "Aqua Teen", Season: 1, Episode: 1, Show: ShowInfo{IMDbID: "tt0297494"}}, episode, false},
+		"a video that is read as a film":         {Record{Title: "Note", Season: 1, Episode: 2}, release{Title: "Note Confrontation"}, false},
+		"a special's row for a special":          {Record{Title: "Attack On Titan", Season: Specials}, special, false},
+		"a numbered row for a creditless ending": {Record{Title: "Trigun", Season: 1, Episode: 2, Show: ShowInfo{IMDbID: "tt0251439"}}, release{Title: "Trigun", Season: Specials}, true},
 	} {
 		if got := staleRow(c.rec, c.now); got != c.want {
 			t.Errorf("%s: stale = %v", name, got)

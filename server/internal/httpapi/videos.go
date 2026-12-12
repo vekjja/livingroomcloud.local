@@ -43,10 +43,29 @@ func (s *Server) listVideos(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	carryWatched(items)
 	writePolledJSON(w, r, map[string]any{
 		"items":  items,
 		"ffmpeg": videos.HasFFmpeg(),
 	})
+}
+
+// carryWatched has a video that the library has more than once be as far
+// as the copy of it that was watched last. The library lists one copy, and
+// which one that is changes when a drive is unplugged.
+func carryWatched(items []videos.Item) {
+	at := make(map[string]int, len(items))
+	for i := range items {
+		at[items[i].Path] = i
+	}
+	for i := range items {
+		copy := &items[i]
+		best, ok := at[copy.CopyOf]
+		if copy.CopyOf == "" || !ok || copy.WatchedAt <= items[best].WatchedAt {
+			continue
+		}
+		items[best].Resume, items[best].WatchedAt, items[best].Watched = copy.Resume, copy.WatchedAt, copy.Watched
+	}
 }
 
 // streamVideo serves the original file when the browser can play it, or the

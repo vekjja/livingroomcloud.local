@@ -170,6 +170,11 @@ type Item struct {
 	// Folder says the video is in one of the owner's own folders, where it
 	// stays.
 	Folder bool `json:"folder,omitempty"`
+	// Copies is the other copies of this video that the library has, and
+	// CopyOf, on one of those, the path of the copy that is listed in its
+	// place (see copies.go).
+	Copies []Copy `json:"copies,omitempty"`
+	CopyOf string `json:"copyOf,omitempty"`
 	// Show is what is known about the show. It is on the first episode of
 	// each show only, to keep the list short.
 	Show *ShowInfo `json:"show,omitempty"`
@@ -214,6 +219,8 @@ type entry struct {
 	keep bool
 	// original is that file, for a video that is in the library twice.
 	original string
+	// naming is what the file's name says of its place among copies.
+	naming naming
 }
 
 // setOriginal records, or forgets, the file a video arrived as.
@@ -386,9 +393,12 @@ type art struct {
 func (l *Library) Items() []Item {
 	l.mu.Lock()
 	items := make([]Item, 0, len(l.entries))
+	keys, said := make([]string, 0, len(l.entries)), make([]string, 0, len(l.entries))
 	about, asked := map[string]*ShowInfo{}, map[string]time.Time{}
 	places := l.currentPlaces()
 	for _, e := range l.entries {
+		key, says := l.which(e)
+		keys, said = append(keys, key), append(said, says)
 		item := e.Item
 		// With OnDemand nothing is converted unless it is asked for, and a
 		// conversion that was asked for and failed leaves its video ready.
@@ -404,6 +414,7 @@ func (l *Library) Items() []Item {
 		}
 	}
 	l.mu.Unlock()
+	markCopies(items, keys, said)
 
 	type seasonOf struct {
 		title  string
@@ -693,7 +704,7 @@ func (l *Library) RefreshGroup(ctx context.Context, title string, year, season i
 		if year > 0 && rel.Year == 0 {
 			rel.Year = year
 		}
-		if _, err := l.saveIdentity(ctx, e.Path, rel, &e.info, false); err != nil {
+		if _, err := l.saveIdentity(ctx, e.Path, rel, &e.info, true); err != nil {
 			if first == nil {
 				first = err
 			}
@@ -868,7 +879,8 @@ func (l *Library) Refresh(ctx context.Context, virtual, title string, year int) 
 	if info.EpisodeTitle != "" && rel.Season > 0 {
 		rel.EpisodeTitle = info.EpisodeTitle
 	}
-	return l.saveIdentity(ctx, virtual, rel, &info, false)
+	// Only a rename renames the file. Looking it up again is no rename.
+	return l.saveIdentity(ctx, virtual, rel, &info, true)
 }
 
 func (l *Library) identity(virtual, title string, year int) (release, error) {
@@ -957,7 +969,7 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 	next := l.virtualOf(dest)
 	if info != nil {
 		rec.take(*info)
-		if info.EpisodeTitle != "" && rel.Season > 0 && rel.Season != Specials {
+		if info.EpisodeTitle != "" && rel.Season > 0 && !ownTitle(rel, info.EpisodeTitle) {
 			rec.EpisodeTitle = info.EpisodeTitle
 		}
 		if rel.Season == 0 && info.Poster != "" {
@@ -1938,12 +1950,19 @@ func (l *Library) applyCatalog(ctx context.Context) {
 		}
 		// A special goes by the name its file gives it, and has no plot or
 		// rating of its own: The Movie Database counts specials otherwise.
+		// So does an episode whose file says it is another one than the row
+		// has under its number.
+		now, known := read[path]
 		special := rec.Season == Specials || e.Season == Specials
-		if special {
-			if e.EpisodeTitle == "" {
+		if special || known && now.Season > 0 && ownTitle(now, rec.EpisodeTitle) {
+			if special && e.EpisodeTitle == "" {
 				e.EpisodeTitle = rec.EpisodeTitle
 			}
+			if !special {
+				e.EpisodeTitle = now.EpisodeTitle
+			}
 			rec.EpisodeTitle, rec.IMDbID, rec.Rating, rec.Plot, rec.Runtime = "", "", "", "", ""
+			e.IMDbID, e.Rating, e.Plot, e.Runtime = "", "", "", ""
 		}
 		if rec.Title != "" {
 			e.Title = rec.Title
@@ -1992,13 +2011,18 @@ func staleRow(rec Record, now release) bool {
 	if rec.Season == 0 || rec.Episode == 0 && rec.Season != Specials {
 		return true
 	}
+	// An episode with a number is no special, and the other way round, as
+	// a creditless ending that was numbered like the episode it is from.
+	if (rec.Season == Specials) != (now.Season == Specials) {
+		return true
+	}
 	// A row that The Movie Database knew stands. One that only says what an
-	// earlier version read, as "ATHF" for Aqua Teen Hunger Force, or a first
-	// episode of "Attack On Titan OAD", gives way to what is read now.
+	// earlier version read, as "ATHF" for Aqua Teen Hunger Force, gives way
+	// to what is read now.
 	if rec.IMDbID != "" || rec.Show.IMDbID != "" {
 		return false
 	}
-	return tmdb.Plain(rec.Title) != tmdb.Plain(now.Title) || (rec.Season == Specials) != (now.Season == Specials)
+	return tmdb.Plain(rec.Title) != tmdb.Plain(now.Title)
 }
 
 // nameShows gives the episodes of one show one name. They are read from
@@ -2290,16 +2314,26 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 	type snap struct {
 		path, full, title string
 		year, season      int
+		// which is the same for the copies of one video, whose pictures
+		// are the same and are meant to be.
+		which string
 	}
 	var videos []snap
 	for _, e := range l.entries {
 		if e.Status != Ready || e.full == "" {
 			continue
 		}
-		videos = append(videos, snap{e.Path, e.full, e.Title, e.Year, e.Season})
+		which, _ := l.which(e)
+		if which == "" {
+			which = e.Path
+		}
+		videos = append(videos, snap{e.Path, e.full, e.Title, e.Year, e.Season, which})
 	}
 	l.mu.Unlock()
+	// shared is how many videos have a picture, the copies of one video
+	// counted once.
 	shared := map[string]int{}
+	seen := map[string]bool{}
 	folderArt := map[string]bool{}
 	for _, shelf := range l.shelves() {
 		for sum := range posterHashes(shelf) {
@@ -2310,7 +2344,8 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 	for _, video := range videos {
 		sum := hashFile(l.posterFor(video.full))
 		sums[video.path] = sum
-		if sum != "" {
+		if sum != "" && !seen[sum+"\x00"+video.which] {
+			seen[sum+"\x00"+video.which] = true
 			shared[sum]++
 		}
 	}
@@ -2335,8 +2370,11 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 		if tried {
 			continue
 		}
+		// Once is enough for a while, whatever came of it: two episodes
+		// that start with the same black frame would be captured again at
+		// every pass, and keep the library from everything else.
+		l.markTried(video.path)
 		if err := captureFrame(ctx, video.full, dest, cover); err != nil {
-			l.markTried(video.path)
 			slog.Warn("🎨 could not capture a thumbnail", "path", video.path, "err", err)
 			continue
 		}
@@ -2847,7 +2885,15 @@ func (l *Library) identify(ctx context.Context, e *entry) release {
 			}
 			// A special keeps the name its file gives it, as The Movie
 			// Database may count specials otherwise.
-			if info.EpisodeTitle != "" && season > 0 && (season != Specials || rel.EpisodeTitle == "") {
+			if ownTitle(rel, info.EpisodeTitle) {
+				// What was found for its number is about another episode.
+				info.EpisodeTitle, info.IMDbID, info.Rating, info.Plot, info.Runtime = "", "", "", "", ""
+				if info.Poster != info.ShowPoster {
+					info.Poster = ""
+				}
+				e.info = info
+			}
+			if info.EpisodeTitle != "" && season > 0 {
 				rel.EpisodeTitle = info.EpisodeTitle
 			}
 			e.IMDbID, e.Rating, e.Plot, e.Genre, e.Runtime = info.IMDbID, info.Rating, info.Plot, info.Genre, info.Runtime
@@ -2877,7 +2923,7 @@ func (l *Library) remember(ctx context.Context, e *entry) {
 		l.ensureSeasonArt(ctx, e.Title, e.Year, []int{e.Season})
 	}
 	if e.Season > 0 && e.info.ShowPoster != "" {
-		if cover := l.showCoverPath(e.Title); cover != "" {
+		if cover := l.showCoverPath(e.Title); cover != "" && l.coverMissing(cover) {
 			if err := downloadPoster(ctx, e.info.ShowPoster, cover); err != nil {
 				slog.Warn("🎨 could not download the show poster", "title", e.Title, "err", err)
 			} else {

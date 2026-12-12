@@ -37,12 +37,38 @@ read from its name, its folders, and what lies beside it:
   featurettes, and the film of it. A special goes by the name its file gives
   it.
 - **A film** is everything else. A number in its name makes no episode of it:
-  `Toy Story 3` and `Ocean's 11 (1960)` are films.
+  `Toy Story 3` and `Ocean's 11 (1960)` are films. Its name ends at its year,
+  as in `Kick-Ass 2 (2013) HDRip XviD-MAXSPEED` and `Her [2013] DVDScr`, and
+  what describes the copy is left out: `CAM`, `UNRATED`, `Special Edition`. A
+  film alone in a folder that is named for it goes by the folder's name when
+  its own says little, as `Taxi Driver (1976)/TaxiDriver720pmkv.mkv` does.
+- **An episode's title** is the one The Movie Database has for its number,
+  unless the file says it is another episode: the halves of an episode that
+  was cut in two, as `101a - Slumber Party Panic` and `101b - Trouble in Lumpy
+  Space`, keep their own, and so does an episode of a show that is numbered
+  otherwise there.
 
 A show spelled in more than one way, as `Key.and.Peele` and `Key.And.Peele`,
 is one show, under the name The Movie Database has for it once that is known.
 When a new version reads a video better than the one before, what is saved
 about it is put right. The file keeps its name.
+
+## The same video more than once
+
+A library made of several drives and of downloads often has a video twice: a
+season on two drives, or a film that was downloaded again in a sharper
+picture. The library lists it once and plays the best copy: the biggest,
+which is as a rule the sharpest, after those in an old kind of file such as
+AVI. Where you left off is kept for the video, whichever copy played.
+
+A video's page says how many copies there are. For an admin it lists them
+with the folder each is in and its size, and each spare one can be deleted
+there. Nothing is deleted by itself. Deleting the video from its menu deletes
+the copy that plays, and the next best one takes its place.
+
+Two files that only share a number are no copies: the halves of an episode,
+the discs of a film, as `Disc 1` and `Disc 2`, and two episodes whose files
+say they are different ones.
 
 ## In the library
 
@@ -64,7 +90,7 @@ leads to where you were: on the shelves, in the show, or in what you searched
 for.
 
 For an admin, the button with three dots changes the name, looks up the
-poster, plot and rating again, switches the sound a video starts with,
+poster, plot and rating again (which leaves the file's name as it is), switches the sound a video starts with,
 [moves it to a USB drive](usb-drives.md#moving-to-a-drive), converts, or
 deletes.
 

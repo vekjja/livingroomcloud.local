@@ -312,10 +312,15 @@ export function DeleteVideoDialog({ target, onClose }) {
   const words = {
     show: [`Delete all of ${title}?`, "Every season goes: the videos, and what the library knows about them. This can't be undone."],
     season: [`Delete season ${season}?`, `Every episode in season ${season} of ${title} goes, files and all. This can't be undone.`],
-  }[scope] || [
-    episode ? `Delete ${dotted(shortCode(target), target.episodeTitle)}?` : `Delete ${title}?`,
-    `${episode ? `This episode of ${title}` : "The video"} goes, file and all. This can't be undone.`,
-  ];
+  }[scope] ||
+    (target.copyOf
+      ? ["Delete this spare copy?", `This copy of ${title} goes, file and all. The one you watch stays right where it is. This can't be undone.`]
+      : [
+          episode ? `Delete ${dotted(shortCode(target), target.episodeTitle)}?` : `Delete ${title}?`,
+          `${episode ? `This episode of ${title}` : "The video"} goes, file and all. This can't be undone.${
+            target.copies?.length ? " You have another copy of it, which stays in your library." : ""
+          }`,
+        ]);
   return (
     <Prompt
       danger

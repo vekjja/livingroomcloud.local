@@ -246,3 +246,20 @@ func TestAccessLogRecordsTheRangeAndBytesSent(t *testing.T) {
 		t.Fatalf("access line = %#v", found)
 	}
 }
+
+func TestAVideoWithCopiesIsAsFarAsTheOneWatchedLast(t *testing.T) {
+	seconds := func(n int) *int { return &n }
+	items := []videos.Item{
+		{Path: "/a/Heat.mp4", Resume: seconds(0), Copies: []videos.Copy{{Path: "/b/Heat.mkv"}}},
+		{Path: "/b/Heat.mkv", CopyOf: "/a/Heat.mp4", Resume: seconds(1200), WatchedAt: 500},
+		{Path: "/a/Ronin.mp4", Resume: seconds(60), WatchedAt: 900, Copies: []videos.Copy{{Path: "/b/Ronin.mkv"}}},
+		{Path: "/b/Ronin.mkv", CopyOf: "/a/Ronin.mp4", Resume: seconds(0), WatchedAt: 100, Watched: true},
+	}
+	carryWatched(items)
+	if got := items[0]; *got.Resume != 1200 || got.WatchedAt != 500 {
+		t.Errorf("the copy that is listed is at %d, watched %d", *got.Resume, got.WatchedAt)
+	}
+	if got := items[2]; *got.Resume != 60 || got.Watched {
+		t.Errorf("an older mark on a spare copy won: %+v", got)
+	}
+}
