@@ -244,8 +244,10 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
     const episodes = library.series.find(({ title }) => title === target?.title)?.episodes || [];
     return episodes.filter((file) => !target.season || Number(file.season) === target.season);
   };
-  // What is on the device and can go to a drive, when one is plugged in.
-  const movable = (list) => (storage.drives.length ? list.filter((file) => !file.onDrive && !inLine(file)) : NO_FILES);
+  // What is on the device and can go to a drive, when one is plugged in. What
+  // is in one of your own folders stays there.
+  const movable = (list) =>
+    storage.drives.length ? list.filter((file) => !file.onDrive && !file.folder && !inLine(file)) : NO_FILES;
   const askToMove = (name, list) => setDialog({ kind: "move", name, files: movable(list) });
 
   const convertible = (target) => menuEpisodes(target).filter((file) => file.convert && !inLine(file)).length;

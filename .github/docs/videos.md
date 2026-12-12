@@ -10,6 +10,20 @@ the number of the episode are sent. What was found is kept on the device and
 asked for again within six months, as The Movie Database wants it. A name you
 gave a video yourself stays.
 
+When the name only says which episode it is, the show comes from the folders:
+`Seinfeld/Season 1/S01E02.mkv` and `Seinfeld/Season 1/02 - The Stakeout.mkv`
+are both the second episode of Seinfeld. A season's folder can be called
+`Season 1`, `S01` or `Specials`, or carry the show's name, as in
+`Seinfeld.S01.1080p.BluRay`. Names such as `Death Note - 01 - Rebirth`,
+`Beast Wars - 101 - The Web` (season 1, episode 1), `Berserk ep 01` and
+`E17 Autobot Spike` are episodes of the show their folder is named for.
+
+Specials and shorts are in a Specials season of their show, after the others:
+a video named as season 0 or episode 0, as `S00E07` or `S03E00`, one in a
+folder such as `Specials`, `Shorts` or `Season 6 Shorts`, and one without a
+number among a show's episodes, in the show's folder or one of its seasons'.
+A special goes by the name its file gives it.
+
 Videos that an earlier version moved into its own library folder stay there
 and are still listed.
 
@@ -31,6 +45,12 @@ For an admin, the button with three dots changes the name, looks up the
 poster, plot and rating again, switches the sound a video starts with,
 [moves it to a USB drive](usb-drives.md#moving-to-a-drive), converts, or
 deletes.
+
+Deleting a video deletes its file, with its poster, its subtitles and the
+other files under its name. Its folder goes too when nothing else is left in
+it but what a download brings along, such as a sample, an `.nfo` or a
+tracker's note. A folder that holds anything else, such as photos, stays as it
+is, and so does one a download is still filling.
 
 ## What plays where
 

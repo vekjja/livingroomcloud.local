@@ -1,5 +1,6 @@
 // Package music keeps the catalog of the songs in the music folders: the
-// device's own, and one on each USB drive that has one. It knows what their
+// device's own, one on each USB drive that has one, and the owner's own
+// folders, whose songs are listed where they are. It knows what their
 // tags say and what their covers look like. It also keeps what the household
 // made of them: the songs it likes, its playlists, the names it put right,
 // and what was played last.
@@ -29,8 +30,18 @@ type Problem string
 func (p Problem) Error() string { return string(p) }
 
 // A look at the folder costs one question per song, so it is not taken more
-// often than this.
-const lookEvery = 10 * time.Second
+// often than this, nor more often than every lookFactor times as long as the
+// last one took: a big drive is not gone through over and over.
+const (
+	lookEvery  = 10 * time.Second
+	lookFactor = 10
+)
+
+// notMusicFolders are a system's own folders on a drive.
+var notMusicFolders = map[string]bool{
+	"$recycle.bin": true, "system volume information": true, "lost+found": true,
+	"@eadir": true, "#recycle": true, "#snapshot": true,
+}
 
 // While songs are being read, what has been read so far is shown this often.
 const showEvery = 2 * time.Second
@@ -54,9 +65,13 @@ type Library struct {
 	edits   map[string]Edit
 	looking bool
 	looked  time.Time
-	found   int
-	read    int
-	kept    Kept
+	// took is how long the last look took, and soon asks for the next one
+	// the next time the catalog is asked for, whenever the last one was.
+	took  time.Duration
+	soon  bool
+	found int
+	read  int
+	kept  Kept
 	// deleted counts how often songs were deleted or moved, for a look that
 	// was under way meanwhile.
 	deleted int
@@ -64,6 +79,11 @@ type Library struct {
 	// Drives lists the music folders on the USB drives that are plugged in.
 	// Nil is no drives.
 	Drives func() []string
+
+	// Folders lists the owner's own folders for music that are there now.
+	// Their songs are listed where they are, and deleting one never takes
+	// a folder with it. Nil is none.
+	Folders func() []string
 
 	// Downloading lists the files that a download has not finished. They
 	// are not songs yet: one has no tags to read until its start is
@@ -129,8 +149,8 @@ func (l *Library) Root() string { return l.root }
 func (l *Library) Status() Status {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.looking && time.Since(l.looked) >= lookEvery {
-		l.looking = true
+	if !l.looking && (l.soon || time.Since(l.looked) >= max(lookEvery, lookFactor*l.took)) {
+		l.looking, l.soon = true, false
 		go l.look()
 	}
 	return Status{
@@ -150,7 +170,7 @@ func (l *Library) Changed() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.looked.IsZero() {
-		l.looked = time.Now().Add(-lookEvery)
+		l.soon = true
 	}
 }
 
@@ -178,8 +198,19 @@ func inside(root, path string) bool {
 	return strings.HasPrefix(path, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// roots is the music folders there are now, the device's own first.
+// roots is the music folders there are now, the device's own first, then
+// those on drives, then the owner's own.
 func (l *Library) roots() []string {
+	roots := l.tidied()
+	if l.Folders != nil {
+		roots = append(roots, l.Folders()...)
+	}
+	return roots
+}
+
+// tidied is the music folders that are the library's own: a folder that is
+// left with nothing but what came with songs that were deleted goes there.
+func (l *Library) tidied() []string {
 	roots := []string{l.root}
 	if l.Drives != nil {
 		roots = append(roots, l.Drives()...)
@@ -190,6 +221,7 @@ func (l *Library) roots() []string {
 // look goes through the folders. A song that is as it was is not opened
 // again, so a look at folders that have not changed reads no file.
 func (l *Library) look() {
+	began := time.Now()
 	var files []file
 	// The picture that lies in each folder, for the songs with none inside.
 	lying := map[string]string{}
@@ -223,12 +255,21 @@ func (l *Library) look() {
 		}
 		return false
 	}
+	// A folder that is one of the others, inside this one, is gone through
+	// as that one, so each song is in one only.
+	isRoot := map[string]bool{}
+	for _, root := range roots {
+		isRoot[filepath.Clean(root)] = true
+	}
 	root := ""
 	visit := func(path string, d fs.DirEntry, err error) error {
 		if err != nil || path == root {
 			return nil
 		}
 		name := d.Name()
+		if d.IsDir() && (notMusicFolders[strings.ToLower(name)] || isRoot[path]) {
+			return fs.SkipDir
+		}
 		if strings.HasPrefix(name, ".") {
 			if d.IsDir() {
 				return fs.SkipDir
@@ -329,7 +370,7 @@ func (l *Library) look() {
 	// Songs were deleted or moved while this look was under way. It may have seen
 	// them, so what it found is put aside and the next look decides.
 	if l.deleted != deleted {
-		l.looking, l.looked = false, time.Now().Add(-lookEvery)
+		l.looking, l.soon = false, true
 		l.mu.Unlock()
 		return
 	}
@@ -337,7 +378,7 @@ func (l *Library) look() {
 	if changed {
 		l.list = l.shown(now)
 	}
-	l.looking, l.looked = false, time.Now()
+	l.looking, l.looked, l.took = false, time.Now(), time.Since(began)
 	ask := l.Lookup && !l.asking && time.Now().After(l.leaveUntil)
 	if ask {
 		l.asking = true
@@ -496,4 +537,19 @@ func writeJSON(path string, from any) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// FolderCounts is how many songs the library lists from each folder given.
+func (l *Library) FolderCounts(folders []string) []int {
+	out := make([]int, len(folders))
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for path := range l.songs {
+		for i, folder := range folders {
+			if inside(folder, path) {
+				out[i]++
+			}
+		}
+	}
+	return out
 }

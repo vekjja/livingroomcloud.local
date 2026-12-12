@@ -484,16 +484,24 @@ func TestDeleteRemovesTheVideoAndCatalogRow(t *testing.T) {
 func TestReplacesTheOriginalAndKeepsItsTracks(t *testing.T) {
 	needFFmpeg(t)
 	root := t.TempDir()
-	src := filepath.Join(root, "Show", "Season 1", "Episode 1.mkv")
+	src := filepath.Join(root, "Films", "Ponyo", "Ponyo.mkv")
 	makeSample(t, src, true)
 
 	lib := New(root, "/Videos", t.TempDir())
 	lib.Settle = 0
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go lib.Run(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		lib.Run(ctx)
+	}()
+	// The library is done with the folder before it is cleaned up.
+	defer func() {
+		cancel()
+		<-stopped
+	}()
 
-	want := "/Videos/Show/Season 1/Episode 1.mp4"
+	want := "/Videos/Films/Ponyo/Ponyo.mp4"
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) && statuses(lib)[want] != Ready {
 		time.Sleep(100 * time.Millisecond)
@@ -505,8 +513,8 @@ func TestReplacesTheOriginalAndKeepsItsTracks(t *testing.T) {
 		t.Fatalf("original still there: %v", err)
 	}
 	names, _ := os.ReadDir(filepath.Dir(src))
-	if len(names) != 1 || names[0].Name() != "Episode 1.mp4" {
-		t.Fatalf("folder has %v, want only Episode 1.mp4", names)
+	if len(names) != 1 || names[0].Name() != "Ponyo.mp4" {
+		t.Fatalf("folder has %v, want only Ponyo.mp4", names)
 	}
 
 	out, err := lib.Source(want)
@@ -1729,5 +1737,55 @@ func TestAVideoOnlyBeingFiledIsNotAConversion(t *testing.T) {
 		if want := item.Path != "/Videos/converted.mkv"; item.Filing != want {
 			t.Errorf("%s: filing = %v, want %v", item.Path, item.Filing, want)
 		}
+	}
+}
+
+func TestEverySeasonOfAShowGetsItsPoster(t *testing.T) {
+	shelf := t.TempDir()
+	for _, name := range []string{"Abbott Elementary - S01E01.mp4", "Abbott Elementary - S02E01.mp4", "Abbott Elementary - S03E01.mp4"} {
+		if err := os.MkdirAll(filepath.Join(shelf, "Abbott Elementary"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(shelf, "Abbott Elementary", name), []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("poster"))
+	}))
+	defer srv.Close()
+	asked := 0
+	lib := New(t.TempDir(), "/Videos", t.TempDir())
+	lib.Shelf = shelf
+	lib.Seasons = func(context.Context, string, int) (map[int]string, bool) {
+		asked++
+		return map[int]string{1: srv.URL + "/1.jpg", 2: srv.URL + "/2.jpg", 3: srv.URL + "/3.jpg", 4: srv.URL + "/4.jpg"}, true
+	}
+	ctx := context.Background()
+	lib.scan(ctx)
+	has := func(season int) bool {
+		_, err := os.Stat(lib.seasonCoverPath("Abbott Elementary", season))
+		return err == nil
+	}
+
+	// Looking up the first episode brings the posters of every season there is.
+	lib.ensureSeasonArt(ctx, "Abbott Elementary", 0, []int{1})
+	if asked != 1 || !has(1) || !has(2) || !has(3) || has(4) {
+		t.Fatalf("asked %d times; seasons 1-4: %v %v %v %v", asked, has(1), has(2), has(3), has(4))
+	}
+	// Nothing is missing, so nothing is asked.
+	lib.saveOneSeasonArt(ctx)
+	if asked != 1 {
+		t.Fatalf("asked again with every poster there: %d", asked)
+	}
+
+	// A season that turns up later is asked for now, not hours later.
+	if err := os.WriteFile(filepath.Join(shelf, "Abbott Elementary", "Abbott Elementary - S04E01.mp4"), []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib.scan(ctx)
+	lib.saveOneSeasonArt(ctx)
+	if asked != 2 || !has(4) {
+		t.Fatalf("a new season: asked %d times, poster %v", asked, has(4))
 	}
 }

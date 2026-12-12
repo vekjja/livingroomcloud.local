@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 // Edit is what somebody put right about a song: its name, who it is by, or
@@ -107,7 +106,7 @@ func (l *Library) Rename(paths []string, to Edit) error {
 	l.list = l.shown(l.songs)
 	// The store may know a cover under the new name. It is asked after the
 	// next look at the folder, which is due now.
-	l.looked = time.Now().Add(-lookEvery)
+	l.soon = true
 	return nil
 }
 
@@ -172,7 +171,8 @@ func (l *Library) Delete(paths []string) (int, error) {
 		}
 		return 0, Problem("That is not in the library any more")
 	}
-	roots := l.roots()
+	// The owner's own folders are left as they are.
+	roots := l.tidied()
 	for dir := range folders {
 		for _, root := range roots {
 			// Up to the music folder, and never that one itself.

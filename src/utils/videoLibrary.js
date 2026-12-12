@@ -233,9 +233,16 @@ export function readTracks(body) {
 
 export const videoSubtitleUrl = (path, index) => mediaUrl("/api/videos/subtitles", { path, index });
 
+/**
+ * SPECIALS is the season a show's specials and shorts are in. The device puts
+ * them there, after the other seasons, so they are listed with their show.
+ */
+export const SPECIALS = 1000;
+
 export function episodeCode(file) {
   const season = Number(file?.season) || 0;
   const episode = Number(file?.episode) || 0;
+  if (season === SPECIALS) return "Special";
   if (season <= 0 || episode <= 0) return "";
   const code = `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
   const end = Number(file?.episodeTo) || 0;

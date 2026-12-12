@@ -24,6 +24,35 @@ folder beside them holds what was [moved there](#moving-to-a-drive).
 - Choosing the files of a download says which drive they go to, and how much
   room is left there.
 
+## Your own folders
+
+A drive that already holds movies, shows or music, sorted your own way, can
+join the libraries as it is. **Settings › Storage** has **Your own folders**:
+**Add a folder** picks a folder on a drive, or a whole drive, and asks whether
+it holds videos, music, or both. Its videos and songs are listed right where
+they are, and the list says how many there are.
+
+- Nothing is moved, and no folder is made or deleted there. Posters are kept
+  on the device. Renaming a video in the library renames its file, deleting
+  one deletes it with its poster and subtitles, and converting one puts the
+  MP4 beside it.
+- Videos in your folders stay there, so they are not offered for moving to a
+  drive.
+- With the drive unplugged its videos and songs leave the libraries, and are
+  back when it is plugged in again. What was watched, liked and put on
+  playlists stays.
+- The folders are looked through when one is added or comes back, soon after
+  something changes in **Files**, and otherwise once an hour. A big music
+  folder is looked through less often than a small one.
+- Extras such as `Featurettes`, `Behind The Scenes` and `Movie-trailer.mkv`,
+  samples, and a system's folders such as `$RECYCLE.BIN` are left out.
+- Taking a folder out of the list takes its videos and songs out of the
+  libraries. The files stay where they are.
+
+A folder cannot be one the device already lists, such as its own **Videos**,
+or a drive's `Living Room Cloud` folder. A whole drive can be picked, and its
+`Living Room Cloud` folder is then listed as it always is.
+
 ## Moving to a drive
 
 An admin can move what is on the SD card to a drive that is plugged in:

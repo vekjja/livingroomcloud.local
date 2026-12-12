@@ -328,7 +328,7 @@ export function DownloadOptions({ url, name, onClose }) {
 
       <Typography sx={{ fontSize: "0.75rem", color: MUTED, mb: 1.5, minHeight: 18, flex: "0 0 auto" }}>
         {place === OTHER
-          ? "Saved as it is. Only Videos and Music are added to the libraries."
+          ? "Saved as it is. Only Videos, Music and your own folders are added to the libraries."
           : roomFor(places.find((item) => item.id === place), storage)}
       </Typography>
       {picking ? (

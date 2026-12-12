@@ -36,6 +36,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -165,6 +166,9 @@ type Item struct {
 	Watched bool `json:"watched,omitempty"`
 	// OnDrive says the video is on a USB drive and not on the device.
 	OnDrive bool `json:"onDrive,omitempty"`
+	// Folder says the video is in one of the owner's own folders, where it
+	// stays.
+	Folder bool `json:"folder,omitempty"`
 	// Show is what is known about the show. It is on the first episode of
 	// each show only, to keep the list short.
 	Show *ShowInfo `json:"show,omitempty"`
@@ -270,6 +274,19 @@ type Library struct {
 	placesMu sync.Mutex
 	places   Places
 
+	// Art is where the posters of videos in the owner's own folders are
+	// kept, so that nothing is written there. Empty is a hidden folder on
+	// the shelf.
+	Art string
+	// folderLooked is when the own folders were last looked through, by
+	// the scan, which alone uses it. folderNow asks for a look at the next
+	// scan, and folderDue for one soon. folderSeen is the folders that
+	// have been looked through since they were listed, under mu.
+	folderLooked time.Time
+	folderNow    atomic.Bool
+	folderDue    atomic.Bool
+	folderSeen   map[string]bool
+
 	// scanning is held by a scan, and by whoever puts a file in another
 	// place than a scan would look for it.
 	scanning sync.Mutex
@@ -369,6 +386,7 @@ func (l *Library) Items() []Item {
 		// So a failed video there is one that could not be filed.
 		item.Filing = e.moveOnly || (l.OnDemand && e.Status == Failed)
 		item.OnDrive = places.onDrive(e.full)
+		item.Folder = l.inFolders(e.full)
 		items = append(items, item)
 		// One that was asked about later knows better.
 		if e.Season > 0 && e.show != (ShowInfo{}) && (about[e.Title] == nil || e.lookedUp.After(asked[e.Title])) {
@@ -526,8 +544,9 @@ func (l *Library) Source(virtual string) (string, error) {
 	return e.full, nil
 }
 
-// Delete removes a video file, its poster when nothing else in that folder
-// needs it, and the catalog row. The file is gone for good.
+// Delete removes a video file, what came with it such as its poster and
+// subtitles, and the catalog row. Its folder goes too when nothing else is
+// left in it (see removeLibraryFolder). The file is gone for good.
 func (l *Library) Delete(ctx context.Context, virtual string) error {
 	virtual = strings.TrimSpace(virtual)
 	l.mu.Lock()
@@ -551,6 +570,7 @@ func (l *Library) Delete(ctx context.Context, virtual string) error {
 	l.mu.Lock()
 	delete(l.entries, virtual)
 	l.mu.Unlock()
+	l.removeBelongings(full)
 	l.removeLibraryFolder(filepath.Dir(full))
 	if l.Catalog != nil {
 		if err := l.Catalog.Delete(ctx, virtual); err != nil {
@@ -583,7 +603,7 @@ func (l *Library) DeleteGroup(ctx context.Context, title string, season int) err
 			if item.original != "" {
 				_ = os.Remove(item.original)
 			}
-			_ = os.Remove(posterBeside(item.full))
+			l.removeBelongings(item.full)
 			l.removeLibraryFolder(filepath.Dir(item.full))
 		}
 	}
@@ -626,7 +646,7 @@ func (l *Library) RenameGroup(ctx context.Context, title, next string, year, sea
 			Title: next, Year: year, Season: e.Season, Episode: e.Episode,
 			EpisodeTo: e.EpisodeTo, EpisodeTitle: e.EpisodeTitle,
 		}
-		if _, err := l.saveIdentity(ctx, e.Path, rel, nil); err != nil && first == nil {
+		if _, err := l.saveIdentity(ctx, e.Path, rel, nil, false); err != nil && first == nil {
 			first = err
 		}
 	}
@@ -664,7 +684,7 @@ func (l *Library) RefreshGroup(ctx context.Context, title string, year, season i
 		if year > 0 && rel.Year == 0 {
 			rel.Year = year
 		}
-		if _, err := l.saveIdentity(ctx, e.Path, rel, &e.info); err != nil {
+		if _, err := l.saveIdentity(ctx, e.Path, rel, &e.info, false); err != nil {
 			if first == nil {
 				first = err
 			}
@@ -791,7 +811,12 @@ func (l *Library) clearArtTried(title string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.tried, "show:"+strings.ToLower(title))
-	delete(l.tried, "seasons:"+strings.ToLower(title))
+	seasons := "seasons:" + strings.ToLower(title) + ":"
+	for key := range l.tried {
+		if strings.HasPrefix(key, seasons) {
+			delete(l.tried, key)
+		}
+	}
 }
 
 // Rename changes the title shown in the library and the file name on disk.
@@ -801,7 +826,7 @@ func (l *Library) Rename(ctx context.Context, virtual, title string, year int) (
 	if err != nil {
 		return "", err
 	}
-	return l.saveIdentity(ctx, virtual, rel, nil)
+	return l.saveIdentity(ctx, virtual, rel, nil, false)
 }
 
 // Refresh looks the title up again and stores the poster, plot, and the
@@ -834,7 +859,7 @@ func (l *Library) Refresh(ctx context.Context, virtual, title string, year int) 
 	if info.EpisodeTitle != "" && rel.Season > 0 {
 		rel.EpisodeTitle = info.EpisodeTitle
 	}
-	return l.saveIdentity(ctx, virtual, rel, &info)
+	return l.saveIdentity(ctx, virtual, rel, &info, false)
 }
 
 func (l *Library) identity(virtual, title string, year int) (release, error) {
@@ -886,8 +911,9 @@ func displayTitle(title string) string {
 }
 
 // saveIdentity moves the video to the file name for rel and stores the catalog
-// row. info nil keeps the plot and poster the video already has.
-func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release, info *MovieInfo) (string, error) {
+// row. info nil keeps the plot and poster the video already has. keepName
+// leaves the file as it is named, and only the catalog row changes.
+func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release, info *MovieInfo, keepName bool) (string, error) {
 	l.mu.Lock()
 	e, ok := l.entries[virtual]
 	if !ok || e.full == "" || e.Status != Ready {
@@ -903,8 +929,11 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 	if ext == "" {
 		ext = ".mp4"
 	}
-	dest := filepath.Join(filepath.Dir(full), libraryName(rel)+ext)
-	if err := relocateVideo(full, dest); err != nil {
+	dest := filepath.Join(filepath.Dir(full), l.nameFor(full, rel)+ext)
+	if keepName {
+		dest = full
+	}
+	if err := l.relocateVideo(full, dest); err != nil {
 		return "", err
 	}
 	// The file the video arrived as keeps the same name as the MP4.
@@ -919,11 +948,11 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 	next := l.virtualOf(dest)
 	if info != nil {
 		rec.take(*info)
-		if info.EpisodeTitle != "" && rel.Season > 0 {
+		if info.EpisodeTitle != "" && rel.Season > 0 && rel.Season != Specials {
 			rec.EpisodeTitle = info.EpisodeTitle
 		}
 		if rel.Season == 0 && info.Poster != "" {
-			art := posterBeside(dest)
+			art := l.posterFor(dest)
 			if err := downloadPoster(ctx, info.Poster, art); err != nil {
 				slog.Warn("🎨 could not download the poster", "title", rel.Title, "err", err)
 			} else {
@@ -932,11 +961,11 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 		}
 		if rel.Season > 0 {
 			l.storeSeriesArt(ctx, dest, rel, info, false)
-			if art := posterBeside(dest); fileExists(art) {
+			if art := l.posterFor(dest); fileExists(art) {
 				rec.Poster = l.virtualOf(art)
 			}
 		}
-	} else if moved := posterBeside(dest); dest != full {
+	} else if moved := l.posterFor(dest); dest != full {
 		if st, err := os.Stat(moved); err == nil && !st.IsDir() {
 			rec.Poster = l.virtualOf(moved)
 		}
@@ -944,6 +973,11 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 	rec.Path = next
 	rec.Title = rel.Title
 	rec.Year = rel.Year
+	// A poster that is gone, as one kept for what the video was taken for
+	// before, gives way to the one there is now.
+	if _, err := l.Poster(rec.Poster); err != nil {
+		rec.Poster = l.posterVirtual(dest)
+	}
 
 	l.mu.Lock()
 	current, still := l.entries[virtual]
@@ -984,7 +1018,7 @@ func (l *Library) moved(from, to string) {
 	}
 }
 
-func relocateVideo(src, dst string) error {
+func (l *Library) relocateVideo(src, dst string) error {
 	if src == dst {
 		return nil
 	}
@@ -994,16 +1028,24 @@ func relocateVideo(src, dst string) error {
 	if err := moveFile(src, dst); err != nil {
 		return err
 	}
-	oldPoster := posterBeside(src)
+	oldPoster := l.posterFor(src)
 	if st, err := os.Stat(oldPoster); err == nil && !st.IsDir() {
-		if err := moveFile(oldPoster, posterBeside(dst)); err != nil {
+		if err := moveFile(oldPoster, l.posterFor(dst)); err != nil {
 			slog.Warn("🎨 could not move the poster", "path", oldPoster, "err", err)
 		}
 	}
 	return nil
 }
 
+// removeLibraryFolder deletes the folder a video was deleted from, and the
+// folders above it, for as long as nothing is left in them but leftovers. A
+// folder that holds anything else, or that a download is still filling,
+// stays, and so does every folder above it. The shelf itself always stays,
+// and so does every folder in the owner's own folders.
 func (l *Library) removeLibraryFolder(dir string) {
+	if l.inFolders(dir) {
+		return
+	}
 	root := filepath.Clean(l.shelfOf(dir))
 	if root == "." {
 		root = filepath.Clean(l.Shelf)
@@ -1016,7 +1058,7 @@ func (l *Library) removeLibraryFolder(dir string) {
 		if dir == root || !strings.HasPrefix(dir, root+string(os.PathSeparator)) {
 			return
 		}
-		if directoryHasVideo(dir) {
+		if !onlyLeftovers(dir) || l.downloadingInto(dir) {
 			return
 		}
 		if err := os.RemoveAll(dir); err != nil {
@@ -1503,8 +1545,10 @@ func (l *Library) Run(ctx context.Context) {
 		}
 		// What was just filed or converted changes which videos are waiting.
 		l.saveNotes()
+		behind := true
 		for range lookupsInARow {
 			if !l.catalogOne(ctx) {
+				behind = false
 				break
 			}
 		}
@@ -1514,16 +1558,23 @@ func (l *Library) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(l.rescanWait()):
+		case <-time.After(l.rescanWait(behind)):
 		case <-l.wake:
 		}
 	}
 }
 
-func (l *Library) rescanWait() time.Duration {
+// rescanWait is how long the library waits for the next pass: 30 seconds,
+// 10 while a file is copying, and catchUpWait while more videos are waiting
+// to be looked up than one pass looks up, as when a drive full of them was
+// added.
+func (l *Library) rescanWait(behind bool) time.Duration {
 	wait := l.Rescan
 	if wait <= 0 {
 		wait = 30 * time.Second
+	}
+	if behind && wait > catchUpWait {
+		wait = catchUpWait
 	}
 	if l.copying() && wait > 10*time.Second {
 		wait = 10 * time.Second
@@ -1789,8 +1840,9 @@ func (l *Library) scan(ctx context.Context) {
 	counts := map[string]int{}
 	for virtual, e := range l.entries {
 		// seen only walked the download folder. A video already moved into the
-		// library still has to stay listed.
-		if !seen[virtual] && !l.libraryFile(e.full) {
+		// library still has to stay listed, and so does one in the owner's
+		// own folders, which lookInFolders keeps.
+		if !seen[virtual] && !l.libraryFile(e.full) && !l.inFolders(e.full) {
 			slog.Info("🎬 video removed", "path", virtual)
 			delete(l.entries, virtual)
 			continue
@@ -1809,6 +1861,7 @@ func (l *Library) scan(ctx context.Context) {
 	}
 	l.scanned = true
 	l.scanShelf()
+	l.lookInFolders(ctx, held, holdErr)
 	l.saveNotes()
 	l.applyCatalog(ctx)
 	// An unmounted or empty library would otherwise throw away old conversions.
@@ -1838,14 +1891,24 @@ func (l *Library) applyCatalog(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		// A row saved before 01xNN was recognized has season 0 and the whole
-		// file name as its title. The file name is the better parse.
-		parsedEpisode := false
-		if rec.Season == 0 && e.full != "" {
-			parsed := releaseOf(e.full)
-			parsedEpisode = parsed.Season > 0 && parsed.Episode > 0
+		// A row saved for a film, or for an episode without a number, of a
+		// file that is read as an episode or a special now says nothing of
+		// it. repairParsedRelease puts it right.
+		if e.full != "" && staleRow(rec) {
+			if parsed := releaseOf(e.full); parsed.Season > 0 && (parsed.Episode > 0 || parsed.Season == Specials) {
+				continue
+			}
 		}
-		if rec.Title != "" && !parsedEpisode {
+		// A special goes by the name its file gives it, and has no plot or
+		// rating of its own: The Movie Database counts specials otherwise.
+		special := rec.Season == Specials || e.Season == Specials
+		if special {
+			if e.EpisodeTitle == "" {
+				e.EpisodeTitle = rec.EpisodeTitle
+			}
+			rec.EpisodeTitle, rec.IMDbID, rec.Rating, rec.Plot, rec.Runtime = "", "", "", "", ""
+		}
+		if rec.Title != "" {
 			e.Title = rec.Title
 		}
 		if rec.Year > 0 {
@@ -1854,7 +1917,7 @@ func (l *Library) applyCatalog(ctx context.Context) {
 		if rec.Season > 0 {
 			e.Season, e.Episode, e.EpisodeTo = rec.Season, rec.Episode, rec.EpisodeTo
 		}
-		if rec.EpisodeTitle != "" && !parsedEpisode {
+		if rec.EpisodeTitle != "" {
 			e.EpisodeTitle = rec.EpisodeTitle
 		}
 		if rec.IMDbID != "" {
@@ -1878,6 +1941,18 @@ func (l *Library) applyCatalog(ctx context.Context) {
 		}
 	}
 }
+
+// staleRow reports a row saved for a film, or for an episode of a season
+// without a number, as "S03E00" was before it was read as a special. When
+// the file is read as an episode or a special now, the row is put right.
+func staleRow(rec Record) bool {
+	return rec.Season == 0 || rec.Episode == 0 && rec.Season != Specials
+}
+
+// catchUpWait is the wait between passes while videos are waiting to be
+// looked up. The Movie Database asks for no more than about 50 questions a
+// second, and a pass asks a few dozen at most.
+const catchUpWait = 5 * time.Second
 
 // catalogOne looks up one ready video that is not in Postgres yet and saves
 // the result. One video at a time keeps a slow lookup from holding up
@@ -1928,6 +2003,9 @@ func (l *Library) catalogOne(ctx context.Context) bool {
 
 // repairParsedRelease renames one ready video whose file is an episode but
 // whose catalog row was saved as a movie. One file per pass, same as catalogOne.
+// One in the owner's own folders keeps its name, as it was read as the
+// episode it is by that name. Only the row changes, and the poster of the
+// film it was taken for goes.
 func (l *Library) repairParsedRelease(ctx context.Context, rows map[string]Record) bool {
 	l.mu.Lock()
 	var pick *entry
@@ -1936,11 +2014,11 @@ func (l *Library) repairParsedRelease(ctx context.Context, rows map[string]Recor
 			continue
 		}
 		row, ok := rows[e.Path]
-		if !ok || row.Season > 0 {
+		if !ok || !staleRow(row) {
 			continue
 		}
 		rel := releaseOf(e.full)
-		if rel.Season == 0 || rel.Episode == 0 {
+		if rel.Season == 0 || rel.Episode == 0 && rel.Season != Specials {
 			continue
 		}
 		pick = e
@@ -1951,12 +2029,21 @@ func (l *Library) repairParsedRelease(ctx context.Context, rows map[string]Recor
 		return false
 	}
 	l.markTried("name:" + pick.Path)
+	// What was found for the film it was taken for is no part of it.
+	l.mu.Lock()
+	pick.IMDbID, pick.Rating, pick.Plot, pick.Genre, pick.Runtime = "", "", "", "", ""
+	pick.info, pick.show = MovieInfo{}, ShowInfo{}
+	l.mu.Unlock()
 	rel := l.identify(ctx, pick)
 	var info *MovieInfo
 	if pick.info.Title != "" || pick.info.IMDbID != "" {
 		info = &pick.info
 	}
-	if _, err := l.saveIdentity(ctx, pick.Path, rel, info); err != nil {
+	inFolder := l.inFolders(pick.full)
+	if inFolder {
+		_ = os.Remove(l.posterFor(pick.full))
+	}
+	if _, err := l.saveIdentity(ctx, pick.Path, rel, info, inFolder); err != nil {
 		slog.Warn("🎬 could not correct the episode name", "path", pick.Path, "err", err)
 	}
 	return true
@@ -1991,7 +2078,7 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) boo
 			break
 		}
 		if e.Season == 0 {
-			films = append(films, film{e, row, posterBeside(e.full)})
+			films = append(films, film{e, row, l.posterFor(e.full)})
 		}
 	}
 	l.mu.Unlock()
@@ -2049,7 +2136,7 @@ func (l *Library) fillOneRating(ctx context.Context, rows map[string]Record) boo
 	}
 	rec.take(info)
 	poster := ""
-	if art := posterBeside(pick.full); pick.Season == 0 && info.Poster != "" && (!fileExists(art) || wideImage(art)) {
+	if art := l.posterFor(pick.full); pick.Season == 0 && info.Poster != "" && (!fileExists(art) || wideImage(art)) {
 		if err := downloadPoster(ctx, info.Poster, art); err != nil {
 			slog.Warn("🎨 could not download the poster", "title", title, "err", err)
 		} else {
@@ -2102,7 +2189,7 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 	}
 	sums := map[string]string{}
 	for _, video := range videos {
-		sum := hashFile(posterBeside(video.full))
+		sum := hashFile(l.posterFor(video.full))
 		sums[video.path] = sum
 		if sum != "" {
 			shared[sum]++
@@ -2113,7 +2200,7 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 			continue
 		}
 		sum := sums[video.path]
-		dest := posterBeside(video.full)
+		dest := l.posterFor(video.full)
 		cover := ""
 		if video.season > 0 {
 			cover = l.showCoverPath(video.title)
@@ -2220,7 +2307,7 @@ func (l *Library) scanOneShelf(shelf string, notes map[string]note, originals sh
 			return nil
 		}
 		virtual := l.virtualOf(path)
-		rel := parseRelease(d.Name())
+		rel := releaseOf(path)
 		l.mu.Lock()
 		if _, ok := l.entries[virtual]; !ok {
 			e := &entry{
@@ -2593,12 +2680,51 @@ func (l *Library) destinationAs(full string, rel release, ext string) string {
 	return filepath.Join(base, relDir, libraryName(rel)+ext)
 }
 
+// releaseOf is what a video is, from its file name and, where that does not
+// say, from its folders. The show is what the folder says when the file only
+// says which episode it is, as "Seinfeld/Season 1/S01E02.mkv" does, or
+// "Seinfeld/Season 1/02 - The Stakeout.mkv". A video that would be a film
+// but lies among a show's episodes is one of the show's specials.
 func releaseOf(full string) release {
-	rel := parseRelease(filepath.Base(full))
+	rel := readRelease(full)
+	if rel.Season == 0 {
+		if special, ok := seasonSpecial(full); ok {
+			return special
+		}
+		if special, ok := amongEpisodes(full); ok {
+			return special
+		}
+	}
+	return rel
+}
+
+// readRelease is releaseOf from the video's own name and folders, without
+// looking at the videos beside it.
+func readRelease(full string) release {
+	name, dir := filepath.Base(full), filepath.Dir(full)
+	rel := parseRelease(name)
+	if rel.Season == 0 {
+		// Before a season's folder, as "Season 6 Shorts" is a folder of shorts.
+		if special, ok := specialOf(full); ok {
+			return special
+		}
+		if show, season, ok := seasonFolder(dir); ok && season > 0 && show.Title != "" {
+			if episode, title, ok := episodeOnly(name); ok {
+				show.Season, show.Episode, show.EpisodeTitle = season, episode, title
+				return show
+			}
+		}
+		if episode, ok := numberedEpisode(full); ok {
+			return episode
+		}
+	}
 	if rel.Title != "" {
 		return rel
 	}
-	parent := parseRelease(filepath.Base(filepath.Dir(full)))
+	parent, _, inSeason := seasonFolder(dir)
+	if !inSeason {
+		parent = parseRelease(filepath.Base(dir))
+	}
 	parent.Season, parent.Episode, parent.EpisodeTo = rel.Season, rel.Episode, rel.EpisodeTo
 	if parent.EpisodeTitle == "" {
 		parent.EpisodeTitle = rel.EpisodeTitle
@@ -2620,8 +2746,10 @@ func (l *Library) identify(ctx context.Context, e *entry) release {
 	if rel.Title == "" {
 		rel.Title = e.Title
 	}
+	// A special is looked up as its show: The Movie Database numbers specials
+	// its own way, so its special of the same number is often another one.
 	season, episode := rel.Season, 0
-	if rel.Season > 0 && rel.Episode > 0 && (rel.EpisodeTo == 0 || rel.EpisodeTo == rel.Episode) {
+	if rel.Season > 0 && rel.Season != Specials && rel.Episode > 0 && (rel.EpisodeTo == 0 || rel.EpisodeTo == rel.Episode) {
 		episode = rel.Episode
 	}
 	if l.Find != nil && rel.Title != "" {
@@ -2633,7 +2761,9 @@ func (l *Library) identify(ctx context.Context, e *entry) release {
 			if info.Year > 0 {
 				rel.Year = info.Year
 			}
-			if info.EpisodeTitle != "" && season > 0 {
+			// A special keeps the name its file gives it, as The Movie
+			// Database may count specials otherwise.
+			if info.EpisodeTitle != "" && season > 0 && (season != Specials || rel.EpisodeTitle == "") {
 				rel.EpisodeTitle = info.EpisodeTitle
 			}
 			e.IMDbID, e.Rating, e.Plot, e.Genre, e.Runtime = info.IMDbID, info.Rating, info.Plot, info.Genre, info.Runtime
@@ -2672,7 +2802,7 @@ func (l *Library) remember(ctx context.Context, e *entry) {
 			}
 		}
 	}
-	poster := posterBeside(file)
+	poster := l.posterFor(file)
 	avoid := ""
 	if e.Season > 0 {
 		avoid = l.showCoverPath(e.Title)
@@ -2705,10 +2835,10 @@ func (l *Library) remember(ctx context.Context, e *entry) {
 	}
 }
 
-// removeDownload deletes the source file, then any download folder that no
-// longer contains a video. The library root is never removed, and neither is
-// a folder a download is still filling: one episode of a season can be in
-// the library while the next has not started.
+// removeDownload deletes the source file, then any download folder that is
+// left with nothing but leftovers. The library root is never removed, and
+// neither is a folder a download is still filling: one episode of a season
+// can be in the library while the next has not started.
 func (l *Library) removeDownload(original string) {
 	if _, err := os.Stat(original); err == nil {
 		if err := os.Remove(original); err != nil {
@@ -2727,7 +2857,7 @@ func (l *Library) removeDownload(original string) {
 		if dir == root || !strings.HasPrefix(dir, root+string(os.PathSeparator)) {
 			return
 		}
-		if directoryHasVideo(dir) || l.downloadingInto(dir) {
+		if !onlyLeftovers(dir) || l.downloadingInto(dir) {
 			return
 		}
 		if err := os.RemoveAll(dir); err != nil {
@@ -2744,21 +2874,6 @@ func (l *Library) removeDownload(original string) {
 // it that only holds what the Mac noted about it.
 func isVideo(name string) bool {
 	return extensions[strings.ToLower(filepath.Ext(name))] && !strings.HasPrefix(name, ".")
-}
-
-func directoryHasVideo(dir string) bool {
-	found := false
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		if isVideo(d.Name()) && !isSample(d.Name()) {
-			found = true
-			return fs.SkipAll
-		}
-		return nil
-	})
-	return found
 }
 
 func samePath(a, b string) bool {
@@ -2784,6 +2899,13 @@ func (l *Library) Poster(virtual string) (string, error) {
 // asks for it with.
 func (l *Library) posterFile(virtual string) (string, fs.FileInfo, error) {
 	if l.Shelf == "" || !strings.HasSuffix(strings.ToLower(virtual), ".jpg") {
+		return "", nil, fs.ErrNotExist
+	}
+	// One for a video in the owner's folders goes by its real path.
+	if real := filepath.Clean(filepath.FromSlash(virtual)); l.inFolders(real) || inside(l.artDir(), real) {
+		if info, err := os.Stat(real); err == nil && !info.IsDir() {
+			return real, info, nil
+		}
 		return "", nil, fs.ErrNotExist
 	}
 	rel := strings.TrimPrefix(virtual, strings.TrimRight(l.Virtual, "/")+"/")
@@ -2814,20 +2936,27 @@ func (l *Library) coverArt(path string, empty bool) art {
 	return art{virtual: l.virtualOf(path), stamp: info.ModTime().UnixMilli()}
 }
 
+// posterVirtual is the picture shown for a video: the one beside it under its
+// name, or for a video in one of the owner's folders the one kept for it on
+// the device, or the folder's poster when the video has the folder to itself.
 func (l *Library) posterVirtual(video string) string {
 	beside := posterBeside(video)
 	if st, err := os.Stat(beside); err == nil && !st.IsDir() {
 		return l.virtualOf(beside)
 	}
+	if kept := l.posterFor(video); kept != beside && fileExists(kept) {
+		return l.virtualOf(kept)
+	}
 	if l.sharesFolder(video) {
 		return ""
 	}
-	poster := filepath.Join(filepath.Dir(video), "poster.jpg")
-	st, err := os.Stat(poster)
-	if err != nil || st.IsDir() {
-		return ""
+	for _, name := range []string{"poster.jpg", "folder.jpg", "cover.jpg"} {
+		poster := filepath.Join(filepath.Dir(video), name)
+		if st, err := os.Stat(poster); err == nil && !st.IsDir() {
+			return l.virtualOf(poster)
+		}
 	}
-	return l.virtualOf(poster)
+	return ""
 }
 
 func posterBeside(video string) string {
@@ -2851,6 +2980,9 @@ func (l *Library) seasonCoverPath(title string, season int) string {
 		return ""
 	}
 	ext := filepath.Ext(show)
+	if season == Specials {
+		return strings.TrimSuffix(show, ext) + " Specials" + ext
+	}
 	return strings.TrimSuffix(show, ext) + fmt.Sprintf(" S%02d%s", season, ext)
 }
 
@@ -2931,7 +3063,7 @@ func (l *Library) saveOneEpisodePoster(ctx context.Context) {
 			continue
 		}
 		if !l.wasTried("eposter:" + e.Path) {
-			episodes = append(episodes, episode{e, posterBeside(e.full)})
+			episodes = append(episodes, episode{e, l.posterFor(e.full)})
 		}
 	}
 	l.mu.Unlock()
@@ -2953,7 +3085,7 @@ func (l *Library) saveOneEpisodePoster(ctx context.Context) {
 		l.markTried(key)
 		return
 	}
-	art := posterBeside(pick.full)
+	art := l.posterFor(pick.full)
 	if err := downloadPoster(ctx, info.Poster, art); err != nil {
 		slog.Warn("🎨 could not download the poster", "title", pick.Title, "err", err)
 		return
@@ -2990,7 +3122,7 @@ func (l *Library) storeSeriesArt(ctx context.Context, video string, rel release,
 	if info.Poster == "" {
 		return
 	}
-	art := posterBeside(video)
+	art := l.posterFor(video)
 	if !force && !l.coverMissing(art) {
 		return
 	}
@@ -3040,19 +3172,7 @@ func (l *Library) saveOneSeasonArt(ctx context.Context) {
 		}
 	}
 	for name, list := range seasons {
-		if l.wasTried("seasons:" + strings.ToLower(name)) {
-			continue
-		}
-		missing := false
-		for _, season := range list {
-			path := l.seasonCoverPath(name, season)
-			info, err := os.Stat(path)
-			if err != nil || info.Size() == 0 {
-				missing = true
-				break
-			}
-		}
-		if missing {
+		if need := l.seasonsWithoutArt(name, list); len(need) > 0 && !l.wasTried(seasonsKey(name, need)) {
 			title = name
 			break
 		}
@@ -3064,29 +3184,27 @@ func (l *Library) saveOneSeasonArt(ctx context.Context) {
 	l.ensureSeasonArt(ctx, title, years[title], seasons[title])
 }
 
+// ensureSeasonArt saves the posters of a show's seasons that have none: those
+// given, and every other season of it the library has, as they all come with
+// one question. A show is asked about again for the same seasons after
+// tryAgainAfter, and at once when another season of it turns up.
 func (l *Library) ensureSeasonArt(ctx context.Context, title string, year int, seasons []int) {
 	title = strings.TrimSpace(title)
 	if title == "" || l.Shelf == "" || l.Seasons == nil {
 		return
 	}
-	var need []int
-	seen := map[int]bool{}
-	for _, season := range seasons {
-		if season <= 0 || seen[season] {
-			continue
+	l.mu.Lock()
+	for _, e := range l.entries {
+		if e.Status == Ready && e.Season > 0 && e.Title == title {
+			seasons = append(seasons, e.Season)
 		}
-		seen[season] = true
-		path := l.seasonCoverPath(title, season)
-		info, err := os.Stat(path)
-		if err == nil && info.Size() > 0 {
-			continue
-		}
-		need = append(need, season)
 	}
+	l.mu.Unlock()
+	need := l.seasonsWithoutArt(title, seasons)
 	if len(need) == 0 {
 		return
 	}
-	key := "seasons:" + strings.ToLower(title)
+	key := seasonsKey(title, need)
 	l.mu.Lock()
 	tried := l.wasTried(key)
 	l.mu.Unlock()
@@ -3110,6 +3228,33 @@ func (l *Library) ensureSeasonArt(ctx context.Context, title string, year int, s
 		}
 		slog.Info("🎨 season poster saved", "title", title, "season", season)
 	}
+}
+
+// seasonsWithoutArt is those of the seasons given that have no poster yet,
+// each once, in order.
+func (l *Library) seasonsWithoutArt(title string, seasons []int) []int {
+	var need []int
+	for _, season := range seasons {
+		if season <= 0 || slices.Contains(need, season) {
+			continue
+		}
+		if info, err := os.Stat(l.seasonCoverPath(title, season)); err == nil && info.Size() > 0 {
+			continue
+		}
+		need = append(need, season)
+	}
+	slices.Sort(need)
+	return need
+}
+
+// seasonsKey is how a question about a show's season posters is remembered:
+// by the show and the seasons that had none.
+func seasonsKey(title string, need []int) string {
+	numbers := make([]string, len(need))
+	for i, season := range need {
+		numbers[i] = strconv.Itoa(season)
+	}
+	return "seasons:" + strings.ToLower(title) + ":" + strings.Join(numbers, ",")
 }
 
 func (l *Library) showPosterVirtual(title string) string {
@@ -3183,6 +3328,9 @@ func captureFrame(ctx context.Context, video, dest, avoid string) error {
 		// The temp name has to end in .jpg. ffmpeg will not write a picture to
 		// a .part file, and that failure was leaving episode art as a copy of
 		// the show poster.
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return err
+		}
 		tmp := strings.TrimSuffix(dest, filepath.Ext(dest)) + ".part.jpg"
 		cmd := exec.CommandContext(ctx, "ffmpeg", "-y", "-ss", at, "-i", video, "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "3", "-update", "1", tmp)
 		if err := cmd.Run(); err != nil {
@@ -3239,7 +3387,7 @@ func (l *Library) sharesFolder(video string) bool {
 		if entry.IsDir() {
 			continue
 		}
-		if isVideo(entry.Name()) {
+		if isVideo(entry.Name()) && !extra(entry.Name()) {
 			count++
 			if count > 1 {
 				return true
@@ -3262,6 +3410,10 @@ type Places struct {
 	Shelves []string
 	// Target is the shelf a new video is saved to. Empty means Shelf.
 	Target string
+	// Folders are the owner's own folders. Their videos are listed where
+	// they are, and nothing is moved, tidied or written there unless
+	// somebody asks for it (see folders.go).
+	Folders []string
 }
 
 // refreshPlaces asks Drives again. A target that is not one of the shelves
@@ -3302,12 +3454,18 @@ func (l *Library) refreshPlaces() {
 	if target != "" && l.Shelf != "" && !samePath(target, l.Shelf) {
 		next.Target = target
 	}
+	next.Folders = outermost(tidy(p.Folders))
 	l.placesMu.Lock()
 	changed := fmt.Sprint(next) != fmt.Sprint(l.places)
+	foldersChanged := fmt.Sprint(next.Folders) != fmt.Sprint(l.places.Folders)
 	l.places = next
 	l.placesMu.Unlock()
 	if changed {
-		slog.Info("💽 video folders on drives", "downloads", next.Roots, "shelves", next.Shelves, "new videos to", next.Target)
+		slog.Info("💽 video folders on drives", "downloads", next.Roots, "shelves", next.Shelves, "new videos to", next.Target, "your folders", next.Folders)
+	}
+	if foldersChanged {
+		// One was added or came back: it is looked through now.
+		l.folderNow.Store(true)
 	}
 }
 
@@ -3382,8 +3540,12 @@ func (l *Library) target() string {
 	return l.Shelf
 }
 
-// Wake asks for a scan now, after the folders the library uses changed.
+// Wake asks for a scan now, after the folders the library uses changed. The
+// owner's own folders are looked through again too, though not more often
+// than folderLookAgain.
 func (l *Library) Wake() {
+	forgetBeside()
+	l.folderDue.Store(true)
 	l.poke()
 }
 
@@ -3544,7 +3706,7 @@ func (l *Library) waitEncode(ctx context.Context, e *entry, resume bool) error {
 	}
 	// The encode blocks this loop, including while it is paused. Keep looking
 	// for finished downloads so they join the queue without a restart.
-	timer := time.NewTimer(l.rescanWait())
+	timer := time.NewTimer(l.rescanWait(false))
 	defer timer.Stop()
 	for {
 		select {
@@ -3580,7 +3742,7 @@ func (l *Library) waitEncode(ctx context.Context, e *entry, resume bool) error {
 		case <-timer.C:
 			l.scan(ctx)
 			l.serviceReady(ctx)
-			timer.Reset(l.rescanWait())
+			timer.Reset(l.rescanWait(false))
 		}
 	}
 }
@@ -3648,6 +3810,11 @@ func (l *Library) prune(keep map[string]bool) {
 }
 
 func (l *Library) virtualOf(full string) string {
+	// A video in one of the owner's folders, and the poster kept for it,
+	// go by their real paths. See folders.go.
+	if l.inFolders(full) || inside(l.artDir(), full) {
+		return filepath.ToSlash(full)
+	}
 	base := l.rootOf(full)
 	if shelf := l.shelfOf(full); shelf != "" {
 		base = shelf

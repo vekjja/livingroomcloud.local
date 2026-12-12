@@ -294,6 +294,11 @@ func videoItem(virtual string, item videos.Item, found bool) sharedItem {
 		about.Title = stem(virtual)
 	}
 	switch {
+	case item.Season == videos.Specials:
+		about.Subtitle = "Special"
+		if item.EpisodeTitle != "" {
+			about.Subtitle += " · " + item.EpisodeTitle
+		}
 	case item.Season > 0 && item.Episode > 0:
 		about.Subtitle = fmt.Sprintf("S%d E%d", item.Season, item.Episode)
 		if item.EpisodeTitle != "" {

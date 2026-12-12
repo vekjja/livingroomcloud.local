@@ -231,6 +231,7 @@ func New(layout Layout) (*Server, error) {
 		s.Videos.Moved = s.Shares.Moved
 	}
 	s.Music.Drives = s.driveMusicDirs
+	s.Music.Folders = func() []string { return s.folderDirs(true) }
 	s.TV = s.newTV(layout)
 	if s.Torrents != nil && s.Videos != nil {
 		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
@@ -307,6 +308,9 @@ func videoShelf(data string) string {
 func newVideoLibrary(root, virtual, data, dsn string, titles *tmdb.Client) *videos.Library {
 	lib := videos.New(root, virtual, filepath.Join(data, "converted"))
 	lib.Shelf = videoShelf(data)
+	// The posters of videos in your own folders are kept here, so that
+	// nothing is written there.
+	lib.Art = filepath.Join(data, "folder-art")
 	// A video stays in the folder it was downloaded into. The shelf holds
 	// the pictures, and the videos an earlier version moved there.
 	lib.InPlace = true
@@ -567,6 +571,15 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	_, foldersChanged := patch["folders"]
+	if foldersChanged {
+		checked, err := s.checkFolders(patch["folders"])
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		patch["folders"] = checked
+	}
 	_, storageChanged := patch["storage"]
 	if storageChanged {
 		checked, err := s.checkStorage(patch["storage"])
@@ -598,6 +611,10 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 		choice := s.storageChoice()
 		slog.Info("💽 storage chosen", "downloads", choice.Downloads, "videos", choice.Videos)
 		s.Videos.Wake()
+	}
+	if foldersChanged {
+		slog.Info("📂 your folders", "folders", s.mediaFolders())
+		s.filesChanged()
 	}
 	writeJSON(w, http.StatusOK, s.Config.Public())
 }

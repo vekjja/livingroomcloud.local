@@ -1,6 +1,8 @@
 package videos
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -88,6 +90,125 @@ func TestParseRelease(t *testing.T) {
 	channels := parseRelease("Movie.2009.DDP5.1.1080p.mkv")
 	if channels.Title != "Movie" || channels.Year != 2009 || channels.Season != 0 {
 		t.Fatalf("channels = %+v", channels)
+	}
+}
+
+func TestTheShowIsTheFolderAboveASeason(t *testing.T) {
+	for full, want := range map[string]release{
+		"/media/Drive/Shows/Seinfeld/Season 1/S01E02.mkv":                                                             {Title: "Seinfeld", Season: 1, Episode: 2},
+		"/media/Drive/Shows/Seinfeld/Season 01/1x02.mkv":                                                              {Title: "Seinfeld", Season: 1, Episode: 2},
+		"/media/Drive/Seinfeld (1989)/Season 1/02 - The Stakeout.mkv":                                                 {Title: "Seinfeld", Year: 1989, Season: 1, Episode: 2, EpisodeTitle: "The Stakeout"},
+		"/media/Drive/Seinfeld/S01/E02.mkv":                                                                           {Title: "Seinfeld", Season: 1, Episode: 2},
+		"/media/Drive/Seinfeld/Season 2/Episode 3.mp4":                                                                {Title: "Seinfeld", Season: 2, Episode: 3},
+		"/media/Drive/Seinfeld/Season.3/Ep. 04 - The Pen 1080p.mkv":                                                   {Title: "Seinfeld", Season: 3, Episode: 4, EpisodeTitle: "The Pen"},
+		"/media/Drive/Seinfeld.S01.1080p.BluRay.x264-GRP/S01E02.mkv":                                                  {Title: "Seinfeld", Season: 1, Episode: 2},
+		"/media/Drive/Shows/Seinfeld Season 4/05.mkv":                                                                 {Title: "Seinfeld", Season: 4, Episode: 5},
+		"/media/Drive/Seinfeld/Specials/S00E01.mkv":                                                                   {Title: "Seinfeld", Season: Specials, Episode: 1},
+		"/media/Drive/Seinfeld/Season 1/Seinfeld - S01E02 - The Stakeout.mkv":                                         {Title: "Seinfeld", Season: 1, Episode: 2, EpisodeTitle: "The Stakeout"},
+		"/media/Drive/Shows/The Office (US)/Season 2/S02E01 - The Dundies.mkv":                                        {Title: "The Office US", Season: 2, Episode: 1, EpisodeTitle: "The Dundies"},
+		"/media/Drive/Movies/Heat (1995)/Heat (1995).mkv":                                                             {Title: "Heat", Year: 1995},
+		"/home/a/Videos/Courage.the.Cowardly.Dog.1999.1080p.WEB-DL/Courage.the.Cowardly.Dog.1999.1080p.WEB-DL.mkv":    {Title: "Courage the Cowardly Dog", Year: 1999},
+		"/home/a/Videos/SpongeBob.SquarePants.S01.1080p/SpongeBob.SquarePants.S01E01.1080p.AMZN.WEB-DL.x265-RCVR.mkv": {Title: "SpongeBob SquarePants", Season: 1, Episode: 1},
+		// A name that does not start with the episode is not one.
+		"/media/Drive/Seinfeld/Season 1/The Stakeout.mkv": {Title: "The Stakeout"},
+	} {
+		if got := releaseOf(full); got != want {
+			t.Errorf("%s\n got %+v\nwant %+v", full, got, want)
+		}
+	}
+}
+
+func TestAnEpisodeNumberedAfterItsShow(t *testing.T) {
+	for full, want := range map[string]release{
+		"/media/Series/Death Note/Death Note - 01 - Rebirth.avi":                                                                                                 {Title: "Death Note", Season: 1, Episode: 1, EpisodeTitle: "Rebirth"},
+		"/media/Series/Trigun/[Anime Time] Trigun (1998) [BD]/[Anime Time] Trigun - 001 - Peace Maker.mkv":                                                       {Title: "Trigun", Year: 1998, Season: 1, Episode: 1, EpisodeTitle: "Peace Maker"},
+		"/media/Series/Beast Wars/season 1/Beast Wars - 101 - The Web.avi":                                                                                       {Title: "Beast Wars", Season: 1, Episode: 1, EpisodeTitle: "The Web"},
+		"/media/Series/Spiderman TAS/Season 2/Spiderman - 201 - Neogenic Nightmare.avi":                                                                          {Title: "Spiderman TAS", Season: 2, Episode: 1, EpisodeTitle: "Neogenic Nightmare"},
+		"/media/Series/Spider-Man Unlimited/Spider-Man Unlimited 102 Worlds Apart (2) [Ant].avi":                                                                 {Title: "Spider Man Unlimited", Season: 1, Episode: 2, EpisodeTitle: "Worlds Apart 2"},
+		"/media/Series/X-Men TAS/X-Men TAS [HQ] Season 2 [dummy]/X-Men TAS 203 Whatever It Takes.avi":                                                            {Title: "X Men TAS", Season: 2, Episode: 3, EpisodeTitle: "Whatever It Takes"},
+		"/media/Series/Bleach/Bleach Season 8 Arrancar/Bleach - 167 -.mkv":                                                                                       {Title: "Bleach", Season: 8, Episode: 167},
+		"/media/Series/Little Witch Academia/[HorribleSubs] Little Witch Academia (01-25) [1080p] (Batch)/[HorribleSubs] Little Witch Academia - 02 [1080p].mkv": {Title: "Little Witch Academia", Season: 1, Episode: 2},
+		"/media/Series/Berserk/Berkserk ep 01.mkv":                                                                                                               {Title: "Berserk", Season: 1, Episode: 1},
+		"/media/Series/Transformers 1984/E17 Autobot Spike.avi":                                                                                                  {Title: "Transformers", Year: 1984, Season: 1, Episode: 17, EpisodeTitle: "Autobot Spike"},
+		"/media/Series/Adventure time/Season 1/Adventure Time - 101b - Trouble in Lumpy Space.avi":                                                               {Title: "Adventure time", Season: 1, Episode: 1, EpisodeTitle: "Trouble in Lumpy Space"},
+		"/media/Series/Gravity Falls/Gravity Falls Season 1/GravityFallsS01E01.m4v":                                                                              {Title: "Gravity Falls", Season: 1, Episode: 1},
+		"/media/Series/Regular Show/Season 3/Regular Show S03E04a In The House.mkv":                                                                              {Title: "Regular Show", Season: 3, Episode: 4, EpisodeTitle: "In The House"},
+		"/media/Series/TheOffice/Season.1/S01E02.mkv":                                                                                                            {Title: "The Office", Season: 1, Episode: 2},
+		"/media/Series/Rick and Morty/[pseudo] Rick and Morty S01E01 Pilot.mkv":                                                                                  {Title: "Rick and Morty", Season: 1, Episode: 1, EpisodeTitle: "Pilot"},
+		// A number in a film's name is no episode.
+		"/media/Movies/Toy Story/Toy Story 3.mkv":                            {Title: "Toy Story 3"},
+		"/media/Movies/Apollo 13 (1995)/Apollo 13 (1995).mkv":                {Title: "Apollo 13", Year: 1995},
+		"/media/Movies/Star Wars/Star Wars Episode 4 (1977).mkv":             {Title: "Star Wars Episode 4", Year: 1977},
+		"/media/Movies/Ocean's/Ocean's 11 (1960).mkv":                        {Title: "Ocean's 11", Year: 1960},
+		"/media/Movies/2001 A Space Odyssey/2001 A Space Odyssey (1968).mkv": {Title: "2001 A Space Odyssey", Year: 1968},
+	} {
+		if got := releaseOf(full); got != want {
+			t.Errorf("%s\n got %+v\nwant %+v", full, got, want)
+		}
+	}
+}
+
+func TestSpecialsAndShortsAreTheirShows(t *testing.T) {
+	for full, want := range map[string]release{
+		"/media/Series/TheOffice/Specials/The.Office.S00E07.The.Pod.Caster.720p.WEB-DL.x264-[MULVAcoded].mkv":                         {Title: "The Office", Season: Specials, Episode: 7, EpisodeTitle: "The Pod Caster"},
+		"/media/Series/Courage/Specials (1995-2014)/Courage the Cowardly Dog - S00 E02 - The Wind Whispers Courage (2002 - 480p).mp4": {Title: "Courage the Cowardly Dog", Year: 2002, Season: Specials, Episode: 2, EpisodeTitle: "The Wind Whispers Courage"},
+		"/media/Series/Regular Show/Shorts/Season 6 Shorts/Fun Run (Short).mp4":                                                       {Title: "Regular Show", Season: Specials, EpisodeTitle: "Fun Run"},
+		"/media/Series/Regular Show/Shorts/College Shorts (2005-06)/2 In The AM PM.mkv":                                               {Title: "Regular Show", Season: Specials, EpisodeTitle: "2 In The AM PM"},
+		"/media/Series/Regular Show/Shorts/Season 6 Shorts/Regular Show (Short).mp4":                                                  {Title: "Regular Show", Season: Specials, EpisodeTitle: "Regular Show"},
+		"/media/Series/Regular Show/Shorts/Season 6 Shorts/Regular Show - Fun Run.mp4":                                                {Title: "Regular Show", Season: Specials, EpisodeTitle: "Fun Run"},
+		"/media/Series/Seinfeld/Specials/01 - The Highlights of 100.mkv":                                                              {Title: "Seinfeld", Season: Specials, Episode: 1, EpisodeTitle: "The Highlights of 100"},
+		"/media/Series/Seinfeld/Season 0/Notes about Nothing.mkv":                                                                     {Title: "Seinfeld", Season: Specials, EpisodeTitle: "Notes about Nothing"},
+		"/media/Series/Adventure time/Season 1/Adventure time - 000 - Pilot.avi":                                                      {Title: "Adventure time", Season: Specials, EpisodeTitle: "Pilot"},
+		"/media/Series/TheOffice/Season.1/pilot.mkv":                                                                                  {Title: "The Office", Season: 1, Episode: 1, EpisodeTitle: "Pilot"},
+		// Shorts that are films of their own stay films.
+		"/media/Movies/Pixar Shorts/Partly Cloudy (2009).mkv": {Title: "Partly Cloudy", Year: 2009},
+		"/media/Movies/Shorts/Partly Cloudy (2009).mkv":       {Title: "Partly Cloudy", Year: 2009},
+	} {
+		if got := releaseOf(full); got != want {
+			t.Errorf("%s\n got %+v\nwant %+v", full, got, want)
+		}
+	}
+	// A special renamed in one of your folders is read back as one.
+	if got := parseRelease(libraryName(release{Title: "The Office"}) + " - " + episodeLabel(release{Season: Specials, Episode: 7}) + " - The Pod Caster.mkv"); got.Season != Specials || got.Episode != 7 {
+		t.Errorf("read back as %+v", got)
+	}
+}
+
+func TestAVideoAmongAShowsEpisodesIsOneOfItsSpecials(t *testing.T) {
+	root := t.TempDir()
+	put := func(name string) string {
+		t.Helper()
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, name := range []string{
+		"Archer/Archer Season 6/Archer S06E01 The Holdout.m4v", "Archer/Archer Season 6/Archer S06E02 Three to Tango.m4v",
+		"Eureeka's Castle/Eureeka's Castle_S01E01_Show #1.mp4", "Eureeka's Castle/Eureeka's Castle_S01E02_Show #2.mp4",
+		"Downloads/Seinfeld.S01E01.mkv", "Downloads/Seinfeld.S01E02.mkv", "Downloads/Friends.S01E01.mkv",
+		"Seinfeld Rips/Seinfeld.S01E01.mkv",
+	} {
+		put(name)
+	}
+	forgetBeside()
+	for name, want := range map[string]release{
+		"Archer/Archer Season 6/Archer Conan 2015 01 20 Sterling Archer (1080p x265 Joy).m4v": {Title: "Archer", Season: Specials, EpisodeTitle: "Conan 2015 01 20 Sterling Archer"},
+		"Archer/Archer Season 3/Archer.2009.S03E00.HDTV.Heart.of.Archness.Part.III.avi":       {Title: "Archer", Year: 2009, Season: Specials, EpisodeTitle: "Heart of Archness Part III"},
+		"Eureeka's Castle/Eureeka's Castle.avi":                                               {Title: "Eureeka's Castle", Season: Specials, EpisodeTitle: "Eureeka's Castle"},
+		"the IT Crowd/Version 5.0/The IT Crowd S05 The Internet Is Coming DVDRip BONE.mp4":    {Title: "The IT Crowd", Season: Specials, EpisodeTitle: "The Internet Is Coming"},
+		// Beside the episodes of more than one show, or in a folder that is
+		// no show's, a film is a film.
+		"Downloads/Heat (1995).mkv":     {Title: "Heat", Year: 1995},
+		"Seinfeld Rips/Heat (1995).mkv": {Title: "Heat", Year: 1995},
+	} {
+		if got := releaseOf(put(name)); got != want {
+			t.Errorf("%s\n got %+v\nwant %+v", name, got, want)
+		}
 	}
 }
 

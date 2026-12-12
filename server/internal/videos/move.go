@@ -22,6 +22,7 @@ const (
 	errMoveGone = carry.Problem("It is not in the library any more")
 	errMoveBusy = carry.Problem("It is being converted. Move it once that is done")
 	errOnDrive  = carry.Problem("It is on a drive already")
+	errInFolder = carry.Problem("It is in one of your own folders, so it stays where it is")
 )
 
 // onDrive reports whether full is on one of the drives the library uses.
@@ -43,6 +44,8 @@ func (l *Library) movable(e *entry) error {
 		return errMoveGone
 	case l.currentPlaces().onDrive(e.full):
 		return errOnDrive
+	case l.inFolders(e.full):
+		return errInFolder
 	case e.Status != Ready || e.asked || e.proc != nil || e.audioPick > 0:
 		return errMoveBusy
 	}
