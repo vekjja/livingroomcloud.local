@@ -812,9 +812,11 @@ func TestChangingTheResolutionCarriesOn(t *testing.T) {
 	}
 	// The mpv that plays it from here on is a new one.
 	r.untilTrue("mpv to start again", func() bool { return r.mpv.spawnCount() == 1 })
+	// It is paused and at its place a moment after it is loaded, so that is
+	// waited for too.
 	st := r.until("the episode to come back", func(st Status) bool {
 		queue, pos := r.mpv.queue()
-		return !st.Loading && st.Path == "/Videos/s01e02.mkv" && len(queue) == 3 && pos == 1
+		return !st.Loading && st.Path == "/Videos/s01e02.mkv" && len(queue) == 3 && pos == 1 && st.Paused && int(st.Position) == 300
 	})
 	if !st.Paused || int(st.Position) != 300 || st.Mode != "1920x1080" || st.Volume < 0.39 || st.Volume > 0.41 {
 		t.Fatalf("after the restart: %+v", st)
