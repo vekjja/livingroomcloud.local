@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -287,6 +288,12 @@ type Library struct {
 	folderDue    atomic.Bool
 	folderSeen   map[string]bool
 
+	// reader reads what each video is, by its name and its surroundings
+	// (see shows.go). rootFiles is the videos the last scan found in the
+	// download folders, as one number, for the scan to see a change by.
+	reader    reader
+	rootFiles uint64
+
 	// scanning is held by a scan, and by whoever puts a file in another
 	// place than a scan would look for it.
 	scanning sync.Mutex
@@ -326,7 +333,7 @@ func (l *Library) Close() {
 }
 
 func New(root, virtual, cache string) *Library {
-	return &Library{
+	l := &Library{
 		Root:    root,
 		Virtual: strings.TrimRight(virtual, "/"),
 		Cache:   cache,
@@ -334,6 +341,8 @@ func New(root, virtual, cache string) *Library {
 		entries: map[string]*entry{},
 		wake:    make(chan struct{}, 1),
 	}
+	l.reader.stops = l.libraryFolders
+	return l
 }
 
 // HasFFmpeg reports whether conversion is possible on this host.
@@ -881,7 +890,7 @@ func (l *Library) identity(virtual, title string, year int) (release, error) {
 		title = e.Title
 	}
 	if title == "" {
-		title = releaseOf(e.full).Title
+		title = l.releaseOf(e.full).Title
 	}
 	title = displayTitle(title)
 	if title == "" {
@@ -1552,6 +1561,9 @@ func (l *Library) Run(ctx context.Context) {
 				break
 			}
 		}
+		// What was just found may be a show's name, which is all its
+		// episodes' then.
+		l.nameShows()
 		l.saveNextPoster(ctx)
 		l.fixOnePoster(ctx)
 		l.saveOneSeasonArt(ctx)
@@ -1695,6 +1707,17 @@ func (l *Library) scan(ctx context.Context) {
 		if err := walk(root); err != nil {
 			slog.Warn("🎬 could not read a download folder on a drive", "root", root, "err", err)
 		}
+	}
+	// A video that came or went can change what the ones beside it are: a
+	// second episode makes a folder its show's.
+	there := fnv.New64a()
+	for _, f := range files {
+		there.Write([]byte(f.full))
+		there.Write([]byte{0})
+	}
+	if sum := there.Sum64(); sum != l.rootFiles {
+		l.rootFiles = sum
+		l.reader.forget()
 	}
 	if missing := !HasFFmpeg(); missing != l.noFFmpeg {
 		l.noFFmpeg = missing
@@ -1864,6 +1887,7 @@ func (l *Library) scan(ctx context.Context) {
 	l.lookInFolders(ctx, held, holdErr)
 	l.saveNotes()
 	l.applyCatalog(ctx)
+	l.nameShows()
 	// An unmounted or empty library would otherwise throw away old conversions.
 	if len(files) > 0 {
 		l.prune(keep)
@@ -1884,6 +1908,20 @@ func (l *Library) applyCatalog(ctx context.Context) {
 	if len(rows) == 0 {
 		return
 	}
+	// What each video is read as, with the lock let go: a folder may have
+	// to be looked through for it.
+	l.mu.Lock()
+	fulls := make(map[string]string, len(rows))
+	for path := range rows {
+		if e, ok := l.entries[path]; ok && e.full != "" {
+			fulls[path] = e.full
+		}
+	}
+	l.mu.Unlock()
+	read := make(map[string]release, len(fulls))
+	for path, full := range fulls {
+		read[path] = l.releaseOf(full)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for path, rec := range rows {
@@ -1891,13 +1929,12 @@ func (l *Library) applyCatalog(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		// A row saved for a film, or for an episode without a number, of a
-		// file that is read as an episode or a special now says nothing of
-		// it. repairParsedRelease puts it right.
-		if e.full != "" && staleRow(rec) {
-			if parsed := releaseOf(e.full); parsed.Season > 0 && (parsed.Episode > 0 || parsed.Season == Specials) {
-				continue
-			}
+		// A row that is out of date says nothing of its video, which goes
+		// by what it is read as until repairParsedRelease has put the row
+		// right.
+		if now, ok := read[path]; ok && e.full == fulls[path] && staleRow(rec, now) {
+			e.applyRelease(now)
+			continue
 		}
 		// A special goes by the name its file gives it, and has no plot or
 		// rating of its own: The Movie Database counts specials otherwise.
@@ -1942,11 +1979,93 @@ func (l *Library) applyCatalog(ctx context.Context) {
 	}
 }
 
-// staleRow reports a row saved for a film, or for an episode of a season
-// without a number, as "S03E00" was before it was read as a special. When
-// the file is read as an episode or a special now, the row is put right.
-func staleRow(rec Record) bool {
-	return rec.Season == 0 || rec.Episode == 0 && rec.Season != Specials
+// staleRow reports a row that is out of date for a video that is read as an
+// episode or a special now: one saved for a film, or for an episode without
+// a number, as "S03E00" was before it was read as a special, or one for
+// another show or another kind of season that nothing but an earlier reading
+// stands behind.
+func staleRow(rec Record, now release) bool {
+	if now.Season <= 0 || now.Episode <= 0 && now.Season != Specials {
+		// Read as a film, or not at all: the row is all there is to go by.
+		return false
+	}
+	if rec.Season == 0 || rec.Episode == 0 && rec.Season != Specials {
+		return true
+	}
+	// A row that The Movie Database knew stands. One that only says what an
+	// earlier version read, as "ATHF" for Aqua Teen Hunger Force, or a first
+	// episode of "Attack On Titan OAD", gives way to what is read now.
+	if rec.IMDbID != "" || rec.Show.IMDbID != "" {
+		return false
+	}
+	return tmdb.Plain(rec.Title) != tmdb.Plain(now.Title) || (rec.Season == Specials) != (now.Season == Specials)
+}
+
+// nameShows gives the episodes of one show one name. They are read from
+// files that spell it in their own ways, as "Key.and.Peele", "Key.And.Peele"
+// and "Key & Peele", in folders that may be far apart, and found at The Movie
+// Database one after another, which may call the show something else again:
+// "Euphoria" for what the files call "Euphoria US". The episodes that the
+// files call the same, and those that are called the same, are one show. It
+// goes by the name that was found there, or else by the one most of its
+// episodes have, and one written with capitals and small letters before one
+// in only either.
+func (l *Library) nameShows() {
+	type spellings struct{ found, all map[string]int }
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// Once by what the files call the show, and then by what it is called.
+	for _, byFile := range []bool{true, false} {
+		keys := map[*entry]string{}
+		shows := map[string]*spellings{}
+		for _, e := range l.entries {
+			if e.Season <= 0 || e.Title == "" {
+				continue
+			}
+			key := tmdb.Plain(e.Title)
+			if byFile && e.full != "" {
+				if now := l.releaseOf(e.full); now.Season > 0 && now.Title != "" {
+					key = tmdb.Plain(now.Title)
+				}
+			}
+			if shows[key] == nil {
+				shows[key] = &spellings{found: map[string]int{}, all: map[string]int{}}
+			}
+			keys[e] = key
+			shows[key].all[e.Title]++
+			if e.show.IMDbID != "" || e.IMDbID != "" {
+				shows[key].found[e.Title]++
+			}
+		}
+		for e, key := range keys {
+			show := shows[key]
+			if len(show.all) < 2 {
+				continue
+			}
+			name := commonest(show.found)
+			if name == "" {
+				name = commonest(show.all)
+			}
+			e.Title = name
+		}
+	}
+}
+
+// commonest is the spelling most often used, and one written with capitals
+// and small letters before one in only either.
+func commonest(spelled map[string]int) string {
+	name := ""
+	for one, n := range spelled {
+		best, cased := spelled[name], mixedCase(one)
+		switch {
+		case name == "", cased && !mixedCase(name):
+			name = one
+		case cased != mixedCase(name):
+		case n > best, n == best && one < name:
+			name = one
+		}
+	}
+	return name
 }
 
 // catchUpWait is the wait between passes while videos are waiting to be
@@ -1981,7 +2100,7 @@ func (l *Library) catalogOne(ctx context.Context) bool {
 		if _, ok := rows[e.Path]; ok {
 			continue
 		}
-		if e.Title == "" && releaseOf(e.full).Title == "" {
+		if e.Title == "" && l.releaseOf(e.full).Title == "" {
 			continue
 		}
 		pick = e
@@ -2009,19 +2128,16 @@ func (l *Library) catalogOne(ctx context.Context) bool {
 func (l *Library) repairParsedRelease(ctx context.Context, rows map[string]Record) bool {
 	l.mu.Lock()
 	var pick *entry
+	film := false
 	for _, e := range l.entries {
 		if e.Status != Ready || e.full == "" || l.wasTried("name:"+e.Path) {
 			continue
 		}
 		row, ok := rows[e.Path]
-		if !ok || !staleRow(row) {
+		if !ok || !staleRow(row, l.releaseOf(e.full)) {
 			continue
 		}
-		rel := releaseOf(e.full)
-		if rel.Season == 0 || rel.Episode == 0 && rel.Season != Specials {
-			continue
-		}
-		pick = e
+		pick, film = e, row.Season == 0
 		break
 	}
 	l.mu.Unlock()
@@ -2031,6 +2147,7 @@ func (l *Library) repairParsedRelease(ctx context.Context, rows map[string]Recor
 	l.markTried("name:" + pick.Path)
 	// What was found for the film it was taken for is no part of it.
 	l.mu.Lock()
+	pick.applyRelease(l.releaseOf(pick.full))
 	pick.IMDbID, pick.Rating, pick.Plot, pick.Genre, pick.Runtime = "", "", "", "", ""
 	pick.info, pick.show = MovieInfo{}, ShowInfo{}
 	l.mu.Unlock()
@@ -2039,11 +2156,13 @@ func (l *Library) repairParsedRelease(ctx context.Context, rows map[string]Recor
 	if pick.info.Title != "" || pick.info.IMDbID != "" {
 		info = &pick.info
 	}
-	inFolder := l.inFolders(pick.full)
-	if inFolder {
+	// The poster of the film it was taken for goes. The file keeps its
+	// name: it is read as what it is by that name, and a download may still
+	// be shared under it.
+	if film {
 		_ = os.Remove(l.posterFor(pick.full))
 	}
-	if _, err := l.saveIdentity(ctx, pick.Path, rel, info, inFolder); err != nil {
+	if _, err := l.saveIdentity(ctx, pick.Path, rel, info, true); err != nil {
 		slog.Warn("🎬 could not correct the episode name", "path", pick.Path, "err", err)
 	}
 	return true
@@ -2307,7 +2426,7 @@ func (l *Library) scanOneShelf(shelf string, notes map[string]note, originals sh
 			return nil
 		}
 		virtual := l.virtualOf(path)
-		rel := releaseOf(path)
+		rel := l.releaseOf(path)
 		l.mu.Lock()
 		if _, ok := l.entries[virtual]; !ok {
 			e := &entry{
@@ -2356,7 +2475,7 @@ func (l *Library) check(ctx context.Context, full, virtual, stamp string) *entry
 		return e
 	}
 	pl := planFor(p)
-	rel := releaseOf(full)
+	rel := l.releaseOf(full)
 	e.applyRelease(rel)
 	if pl.ready && l.onShelf(full) {
 		e.Status = Ready
@@ -2680,63 +2799,28 @@ func (l *Library) destinationAs(full string, rel release, ext string) string {
 	return filepath.Join(base, relDir, libraryName(rel)+ext)
 }
 
-// releaseOf is what a video is, from its file name and, where that does not
-// say, from its folders. The show is what the folder says when the file only
-// says which episode it is, as "Seinfeld/Season 1/S01E02.mkv" does, or
-// "Seinfeld/Season 1/02 - The Stakeout.mkv". A video that would be a film
-// but lies among a show's episodes is one of the show's specials.
-func releaseOf(full string) release {
-	rel := readRelease(full)
-	if rel.Season == 0 {
-		if special, ok := seasonSpecial(full); ok {
-			return special
-		}
-		if special, ok := amongEpisodes(full); ok {
-			return special
-		}
-	}
-	return rel
+// releaseOf is what the video at full is: a film, or an episode or a special
+// of a show. It is read from the video's name and folders and from the show
+// whose folder it is in, inside the folders the library has.
+func (l *Library) releaseOf(full string) release {
+	return l.reader.release(full)
 }
 
-// readRelease is releaseOf from the video's own name and folders, without
-// looking at the videos beside it.
-func readRelease(full string) release {
-	name, dir := filepath.Base(full), filepath.Dir(full)
-	rel := parseRelease(name)
-	if rel.Season == 0 {
-		// Before a season's folder, as "Season 6 Shorts" is a folder of shorts.
-		if special, ok := specialOf(full); ok {
-			return special
-		}
-		if show, season, ok := seasonFolder(dir); ok && season > 0 && show.Title != "" {
-			if episode, title, ok := episodeOnly(name); ok {
-				show.Season, show.Episode, show.EpisodeTitle = season, episode, title
-				return show
-			}
-		}
-		if episode, ok := numberedEpisode(full); ok {
-			return episode
-		}
-	}
-	if rel.Title != "" {
-		return rel
-	}
-	parent, _, inSeason := seasonFolder(dir)
-	if !inSeason {
-		parent = parseRelease(filepath.Base(dir))
-	}
-	parent.Season, parent.Episode, parent.EpisodeTo = rel.Season, rel.Episode, rel.EpisodeTo
-	if parent.EpisodeTitle == "" {
-		parent.EpisodeTitle = rel.EpisodeTitle
-	}
-	return parent
+// libraryFolders is every folder the library has videos in: its own, those
+// on drives, and the owner's.
+func (l *Library) libraryFolders() []string {
+	places := l.currentPlaces()
+	out := []string{l.Root, l.Shelf}
+	out = append(out, places.Roots...)
+	out = append(out, places.Shelves...)
+	return append(out, places.Folders...)
 }
 
 // identify asks about a video and copies the result onto it. The returned
 // release is what the saved file is named from. A series lookup keeps the
 // show title; a single episode also gets its episode title.
 func (l *Library) identify(ctx context.Context, e *entry) release {
-	rel := releaseOf(e.full)
+	rel := l.releaseOf(e.full)
 	if e.Season > 0 {
 		rel.Season, rel.Episode, rel.EpisodeTo = e.Season, e.Episode, e.EpisodeTo
 	}
@@ -3544,7 +3628,7 @@ func (l *Library) target() string {
 // owner's own folders are looked through again too, though not more often
 // than folderLookAgain.
 func (l *Library) Wake() {
-	forgetBeside()
+	l.reader.forget()
 	l.folderDue.Store(true)
 	l.poke()
 }

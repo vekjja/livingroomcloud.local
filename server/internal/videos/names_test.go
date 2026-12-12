@@ -195,7 +195,6 @@ func TestAVideoAmongAShowsEpisodesIsOneOfItsSpecials(t *testing.T) {
 	} {
 		put(name)
 	}
-	forgetBeside()
 	for name, want := range map[string]release{
 		"Archer/Archer Season 6/Archer Conan 2015 01 20 Sterling Archer (1080p x265 Joy).m4v": {Title: "Archer", Season: Specials, EpisodeTitle: "Conan 2015 01 20 Sterling Archer"},
 		"Archer/Archer Season 3/Archer.2009.S03E00.HDTV.Heart.of.Archness.Part.III.avi":       {Title: "Archer", Year: 2009, Season: Specials, EpisodeTitle: "Heart of Archness Part III"},

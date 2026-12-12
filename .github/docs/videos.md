@@ -10,19 +10,41 @@ the number of the episode are sent. What was found is kept on the device and
 asked for again within six months, as The Movie Database wants it. A name you
 gave a video yourself stays.
 
-When the name only says which episode it is, the show comes from the folders:
-`Seinfeld/Season 1/S01E02.mkv` and `Seinfeld/Season 1/02 - The Stakeout.mkv`
-are both the second episode of Seinfeld. A season's folder can be called
-`Season 1`, `S01` or `Specials`, or carry the show's name, as in
-`Seinfeld.S01.1080p.BluRay`. Names such as `Death Note - 01 - Rebirth`,
-`Beast Wars - 101 - The Web` (season 1, episode 1), `Berserk ep 01` and
-`E17 Autobot Spike` are episodes of the show their folder is named for.
+## Films, shows and seasons
 
-Specials and shorts are in a Specials season of their show, after the others:
-a video named as season 0 or episode 0, as `S00E07` or `S03E00`, one in a
-folder such as `Specials`, `Shorts` or `Season 6 Shorts`, and one without a
-number among a show's episodes, in the show's folder or one of its seasons'.
-A special goes by the name its file gives it.
+Nothing has to be renamed or sorted for the library. A download stays in the
+folders it came in, and a drive stays as you sorted it. What each video is, is
+read from its name, its folders, and what lies beside it:
+
+- **An episode** says its season and episode, as `S01E02`, `1x02` or `1e02`.
+  When the name only says which episode it is, the show is the folder's:
+  `Seinfeld/Season 1/S01E02.mkv` and `Seinfeld/Season 1/02 - The Stakeout.mkv`
+  are both the second episode of Seinfeld. A season's folder can be called
+  `Season 1`, `S01` or just `1`, or carry the show's name, as in
+  `Seinfeld.S01.1080p.BluRay`.
+- **An episode numbered after its show** is one too: `Death Note - 01 -
+  Rebirth`, `Beast Wars - 101 - The Web` (season 1, episode 1), `Berserk ep
+  01` and `E17 Autobot Spike`, in the folder of that show.
+- **A show's folder** is one in which most of the episodes are of one show
+  that the folder is named for. Everything in it belongs to that show. A file
+  that shortens the name is still that show's: `ATHF S01E01` in `Aqua Teen
+  Hunger Force`, or `crypt.s5.e08` in `Tales From The Crypt`. A show of its
+  own that lies in there, such as a spin-off, stays one.
+- **Specials** are in a Specials season of their show, after the others: a
+  video named as season 0 or episode 0, as `S00E07` or `S03E00`, one in a
+  folder such as `Specials`, `Shorts`, `Extras` or `OVA`, and whatever else
+  is in a show's folder without being an episode: its deleted scenes, its
+  featurettes, and the film of it. A special goes by the name its file gives
+  it.
+- **A film** is everything else. A number in its name makes no episode of it:
+  `Toy Story 3` and `Ocean's 11 (1960)` are films.
+
+A show spelled in more than one way, as `Key.and.Peele` and `Key.And.Peele`,
+is one show, under the name The Movie Database has for it once that is known.
+When a new version reads a video better than the one before, what is saved
+about it is put right. The file keeps its name.
+
+## In the library
 
 Videos that an earlier version moved into its own library folder stay there
 and are still listed.

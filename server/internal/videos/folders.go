@@ -174,7 +174,7 @@ func (l *Library) lookInFolders(ctx context.Context, held map[string]struct{}, h
 	}
 	l.folderDue.Store(false)
 	l.folderLooked = time.Now()
-	forgetBeside()
+	l.reader.forget()
 	for _, folder := range folders {
 		if ctx.Err() != nil {
 			return
@@ -307,7 +307,7 @@ func (l *Library) lookInFolder(ctx context.Context, folder string, held map[stri
 			},
 			full: f.full, stamp: stampOf(f.info), since: f.info.ModTime(),
 		}
-		e.applyRelease(releaseOf(f.full))
+		e.applyRelease(l.releaseOf(f.full))
 		// Whether a browser plays it is known once one tries. Until then a
 		// file is judged by its kind, as on a shelf.
 		if l.OnDemand {

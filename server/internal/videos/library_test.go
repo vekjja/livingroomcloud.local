@@ -726,17 +726,17 @@ func TestRepairsAnEpisodeStoredAsAMovie(t *testing.T) {
 	}
 	lib.catalogOne(ctx)
 
-	want := filepath.Join(dir, "Death Note (2006) - Confrontation.mp4")
-	if _, err := os.Stat(want); err != nil {
-		t.Fatal(err)
+	// The row is put right. The file keeps the name it came with.
+	if _, err := os.Stat(src); err != nil {
+		t.Fatalf("the file was renamed or is gone: %v", err)
 	}
-	if _, err := os.Stat(src); !os.IsNotExist(err) {
-		t.Fatalf("old file still present: %v", err)
+	if names, _ := os.ReadDir(dir); len(names) != 1 {
+		t.Fatalf("the folder holds %v", names)
 	}
-	if len(saved) != 1 || saved[0].Title != "Death Note" || saved[0].Season != 1 || saved[0].Episode != 2 || saved[0].EpisodeTitle != "Confrontation" {
+	if len(saved) != 1 || saved[0].Path != virtual || saved[0].Title != "Death Note" || saved[0].Season != 1 || saved[0].Episode != 2 || saved[0].EpisodeTitle != "Confrontation" {
 		t.Fatalf("catalog = %+v", saved)
 	}
-	if len(deleted) != 1 || deleted[0] != virtual {
+	if len(deleted) != 0 {
 		t.Fatalf("deleted = %+v", deleted)
 	}
 }
