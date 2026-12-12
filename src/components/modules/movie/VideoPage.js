@@ -1,5 +1,6 @@
-import React from "react";
-import { Box, ButtonBase, Typography } from "@mui/material";
+import React, { useState } from "react";
+import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { bytesToHumanReadable } from "../../../utils/format";
 import { inLine, shownRating } from "../../../utils/videoLibrary";
 import { CopyButton, labelSx } from "../../common/controls";
@@ -22,6 +23,7 @@ import {
   watchedShare,
 } from "./libraryModel";
 import { useVideoTracks } from "./useVideoTracks";
+import { DeleteVideoDialog } from "./VideoDialogs";
 
 // By its width, as a film in a wide shape has fewer lines than its name says.
 const SHARPNESS = [
@@ -90,8 +92,49 @@ function heading(file, onShow) {
  * @param {(item: Object) => void} props.onOpen - Opens another movie or show.
  * @param {(file: Object) => void} [props.onEdit] - For an admin.
  */
+// The folder a copy is in, as its path has it.
+const folderOf = (path) => String(path || "").replace(/\/[^/]*$/, "") || "/";
+
+// What a copy is good for, in a few words.
+const copyNote = (copy) =>
+  [copy.size ? bytesToHumanReadable(copy.size) : "", copy.convert ? "needs converting for a browser" : "plays everywhere"].filter(Boolean).join(" · ");
+
+/**
+ * The copies of a video the library has more than once: the one it plays,
+ * and the spare ones, each with where it is. An admin can delete a spare.
+ */
+function Copies({ file, onDelete }) {
+  const rows = [{ ...file, playing: true }, ...file.copies];
+  return (
+    <Box sx={{ mt: 2.5, px: 0.5 }}>
+      <Typography component="h3" sx={labelSx}>{`${rows.length} copies of this one`}</Typography>
+      <Typography sx={{ mt: 0.25, mb: 1, fontSize: "0.8125rem", color: MUTED }}>
+        You have it more than once, so the library shows it once and plays the best copy. The others are spare.
+      </Typography>
+      <Box sx={{ borderRadius: 2, border: "1px solid rgba(255,255,255,0.08)", "& > * + *": { borderTop: "1px solid rgba(255,255,255,0.08)" } }}>
+        {rows.map((copy) => (
+          <Box key={copy.path} sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 1, minHeight: 48 }}>
+            <Box sx={{ minWidth: 0, flex: "1 1 auto" }}>
+              <Typography sx={{ fontSize: "0.8125rem", overflowWrap: "anywhere" }}>{folderOf(copy.path)}</Typography>
+              <Typography sx={{ fontSize: "0.75rem", color: copy.playing ? "primary.main" : MUTED }}>
+                {copy.playing ? `The one you watch · ${copyNote(copy)}` : copyNote(copy)}
+              </Typography>
+            </Box>
+            {onDelete && !copy.playing ? (
+              <IconButton size="small" aria-label={`Delete the spare copy in ${folderOf(copy.path)}`} title="Delete this spare copy" onClick={() => onDelete(copy)}>
+                <DeleteOutlineIcon fontSize="small" />
+              </IconButton>
+            ) : null}
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
 export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, library, onOpen, onEdit }) {
   const tracks = useVideoTracks(file.path);
+  const [spare, setSpare] = useState(null);
   const share = watchedShare(file);
   const left = remainingLabel(file);
   // Until the file has been looked into, its three lines hold their place.
@@ -102,6 +145,7 @@ export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, lib
     ["Subtitles", known(({ subs }) => trackNames(subs, "None"))],
     ["Size", file.size ? bytesToHumanReadable(file.size) : ""],
     ["Stored on", file.folder ? "One of your own folders" : file.onDrive ? "A USB drive" : "This device"],
+    ["Copies", file.copies?.length ? `${file.copies.length + 1}, and this is the best one` : ""],
     ["Last watched", day(file.watchedAt)],
     ["Plays on", playsOn(file, Boolean(onEdit))],
   ].filter(([, value]) => value);
@@ -164,6 +208,14 @@ export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, lib
           </Box>
         ) : null}
       </Box>
+      {/* Where each copy is, is for an admin, as the path of the file is. */}
+      {onEdit && file.copies?.length ? <Copies file={file} onDelete={setSpare} /> : null}
+      {spare ? (
+        <DeleteVideoDialog
+          target={{ ...file, path: spare.path, copies: undefined, copyOf: file.path }}
+          onClose={() => setSpare(null)}
+        />
+      ) : null}
       {/* What is like an episode is like its show, whose page has it. */}
       {isEpisode(file) ? null : (
         <Box sx={{ mt: 3 }}>

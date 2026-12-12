@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -49,6 +50,14 @@ var notVideoFolders = map[string]bool{
 // extraSuffixes mark a film's extras beside it, as "Heat-trailer.mkv".
 var extraSuffixes = []string{"-trailer", "-featurette", "-behindthescenes", "-deleted", "-interview", "-sample"}
 
+var (
+	// extraTag marks one in brackets, as "Film[EXTRA-Gag Reel].mkv".
+	extraTag = regexp.MustCompile(`(?i)\[(extra|extras|featurette|trailer|deleted|interview|behind)\b`)
+	// adClip is the clip a download site puts in its folders, named for
+	// the site alone, as "RARBG.COM.mp4".
+	adClip = regexp.MustCompile(`(?i)^(www\.)?[a-z0-9-]+\.(com|org|net|to|mx|ag|am|lt|me)$`)
+)
+
 // extra reports whether a file is a film's extra and not a video to list.
 func extra(name string) bool {
 	stem := strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))
@@ -57,7 +66,7 @@ func extra(name string) bool {
 			return true
 		}
 	}
-	return isSample(name)
+	return isSample(name) || extraTag.MatchString(name) || adClip.MatchString(strings.TrimSuffix(name, filepath.Ext(name)))
 }
 
 // outermost leaves out each folder that is inside another of them, as its

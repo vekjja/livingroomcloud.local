@@ -211,6 +211,71 @@ func TestAVideoAmongAShowsEpisodesIsOneOfItsSpecials(t *testing.T) {
 	}
 }
 
+func TestFilmsAreReadFromWhatTheyAreCalled(t *testing.T) {
+	for name, want := range map[string]release{
+		"Avengers Age of Ultron 2015 CAM x264 AC3 TiTAN.mkv":                                  {Title: "Avengers Age of Ultron", Year: 2015},
+		"Avengers.Endgame.2019.HDTC.SPECIAL-1337x-EDITION.x264-GalaxyRG.mkv":                  {Title: "Avengers Endgame", Year: 2019},
+		"Rise of the Guardians 2012 DVDSCR LiNE XViD-sC0rp.avi":                               {Title: "Rise of the Guardians", Year: 2012},
+		"Kick-Ass 2 (2013) HDRip XviD-MAXSPEED www.torentz.3xforum.ro.avi":                    {Title: "Kick Ass 2", Year: 2013},
+		"Her [2013] DVDScr XviD-SaM[ETRG].avi":                                                {Title: "Her", Year: 2013},
+		"Sinister 2 {2015} CAM XVID AC3-MRG.avi":                                              {Title: "Sinister 2", Year: 2015},
+		"Jurassic.Park[1993]DvDrip-aXXo.avi":                                                  {Title: "Jurassic Park", Year: 1993},
+		"The.Shining.1980.US.1080p.BluRay.H264.AAC-RARBG.mp4":                                 {Title: "The Shining", Year: 1980},
+		"Interstellar.2014.2014.1080p.BluRay.x264.YIFY.mp4":                                   {Title: "Interstellar", Year: 2014},
+		"Donnie.Darko.DIRECTORS.CUT.2001.720p.BrRip.x264.YIFY.mp4":                            {Title: "Donnie Darko", Year: 2001},
+		"Goodfellas - Special Edition (1990).avi":                                             {Title: "Goodfellas", Year: 1990},
+		"The Lord of the Rings - The Two Towers - Special Extended Edition Disc 1 (2002).avi": {Title: "The Lord of the Rings The Two Towers", Year: 2002},
+		"R.I.P.D. (2013) DVD-R6 [GlowGaze.Com].avi":                                           {Title: "R.I.P.D.", Year: 2013},
+		"E.T.The.Extra-Terrestrial.1982.1080p.BluRay.x264.anoXmous_.mp4":                      {Title: "E.T. The Extra Terrestrial", Year: 1982},
+		"paranorman.hdrip.xvid.avi":                                                           {Title: "paranorman"},
+		"Ponyo English Dub DVD.avi":                                                           {Title: "Ponyo"},
+		// Words of names that are also words of releases.
+		"Charlotte's Web (2006).mkv":                 {Title: "Charlotte's Web", Year: 2006},
+		"Charlottes.Web.2006.720p.BluRay.x264.mkv":   {Title: "Charlottes Web", Year: 2006},
+		"Movie.Name.2020.WEB.x264-GRP.mkv":           {Title: "Movie Name", Year: 2020},
+		"Walk the Line (2005).mkv":                   {Title: "Walk the Line", Year: 2005},
+		"The English.mkv":                            {Title: "The English"},
+		"Blade Runner 2049 (2017).mkv":               {Title: "Blade Runner 2049", Year: 2017},
+		"It's.a.Wonderful.Life.1946.720p.BluRay.mp4": {Title: "It's a Wonderful Life", Year: 1946},
+		"A.Quiet.Place.2018.1080p.BluRay.x264.mp4":   {Title: "A Quiet Place", Year: 2018},
+	} {
+		if got := parseRelease(name); got != want {
+			t.Errorf("%s\n got %+v\nwant %+v", name, got, want)
+		}
+	}
+	if got := parseRelease("The Amazing World of Gumball (2011) - S01E01 - The DVD.mkv"); got.EpisodeTitle != "The DVD" {
+		t.Errorf("an episode called The DVD is called %q", got.EpisodeTitle)
+	}
+	if got := parseRelease("E65 B.O.T.avi"); got.Title != "E65 B.O.T" {
+		t.Errorf("B.O.T is read as %q", got.Title)
+	}
+}
+
+func TestAFilmIsNamedByItsFolderWhenItsFileSaysLittle(t *testing.T) {
+	_, read := libraryOf(t,
+		"Movies/Taxi Driver (1976)/TaxiDriver720pmkv.mkv",
+		"Movies/Ninja.Assasin.2009.720p.Bluray.x264-CRHD [PublicHD]/crhd-na.mkv",
+		"Movies/Lawless.2012.BDRip.XviD-SPARKS/sparks-lawless-xvid.cd1.avi",
+		"Movies/Lawless.2012.BDRip.XviD-SPARKS/sparks-lawless-xvid.cd2.avi",
+		"Movies/Creepshow (1982)/Creepshow.avi",
+		"Movies/Creepshow (1982)/Creepshow 2.avi",
+		"Movies/Kids (1995)/Frozen.mp4",
+		"Movies/Kids (1995)/Tangled (2010).mp4",
+	)
+	for name, want := range map[string]release{
+		"Movies/Taxi Driver (1976)/TaxiDriver720pmkv.mkv":                        {Title: "Taxi Driver", Year: 1976},
+		"Movies/Ninja.Assasin.2009.720p.Bluray.x264-CRHD [PublicHD]/crhd-na.mkv": {Title: "Ninja Assasin", Year: 2009},
+		"Movies/Lawless.2012.BDRip.XviD-SPARKS/sparks-lawless-xvid.cd2.avi":      {Title: "Lawless", Year: 2012},
+		// A folder of more than one film names none of them.
+		"Movies/Creepshow (1982)/Creepshow 2.avi": {Title: "Creepshow 2"},
+		"Movies/Kids (1995)/Frozen.mp4":           {Title: "Frozen"},
+	} {
+		if got := read(name); got != want {
+			t.Errorf("%s\n got %+v\nwant %+v", name, got, want)
+		}
+	}
+}
+
 func TestLibraryNamesAreOnesAnyDriveTakes(t *testing.T) {
 	cases := []struct {
 		rel  release

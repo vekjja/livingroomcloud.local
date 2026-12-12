@@ -3,6 +3,7 @@ package videos
 import (
 	"cmp"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -53,13 +54,18 @@ func readRelease(full string) release {
 		if special, ok := seasonSpecial(full); ok {
 			return special
 		}
+		// A file named for nothing but its part, as "Forrest Gump/Disc1.avi",
+		// is the film its folder is named for.
+		if discAlone.MatchString(soften(strings.TrimSuffix(name, filepath.Ext(name)))) {
+			rel.Title = ""
+		}
 	}
 	if rel.Title != "" {
 		return rel
 	}
 	parent, _, inSeason := seasonFolder(dir)
 	if !inSeason {
-		parent = parseRelease(filepath.Base(dir))
+		parent = parseName(filepath.Base(dir))
 		// A season's folder can be its number alone, as in "The Ren and
 		// Stimpy Show/1/1e01a-Stimpy's Big Day.mkv".
 		if base := strings.TrimSpace(filepath.Base(dir)); bareNumber.MatchString(base) {
@@ -116,7 +122,7 @@ func seasonFolder(dir string) (show release, season int, ok bool) {
 // folderRelease is the show or film a folder is named for, as
 // "Seinfeld (1989)", "[Group] Trigun (1998)" or "TheOffice".
 func folderRelease(dir string) release {
-	rel := parseRelease(spaced(strings.TrimSpace(bracketed.ReplaceAllString(filepath.Base(dir), " "))))
+	rel := parseName(spaced(strings.TrimSpace(filepath.Base(dir))))
 	return release{Title: rel.Title, Year: rel.Year}
 }
 
@@ -193,7 +199,7 @@ func numberedEpisode(full string) (release, bool) {
 	}
 	dir := filepath.Dir(full)
 	seasonShow, season, inSeason := seasonFolder(dir)
-	dated := parseRelease(stem).Year > 0
+	dated := parseName(stem).Year > 0
 	// The shows the folders name, nearest first.
 	var shows []release
 	if inSeason && seasonShow.Title != "" {
@@ -315,7 +321,7 @@ var (
 		"special": true, "specials": true, "short": true, "shorts": true, "webisode": true, "webisodes": true,
 		"minisode": true, "minisodes": true, "ova": true, "ovas": true, "oad": true, "oads": true,
 		"featurette": true, "featurettes": true, "extra": true, "extras": true, "xtra": true, "xtras": true,
-		"bonus": true, "nc": true,
+		"bonus": true, "nc": true, "ncop": true, "nced": true,
 	}
 	// partWords number a part of something and say nothing else.
 	partWords = map[string]bool{
@@ -560,6 +566,11 @@ func (r *reader) release(full string) release {
 	if show, ok := r.showAround(full); ok {
 		rel = inShow(full, rel, show)
 	}
+	if rel.Season == 0 && rel.Year == 0 {
+		if film, ok := r.filmFolder(full); ok {
+			rel = film
+		}
+	}
 	r.mu.Lock()
 	if r.number == number {
 		r.read[full] = rel
@@ -592,6 +603,44 @@ func inShow(full string, rel, show release) release {
 		rel.Title, rel.Year = show.Title, show.Year
 	}
 	return rel
+}
+
+// filmFolder reads a film whose own name does not say its year from the
+// folder it is in, when that is named for it with the year and holds no
+// other film: "Taxi Driver (1976)/TaxiDriver720pmkv.mkv", "Ninja.Assasin.
+// 2009.720p.Bluray.x264-CRHD/crhd-na.mkv", and the two discs in "Lawless.
+// 2012.BDRip.XviD-SPARKS". A file's name is often short for something. Its
+// folder's is how the film was published.
+func (r *reader) filmFolder(full string) (release, bool) {
+	dir := filepath.Dir(full)
+	if r.stops != nil && slices.ContainsFunc(r.stops(), func(stop string) bool { return stop != "" && samePath(stop, dir) }) {
+		return release{}, false
+	}
+	folder := folderRelease(dir)
+	if _, _, isSeason := seasonFolder(dir); isSeason || folder.Title == "" || folder.Year == 0 {
+		return release{}, false
+	}
+	beside, err := os.ReadDir(dir)
+	if err != nil {
+		return release{}, false
+	}
+	whole := 0
+	for _, d := range beside {
+		name := d.Name()
+		if d.IsDir() || !isVideo(name) || extra(name) {
+			continue
+		}
+		if own := parseRelease(name); own.Season != 0 || own.Year != 0 {
+			return release{}, false
+		}
+		if discOf(name) == "" {
+			whole++
+		}
+	}
+	if whole > 1 {
+		return release{}, false
+	}
+	return folder, true
 }
 
 // showAround finds the show whose folder the video at full is in. The

@@ -41,10 +41,41 @@ type release struct {
 	EpisodeTo    int
 }
 
+var (
+	// yearInBrackets is a film's year in square or curly brackets, as in
+	// "Jurassic.Park[1993]DvDrip" and "Sinister 2 {2015} CAM".
+	yearInBrackets = regexp.MustCompile(`[\[{]\s*((?:19|20)\d{2})\s*[\]}]`)
+	// yearInParens is a film's year as it is usually written: "Heat (1995)".
+	// What comes after it is no part of the name.
+	yearInParens = regexp.MustCompile(`\(\s*((?:19|20)\d{2})\s*\)`)
+	// editionWords say which cut of a film a file is, and no more of its
+	// name follows them: "Special Extended Edition", "Directors Cut".
+	editionWords = regexp.MustCompile(`(?i)\b(?:(?:special|extended|collector'?s|limited|anniversary|tribute|criterion|ultimate|\d+th)\s+){0,4}edition\b|\bdirector'?s\s+cut\b`)
+	// softTag is a word that describes a release when it comes right after
+	// the year, and may be a word of a name anywhere else: "CAM", "LiNE".
+	softTag = regexp.MustCompile(`(?i)^(cam|hdcam|ts|hdts|tc|hdtc|telesync|telecine|dvdscr|scr|screener|dvd|dvdr|r5|r6|hdrip|xvid|divx|retail|unrated|uncut|criterion|limited|special|line|v\d|eng|ita|en|us|uk|remastered|theatrical|imax|complete)$`)
+	// hardTag is a word that is in no film's name.
+	hardTag = regexp.MustCompile(`(?i)^(xvid|divx|hdrip|dvdscr|hdcam|hdtc|hdts|telesync|telecine|screener|dub)$`)
+	// dottedLetters is two or more letters each with a dot: "R.I.P.D." and
+	// "E.T.", and not the "A." of "A.Quiet.Place".
+	dottedLetters = regexp.MustCompile(`(?:\b[A-Z]\.){2,}(?:[A-Z]\b)?`)
+)
+
+// tagsFrom marks where the description of a release begins in a name, once
+// edition words have been cut out of it.
+const tagsFrom = "\x01"
+
+// parseRelease reads the name of a video file.
 func parseRelease(name string) release {
+	return parseName(strings.TrimSuffix(name, filepath.Ext(name)))
+}
+
+// parseName reads a name: a file's without its ending, or a folder's.
+func parseName(stem string) release {
 	// What is in square brackets is the group that made the file, or its
-	// quality, as "[HorribleSubs]" or "[1080p]".
-	base := soften(bracketed.ReplaceAllString(strings.TrimSuffix(name, filepath.Ext(name)), " "))
+	// quality, as "[HorribleSubs]" or "[1080p]". A year is kept.
+	plain := bracketed.ReplaceAllString(yearInBrackets.ReplaceAllString(stem, " ($1) "), " ")
+	base := soften(plain)
 	if loc := episodeRe.FindStringSubmatchIndex(base); loc != nil {
 		return cutEpisode(base, loc, true)
 	}
@@ -61,8 +92,44 @@ func parseRelease(name string) release {
 		rel.Title = spaced(base[:loc[2]])
 		return rel
 	}
+	// A film. Its year in brackets ends its name, whatever comes after.
+	if loc := yearInParens.FindStringSubmatchIndex(plain); loc != nil {
+		if title := filmTitle(soften(plain[:loc[0]])); title != "" {
+			year, _ := strconv.Atoi(plain[loc[2]:loc[3]])
+			return release{Title: title, Year: year}
+		}
+	}
 	title, year := cleanTitle(base)
 	return release{Title: title, Year: year}
+}
+
+// filmTitle is the name in what comes before a film's year: up to where the
+// release is described, as written.
+func filmTitle(before string) string {
+	fields := strings.Fields(editionWords.ReplaceAllString(before, " "+tagsFrom+" "))
+	return named(fields[:tagsAt(fields)])
+}
+
+// named is a name from its words, without the tags that trail it, as in
+// "paranorman hdrip xvid" and "Ponyo English Dub DVD".
+func named(words []string) string {
+	end, sure := len(words), false
+	for end > 1 && (hardTag.MatchString(words[end-1]) || softTag.MatchString(words[end-1]) || languageWord.MatchString(words[end-1])) {
+		sure = sure || hardTag.MatchString(words[end-1])
+		end--
+	}
+	// "The English", "Walk the Line" and "The DVD" end in such a word
+	// too. Only a word that is in no name says that the others are tags.
+	if !sure {
+		end = len(words)
+	}
+	var out []string
+	for _, word := range words[:end] {
+		if !strings.EqualFold(word, "sample") {
+			out = append(out, word)
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 func cutEpisode(base string, loc []int, withTo bool) release {
@@ -101,14 +168,26 @@ func cutEpisode(base string, loc []int, withTo bool) release {
 // the episode title "1.28" and a "5.1" channel layout survive, while
 // "1999.1080p" still splits into a year and a quality tag.
 func soften(name string) string {
+	// Letters written with dots are a word of their own, as "R.I.P.D." and
+	// the "E.T." of "E.T.The.Extra-Terrestrial". Those dots stay.
+	kept, last := map[int]bool{}, map[int]bool{}
+	for _, loc := range dottedLetters.FindAllStringIndex(name, -1) {
+		for i := loc[0]; i < loc[1]; i++ {
+			kept[i] = name[i] == '.'
+		}
+		last[loc[1]-1] = name[loc[1]-1] == '.'
+	}
 	var b strings.Builder
 	b.Grow(len(name))
 	for i := 0; i < len(name); i++ {
 		c := name[i]
 		switch c {
 		case '.', '_', '-', '(', ')', '[', ']', '{', '}':
-			if c == '.' && decimalDot(name, i) {
+			if c == '.' && (kept[i] || decimalDot(name, i)) {
 				b.WriteByte('.')
+				if last[i] {
+					b.WriteByte(' ')
+				}
 				continue
 			}
 			b.WriteByte(' ')
@@ -147,15 +226,36 @@ func isDigit(c byte) bool {
 // "Ponyo (2008) (1080p BluRay x265 Garshasp)" is "Ponyo", not "Ponyo Garshasp".
 // A year with more title words after it stays in the name, as in Blade Runner 2049.
 func cleanTitle(base string) (string, int) {
-	fields := strings.Fields(base)
-	junkAt := len(fields)
-	for i, word := range fields {
-		if junkWord.MatchString(word) {
-			junkAt = i
-			break
+	fields := strings.Fields(editionWords.ReplaceAllString(base, " "+tagsFrom+" "))
+	at := tagsAt(fields)
+	title, year := titleBefore(fields, at)
+	// The year may come after the cut of a film: "Donnie Darko DIRECTORS
+	// CUT 2001 720p".
+	for _, word := range fields[at:] {
+		if y, ok := exactYear(word); ok && year == 0 && title != "" {
+			year = y
 		}
 	}
-	return titleBefore(fields, junkAt)
+	return title, year
+}
+
+// tagsAt is where the description of a release begins in the words of a
+// name. "Web" begins it only when more of it follows, as in "WEB-DL" and
+// "WEB.x264": "Charlotte's Web (2006)" is a name.
+func tagsAt(fields []string) int {
+	for i, word := range fields {
+		if word == tagsFrom {
+			return i
+		}
+		if !junkWord.MatchString(word) {
+			continue
+		}
+		if strings.EqualFold(word, "web") && (i+1 == len(fields) || !junkWord.MatchString(fields[i+1]) && !tagWord.MatchString(fields[i+1])) {
+			continue
+		}
+		return i
+	}
+	return len(fields)
 }
 
 var (
@@ -191,21 +291,20 @@ func titleBefore(fields []string, junkAt int) (string, int) {
 	year := 0
 	for i := junkAt - 1; i >= 0; i-- {
 		y, ok := exactYear(fields[i])
-		if !ok || !releaseTail(fields[i+1:junkAt]) {
+		// The year is followed by nothing but tags, or by a word that is
+		// a tag after a year: "Avengers Age of Ultron 2015 CAM x264 TiTAN".
+		if !ok || !releaseTail(fields[i+1:junkAt]) && !(i+1 < junkAt && softTag.MatchString(fields[i+1])) {
 			continue
 		}
 		year = y
 		end = i
 		break
 	}
-	var words []string
-	for _, word := range fields[:end] {
-		if strings.EqualFold(word, "sample") {
-			continue
-		}
-		words = append(words, word)
+	// "Interstellar.2014.2014.1080p" says its year twice.
+	if year > 0 && end > 1 && fields[end-1] == strconv.Itoa(year) {
+		end--
 	}
-	return strings.Join(words, " "), year
+	return named(fields[:end]), year
 }
 
 func exactYear(word string) (int, bool) {

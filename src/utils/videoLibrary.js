@@ -50,8 +50,11 @@ function keepKnown(items) {
   return kept;
 }
 
+// A video the device has more than once is watched as one: the copy the
+// device picked, which has the others in `copies`. Each of those names it
+// in `copyOf` and is left out here.
 function readyOf(items) {
-  const ready = items.map((item) => known.get(item.path).shelf?.item).filter(Boolean);
+  const ready = items.map((item) => known.get(item.path).shelf?.item).filter((item) => item && !item.copyOf);
   const before = listed?.list.ready;
   return before?.length === ready.length && ready.every((item, i) => item === before[i]) ? before : ready;
 }
@@ -74,7 +77,7 @@ async function askForVideos() {
 
 /**
  * The library: { items, ready, ffmpeg }. `items` is every video and `ready`
- * the ones that can be watched. The toolbar, the library, the player and the
+ * the ones that can be watched, each once however many copies there are. The toolbar, the library, the player and the
  * conversions all watch this one list.
  */
 export const liveVideos = createLive(askForVideos);
