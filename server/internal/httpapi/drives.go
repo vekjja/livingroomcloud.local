@@ -148,6 +148,7 @@ func (s *Server) drivePlaces() videos.Places {
 			p.Shelves = append(p.Shelves, shelf)
 		}
 	}
+	p.Folders = s.folderDirs(false)
 	return p
 }
 
@@ -253,8 +254,8 @@ func (s *Server) checkStorage(value any) (map[string]any, error) {
 }
 
 // listDrives tells the dashboard about the USB drives: each one plugged
-// in, what is picked for downloads, new videos and music, and whether the
-// board is short of power for USB.
+// in, what is picked for downloads, new videos and music, whether the
+// board is short of power for USB, and your own folders (see folders.go).
 func (s *Server) listDrives(w http.ResponseWriter, _ *http.Request) {
 	type driveInfo struct {
 		Name     string `json:"name"`
@@ -264,10 +265,12 @@ func (s *Server) listDrives(w http.ResponseWriter, _ *http.Request) {
 		Free     uint64 `json:"free"`
 		Writable bool   `json:"writable"`
 	}
-	// One look at the disks answers both: the drives, and this device.
+	// One look at the disks answers all: the drives, this device, and
+	// where your own folders are.
 	out := []driveInfo{}
 	var device map[string]uint64
-	for _, d := range s.Disks() {
+	disks := s.Disks()
+	for _, d := range disks {
 		if d.USB && d.Mount != "" {
 			out = append(out, driveInfo{
 				Name: d.Name, Mount: d.Mount, Total: d.Total, Used: d.Used, Free: d.Free,
@@ -286,5 +289,6 @@ func (s *Server) listDrives(w http.ResponseWriter, _ *http.Request) {
 		"videos":    choice.Videos,
 		"music":     choice.Music,
 		"power":     s.USBPower(),
+		"folders":   s.folderStatus(disks),
 	})
 }

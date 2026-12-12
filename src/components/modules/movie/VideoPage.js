@@ -7,7 +7,20 @@ import { shareVideo } from "../../share/ShareButton";
 import { MUTED } from "../../../theme/colors";
 import { MoreLikeThis } from "./SuggestionRows";
 import { BackButton, TitleHero, plotSx } from "./TitlePage";
-import { dotted, episodeNumber, isEpisode, libraryTitle, lineLabel, posterArt, remainingLabel, runtimeLabel, stillArt, watchedShare } from "./libraryModel";
+import {
+  dotted,
+  episodeNumber,
+  isEpisode,
+  isSpecial,
+  libraryTitle,
+  lineLabel,
+  posterArt,
+  remainingLabel,
+  runtimeLabel,
+  seasonName,
+  stillArt,
+  watchedShare,
+} from "./libraryModel";
 import { useVideoTracks } from "./useVideoTracks";
 
 // By its width, as a film in a wide shape has fewer lines than its name says.
@@ -51,7 +64,7 @@ function heading(file, onShow) {
   const number = episodeNumber(file);
   return {
     about: { ...about, title: file.episodeTitle || number, art: stillArt(file) },
-    facts: dotted(`Season ${Number(file.season)}`, file.episodeTitle && number, length),
+    facts: dotted(seasonName(file.season), file.episodeTitle && !isSpecial(file) && number, length),
     wide: true,
     over: (
       <ButtonBase
@@ -88,7 +101,7 @@ export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, lib
     ["Sound", known(({ audios }) => trackNames(audios, "None"))],
     ["Subtitles", known(({ subs }) => trackNames(subs, "None"))],
     ["Size", file.size ? bytesToHumanReadable(file.size) : ""],
-    ["Stored on", file.onDrive ? "A USB drive" : "This device"],
+    ["Stored on", file.folder ? "One of your own folders" : file.onDrive ? "A USB drive" : "This device"],
     ["Last watched", day(file.watchedAt)],
     ["Plays on", playsOn(file, Boolean(onEdit))],
   ].filter(([, value]) => value);

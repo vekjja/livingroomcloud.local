@@ -69,7 +69,7 @@ func put(t *testing.T, path string, body []byte) {
 // looked is the catalog after a look at the folder.
 func looked(l *Library) Status {
 	l.mu.Lock()
-	l.looked = l.looked.Add(-lookEvery)
+	l.soon = true
 	l.mu.Unlock()
 	l.Status()
 	l.Wait()
@@ -585,7 +585,7 @@ func TestChangedLooksAgainAtTheNextAsk(t *testing.T) {
 		t.Fatal("the first ask did not look at the folder")
 	}
 	l.Changed()
-	if time.Since(l.looked) < lookEvery {
+	if !l.soon {
 		t.Fatal("the next ask would not look at the folder again")
 	}
 }

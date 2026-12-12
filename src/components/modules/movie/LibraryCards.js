@@ -13,8 +13,20 @@ import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import { DOWNLOAD } from "../../common/DownloadGlyph";
 import { plural } from "../../../utils/format";
 import { primeVideoPlay } from "./videoPlayRequest";
-import { inLine } from "../../../utils/videoLibrary";
-import { dotted, episodeName, libraryTitle, lineLabel, remainingLabel, runtimeLabel, shortCode, stillArt, watchedShare } from "./libraryModel";
+import { SPECIALS, inLine } from "../../../utils/videoLibrary";
+import {
+  dotted,
+  episodeName,
+  libraryTitle,
+  lineLabel,
+  remainingLabel,
+  runtimeLabel,
+  seasonCount,
+  seasonName,
+  shortCode,
+  stillArt,
+  watchedShare,
+} from "./libraryModel";
 
 // Touch screens have no hover, so overlay buttons stay visible there.
 const HOVER = "@media (hover: hover) and (pointer: fine)";
@@ -134,6 +146,13 @@ export const librarySx = {
     color: "#000",
     "&.quiet": { bgcolor: "rgba(0, 0, 0, 0.72)", color: "#fff" },
   },
+  // The seasons of a show, a row of their posters. The one whose episodes
+  // are listed has a ring around it.
+  "& .lib-seasons": { display: "flex", gap: 1.5, overflowX: "auto", pt: 0.5, pb: 1, px: 0.5, mx: -0.5 },
+  "& .lib-season": { flex: "0 0 auto", width: 104, [NARROW]: { width: 88 } },
+  "& .lib-season.chosen .lib-art": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },
+  "& .lib-season.chosen .lib-title": { color: "primary.main" },
+  "& .lib-season-number": { ...cover, ...middle, fontSize: "2rem", fontWeight: 700, color: "text.secondary" },
   "& .lib-title": { ...lines(2), mt: 1, px: 0.25, fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.3 },
   // In a narrow card the rating is under the rest.
   "& .lib-detail": { display: "flex", flexWrap: "wrap", columnGap: 0.75, mt: 0.25, px: 0.25, fontSize: "0.75rem", lineHeight: 1.5, color: "text.secondary", whiteSpace: "nowrap" },
@@ -340,13 +359,37 @@ export const PosterCard = memo(function PosterCard({ item, note, onOpen, onPlay,
           <span className="lib-note">{note}</span>
         ) : (
           <span className="lib-detail">
-            {dotted(year, file ? runtimeLabel(file) : plural(item.seasons.length, "season"))}
+            {dotted(year, file ? runtimeLabel(file) : plural(seasonCount(item), "season"))}
             <Rating value={item.rating} />
           </span>
         )}
       </button>
       {file ? <PlayButton look="poster quiet" file={file} label={`Play ${title}`} onPlay={onPlay} /> : null}
       {onMenu ? <MenuButton label={`${title} actions`} onClick={(event) => onMenu(event, item)} /> : null}
+    </div>
+  );
+});
+
+/**
+ * One season of a show, with its poster, or its number when it has none.
+ * Pressing it lists its episodes.
+ */
+export const SeasonCard = memo(function SeasonCard({ entry, chosen, onPick }) {
+  const { season, episodes, art } = entry;
+  const special = season === SPECIALS;
+  return (
+    <div className={`lib-card lib-season${chosen ? " chosen" : ""}`}>
+      <button type="button" className="lib-press" aria-pressed={chosen} aria-label={seasonName(season)} onClick={() => onPick(season)}>
+        {art ? (
+          <Art poster src={art} />
+        ) : (
+          <span className="lib-art poster">
+            <span className="lib-season-number">{special ? <StarRoundedIcon fontSize="inherit" /> : season}</span>
+          </span>
+        )}
+        <span className="lib-title">{seasonName(season)}</span>
+        <span className="lib-note">{plural(episodes.length, special ? "special" : "episode")}</span>
+      </button>
     </div>
   );
 });

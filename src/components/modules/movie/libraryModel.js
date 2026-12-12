@@ -7,7 +7,7 @@
 // kept with it, so a list in which one video changed is one video's work.
 
 import { compareNames, compareTitles } from "../../../utils/format";
-import { episodeCode, inLine, shownRating, videoPosterUrl } from "../../../utils/videoLibrary";
+import { SPECIALS, episodeCode, inLine, shownRating, videoPosterUrl } from "../../../utils/videoLibrary";
 
 export function stripExtension(name) {
   return String(name || "").replace(/\.[^./]+$/, "");
@@ -19,14 +19,26 @@ export function libraryTitle(file) {
   return stripExtension(String(file?.path || "").replace(/^\/[^/]+\//, "") || file?.name);
 }
 
+// A special or a short is one of its show's even without a number.
 export function isEpisode(file) {
-  return Number(file?.season) > 0 && Number(file?.episode) > 0;
+  const season = Number(file?.season);
+  return season > 0 && (Number(file?.episode) > 0 || season === SPECIALS);
 }
+
+/** A show's special or short. */
+export const isSpecial = (file) => Number(file?.season) === SPECIALS;
+
+/** "Season 2", or "Specials" for a show's specials and shorts. */
+export const seasonName = (season) => (Number(season) === SPECIALS ? "Specials" : `Season ${Number(season)}`);
+
+/** How many seasons a show has, without its specials. */
+export const seasonCount = (show) => show.seasons.filter((entry) => entry.season !== SPECIALS).length;
 
 /** dotted joins the parts there are: "2021 · 2 seasons". */
 export const dotted = (...parts) => parts.filter(Boolean).join(" · ");
 
 export function shortCode(file) {
+  if (isSpecial(file)) return "Special";
   return isEpisode(file) ? `S${Number(file.season)} · E${Number(file.episode)}` : "";
 }
 
@@ -45,12 +57,12 @@ function episodeDigits(file) {
   return end > episode ? `${episode}–${end}` : String(episode || "");
 }
 
-/** "Episode 3" */
-export const episodeNumber = (file) => `Episode ${episodeDigits(file)}`.trim();
+/** "Episode 3", or "Special" */
+export const episodeNumber = (file) => (isSpecial(file) ? "Special" : `Episode ${episodeDigits(file)}`.trim());
 
 /** "3. The Name of It", or its number alone when it has no name. */
 export function episodeName(file) {
-  const number = episodeDigits(file);
+  const number = isSpecial(file) ? "" : episodeDigits(file);
   const title = String(file?.episodeTitle || "").trim();
   if (title) return number ? `${number}. ${title}` : title;
   return episodeNumber(file);
@@ -77,7 +89,7 @@ export function mediaDescription(file) {
   const artwork = posterArt(file);
   const code = episodeCode(file);
   if (!code) return { title, subtitle: String(file.year || ""), album: "", artwork };
-  return { title: dotted(code, file.episodeTitle), subtitle: title, album: `Season ${Number(file.season)}`, artwork };
+  return { title: dotted(code, file.episodeTitle), subtitle: title, album: seasonName(file.season), artwork };
 }
 
 // Lengths, in seconds. The total is the probed duration, else the "30 min" it was looked up with.
@@ -186,7 +198,8 @@ function makeShow(title, files) {
     title,
     files,
     episodes,
-    seasons: [...seasons].map(([season, list]) => ({ season, episodes: list })),
+    // Each season with its own poster, when one was found for it.
+    seasons: [...seasons].map(([season, list]) => ({ season, episodes: list, art: list.map(seasonArt).find(Boolean) || "" })),
     art: first(coverArt) || first(seasonArt) || first(ownArt),
     year: Number(first((file) => Number(file.year) > 0 && file.year)) || 0,
     rating: shownRating(about),

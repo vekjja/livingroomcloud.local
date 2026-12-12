@@ -242,6 +242,23 @@ func (s *Store) Texts(key string) map[string]string {
 	return out
 }
 
+// Decode reads one setting into into, the way JSON is read. A setting that
+// is missing leaves into as it is.
+func (s *Store) Decode(key string, into any) error {
+	s.mu.Lock()
+	value, ok := s.data[key]
+	var b []byte
+	var err error
+	if ok {
+		b, err = json.Marshal(value)
+	}
+	s.mu.Unlock()
+	if !ok || err != nil {
+		return err
+	}
+	return json.Unmarshal(b, into)
+}
+
 func (s *Store) load() error {
 	b, err := os.ReadFile(s.path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

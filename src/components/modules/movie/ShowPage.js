@@ -1,12 +1,12 @@
 import React from "react";
-import { Box, Chip, IconButton, Tooltip, Typography } from "@mui/material";
+import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import { plural } from "../../../utils/format";
 import { scrollbarSx } from "../../common/controls";
-import { EpisodeRow } from "./LibraryCards";
+import { EpisodeRow, SeasonCard } from "./LibraryCards";
 import { MoreLikeThis } from "./SuggestionRows";
-import { BackButton, TitleHero, chipLook, plotSx } from "./TitlePage";
-import { dotted, nextUp, shortCode } from "./libraryModel";
+import { BackButton, TitleHero, plotSx } from "./TitlePage";
+import { dotted, nextUp, seasonCount, seasonName, shortCode } from "./libraryModel";
 
 /**
  * One show: what it is, and its episodes a season at a time.
@@ -30,7 +30,7 @@ export default function ShowPage({ show, season, onSeason, backLabel, onBack, on
       <BackButton label={backLabel} onClick={onBack} />
       <TitleHero
         about={show}
-        facts={dotted(year, plural(show.seasons.length, "season"), plural(show.episodes.length, "episode"))}
+        facts={dotted(year, plural(seasonCount(show), "season"), plural(show.episodes.length, "episode"))}
         file={up}
         playLabel={`${show.current ? "Resume" : "Play"} ${shortCode(up)}`}
         onPlay={onPlay}
@@ -39,22 +39,17 @@ export default function ShowPage({ show, season, onSeason, backLabel, onBack, on
 
       {show.plot ? <Typography sx={plotSx}>{show.plot}</Typography> : null}
 
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
-        <Box sx={{ display: "flex", gap: 0.75, overflowX: "auto", flex: "1 1 auto", pb: 0.5, ...scrollbarSx }}>
+      <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, mb: 1.5 }}>
+        <Box className="lib-seasons" sx={{ flex: "1 1 auto", ...scrollbarSx }}>
           {show.seasons.map((entry) => (
-            <Chip
-              key={entry.season}
-              label={`Season ${entry.season}`}
-              onClick={() => onSeason(entry.season)}
-              {...chipLook(entry === chosen)}
-            />
+            <SeasonCard key={entry.season} entry={entry} chosen={entry === chosen} onPick={onSeason} />
           ))}
         </Box>
         {onMenu ? (
-          <Tooltip title={`Season ${chosen.season} actions`}>
+          <Tooltip title={`${seasonName(chosen.season)} actions`}>
             <IconButton
               size="small"
-              aria-label={`${title} season ${chosen.season} actions`}
+              aria-label={`${title} ${seasonName(chosen.season).toLowerCase()} actions`}
               onClick={(event) => onMenu(event, { scope: "season", title, year, season: chosen.season })}
             >
               <MoreVertIcon fontSize="small" />

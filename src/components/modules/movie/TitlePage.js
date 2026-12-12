@@ -14,13 +14,6 @@ import { Art, Rating, primesOnPress } from "./LibraryCards";
 
 const NARROW = "@container (max-width: 459.95px)";
 
-/** For a row of chips of which one is on. */
-export const chipLook = (on) => ({
-  color: on ? "primary" : "default",
-  variant: on ? "filled" : "outlined",
-  sx: { fontWeight: 600, flex: "0 0 auto", ...(on ? { color: "#000" } : { borderColor: "rgba(255,255,255,0.2)" }) },
-});
-
 /** BackButton returns to where the page was opened from: the shelves, what a search found, or a show. */
 export function BackButton({ label, onClick }) {
   return (

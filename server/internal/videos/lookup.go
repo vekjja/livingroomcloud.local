@@ -99,6 +99,9 @@ func lookupIn(db *tmdb.Client) Lookup {
 		if episode <= 0 {
 			return info, true
 		}
+		if season == Specials {
+			season = 0
+		}
 		one, err := db.Episode(ctx, show.ID, season, episode)
 		if err != nil {
 			// The show is known. The episode may not be yet, and it can be
@@ -132,7 +135,11 @@ func seasonArtIn(db *tmdb.Client) SeasonArt {
 		}
 		for _, season := range show.Seasons {
 			if art := season.Picture(tmdb.Poster); art != "" {
-				out[season.Number] = art
+				number := season.Number
+				if number == 0 {
+					number = Specials
+				}
+				out[number] = art
 			}
 		}
 		return out, true

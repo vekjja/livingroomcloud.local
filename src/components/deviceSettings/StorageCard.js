@@ -15,6 +15,7 @@ import SdCardRoundedIcon from "@mui/icons-material/SdCardRounded";
 import UsbRoundedIcon from "@mui/icons-material/UsbRounded";
 import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
 import { SettingsNote, SettingsRow, SettingsSection } from "./settingsUi";
+import YourFolders from "./YourFolders";
 import { fetchDrives } from "../../utils/drives";
 import { bytesToHumanReadable } from "../../utils/format";
 import { usePoll } from "../../utils/live";
@@ -125,23 +126,6 @@ export default function StorageCard({ config, onSave }) {
 
   return (
     <>
-      <SettingsSection title="Drives" description="Plug in a USB drive and it shows up here and in Files, ready to go.">
-        <SettingsRow icon={<SdCardRoundedIcon />} label="This device" detail={space(state?.device) || "Checking…"} />
-        {drives.map((drive) => (
-          <SettingsRow
-            key={drive.mount}
-            icon={<UsbRoundedIcon />}
-            label={drive.name}
-            detail={[space(drive), drive.writable ? "" : "read-only"].filter(Boolean).join(" · ")}
-          />
-        ))}
-        {state && drives.length === 0 ? (
-          <SettingsNote>No USB drives plugged in yet. Plug one in and it'll pop up here in a few seconds.</SettingsNote>
-        ) : null}
-        {power ? <SettingsNote tone={power.tone}>{power.text}</SettingsNote> : null}
-        {error ? <SettingsNote tone="error">{error}</SettingsNote> : null}
-      </SettingsSection>
-
       <SettingsSection title="Where things go" description="Pick a drive and new things go there. What's already saved stays put.">
         <PlaceRow
           icon={<VideoLibraryRoundedIcon />}
@@ -166,6 +150,25 @@ export default function StorageCard({ config, onSave }) {
           all lives in a “Living Room Cloud” folder, and the rest of the drive is left alone. What's on a drive joins
           your libraries whenever it's plugged in.
         </SettingsNote>
+      </SettingsSection>
+
+      <YourFolders folders={state?.folders} onSave={onSave} onChanged={refresh} />
+
+      <SettingsSection title="Drives" description="Plug in a USB drive and it shows up here and in Files, ready to go.">
+        <SettingsRow icon={<SdCardRoundedIcon />} label="This device" detail={space(state?.device) || "Checking…"} />
+        {drives.map((drive) => (
+          <SettingsRow
+            key={drive.mount}
+            icon={<UsbRoundedIcon />}
+            label={drive.name}
+            detail={[space(drive), drive.writable ? "" : "read-only"].filter(Boolean).join(" · ")}
+          />
+        ))}
+        {state && drives.length === 0 ? (
+          <SettingsNote>No USB drives plugged in yet. Plug one in and it'll pop up here in a few seconds.</SettingsNote>
+        ) : null}
+        {power ? <SettingsNote tone={power.tone}>{power.text}</SettingsNote> : null}
+        {error ? <SettingsNote tone="error">{error}</SettingsNote> : null}
       </SettingsSection>
     </>
   );
