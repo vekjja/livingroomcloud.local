@@ -17,9 +17,12 @@ import (
 // until the file's size or modified time does. A pass then costs one look
 // at each file instead of reading and decoding every one of them.
 
-// pictureCacheSize is how many files are remembered. Past it the list
-// starts over, which only costs reading those files once more.
-const pictureCacheSize = 4096
+// pictureCacheSize is how many files are remembered: more than a big
+// library has pictures, at about half a kilobyte each. A list that is too
+// small for the library is worse than none: every pass would read every
+// picture again, and the library would get to little else. Past it a
+// quarter of the list goes, which only costs reading those files once more.
+const pictureCacheSize = 32768
 
 type pictureFacts struct {
 	stamp string
@@ -64,7 +67,13 @@ func (c *pictureCache) keep(path string, facts pictureFacts) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, found := c.m[path]; !found && len(c.m) >= pictureCacheSize {
-		clear(c.m)
+		drop := len(c.m) / 4
+		for other := range c.m {
+			if drop--; drop < 0 {
+				break
+			}
+			delete(c.m, other)
+		}
 	}
 	c.m[path] = facts
 }
