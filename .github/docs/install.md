@@ -26,12 +26,15 @@ put an unreleased build on a device, and `pnpm provision` the way to change what
 is in [`group_vars/all.yml`](../../ansible/playbooks/group_vars/all.yml).
 
 `pnpm deploy` is a playbook of its own,
-[`playbooks/deploy.yml`](../../ansible/playbooks/deploy.yml), and asks for no
-`sudo` password. The server and the dashboard are in the home folder of the
-server's account, and the server starts again when that account signals it. It
-checks that the new server runs on the Pi before it takes the place of the one
-that is running. What is around the server, such as its systemd unit, is not
-part of a deploy: `pnpm provision` installs that.
+[`playbooks/deploy.yml`](../../ansible/playbooks/deploy.yml), for a Pi that
+`pnpm provision` has finished on; on any other it stops at once and says so.
+It uses no `sudo` while the server is running: the server and the dashboard
+are in the home folder of the server's account, and the server starts again
+when that account signals it. Only a server that is not running, as on a Pi's
+first deploy, is started with `sudo`. A deploy checks that the new server runs
+on the Pi before it takes the place of the one that is running. What is around
+the server, such as its systemd unit, is not part of a deploy: `pnpm
+provision` installs that.
 
 `pnpm provision` works through the list below from the top, so a new Pi that
 stops part way has the most important parts, and running it again carries on

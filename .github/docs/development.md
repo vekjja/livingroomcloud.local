@@ -35,8 +35,9 @@ See [Remote access › Working on it](remote-access.md#working-on-it).
 ## A device of your own
 
 `pnpm deploy` builds this checkout and installs it on the Pi named in
-[`ansible/inventory/hosts.yml`](../../ansible/inventory/hosts.yml). It needs
-no `sudo` password. See [Install on a Raspberry Pi](install.md).
+[`ansible/inventory/hosts.yml`](../../ansible/inventory/hosts.yml). It uses
+no `sudo` while the server there is running. See
+[Install on a Raspberry Pi](install.md).
 
 ## Changing the system around the app
 

@@ -1,12 +1,34 @@
 # Builds this checkout on the computer running Ansible and installs it.
 #
-# Nothing in here needs root. The server and the dashboard are in the home of
-# the server's account, and the server starts again when that account asks it
-# to (see files/restart.sh). So a deploy asks for no sudo password, and works
-# on a device whose account is not allowed sudo at all.
+# It needs no root on a device whose server is running. The server and the
+# dashboard are in the home of the server's account, and the server starts
+# again when that account asks it to (see files/restart.sh). Only a server
+# that is not running, as on a device's first deploy, takes sudo to start.
 #
 # The systemd units and everything else around the server are not this role's:
 # "pnpm provision" installs them, and a release upgrades them.
+
+# Asked first, so a device that is not ready says so before anything is built.
+- name: Ask systemd about the server
+  ansible.builtin.systemd_service:
+    name: livingroom
+  register: deploy_unit
+
+- name: Look for the server's settings
+  ansible.builtin.stat:
+    path: "{{ livingroomcloud.server_dir }}/livingroomcloud.config"
+  register: deploy_settings
+
+- name: Check that the device was provisioned
+  ansible.builtin.assert:
+    that:
+      - deploy_unit.status.LoadState | default('') == 'loaded'
+      - deploy_settings.stat.exists
+    quiet: true
+    fail_msg: >-
+      This device is not set up all the way yet: it has no Living Room Cloud
+      unit or no settings for the server. Run "pnpm provision" until it gets
+      to the end, then deploy.
 
 - name: Build on this computer
   delegate_to: localhost
@@ -117,11 +139,27 @@
       - "{{ livingroomcloud.server_dir }}/livingroom"
   changed_when: true
 
+- name: See whether the server is running
+  ansible.builtin.systemd_service:
+    name: livingroom
+  register: deploy_running
+
 - name: Restart Living Room Cloud
+  when: deploy_running.status.MainPID | default(0) | int > 0
   ansible.builtin.script: restart.sh
   register: deploy_restart
   changed_when: true
 
+# One that is not running cannot be asked to start again, and starting a unit
+# takes root. This is a device's first deploy, or a server that was stopped.
+- name: Start Living Room Cloud
+  when: deploy_running.status.MainPID | default(0) | int == 0
+  become: true
+  ansible.builtin.systemd_service:
+    name: livingroom
+    state: started
+    daemon_reload: true
+
 - name: Say how it went
   ansible.builtin.debug:
-    msg: "{{ deploy_restart.stdout | trim }} It runs {{ deploy_version.stdout }}."
+    msg: "{{ deploy_restart.stdout | default('The server was started.') | trim }} It runs {{ deploy_version.stdout }}."
