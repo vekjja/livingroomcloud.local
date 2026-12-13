@@ -295,6 +295,14 @@ type Library struct {
 	folderDue    atomic.Bool
 	folderSeen   map[string]bool
 
+	// Thumbs is where the small copies of pictures are kept, for the
+	// lists (see thumbs.go). Empty is a hidden folder on the shelf.
+	// shrinking lets one be made at a time, and thumbed is the pictures
+	// a pass has seen to, under mu.
+	Thumbs    string
+	shrinking sync.Mutex
+	thumbed   map[string]bool
+
 	// reader reads what each video is, by its name and its surroundings
 	// (see shows.go). rootFiles is the videos the last scan found in the
 	// download folders, as one number, for the scan to see a change by.
@@ -1579,6 +1587,10 @@ func (l *Library) Run(ctx context.Context) {
 		l.saveNextPoster(ctx)
 		l.fixOnePoster(ctx)
 		l.saveOneSeasonArt(ctx)
+		// Small copies for the lists, a few at a pass until all are made.
+		if l.makeThumbs(ctx) {
+			behind = true
+		}
 		select {
 		case <-ctx.Done():
 			return

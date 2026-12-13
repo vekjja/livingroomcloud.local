@@ -4,8 +4,16 @@ Works on a **Pi 5**, a **Pi 4**, or a **Pi Zero 2 W** with a freshly written
 Raspberry Pi OS.
 
 Provisioning runs from your computer with Ansible. Put the Pi's address in
-`ansible/.ansible/hosts` and the SSH details in `ansible/.ansible/ssh.config`,
-then:
+[`ansible/inventory/hosts.yml`](../../ansible/inventory/hosts.yml), with the
+account and the SSH key to sign in with, and two passwords in
+`ansible/.secrets/`, one in each file and neither ever committed:
+
+| File | What is in it |
+| --- | --- |
+| `become_password` | The password of the Pi's account, for `sudo`. |
+| `vault_password` | The password of the vault, which the secrets in [`group_vars/all.yml`](../../ansible/playbooks/group_vars/all.yml) are encrypted with. |
+
+Then:
 
 ```sh
 pnpm provision    # install and configure everything the server needs
@@ -16,6 +24,17 @@ After the first deploy the Pi keeps itself up to date from published releases,
 and its system too (see [Updates](updates.md)). `pnpm deploy` remains the way to
 put an unreleased build on a device, and `pnpm provision` the way to change what
 is in [`group_vars/all.yml`](../../ansible/playbooks/group_vars/all.yml).
+
+`pnpm deploy` is a playbook of its own,
+[`playbooks/deploy.yml`](../../ansible/playbooks/deploy.yml), for a Pi that
+`pnpm provision` has finished on; on any other it stops at once and says so.
+It uses no `sudo` while the server is running: the server and the dashboard
+are in the home folder of the server's account, and the server starts again
+when that account signals it. Only a server that is not running, as on a Pi's
+first deploy, is started with `sudo`. A deploy checks that the new server runs
+on the Pi before it takes the place of the one that is running. What is around
+the server, such as its systemd unit, is not part of a deploy: `pnpm
+provision` installs that.
 
 `pnpm provision` works through the list below from the top, so a new Pi that
 stops part way has the most important parts, and running it again carries on

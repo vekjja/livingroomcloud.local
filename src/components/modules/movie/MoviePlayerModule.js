@@ -59,7 +59,7 @@ import { ConvertPanel, TitleStrip, UpNext, WatchNext } from "./PlayerScreens";
 import { SuggestionRow, useSimilar } from "./SuggestionRows";
 import { directFailed, planDirect } from "./directPlay";
 import { leaveFullscreen, toggleFullscreen, useFullscreen } from "./fullscreen";
-import { groupLibrary, inShelfOrder, isEpisode, libraryTitle, mediaDescription, sameShow, shortCode, stillArt, stripExtension, titleParts } from "./libraryModel";
+import { groupLibrary, inShelfOrder, isEpisode, libraryTitle, mediaDescription, sameShow, shortCode, stillArt, stillThumb, stripExtension, titleParts } from "./libraryModel";
 import { openLibraryPage } from "./libraryPageRequest";
 import { videoSession } from "./mediaSession";
 import { openRemux } from "./remuxStream";
@@ -1341,7 +1341,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     const about = { ...parts, openLabel: "Open the player", onOpen: () => requestModuleOpen({ type: "moviePlayer" }) };
     const art = (
       <Box sx={{ ...librarySx, flex: "0 0 auto", width: 72, "& .lib-art": { ...librarySx["& .lib-art"], height: 44, aspectRatio: "auto", borderRadius: "6px", boxShadow: "none" } }}>
-        <Art src={stillArt(listed)} />
+        <Art src={stillThumb(listed)} />
       </Box>
     );
     const end = (

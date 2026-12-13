@@ -181,7 +181,12 @@ export const resumeVideo = (path) => post("resume", { path }, "Could not resume"
 export const prioritizeVideo = (path, direction, before = "") =>
   post("priority", { path, direction, before }, "Could not change the conversion order");
 
-export const videoPosterUrl = (path) => mediaUrl("/api/videos/poster", { path });
+/**
+ * videoPosterUrl is the address of a picture of the library. `small` asks for
+ * the small copy the device keeps of it, which is what a list shows: a phone
+ * has neither the link nor the memory for a shelf of full posters.
+ */
+export const videoPosterUrl = (path, small = false) => mediaUrl("/api/videos/poster", small ? { path, small: 1 } : { path });
 
 // The size is part of a stream's address so a replaced file is not played
 // from an old cached copy. The same file keeps one address, and the browser

@@ -71,13 +71,20 @@ export function episodeName(file) {
 // Pictures. Each is the address of one, or "" when there is none. The stamp
 // is in the address so that a new picture is not shown from an old copy.
 
-const picture = (path, stamp) => (path ? `${videoPosterUrl(path)}${stamp ? `&v=${stamp}` : ""}` : "");
-const ownArt = (file) => picture(file?.poster, file?.posterStamp);
-const seasonArt = (file) => picture(file?.seasonPoster, file?.seasonPosterStamp);
-const coverArt = (file) => picture(file?.showPoster, file?.showPosterStamp);
+// A list shows the small copy of a picture, and a page of its own the whole
+// one.
+
+const picture = (path, stamp, small) => (path ? `${videoPosterUrl(path, small)}${stamp ? `&v=${stamp}` : ""}` : "");
+const ownArt = (file, small) => picture(file?.poster, file?.posterStamp, small);
+const seasonArt = (file, small) => picture(file?.seasonPoster, file?.seasonPosterStamp, small);
+const coverArt = (file, small) => picture(file?.showPoster, file?.showPosterStamp, small);
+const smallOf = (art) => (file) => art(file, true);
 
 /** A wide still for an episode or movie: its own frame first, then posters. */
 export const stillArt = (file) => ownArt(file) || seasonArt(file) || coverArt(file);
+
+/** The same, small, for a row in a list. */
+export const stillThumb = (file) => ownArt(file, true) || seasonArt(file, true) || coverArt(file, true);
 
 /** A poster: the show's for an episode, and a movie's own. */
 export const posterArt = (file) => (isEpisode(file) && (coverArt(file) || seasonArt(file))) || ownArt(file);
@@ -171,7 +178,7 @@ function filmOf(file) {
       key: `movie:${file.path}`,
       title: libraryTitle(file),
       file,
-      art: ownArt(file),
+      art: ownArt(file, true),
       year: Number(file.year) || 0,
       rating: shownRating(file),
     };
@@ -199,8 +206,8 @@ function makeShow(title, files) {
     files,
     episodes,
     // Each season with its own poster, when one was found for it.
-    seasons: [...seasons].map(([season, list]) => ({ season, episodes: list, art: list.map(seasonArt).find(Boolean) || "" })),
-    art: first(coverArt) || first(seasonArt) || first(ownArt),
+    seasons: [...seasons].map(([season, list]) => ({ season, episodes: list, art: list.map(smallOf(seasonArt)).find(Boolean) || "" })),
+    art: first(smallOf(coverArt)) || first(smallOf(seasonArt)) || first(smallOf(ownArt)),
     year: Number(first((file) => Number(file.year) > 0 && file.year)) || 0,
     rating: shownRating(about),
     genre: String(first((file) => file.genre)).trim(),

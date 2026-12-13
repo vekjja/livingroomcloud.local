@@ -23,6 +23,7 @@ import { useEvent } from "../../../utils/useEvent";
 import { convertedPath, inLine, liveVideos, refreshVideoGroup } from "../../../utils/videoLibrary";
 import { clearWatchPosition } from "../../../utils/watchProgress";
 import Shelf from "../library/Shelf";
+import { useGrowingList } from "../library/useGrowingList";
 import { useSessionState } from "../moduleSession";
 import { ContinueCard, EpisodeRow, GridSkeleton, PosterCard, librarySx } from "./LibraryCards";
 import ShowPage from "./ShowPage";
@@ -166,6 +167,8 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
   const shelf = useMemo(() => searchLibrary(library, filter, query), [library, filter, query]);
   // "All" searches every kind of video, whichever is picked for "Videos".
   const found = useMemo(() => (filter === "all" ? shelf : searchLibrary(library, "all", query)), [shelf, library, filter, query]);
+  // A shelf of hundreds is drawn a part at a time.
+  const drawn = useGrowingList(`videos:${filter}:${query}`, shelf.items.length);
 
   // The show or the video a page is of.
   const find = (target) => {
@@ -359,7 +362,8 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
         {continueRow}
         {shelf.items.length ? (
           <Shelf title={query ? "Results" : HEADINGS[filter]}>
-            <div className="lib-grid">{posters(shelf.items)}</div>
+            <div className="lib-grid">{posters(shelf.items.slice(0, drawn.count))}</div>
+            {drawn.count < shelf.items.length ? <div className="lib-more" ref={drawn.end} aria-hidden="true" /> : null}
           </Shelf>
         ) : null}
         {shelf.episodes.length ? <Shelf title="Episodes">{episodes(shelf.episodes)}</Shelf> : null}

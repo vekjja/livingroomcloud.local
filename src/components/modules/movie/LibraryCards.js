@@ -24,7 +24,7 @@ import {
   seasonCount,
   seasonName,
   shortCode,
-  stillArt,
+  stillThumb,
   watchedShare,
 } from "./libraryModel";
 
@@ -44,6 +44,10 @@ export const librarySx = {
   containerType: "inline-size",
   "& .lib-grid": { display: "grid", columnGap: 2, rowGap: 2.5, gridTemplateColumns: "repeat(auto-fill, minmax(144px, 1fr))" },
   "& .lib-card": { position: "relative", minWidth: 0 },
+  // What comes after the part of a long shelf that is drawn. It reaches a
+  // few screens back up over the shelf, unseen, so that the next part is
+  // drawn before the end of this one is on the screen.
+  "& .lib-more": { height: 1600, mt: "-1600px", visibility: "hidden", pointerEvents: "none" },
   "& .lib-press": {
     display: "block",
     width: "100%",
@@ -280,7 +284,7 @@ export function Art({ src, poster, children }) {
   return (
     <span className={poster ? "lib-art poster" : "lib-art"}>
       {src && src !== failed ? (
-        <img src={src} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={() => setFailed(src)} />
+        <img src={src} alt="" loading="lazy" decoding="async" draggable={false} referrerPolicy="no-referrer" onError={() => setFailed(src)} />
       ) : (
         <MovieOutlinedIcon className="lib-none" />
       )}
@@ -424,7 +428,7 @@ export const ContinueCard = memo(function ContinueCard({ show, file, onOpen, onP
   return (
     <div className="lib-card">
       <button type="button" className="lib-press" aria-label={`About ${title}`} onClick={() => onOpen(show || { file })}>
-        <Art src={stillArt(file)}>
+        <Art src={stillThumb(file)}>
           <span className="lib-caption">
             <span>{title}</span>
             <span>{show ? dotted(shortCode(file), file.episodeTitle) : remainingLabel(file)}</span>
@@ -467,7 +471,7 @@ export const EpisodeRow = memo(function EpisodeRow({ file, withShow, onOpen, onP
   return (
     <div className="lib-card lib-episode">
       <button type="button" className="lib-press" aria-label={`About ${name}`} onClick={() => onOpen(file)}>
-        <Art src={stillArt(file)}>
+        <Art src={stillThumb(file)}>
           <Overlay file={file} />
         </Art>
         <span className="lib-text">

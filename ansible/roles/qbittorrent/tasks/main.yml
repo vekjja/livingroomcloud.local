@@ -39,7 +39,7 @@
 # qBittorrent writes it again with its own each time it stops, and the home
 # directory already keeps other accounts out.
 - name: Configure qBittorrent
-  ansible.builtin.ini_file:
+  community.general.ini_file:
     path: "{{ device_home }}/.config/qBittorrent/qBittorrent.conf"
     section: "{{ item.section }}"
     option: "{{ item.option }}"

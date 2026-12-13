@@ -35,9 +35,23 @@ See [Remote access › Working on it](remote-access.md#working-on-it).
 ## A device of your own
 
 `pnpm deploy` builds this checkout and installs it on the Pi named in
-`ansible/.ansible/hosts`. See [Install on a Raspberry Pi](install.md).
+[`ansible/inventory/hosts.yml`](../../ansible/inventory/hosts.yml). It uses
+no `sudo` while the server there is running. See
+[Install on a Raspberry Pi](install.md).
 
 ## Changing the system around the app
+
+Ansible is run from [`ansible/`](../../ansible), where its paths start:
+
+| Where | What is there |
+| --- | --- |
+| `ansible.cfg` | How Ansible runs from a computer, over SSH. |
+| `inventory/hosts.yml` | The devices, and how to sign in to them. |
+| `.secrets/` | The vault's password and the device's `sudo` password. Never committed. |
+| `requirements.yml` | The collections a computer needs besides `ansible-core`. |
+| `playbooks/` | `provision.yml`, `upgrade.yml`, `deploy.yml`, and the values they share in `group_vars/all.yml`. |
+| `roles/` | The steps, a role for each part. What a role copies to a device is in its `files/` and `templates/`. |
+| `device/` | How a device runs `upgrade.yml` on itself: its own `ansible.cfg` and list of hosts. |
 
 What a device needs besides the app is set up by Ansible. Where a new step goes
 decides how it reaches a device:

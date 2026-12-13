@@ -164,8 +164,14 @@ func (s *Server) videoSubtitles(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, full)
 }
 
+// videoPoster sends a picture of the library. small=1 asks for the small
+// copy of it, which is what a list shows.
 func (s *Server) videoPoster(w http.ResponseWriter, r *http.Request) {
-	full, err := s.Videos.Poster(r.URL.Query().Get("path"))
+	find := s.Videos.Poster
+	if r.URL.Query().Get("small") != "" {
+		find = s.Videos.Thumb
+	}
+	full, err := find(r.URL.Query().Get("path"))
 	if err != nil {
 		http.NotFound(w, r)
 		return

@@ -26,6 +26,9 @@
 # together, and "splash" is the boot splash alone. With no tag at all, the whole
 # list runs: a new Pi is set up and running the server in one go.
 #
+# The deploy by itself is deploy.yml, which is what "pnpm deploy" runs, and
+# the only part that asks for no sudo password.
+#
 #   ansible-playbook playbooks/provision.yml --tags usb
 
 - name: Connect a Living Room Cloud device
@@ -73,5 +76,4 @@
     - name: Build and install this checkout
       tags: [deploy]
       ansible.builtin.import_role:
-        name: livingroomcloud
-        tasks_from: deploy
+        name: deploy
