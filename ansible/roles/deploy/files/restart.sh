@@ -7,8 +7,8 @@
 #
 #   - A server that knows SIGUSR1, which is 0.23.1 and later, finishes what it
 #     is answering and ends the way it does after an update.
-#   - An older one takes no notice of the signal, and is killed after eight
-#     seconds. systemd takes that for a failure too.
+#   - An older one takes no notice of the signal, and is killed after half a
+#     minute. systemd takes that for a failure too.
 set -eu
 
 unit=livingroom
@@ -27,12 +27,13 @@ kill -USR1 "$old"
 how=""
 waited=0
 while kill -0 "$old" 2>/dev/null; do
-	# It gives what it is answering five seconds.
-	if [ "$waited" -eq 8 ]; then
+	# It gives what it is answering five seconds, and a busy library takes a
+	# few more to put down what it is doing.
+	if [ "$waited" -eq 30 ]; then
 		kill -KILL "$old" 2>/dev/null || true
 		how=", after it had to be killed"
 	fi
-	if [ "$waited" -ge 20 ]; then
+	if [ "$waited" -ge 45 ]; then
 		echo "The server would not stop. See: journalctl -u $unit -n 50" >&2
 		exit 1
 	fi
