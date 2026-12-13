@@ -1048,13 +1048,21 @@ func (c *Client) waitFiles(ctx context.Context, qb *qbit, hash string) ([]File, 
 // wakeForMetadata starts a stopped torrent so qBittorrent will fetch its
 // file list. Older WebUI builds use resume instead of start. Force start
 // lets this happen while another download already has the single queue slot.
+//
+// The force comes last. qBittorrent takes a plain start for "back into the
+// queue", so one that came after the force undid it, and a torrent waiting
+// behind a download is never asked for its file list.
 func (c *Client) wakeForMetadata(ctx context.Context, qb *qbit, hash string) error {
-	_, _ = c.form(ctx, qb, http.MethodPost, "torrents/setForceStart", url.Values{
-		"hashes": {hash}, "value": {"true"},
-	})
-	return c.postAny(ctx, qb, []string{"torrents/start", "torrents/resume"}, url.Values{
+	started := c.postAny(ctx, qb, []string{"torrents/start", "torrents/resume"}, url.Values{
 		"hashes": {hash},
 	})
+	if _, err := c.form(ctx, qb, http.MethodPost, "torrents/setForceStart", url.Values{
+		"hashes": {hash}, "value": {"true"},
+	}); err == nil {
+		// A forced start is a start too.
+		return nil
+	}
+	return started
 }
 
 func (c *Client) holdDownload(ctx context.Context, qb *qbit, hash string) {

@@ -441,6 +441,70 @@ func TestStageReadsFilesAfterResume(t *testing.T) {
 	}
 }
 
+// qBittorrent as it queues: one download has the only slot, and a torrent
+// gets around the queue while it is forced. A plain start puts it back.
+func TestStageReadsFilesWhileAnotherDownloads(t *testing.T) {
+	dir := t.TempDir()
+	const hash = "abcdefabcdefabcdefabcdefabcdefabcdefabcd"
+	const busy = "1111111111111111111111111111111111111111"
+	var mu sync.Mutex
+	forced, stopped := false, true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = r.ParseForm()
+		switch r.URL.Path {
+		case "/api/v2/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "1"})
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/app/setPreferences", "/api/v2/torrents/add", "/api/v2/torrents/addTags":
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/info":
+			state := "queuedDL"
+			switch {
+			case stopped:
+				state = "stoppedDL"
+			case forced:
+				state = "forcedMetaDL"
+			}
+			_, _ = io.WriteString(w, `[{"hash":"`+busy+`","name":"Film","state":"downloading"},{"hash":"`+hash+`","name":"Show","state":"`+state+`","tags":"staged"}]`)
+		case "/api/v2/torrents/files":
+			// The file list arrives only while the torrent is at work.
+			if stopped || !forced {
+				_, _ = io.WriteString(w, `[]`)
+				return
+			}
+			_, _ = io.WriteString(w, `[{"index":0,"name":"episode.mkv","size":20}]`)
+		case "/api/v2/torrents/setForceStart":
+			forced, stopped = r.PostForm.Get("value") == "true", false
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/start":
+			// Back into the queue, behind the download.
+			forced, stopped = false, false
+			_, _ = io.WriteString(w, "Ok.")
+		case "/api/v2/torrents/stop":
+			stopped = true
+			_, _ = io.WriteString(w, "Ok.")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	staged, err := New(srv.URL, "admin", "secret").Stage(context.Background(), "magnet:?xt=urn:btih:"+hash, dir)
+	if err != nil {
+		t.Fatalf("with a download running, the torrent's files could not be read: %v", err)
+	}
+	if len(staged.Files) != 1 || staged.Files[0].Name != "episode.mkv" {
+		t.Fatalf("staged %+v", staged)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if forced || !stopped {
+		t.Fatalf("after its files were read the torrent is forced=%v stopped=%v, and would download", forced, stopped)
+	}
+}
+
 func TestEnsureListenMovesOffLoopback(t *testing.T) {
 	name, ip, ok := lanIPv4()
 	if !ok {
