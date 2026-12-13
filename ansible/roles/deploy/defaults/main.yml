@@ -1,0 +1,3 @@
+# The checkout that is built, and where its builds wait to be copied over.
+deploy_checkout: "{{ playbook_dir }}/../.."
+deploy_dist: "{{ playbook_dir }}/../.dist"

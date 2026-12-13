@@ -26,6 +26,7 @@ set -- \
   ':(exclude)ansible/roles/qbittorrent' \
   ':(exclude)ansible/roles/wifi/tasks/link.yml' \
   ':(exclude)ansible/roles/wifi/files/livingroom-wifi-best.py' \
+  ':(exclude)ansible/roles/deploy' \
   ':(exclude)ansible/roles/livingroomcloud/tasks/deploy.yml' \
   ':(exclude)ansible/roles/livingroomcloud/tasks/settings.yml'
 

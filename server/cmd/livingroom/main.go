@@ -89,6 +89,19 @@ func main() {
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	// "pnpm deploy" asks with this for what an update does by itself: stop,
+	// and let systemd start the server that is installed now. The server's
+	// own account may send it, so a deploy needs no root.
+	again := make(chan os.Signal, 1)
+	signal.Notify(again, syscall.SIGUSR1)
+	restart := func(why string) {
+		slog.Info(why)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = httpServer.Shutdown(ctx)
+		cancel()
+		srv.Close()
+		os.Exit(httpapi.RestartExitCode)
+	}
 	select {
 	case err := <-errCh:
 		srv.Close()
@@ -103,12 +116,9 @@ func main() {
 		_ = httpServer.Shutdown(ctx)
 		srv.Close()
 	case <-srv.RestartRequested():
-		slog.Info("🏠 restarting into the installed update")
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = httpServer.Shutdown(ctx)
-		cancel()
-		srv.Close()
-		os.Exit(httpapi.RestartExitCode)
+		restart("🏠 restarting into the installed update")
+	case <-again:
+		restart("🏠 restarting into the server that was just installed")
 	}
 }
 

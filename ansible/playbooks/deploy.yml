@@ -1,0 +1,16 @@
+# Builds this checkout and installs it on a device, which is what "pnpm deploy"
+# runs. It puts an unreleased build on a device that was provisioned, and needs
+# no sudo password: see roles/deploy.
+#
+#   ansible-playbook playbooks/deploy.yml
+#   ansible-playbook playbooks/deploy.yml --limit kevins.local
+
+- name: Deploy this checkout
+  hosts: remote
+  gather_facts: false
+
+  tasks:
+    - name: Build and install this checkout
+      tags: [deploy]
+      ansible.builtin.import_role:
+        name: deploy

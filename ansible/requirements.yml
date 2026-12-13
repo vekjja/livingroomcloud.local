@@ -1,0 +1,12 @@
+# What Ansible needs on a computer besides ansible-core. The "ansible" package
+# brings it along; with ansible-core alone:
+#
+#   ansible-galaxy collection install -r requirements.yml
+#
+# A device upgrades itself with ansible-core and nothing else, so the steps in
+# playbooks/upgrade.yml use ansible.builtin only.
+collections:
+  # Says how long a run took.
+  - name: ansible.posix
+  # Writes qBittorrent's settings.
+  - name: community.general

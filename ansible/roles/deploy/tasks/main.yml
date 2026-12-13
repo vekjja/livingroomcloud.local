@@ -1,0 +1,127 @@
+# Builds this checkout on the computer running Ansible and installs it.
+#
+# Nothing in here needs root. The server and the dashboard are in the home of
+# the server's account, and the server starts again when that account asks it
+# to (see files/restart.sh). So a deploy asks for no sudo password, and works
+# on a device whose account is not allowed sudo at all.
+#
+# The systemd units and everything else around the server are not this role's:
+# "pnpm provision" installs them, and a release upgrades them.
+
+- name: Build on this computer
+  delegate_to: localhost
+  run_once: true
+  block:
+    - name: Read the version from git
+      ansible.builtin.command:
+        cmd: sh scripts/version.sh
+        chdir: "{{ deploy_checkout }}"
+      register: deploy_version
+      changed_when: false
+
+    - name: Read the system's version from git
+      ansible.builtin.command:
+        cmd: sh scripts/system-version.sh
+        chdir: "{{ deploy_checkout }}"
+      register: deploy_system_version
+      changed_when: false
+
+    - name: Build the dashboard
+      ansible.builtin.command:
+        cmd: pnpm build
+        chdir: "{{ deploy_checkout }}"
+      environment:
+        VITE_VERSION: "{{ deploy_version.stdout }}"
+      changed_when: true
+
+    - name: Create the folder the builds wait in
+      ansible.builtin.file:
+        path: "{{ deploy_dist }}"
+        state: directory
+        mode: "0755"
+
+    - name: Build the server
+      ansible.builtin.command:
+        argv:
+          - go
+          - build
+          - -trimpath
+          - >-
+            -ldflags=-s -w
+            -X=livingroom.cloud/server/internal/system.Version={{ deploy_version.stdout }}
+            -X=livingroom.cloud/server/internal/update.SystemVersion={{ deploy_system_version.stdout }}
+          - -o
+          - "{{ deploy_dist }}/livingroom"
+          - ./cmd/livingroom
+        chdir: "{{ deploy_checkout }}/server"
+      environment:
+        CGO_ENABLED: "0"
+        GOOS: linux
+        GOARCH: "{{ livingroomcloud.arch }}"
+      changed_when: true
+
+    - name: Pack the dashboard
+      ansible.builtin.command:
+        argv:
+          - tar
+          - -C
+          - "{{ deploy_checkout }}/build"
+          - -czf
+          - "{{ deploy_dist }}/dashboard.tar.gz"
+          - .
+      environment:
+        COPYFILE_DISABLE: "1"
+      changed_when: true
+
+# The server that is running holds its own file open, so the new one arrives
+# under another name and takes its place in one move, once it has shown that
+# it runs here. One built for another kind of Pi stops the deploy at that
+# step, with the device as it was.
+- name: Copy the server beside the one that is running
+  ansible.builtin.copy:
+    src: "{{ deploy_dist }}/livingroom"
+    dest: "{{ livingroomcloud.server_dir }}/livingroom.next"
+    mode: "0755"
+
+- name: Ask the new server which version it is
+  ansible.builtin.command:
+    argv:
+      - "{{ livingroomcloud.server_dir }}/livingroom.next"
+      - -version
+  register: deploy_arrived
+  changed_when: false
+  failed_when: false
+
+- name: Check that the new server runs on this device
+  ansible.builtin.assert:
+    that:
+      - deploy_arrived.rc == 0
+      - (deploy_arrived.stdout | default('') | trim) == (deploy_version.stdout | trim)
+    quiet: true
+    fail_msg: >-
+      The new server does not run on this device, which is left as it was.
+      It was built for {{ livingroomcloud.arch }}: see "arch" in
+      playbooks/group_vars/all.yml.
+
+- name: Install the dashboard
+  ansible.builtin.unarchive:
+    src: "{{ deploy_dist }}/dashboard.tar.gz"
+    dest: "{{ livingroomcloud.dashboard_dir }}/"
+
+- name: Put the new server in place
+  ansible.builtin.command:
+    argv:
+      - mv
+      - -f
+      - "{{ livingroomcloud.server_dir }}/livingroom.next"
+      - "{{ livingroomcloud.server_dir }}/livingroom"
+  changed_when: true
+
+- name: Restart Living Room Cloud
+  ansible.builtin.script: restart.sh
+  register: deploy_restart
+  changed_when: true
+
+- name: Say how it went
+  ansible.builtin.debug:
+    msg: "{{ deploy_restart.stdout | trim }} It runs {{ deploy_version.stdout }}."

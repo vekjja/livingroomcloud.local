@@ -17,8 +17,10 @@
 
 # local release copied to the host by pnpm deploy
 /ansible/.dist
-/ansible/.ansible/become_pass
-/ansible/.ansible/vault_password
+# the vault's password and the device's sudo password, for Ansible
+/ansible/.secrets/
+# Ansible's own scratch folder
+/ansible/.ansible/
 
 # misc
 .DS_Store

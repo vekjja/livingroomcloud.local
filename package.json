@@ -8,8 +8,8 @@
     "lint": "oxlint",
     "server": "cd server && exec go run ./cmd/livingroom",
     "dev": "concurrently --kill-others \"pnpm start\" \"pnpm server\"",
-    "provision": "cd ./ansible && ANSIBLE_CALLBACKS_ENABLED=ansible.posix.timer ansible-playbook playbooks/provision.yml --tags config",
-    "deploy": "cd ./ansible && ANSIBLE_CALLBACKS_ENABLED=ansible.posix.timer ansible-playbook playbooks/provision.yml --tags deploy"
+    "provision": "cd ./ansible && ansible-playbook playbooks/provision.yml --tags config",
+    "deploy": "cd ./ansible && ansible-playbook playbooks/deploy.yml"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
