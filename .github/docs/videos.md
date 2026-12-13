@@ -89,6 +89,14 @@ carries on, and the rest of the card opens the movie or the show. The way back
 leads to where you were: on the shelves, in the show, or in what you searched
 for.
 
+A long shelf is drawn a part at a time: the first sixty, and more as you
+scroll toward the end of them, so a phone never has hundreds of posters to lay
+out at once. The shelves and lists show a small copy of each picture, 600
+pixels on its longer side, and a page of its own shows the whole one. The
+device makes the small copies itself, a few at each pass and any other the
+moment it is asked for, and keeps them in `poster-thumbs` in its data folder,
+never beside a video. A picture that is small already is sent as it is.
+
 For an admin, the button with three dots changes the name, looks up the
 poster, plot and rating again (which leaves the file's name as it is), switches the sound a video starts with,
 [moves it to a USB drive](usb-drives.md#moving-to-a-drive), converts, or
