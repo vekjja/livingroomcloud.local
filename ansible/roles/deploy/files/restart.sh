@@ -7,9 +7,8 @@
 #
 #   - A server that knows SIGUSR1, which is 0.23.1 and later, finishes what it
 #     is answering and ends the way it does after an update.
-#   - An older one is ended by the signal on the spot, as if it had crashed,
-#     which systemd takes for a failure too. One that takes no notice of the
-#     signal at all is killed.
+#   - An older one takes no notice of the signal, and is killed after eight
+#     seconds. systemd takes that for a failure too.
 set -eu
 
 unit=livingroom
