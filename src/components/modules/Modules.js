@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, useMediaQuery } from "@mui/material";
 import { KEPT_ON_PHONE, PLAYERS, appFor } from "../apps";
-import { useCanDownload, useIsAdmin, useMayOpen } from "../../utils/access";
+import { useCanDownload, useIsAdmin, useMayOpen, useTerminalOn } from "../../utils/access";
 import { soundOwner } from "../../utils/sound";
 import { MOVE_THRESHOLD, followPointer, swallowClick } from "../common/pointer";
 import { openLibrary } from "./library/libraryRequests";
@@ -157,6 +157,7 @@ export default function Modules({
   const isAdmin = useIsAdmin();
   const canDownload = useCanDownload();
   const mayOpen = useMayOpen();
+  const hasTerminal = useTerminalOn();
   const boardRef = useRef(null);
   const desk = useDesk(boardRef);
   // The window being resized, and where its edges are now.
@@ -301,8 +302,8 @@ export default function Modules({
 
   // A phone shows one app. Windows left open side by side on a wider screen
   // are put away behind the one in front.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- mayOpen changes only with the role
-  const open = useMemo(() => allowed(modules, mayOpen), [modules, isAdmin, canDownload]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mayOpen changes only with the role and the terminal's switch
+  const open = useMemo(() => allowed(modules, mayOpen), [modules, isAdmin, canDownload, hasTerminal]);
   const topKey = topWindow(open, used);
   const showing = open.filter((module) => !module.minimized).length;
   useEffect(() => {

@@ -420,6 +420,7 @@ func (s *Server) Handler() http.Handler {
 	// The terminal checks who is asking itself: a WebSocket cannot carry the
 	// token the way other requests do.
 	mux.HandleFunc("GET /api/terminal", s.terminal)
+	mux.HandleFunc("PUT /api/terminal/enabled", s.admin(s.setTerminalEnabled))
 	mux.HandleFunc("PUT /api/terminal/password", s.admin(s.setTerminalPassword))
 	mux.HandleFunc("POST /api/terminal/unlock", s.admin(s.unlockTerminal))
 	mux.HandleFunc("GET /api/remote", s.authed(s.remoteStatus))

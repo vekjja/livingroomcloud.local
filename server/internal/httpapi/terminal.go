@@ -28,6 +28,7 @@ import (
 // thing here that can do anything the device's user can, so more is asked
 // before it opens than of anything else:
 //
+//   - It is off until somebody turns it on, at home: see terminalOn.
 //   - Only an admin gets it.
 //   - It can have a password of its own, which is asked for each time.
 //   - Through the relay it is only offered when it has one. The same password
@@ -76,6 +77,12 @@ func (s *Server) terminalBar(r *http.Request) string {
 	return ""
 }
 
+// terminalOn is whether the device has a terminal at all. It has none until
+// an admin turns it on under Settings › Security.
+func (s *Server) terminalOn() bool {
+	return s.Config != nil && s.Config.TerminalEnabled()
+}
+
 // localSuffixes are the ends of names that only a home network gives out.
 var localSuffixes = []string{".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain"}
 
@@ -110,14 +117,19 @@ func localAddress(host string) bool {
 func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		s.admin(func(w http.ResponseWriter, r *http.Request) {
-			bar := s.terminalBar(r)
+			bar, on := s.terminalBar(r), s.terminalOn()
 			// Without a password the dashboard asks before it goes on. A
 			// terminal that is locked has a password of its own.
 			writeJSON(w, http.StatusOK, map[string]any{
-				"available": bar == "", "reason": bar, "password": s.Auth.Enabled(),
+				"enabled": on, "available": on && bar == "", "reason": bar, "password": s.Auth.Enabled(),
 				"locked": s.TerminalGate.Closed(), "remote": remote.Via(r), "kept": s.terminalPasswordKept(),
 			})
 		})(w, r)
+		return
+	}
+	if !s.terminalOn() {
+		slog.Warn("⌨️ terminal refused", "reason", "off", "client", clientIP(r))
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "off"})
 		return
 	}
 	if bar := s.terminalBar(r); bar != "" {
@@ -322,7 +334,7 @@ func (s *Server) serveTerminal(r *http.Request, conn *websocket.Conn) {
 			pingCtx, done := context.WithTimeout(ctx, 10*time.Second)
 			err := conn.Ping(pingCtx)
 			done()
-			if err != nil || !signedIn() || !unlocked() || s.terminalBar(r) != "" {
+			if err != nil || !signedIn() || !unlocked() || !s.terminalOn() || s.terminalBar(r) != "" {
 				cancel()
 				_ = conn.Close(websocket.StatusPolicyViolation, "gone")
 				return
@@ -414,6 +426,50 @@ func (s *Server) unlockTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"pass": pass})
+}
+
+// setTerminalEnabled turns the terminal on or off.
+//
+// Off is for an admin anywhere: it only takes something away. On is for one
+// at home, as setting its password is. Whoever got into the owner's account
+// at livingroom.cloud must not be able to give themselves a shell, and on a
+// device without a password the address is all that tells the dashboard from
+// a website: see terminalBar.
+func (s *Server) setTerminalEnabled(w http.ResponseWriter, r *http.Request) {
+	fail := func(status int, message string) { writeJSON(w, status, map[string]string{"error": message}) }
+	if !ownPage(r) {
+		fail(http.StatusForbidden, "Open the dashboard at the device's own address to change this")
+		return
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&body); err != nil || body.Enabled == nil {
+		fail(http.StatusBadRequest, "Say whether the terminal is on or off")
+		return
+	}
+	on := *body.Enabled
+	if on {
+		if remote.Via(r) {
+			fail(http.StatusForbidden, "The terminal can only be turned on at home")
+			return
+		}
+		if !s.Auth.Enabled() && !localAddress(r.Host) {
+			fail(http.StatusForbidden, "Open the dashboard at the device's own address to change this")
+			return
+		}
+	}
+	if err := s.Config.SetTerminalEnabled(on); err != nil {
+		slog.Error("⌨️ could not save whether the terminal is on", "err", err)
+		fail(http.StatusInternalServerError, "That could not be saved")
+		return
+	}
+	if !on {
+		// The shells that are open go with it. Their connections notice.
+		s.Terminals.EndAll()
+	}
+	slog.Info("⌨️ terminal turned", "on", on, "client", clientIP(r), "remote", remote.Via(r))
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": on})
 }
 
 // The shortest password the terminal may have.

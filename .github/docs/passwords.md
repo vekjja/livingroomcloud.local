@@ -15,7 +15,8 @@ the others:
   stopping, deleting and reordering downloads stay with an admin, and so
   does everything else.
 
-The [terminal](dashboard.md#terminal) is for an admin. Without a password
+The [terminal](dashboard.md#terminal) is off until an admin switches it on
+under **Settings › Security**, and then it is for an admin. Without a password
 that is everyone on the network, and the dashboard warns before it opens one.
 It can have [a password of its own](#the-terminals-password).
 

@@ -179,6 +179,20 @@ func (m *Manager) Count() int {
 	return len(m.sessions)
 }
 
+// EndAll ends every shell that is running. New ones can still be started.
+func (m *Manager) EndAll() {
+	m.mu.Lock()
+	all := make([]*Session, 0, len(m.sessions))
+	for id, s := range m.sessions {
+		all = append(all, s)
+		delete(m.sessions, id)
+	}
+	m.mu.Unlock()
+	for _, s := range all {
+		s.End()
+	}
+}
+
 // Close ends every shell and waits for them to be gone. No more are started.
 func (m *Manager) Close() {
 	m.mu.Lock()

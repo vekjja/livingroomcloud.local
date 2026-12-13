@@ -5,6 +5,7 @@
 // locked, comes back to the same shell and to what it printed meanwhile.
 // This browser tab remembers which session is its own.
 
+import { setTerminalOn } from "./access";
 import { apiJson, getApiUrl } from "./api";
 import { getAuthToken } from "./auth";
 
@@ -51,7 +52,8 @@ export const forgetTerminalPass = () => remember("", PASS_KEY);
 
 /**
  * terminalStatus asks whether a terminal can be opened from here:
- * { available, reason, password, locked, remote, kept }. The reason is "remote"
+ * { enabled, available, reason, password, locked, remote, kept }. `enabled`
+ * is whether the device has a terminal at all. The reason is "remote"
  * away from the device's own network while the terminal has no password, and
  * "address" on a device without a password that was reached by a name that is
  * not a local one. `password` is whether the device asks for one: without it,
@@ -60,6 +62,16 @@ export const forgetTerminalPass = () => remember("", PASS_KEY);
  * whether changing that one takes the one there is now.
  */
 export const terminalStatus = () => apiJson("/api/terminal", { timeoutMs: 8000 });
+
+/**
+ * setTerminalEnabled turns the device's terminal on or off, and the app in
+ * this dashboard with it. On is for an admin at home.
+ */
+export async function setTerminalEnabled(enabled) {
+  const { enabled: now } = await apiJson("/api/terminal/enabled", { method: "PUT", json: { enabled }, timeoutMs: 20000, fallback: "Could not save that" });
+  setTerminalOn(now);
+  return now;
+}
 
 /** setTerminalPassword sets or changes the terminal's password. An empty one removes it. `current` is the one there is now. */
 export const setTerminalPassword = ({ current, password }) =>

@@ -247,3 +247,55 @@ func TestReadingOneSettingMatchesTheWhole(t *testing.T) {
 		t.Fatalf("auth = %v %q %q, the whole says %#v", required, admin, viewer, auth)
 	}
 }
+
+// The terminal is off until somebody turns it on. A device that gave its
+// terminal a password before there was a switch keeps it.
+func TestTheTerminalIsOffUnlessItWasChosen(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "config.json"), "/Music", "/Videos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.TerminalEnabled() || authOf(s.Public())["terminalEnabled"] != false {
+		t.Fatal("a new device has a terminal")
+	}
+	// Saving other settings does not turn it on.
+	if err := s.Merge(map[string]any{"auth": map[string]any{"terminalEnabled": true, "enabled": false}}); err != nil {
+		t.Fatal(err)
+	}
+	if s.TerminalEnabled() {
+		t.Fatal("saving settings turned the terminal on")
+	}
+	// A password alone does not either, once the device has this switch.
+	if err := s.SetTerminalHash("hash"); err != nil {
+		t.Fatal(err)
+	}
+	if s.TerminalEnabled() {
+		t.Fatal("a password turned the terminal on")
+	}
+	if err := s.SetTerminalEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	if !s.TerminalEnabled() || authOf(s.Public())["terminalEnabled"] != true {
+		t.Fatal("turned on, the terminal is off")
+	}
+
+	// From before the switch: a password and no choice.
+	old := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(old, []byte(`{"auth":{"terminalPasswordHash":"hash"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	was, err := Open(old, "/Music", "/Videos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !was.TerminalEnabled() {
+		t.Fatal("a device that used its terminal lost it")
+	}
+	// Removing the password does not take the terminal away by the way.
+	if err := was.SetTerminalHash(""); err != nil {
+		t.Fatal(err)
+	}
+	if !was.TerminalEnabled() {
+		t.Fatal("removing the password turned the terminal off")
+	}
+}

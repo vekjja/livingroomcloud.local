@@ -5,7 +5,7 @@ import Container from "@mui/material/Container";
 import LinearProgress from "@mui/material/LinearProgress";
 import { apiJson, UNAUTHORIZED_EVENT } from "./utils/api";
 import { getAuthToken } from "./utils/auth";
-import { setRole } from "./utils/access";
+import { setRole, setTerminalOn } from "./utils/access";
 import { dismissNotification, notify } from "./utils/notify";
 import { loadWindows, saveWindows } from "./components/modules/windowLayout";
 import { deviceNameOf } from "./components/common/DeviceName";
@@ -170,7 +170,10 @@ function App() {
   }, []);
 
   const applyConfig = useCallback((fromServer) => {
-    if (fromServer && typeof fromServer === "object") setConfig(fromServer);
+    if (!fromServer || typeof fromServer !== "object") return;
+    setConfig(fromServer);
+    // The terminal is an app only while the device has it turned on.
+    setTerminalOn(fromServer.auth?.terminalEnabled);
   }, []);
 
   const changeWindows = useCallback((next) => {

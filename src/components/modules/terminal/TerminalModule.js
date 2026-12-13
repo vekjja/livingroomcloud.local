@@ -108,6 +108,11 @@ const note = (text) => `\x1b[2m\x1b[3m${text}\x1b[0m\r\n`;
 
 // Why there is no terminal here.
 const BLOCKED = {
+  off: {
+    icon: LockRoundedIcon,
+    title: "The terminal is switched off",
+    detail: "Nobody gets a shell on this device right now. An admin can switch it on at home, under Settings › Security.",
+  },
   remote: {
     icon: HomeRoundedIcon,
     title: "This one's for home, for now",
@@ -296,7 +301,7 @@ export default function TerminalModule({ module, deviceOnline, onClose }) {
     }
     if (!aliveRef.current) return;
     if (!status.available) {
-      setState({ phase: "blocked", reason: status.reason });
+      setState({ phase: "blocked", reason: status.enabled === false ? "off" : status.reason });
       return;
     }
     if (status.locked && !password && !hasTerminalPass()) {
