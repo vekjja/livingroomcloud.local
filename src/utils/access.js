@@ -25,6 +25,16 @@ export function setRole(next) {
   role.set(value);
 }
 
+// Whether the device has a terminal. It has none until an admin turns it on
+// under Settings › Security, so until the device has said, there is none.
+const terminal = createStore(false);
+
+/** setTerminalOn is told whether the device has a terminal, by its settings. */
+export const setTerminalOn = (on) => terminal.set(on === true);
+
+/** useTerminalOn is whether the device has a terminal. */
+export const useTerminalOn = () => terminal.use();
+
 /** useIsAdmin is false for a viewer and for a downloader, and true otherwise. */
 export const useIsAdmin = () => {
   const now = role.use();
@@ -37,11 +47,13 @@ export const useCanDownload = () => role.use() !== "viewer";
 /**
  * useMayOpen answers which apps this person gets: (app) => boolean. An app
  * marked admin is an admin's, and one marked downloader is also a
- * downloader's.
+ * downloader's. The terminal is nobody's while the device has it off.
  */
 export const useMayOpen = () => {
   const now = role.use();
+  const hasTerminal = terminal.use();
   return (app) => {
+    if (app?.id === "terminal" && !hasTerminal) return false;
     if (!app || (!app.admin && !app.downloader)) return true;
     if (now === "viewer") return false;
     return now !== "downloader" || Boolean(app.downloader);

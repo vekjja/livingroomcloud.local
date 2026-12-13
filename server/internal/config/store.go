@@ -64,6 +64,10 @@ func (s *Store) Public() map[string]any {
 	delete(auth, "password")
 	delete(auth, "downloaderPassword")
 	delete(auth, "viewerPassword")
+	// Whether the terminal is on is said as it holds, also where nobody has
+	// chosen yet.
+	hash, _ := auth[terminalHash].(string)
+	auth[terminalOn] = terminalEnabled(auth, hash)
 	delete(auth, terminalHash)
 	// Devices set up before there were two passwords had a username too.
 	// Only the password is asked for now.
@@ -125,8 +129,8 @@ func mergeAuth(stored, patch any) (map[string]any, error) {
 		switch k {
 		case "passwordSet", "downloaderPasswordSet", "viewerPasswordSet", "username":
 			// Reported by Public, or no longer asked for. Never stored.
-		case terminalHash:
-			// Only SetTerminalHash changes it.
+		case terminalHash, terminalOn:
+			// Only SetTerminalHash and SetTerminalEnabled change them.
 		case "password", "downloaderPassword", "viewerPassword":
 			// An empty one keeps the one that is stored.
 			if password, _ := v.(string); password != "" {
@@ -177,6 +181,51 @@ func (s *Store) Auth() (required bool, admin, downloader, viewer string) {
 	return required, admin, downloader, viewer
 }
 
+// terminalOn is where it says whether the dashboard has a terminal at all.
+//
+// It has none unless somebody turned it on: a shell on the device is more
+// than most owners ever want from a dashboard, and what is not there cannot
+// be broken into. A device that was given a terminal password before there
+// was this switch has plainly been using its terminal, and keeps it.
+const terminalOn = "terminalEnabled"
+
+func terminalEnabled(auth map[string]any, hash string) bool {
+	if on, chosen := auth[terminalOn].(bool); chosen {
+		return on
+	}
+	return hash != ""
+}
+
+// TerminalEnabled is whether the dashboard has a terminal.
+func (s *Store) TerminalEnabled() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	auth, _ := s.data["auth"].(map[string]any)
+	hash, _ := auth[terminalHash].(string)
+	return terminalEnabled(auth, hash)
+}
+
+// SetTerminalEnabled turns the terminal on or off. Like its password it is
+// apart from Merge: saving other settings cannot open a shell.
+func (s *Store) SetTerminalEnabled(on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := clone(s.data)
+	auth, _ := next["auth"].(map[string]any)
+	if auth == nil {
+		auth = map[string]any{}
+		next["auth"] = auth
+	}
+	auth[terminalOn] = on
+	previous := s.data
+	s.data = next
+	if err := s.saveLocked(); err != nil {
+		s.data = previous
+		return err
+	}
+	return nil
+}
+
 // terminalHash is where the hash of the terminal's password is, beside the
 // other passwords.
 const terminalHash = "terminalPasswordHash"
@@ -202,6 +251,13 @@ func (s *Store) SetTerminalHash(hash string) error {
 	if auth == nil {
 		auth = map[string]any{}
 		next["auth"] = auth
+	}
+	// Where nobody has chosen yet, whether the terminal is on goes by its
+	// password. That is written down first, so that a new password, or none,
+	// does not turn the terminal on or off by the way.
+	if _, chosen := auth[terminalOn].(bool); !chosen {
+		had, _ := auth[terminalHash].(string)
+		auth[terminalOn] = had != ""
 	}
 	if hash == "" {
 		delete(auth, terminalHash)

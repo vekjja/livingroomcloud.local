@@ -10,7 +10,7 @@ import ToolbarButton from "./ToolbarButton";
 import Logo from "../common/Logo";
 import { barSx, playerSlot } from "../player/playerSlot";
 import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
-import { useCanDownload, useIsAdmin, useMayOpen } from "../../utils/access";
+import { useCanDownload, useIsAdmin, useMayOpen, useTerminalOn } from "../../utils/access";
 import { lastSound, useSoundOwner } from "../../utils/sound";
 import { safeGetItem, safeSetItem } from "../../utils/storage";
 import { useTvStatus } from "../../utils/tv";
@@ -313,6 +313,7 @@ export default function SettingsButtonBar({
   const isAdmin = useIsAdmin();
   const canDownload = useCanDownload();
   const mayOpen = useMayOpen();
+  const hasTerminal = useTerminalOn();
   const phone = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
   const windows = useWindows();
   const tv = useTvStatus(tvMedia);
@@ -324,8 +325,8 @@ export default function SettingsButtonBar({
     conversions,
   };
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- mayOpen changes only with the role
-  const apps = useMemo(() => APPS.filter(mayOpen), [isAdmin, canDownload]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mayOpen changes only with the role and the terminal's switch
+  const apps = useMemo(() => APPS.filter(mayOpen), [isAdmin, canDownload, hasTerminal]);
   const [order, setOrder] = useState(() => loadOrder(ORDER_KEY));
   const bar = useMemo(() => ordered(apps, order), [apps, order]);
   const [phoneOrder, setPhoneOrder] = useState(() => loadOrder(PHONE_ORDER_KEY, PHONE_START));

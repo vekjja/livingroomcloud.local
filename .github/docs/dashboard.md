@@ -270,6 +270,13 @@ settings, are never shown or opened, with the button on or off.
 **Terminal** is a shell on the Pi, for an admin. It runs as the account the
 server runs as.
 
+- **It is off until you switch it on**, under **Settings › Security ›
+  Terminal**. While it is off there is no Terminal app, and the Pi opens a
+  shell for nobody. Switching it on takes an admin at home, at the Pi's own
+  address: through livingroom.cloud it can only be switched off. Switching it
+  off closes the shells that are open. A Pi whose terminal already had a
+  password when this switch arrived keeps its terminal on.
+
 - **`sudo` works**, with that account's password, as it does over SSH. Each
   terminal asks for it by itself: a password given in one window, or over
   SSH, does not open the others. A Pi set up before this was allowed says

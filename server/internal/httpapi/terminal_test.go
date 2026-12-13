@@ -24,6 +24,10 @@ func terminalServer(t *testing.T) (s *Server, base, admin, viewer string) {
 	s, base = testServer(t)
 	s.Terminals.Shell = "/bin/sh"
 	t.Cleanup(s.Terminals.Close)
+	// The terminal is off until somebody turns it on.
+	if err := s.Config.SetTerminalEnabled(true); err != nil {
+		t.Fatal(err)
+	}
 	admin, viewer = passwords(t, s, base)
 	return s, base, admin, viewer
 }
@@ -177,6 +181,98 @@ func TestTerminalRunsAShellForAnAdmin(t *testing.T) {
 	}
 	if s.Terminals.Count() != 0 {
 		t.Errorf("%d shells are left", s.Terminals.Count())
+	}
+}
+
+// A device has no terminal until an admin turns it on, at home.
+func TestTheTerminalIsOffUntilItIsTurnedOn(t *testing.T) {
+	s, base := testServer(t)
+	s.Terminals.Shell = "/bin/sh"
+	t.Cleanup(s.Terminals.Close)
+	admin, viewer := passwords(t, s, base)
+	tunneled := httptest.NewServer(remote.Tunneled(s.Handler()))
+	defer tunneled.Close()
+
+	status := func() map[string]any {
+		t.Helper()
+		_, body := send(t, http.MethodGet, base+"/api/terminal", admin, "")
+		return body
+	}
+	if got := status(); got["enabled"] != false || got["available"] != false {
+		t.Fatalf("a new device says %#v", got)
+	}
+	if _, res, err := dial(t, base, ""); err == nil || res == nil || res.StatusCode != http.StatusForbidden {
+		t.Fatalf("a terminal that is off was opened: %v", err)
+	}
+
+	turn := func(at, token, body string, change func(*http.Request)) int {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPut, at+"/api/terminal/enabled", strings.NewReader(body))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if change != nil {
+			change(req)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+
+	// Not by a viewer, not from another website, not from away, and not by
+	// saving the other settings.
+	if code := turn(base, viewer, `{"enabled":true}`, nil); code != http.StatusForbidden {
+		t.Errorf("a viewer: %d", code)
+	}
+	if code := turn(base, admin, `{"enabled":true}`, func(r *http.Request) { r.Header.Set("Origin", "https://example.com") }); code != http.StatusForbidden {
+		t.Errorf("another site: %d", code)
+	}
+	if code := turn(tunneled.URL, admin, `{"enabled":true}`, nil); code != http.StatusForbidden {
+		t.Errorf("through livingroom.cloud: %d", code)
+	}
+	if res, _ := send(t, http.MethodPut, base+"/api/config", admin, `{"auth":{"terminalEnabled":true}}`); res.StatusCode != http.StatusOK {
+		t.Errorf("saving settings: %d", res.StatusCode)
+	}
+	if code := turn(base, admin, `{}`, nil); code != http.StatusBadRequest {
+		t.Errorf("saying neither: %d", code)
+	}
+	if s.Config.TerminalEnabled() {
+		t.Fatal("the terminal was turned on by one who may not")
+	}
+
+	// By an admin at home.
+	if code := turn(base, admin, `{"enabled":true}`, nil); code != http.StatusOK {
+		t.Fatalf("an admin at home: %d", code)
+	}
+	if got := status(); got["enabled"] != true || got["available"] != true {
+		t.Fatalf("turned on, it says %#v", got)
+	}
+	_, settings := send(t, http.MethodGet, base+"/api/config", admin, "")
+	if auth, _ := settings["auth"].(map[string]any); auth["terminalEnabled"] != true {
+		t.Errorf("the settings say %#v", settings["auth"])
+	}
+	conn, _, err := dial(t, base, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tell(t, conn, terminalMessage{Type: "open", Token: admin, Cols: 80, Rows: 24})
+	hear(t, conn, "ready")
+	typeIn(t, conn, "echo on-$((1+2))\n")
+	printed(t, conn, "on-3")
+
+	// Off is for an admin anywhere, and takes the open shells with it.
+	if code := turn(tunneled.URL, admin, `{"enabled":false}`, nil); code != http.StatusOK {
+		t.Fatalf("turning it off from away: %d", code)
+	}
+	hear(t, conn, "exit")
+	if s.Terminals.Count() != 0 || s.Config.TerminalEnabled() {
+		t.Errorf("turned off, %d shells are left and enabled=%v", s.Terminals.Count(), s.Config.TerminalEnabled())
+	}
+	if _, res, err := dial(t, base, ""); err == nil || res == nil || res.StatusCode != http.StatusForbidden {
+		t.Errorf("turned off, a terminal was opened: %v", err)
 	}
 }
 
@@ -673,6 +769,9 @@ func TestTerminalWithoutAPassword(t *testing.T) {
 	s, base := testServer(t)
 	s.Terminals.Shell = "/bin/sh"
 	t.Cleanup(s.Terminals.Close)
+	if err := s.Config.SetTerminalEnabled(true); err != nil {
+		t.Fatal(err)
+	}
 
 	res, status := send(t, http.MethodGet, base+"/api/terminal", "", "")
 	if res.StatusCode != http.StatusOK || status["available"] != true || status["password"] != false {
