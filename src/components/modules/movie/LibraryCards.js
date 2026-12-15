@@ -12,6 +12,7 @@ import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import { DOWNLOAD } from "../../common/DownloadGlyph";
 import { plural } from "../../../utils/format";
+import { zoomed } from "../library/PosterSize";
 import { primeVideoPlay } from "./videoPlayRequest";
 import { SPECIALS, inLine } from "../../../utils/videoLibrary";
 import {
@@ -37,12 +38,13 @@ const cover = { position: "absolute", inset: 0 };
 const middle = { display: "flex", alignItems: "center", justifyContent: "center" };
 const lines = (most) => ({ display: "-webkit-box", WebkitLineClamp: most, WebkitBoxOrient: "vertical", overflow: "hidden" });
 const oneLine = { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
-const posters = (width) => ({ "& .lib-grid": { gridTemplateColumns: `repeat(auto-fill, minmax(${width}px, 1fr))` } });
+// The posters are as big as the library's slider says.
+const posters = (width) => ({ "& .lib-grid": { gridTemplateColumns: `repeat(auto-fill, minmax(${zoomed(`${width}px`)}, 1fr))` } });
 
 /** For the element that scrolls. What is in it fits itself to its width. */
 export const librarySx = {
   containerType: "inline-size",
-  "& .lib-grid": { display: "grid", columnGap: 2, rowGap: 2.5, gridTemplateColumns: "repeat(auto-fill, minmax(144px, 1fr))" },
+  "& .lib-grid": { display: "grid", columnGap: 2, rowGap: 2.5, gridTemplateColumns: `repeat(auto-fill, minmax(${zoomed("144px")}, 1fr))` },
   "& .lib-card": { position: "relative", minWidth: 0 },
   // What comes after the part of a long shelf that is drawn. It reaches a
   // few screens back up over the shelf, unseen, so that the next part is
@@ -185,7 +187,7 @@ export const librarySx = {
   // More of them may still be found. A row that snaps would follow the card it
   // started with, and hide the better ones that come before it.
   "& .lib-row.lib-posters": { gap: 2, pt: 0.5, scrollSnapType: "none" },
-  "& .lib-row.lib-posters > .lib-card": { width: "clamp(104px, 16cqw, 148px)" },
+  "& .lib-row.lib-posters > .lib-card": { width: zoomed("clamp(104px, 16cqw, 148px)") },
   // Why it is suggested.
   "& .lib-note": { ...lines(2), mt: 0.25, px: 0.25, fontSize: "0.75rem", lineHeight: 1.4, color: "text.secondary" },
   // It is not on the device. Its picture is a little darker, and says what a
@@ -248,7 +250,7 @@ export const librarySx = {
     ...posters(104),
     "& .lib-row > .lib-card": { width: "clamp(200px, 72cqw, 320px)" },
     "& .lib-row.lib-posters": { gap: 1.5 },
-    "& .lib-row.lib-posters > .lib-card": { width: "clamp(104px, 31cqw, 140px)" },
+    "& .lib-row.lib-posters > .lib-card": { width: zoomed("clamp(104px, 31cqw, 140px)") },
     // There it is under both, as wide as the row. Only the menu's button is
     // in the way above it.
     "& .lib-episode > .lib-press": { gridTemplate: '"art text" auto "plot plot" auto / auto minmax(0, 1fr)', columnGap: 1.25 },

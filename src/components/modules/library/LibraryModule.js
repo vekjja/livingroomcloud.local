@@ -35,6 +35,7 @@ import { VIDEO_PAGES, useVideoShelf } from "../movie/useVideoShelf";
 import { MUSIC_PAGES, useMusicShelf } from "../music/useMusicShelf";
 import { usePageTops } from "../usePageTops";
 import { FilterBar, KindSwitch } from "./LibraryNav";
+import PosterSize, { posterSizeStyle, readPosterSize } from "./PosterSize";
 import { libraryKind } from "./libraryRequests";
 
 const NO_PAGES = [];
@@ -106,6 +107,7 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
   // { kind, key }, a show by its title, a movie or an episode by its path,
   // and an album, an artist or a playlist by its key. Back closes that one.
   const [pages, setPages] = useSessionState("library", "pages", NO_PAGES);
+  const [posterSize, setPosterSize] = useState(readPosterSize);
   const isAdmin = useIsAdmin();
 
   // A library that is put away asks for nothing.
@@ -231,9 +233,11 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
 
   // What the device is at work on, at the end of the filters.
   const converting = videos.converting && (view !== "music" || !videos.here) ? videos.converting : 0;
+  // A list of songs has no posters or covers to size.
+  const sizable = !(view === "music" && filters.music === "songs" && !query);
   const busyWith =
-    converting || reading ? (
-      <Box sx={{ flex: "0 0 auto", ml: "auto", display: "flex", gap: 0.75 }}>
+    converting || reading || sizable ? (
+      <Box sx={{ flex: "0 0 auto", ml: "auto", display: "flex", alignItems: "center", gap: 0.75 }}>
         {converting ? (
           <Tooltip title={isAdmin ? "Open Conversions" : ""}>
             <Chip
@@ -246,6 +250,11 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
           </Tooltip>
         ) : null}
         {reading ? <Chip size="small" label={`Reading your music · ${reading.read} of ${reading.found}`} sx={{ bgcolor: "rgba(255, 255, 255, 0.08)" }} /> : null}
+        {sizable ? (
+          <Box sx={{ ml: converting || reading ? 1.5 : 0 }}>
+            <PosterSize value={posterSize} onSlide={(size) => tops.ref.current?.style.setProperty("--lib-zoom", String(size))} onPick={setPosterSize} />
+          </Box>
+        ) : null}
       </Box>
     ) : null;
 
@@ -296,6 +305,7 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
         <Box
           ref={tops.ref}
           onScroll={tops.onScroll}
+          style={posterSizeStyle(posterSize)}
           sx={{ ...scrollbarSx, flex: "1 1 auto", minHeight: 0, minWidth: 0, pl: 0.5, ml: -0.5, pr: 1.5, mr: -1.25, overflowY: "auto", overflowX: "hidden", touchAction: "pan-y", overscrollBehavior: "contain" }}
         >
           {body}

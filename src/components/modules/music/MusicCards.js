@@ -12,6 +12,7 @@ import { SortableQueue, SortableQueueItem } from "../../common/QueueRow";
 import { plural } from "../../../utils/format";
 import { coverUrl } from "../../../utils/musicLibrary";
 import { useEvent } from "../../../utils/useEvent";
+import { zoomed } from "../library/PosterSize";
 import { dotted } from "../movie/libraryModel";
 import { discsOf, playTime, songLength } from "./musicModel";
 import { Equalizer, initials, trackHue } from "./musicUi";
@@ -27,7 +28,8 @@ const middle = { display: "flex", alignItems: "center", justifyContent: "center"
 const oneLine = { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
 const lines = (most) => ({ display: "-webkit-box", WebkitLineClamp: most, WebkitBoxOrient: "vertical", overflow: "hidden" });
 const plainButton = { p: 0, border: 0, background: "none", color: "inherit", font: "inherit", cursor: "pointer", WebkitTapHighlightColor: "transparent" };
-const grid = (width) => ({ "& .mu-grid": { gridTemplateColumns: `repeat(auto-fill, minmax(${width}px, 1fr))` } });
+// The covers are as big as the library's slider says.
+const grid = (width) => ({ "& .mu-grid": { gridTemplateColumns: `repeat(auto-fill, minmax(${zoomed(`${width}px`)}, 1fr))` } });
 
 // The icons of a row are drawn by hand: a list has thousands of rows, and
 // these cost next to nothing.
@@ -72,11 +74,11 @@ export const musicSx = {
     "& > .mu-four": { ...cover, display: "grid", gridTemplate: "1fr 1fr / 1fr 1fr", "& > img": { width: "100%", height: "100%", objectFit: "cover" } },
   },
 
-  "& .mu-grid": { display: "grid", columnGap: 2, rowGap: 2.5, gridTemplateColumns: "repeat(auto-fill, minmax(132px, 1fr))" },
+  "& .mu-grid": { display: "grid", columnGap: 2, rowGap: 2.5, gridTemplateColumns: `repeat(auto-fill, minmax(${zoomed("132px")}, 1fr))` },
   // A shelf is one row that scrolls sideways. The space around it is for the
   // shadows of its covers.
   "& .mu-row": { display: "flex", gap: 2, overflowX: "auto", scrollSnapType: "x proximity", pt: 0.5, pb: 1, px: 0.5, mx: -0.5, scrollPaddingLeft: "4px" },
-  "& .mu-row > .mu-card": { flex: "0 0 auto", width: "clamp(112px, 17cqw, 148px)", scrollSnapAlign: "start" },
+  "& .mu-row > .mu-card": { flex: "0 0 auto", width: zoomed("clamp(112px, 17cqw, 148px)"), scrollSnapAlign: "start" },
   // More suggestions may still be found. A row that snaps would follow the
   // card it started with, and hide the better ones that come before it.
   "& .mu-row.loose": { scrollSnapType: "none" },
@@ -240,7 +242,7 @@ export const musicSx = {
   [NARROW]: {
     ...grid(104),
     "& .mu-grid, & .mu-row": { columnGap: 1.5 },
-    "& .mu-row > .mu-card": { width: "clamp(112px, 36cqw, 150px)" },
+    "& .mu-row > .mu-card": { width: zoomed("clamp(112px, 36cqw, 150px)") },
     "& .song-press": { gap: "10px", px: "4px" },
     "& .song-time": { display: "none" },
   },

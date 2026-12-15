@@ -135,6 +135,9 @@ to all of it. The browser remembers which was picked last. With only videos or
 only music on the device, the library shows that, and there is nothing to
 pick.
 
+The slider under the search makes the posters and covers bigger or smaller,
+so a row holds more of them or fewer. The browser remembers the size.
+
 One search finds both. What it finds is in the same place a page opens, and
 **Back** returns to it. **Videos** and **Music** on an empty player open the
 library at that part of it.
