@@ -9,17 +9,13 @@ import { requestModuleToggle, useWindows } from "../modules/moduleFocus";
 import ToolbarButton from "./ToolbarButton";
 import Logo from "../common/Logo";
 import { usePhone } from "../../utils/phone";
+import { barSx, playerSlot } from "../player/playerSlot";
 import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
 import { useCanDownload, useIsAdmin, useMayOpen, useTerminalOn } from "../../utils/access";
 import { lastSound, useSoundOwner } from "../../utils/sound";
 import { safeGetItem, safeSetItem } from "../../utils/storage";
 import { useTvStatus } from "../../utils/tv";
 
-// The look of a phone's bar of tabs.
-const barSx = {
-  backgroundColor: "background.paper",
-  backgroundImage: "linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06))",
-};
 
 // The toolbar is how apps are opened. On a computer it is a row of round
 // buttons under the header that works as a taskbar does: a press opens an
@@ -504,8 +500,15 @@ export default function SettingsButtonBar({
             position: "relative",
             // Under a dialog or a menu, which may reach the bottom edge.
             zIndex: 1200,
+            // The music's row leaves its place empty while it is up on
+            // "More", and the apps that show through there can be pressed.
+            pointerEvents: "none",
+            "& > *, & > .player-slot > *": { pointerEvents: "auto" },
+            "& > .player-slot": { pointerEvents: "none" },
           }}
         >
+          {/* The song that plays, while the player is not the app in view. */}
+          <Box className="player-slot" ref={playerSlot.set} />
           <Paper
             ref={barRef}
             component="nav"
@@ -513,6 +516,7 @@ export default function SettingsButtonBar({
             elevation={0}
             sx={{
               ...barSx,
+              // The music's row comes up from behind the tabs.
               position: "relative",
               zIndex: 1,
               display: "flex",
@@ -521,6 +525,8 @@ export default function SettingsButtonBar({
               borderRadius: 0,
               px: "max(4px, env(safe-area-inset-left))",
               pb: "env(safe-area-inset-bottom)",
+              // With the music's row over them the two are one bar.
+              ".player-slot:not(:empty) + &": { borderTopColor: "transparent" },
             }}
           >
             <SortableContext items={tabs.map((app) => app.id)} strategy={horizontalListSortingStrategy}>
@@ -558,7 +564,8 @@ export default function SettingsButtonBar({
           PaperProps={{
             ref: setSheet,
             sx: {
-              borderRadius: "18px 18px 0 0",
+              // Round on top, but with the music's row there, which is round instead.
+              borderRadius: "max(0px, 18px - var(--app-player-height, 0px)) max(0px, 18px - var(--app-player-height, 0px)) 0 0",
               backgroundImage: "none",
               bgcolor: "background.paper",
               px: 2,

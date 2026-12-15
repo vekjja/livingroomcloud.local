@@ -15,6 +15,7 @@ import QueueMusicRoundedIcon from "@mui/icons-material/QueueMusicRounded";
 import RepeatOneRoundedIcon from "@mui/icons-material/RepeatOneRounded";
 import RepeatRoundedIcon from "@mui/icons-material/RepeatRounded";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
+import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import { useIsAdmin } from "../../../utils/access";
@@ -24,18 +25,19 @@ import { usePhone } from "../../../utils/phone";
 import { canSetVolume, setVolume, soundLevel } from "../../../utils/sound";
 import NothingOn from "../../player/NothingOn";
 import PlayerCard from "../../player/PlayerCard";
-import { PlayerButton } from "../../player/PlayerControls";
+import MiniPlayer, { PlayerDock } from "../../player/MiniPlayer";
+import { PlayButton, PlayerButton } from "../../player/PlayerControls";
 import { useDocked } from "../../player/useDocked";
 import { usePlayerKeys } from "../../player/usePlayerKeys";
 import { shareSong } from "../../share/ShareButton";
 import Lyrics from "./Lyrics";
 import { Cover, musicSx } from "./MusicCards";
 import { PlaylistDialog } from "./MusicMenus";
-import { requestModuleClose } from "../moduleFocus";
+import { requestModuleClose, requestModuleOpen } from "../moduleFocus";
 import { musicPlayerApp, useMusic } from "./MusicSession";
 import Queue from "./Queue";
 import SimilarInQueue from "./SimilarInQueue";
-import { Like, Outputs, REPEAT_LABEL, SongTimeline, SongTransport, Volume } from "./SongControls";
+import { Like, Outputs, REPEAT_LABEL, SongLine, SongTimeline, SongTransport, Volume } from "./SongControls";
 import { openMusicPage } from "./musicPageRequest";
 
 const SKIP_SECONDS = 10;
@@ -53,8 +55,38 @@ export default function MusicMini() {
   const playing = Boolean(player.on && player.song);
   // While it shows, the TV's remote leaves the controls to it.
   useDocked("music", !phone && playing && app !== "hidden");
-  if (phone || app === "hidden" || (!playing && app !== "shown")) return null;
+  // On a phone the Player tab is the card. While another app is in view,
+  // the song has a row over the tabs.
+  if (phone) return playing && app !== "shown" ? <MusicRow player={player} /> : null;
+  if (app === "hidden" || (!playing && app !== "shown")) return null;
   return <MusicCard player={player} />;
+}
+
+// MusicRow is the song over a phone's tabs: what it is, play and the next
+// one. A press on it opens the player.
+function MusicRow({ player }) {
+  const { song } = player;
+  return (
+    <PlayerDock label="Music player">
+      <MiniPlayer
+        line={<SongLine player={player} />}
+        art={
+          <Box sx={{ ...musicSx, flex: "0 0 auto", width: 44, "& .mu-art": { ...musicSx["& .mu-art"], borderRadius: "6px" } }}>
+            <Cover cover={song.cover} info={song} small />
+          </Box>
+        }
+        title={song.title}
+        subtitle={song.artist}
+        openLabel="Open the player"
+        onOpen={() => requestModuleOpen({ type: "musicPlayer" })}
+      >
+        <PlayButton playing={player.playing} onClick={player.toggle} />
+        <PlayerButton label="Next" size={38} onClick={player.skip}>
+          <SkipNextRoundedIcon />
+        </PlayerButton>
+      </MiniPlayer>
+    </PlayerDock>
+  );
 }
 
 /**

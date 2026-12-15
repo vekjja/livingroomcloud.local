@@ -65,6 +65,11 @@ The player is the **Player** tab: the same card, as the page, with the picture
 over the controls. Its panel opens over the picture. What plays carries on
 while another app is open, and the tab's color says whether it plays.
 
+While a song plays and another app is open, the song has a row over the tabs:
+its cover and name, how far it is, play, and the next one. The app ends above
+it, so it covers nothing. Pressing it opens the player. A video has no such
+row, as it is watched in the player.
+
 A phone held on its side stays a phone, with the tabs along the bottom.
 
 In the library the search and the filters slide away while you scroll down,
