@@ -94,10 +94,11 @@ export const musicSx = {
     width: "100%",
     borderRadius: 1.5,
     textAlign: "left",
-    "&:active .mu-art": { opacity: 0.8 },
+    // A press is felt: the cover gives a little, and comes back.
+    "&:active .mu-art": { transform: "scale(0.965)", opacity: 0.85 },
     "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },
   },
-  "& .mu-card .mu-art": { boxShadow: "0 6px 18px rgba(0, 0, 0, 0.45)" },
+  "& .mu-card .mu-art": { boxShadow: "0 6px 18px rgba(0, 0, 0, 0.45)", transition: "transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 140ms ease" },
   "& .mu-title": { ...lines(2), mt: 1, px: 0.25, fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.3 },
   "& .mu-detail": { ...oneLine, mt: 0.25, px: 0.25, fontSize: "0.75rem", lineHeight: 1.5, color: "text.secondary" },
   "& .mu-card.artist": { textAlign: "center", "& .mu-press": { textAlign: "center" } },
@@ -250,6 +251,11 @@ export const musicSx = {
     "& .mu-row > .mu-card": { width: zoomed("clamp(112px, 36cqw, 150px)") },
     "& .song-press": { gap: "10px", px: "4px" },
     "& .song-time": { display: "none" },
+  },
+  // A touch screen: a card's menu opens by a long press (see heldMenu.js).
+  "@media (hover: none), (pointer: coarse)": {
+    "& .mu-card": { WebkitTouchCallout: "none", userSelect: "none" },
+    "& .mu-card .mu-menu": { opacity: 0, pointerEvents: "none" },
   },
   // With a mouse the buttons show once they are needed.
   [HOVER]: {

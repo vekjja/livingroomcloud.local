@@ -146,6 +146,8 @@ export function MusicCard({ player, page, hidden }) {
         page={page}
         hidden={hidden}
         cardRef={cardRef}
+        empty={!song}
+        onClose={stop}
         card={song ? { title: song.title, subtitle: song.artist, art: coverUrl(song.cover), progress: () => (player.duration > 0 ? player.time.get() / player.duration : 0) } : undefined}
         title={song ? song.title : "Nothing playing"}
         subtitle={song ? song.artist : "Put something on, and it's right here."}

@@ -3,8 +3,9 @@
 // only lays them out again and draws nothing anew.
 
 import React, { useState } from "react";
-import { Box, Slider } from "@mui/material";
+import { Box, IconButton, Popover, Slider, Tooltip } from "@mui/material";
 import PhotoSizeSelectActualRoundedIcon from "@mui/icons-material/PhotoSizeSelectActualRounded";
+import PhotoSizeSelectLargeRoundedIcon from "@mui/icons-material/PhotoSizeSelectLargeRounded";
 import { safeGetItem, safeSetItem } from "../../../utils/storage";
 import { MUTED } from "../../../theme/colors";
 
@@ -30,11 +31,13 @@ export const posterSizeStyle = (size) => ({ "--lib-zoom": size });
  * @param {number} props.value
  * @param {(size: number) => void} props.onSlide - While it moves. It changes the page itself, so that nothing is drawn again.
  * @param {(size: number) => void} props.onPick - Where it was let go.
+ * @param {Object} [props.button] - On a phone: the look of a button that pops the slider out, as there is no room for it in a row of its own.
  */
-export default function PosterSize({ value, onSlide, onPick }) {
+export default function PosterSize({ value, onSlide, onPick, button }) {
   const [now, setNow] = useState(value);
-  return (
-    <Box sx={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 1.25, width: 156, color: MUTED }}>
+  const [anchor, setAnchor] = useState(null);
+  const slider = (
+    <Box sx={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 1.25, width: button ? 220 : 156, color: MUTED }}>
       <PhotoSizeSelectActualRoundedIcon aria-hidden="true" sx={{ fontSize: 14 }} />
       <Slider
         size="small"
@@ -56,5 +59,25 @@ export default function PosterSize({ value, onSlide, onPick }) {
       />
       <PhotoSizeSelectActualRoundedIcon aria-hidden="true" sx={{ fontSize: 20 }} />
     </Box>
+  );
+  if (!button) return slider;
+  return (
+    <>
+      <Tooltip title="Poster size">
+        <IconButton aria-label="Poster size" aria-haspopup="true" onClick={(event) => setAnchor(event.currentTarget)} sx={button}>
+          <PhotoSizeSelectLargeRoundedIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
+      <Popover
+        open={Boolean(anchor)}
+        anchorEl={anchor}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{ paper: { sx: { mt: 1, px: 2, py: 1, borderRadius: "22px", backgroundImage: "none" } } }}
+      >
+        {slider}
+      </Popover>
+    </>
   );
 }

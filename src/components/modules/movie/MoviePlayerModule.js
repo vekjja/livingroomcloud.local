@@ -1367,7 +1367,8 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         position: "absolute",
         inset: 0,
         containerType: "size",
-        bgcolor: "black",
+        // With nothing on it is a part of the card, and not a dark screen.
+        bgcolor: nothing && !remote ? "transparent" : "black",
         overflow: "hidden",
         cursor: fullscreen && current && !controlsVisible ? "none" : "inherit",
         outline: "none",
@@ -1464,6 +1465,8 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         hidden={Boolean(module.minimized)}
         cardRef={cardRef}
         filling={fullscreen}
+        empty={nothing && !remote}
+        onClose={stop}
         onPopOut={!remote && current ? popOut : undefined}
         card={remote ? { title: tvParts.title, subtitle: ["On the TV", tvParts.subtitle].filter(Boolean).join(" · "), art: tvFile ? stillArt(tvFile) : "", progress: () => tvControls.share } : undefined}
         art={art}

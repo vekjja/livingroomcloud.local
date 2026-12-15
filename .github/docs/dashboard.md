@@ -67,6 +67,11 @@ while another app is open, and the tab's color says whether it plays.
 
 A phone held on its side stays a phone, with the tabs along the bottom.
 
+In the library the search and the filters slide away while you scroll down,
+so the shelves have the screen, and are back as soon as you scroll up. The
+phone's own Back, its button or the swipe from the edge, closes the page in
+front and stays in the dashboard.
+
 Pressing the tab of the app that is already showing takes it back to where it
 starts. In the library that is the shelves, from the top, with the search
 cleared.
@@ -143,7 +148,12 @@ only music on the device, the library shows that, and there is nothing to
 pick.
 
 The slider under the search makes the posters and covers bigger or smaller,
-so a row holds more of them or fewer. The browser remembers the size.
+so a row holds more of them or fewer. The browser remembers the size. On a
+phone the slider pops out of a button beside the search.
+
+A card's menu opens by a right click, or by its button, which shows while the
+pointer is on the card. On a touch screen it opens by a long press, and the
+posters have no buttons on them.
 
 One search finds both. What it finds is in the same place a page opens, and
 **Back** returns to it. **Videos** and **Music** on an empty player open the

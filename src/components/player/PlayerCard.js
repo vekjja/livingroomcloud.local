@@ -34,6 +34,9 @@ const outside = ({ clientX, clientY }) => clientX < 0 || clientY < 0 || clientX 
 // With this much height there is room for a picture over the controls.
 const TALL = "@container mini (min-height: 200px)";
 
+// What an empty card needs to say that nothing is on.
+const EMPTY_HEIGHT = 300;
+
 // The panel beside the card, and the room between them.
 const PANEL_WIDTH = 340;
 const PANEL_GAP = 10;
@@ -147,6 +150,8 @@ function CardOut({ card, about }) {
  * @param {() => Promise} [props.onPopOut] - In place of that window: puts the
  *   video itself into picture-in-picture.
  * @param {(out: boolean) => void} [props.onOut] - The card is out, or back.
+ * @param {boolean} [props.empty] - Nothing is on: the picture, which says so, is all there is.
+ * @param {() => void} [props.onClose] - Closes an empty card, on a computer.
  * @param {boolean} [props.filling] - The picture fills the screen.
  * @param {{current: Element}} [props.cardRef] - The card, for the keys.
  */
@@ -248,8 +253,24 @@ function MoreMenu({ actions }) {
 // What the card holds, on a computer and on a phone alike: the picture, the
 // name with the buttons that are about the card, the time line, and the row
 // of controls.
-function CardBody({ picture, over, art, title, subtitle, titleLabel, onTitle, stop, timeline, transport, left, right, actions, panel, panelOpen, onPanel, onPopOut }) {
+function CardBody({ picture, over, empty, onClose, art, title, subtitle, titleLabel, onTitle, stop, timeline, transport, left, right, actions, panel, panelOpen, onPanel, onPopOut }) {
   const PanelIcon = panel?.icon;
+  // With nothing on there is nothing to control: the picture says so, and
+  // leads to the library.
+  if (empty) {
+    return (
+      <Box className="mini-picture" style={{ display: "block" }} sx={{ position: "relative", flex: "1 1 0", minHeight: 0, width: "100%", overflow: "hidden" }}>
+        {picture}
+        {onClose ? (
+          <Box sx={{ position: "absolute", top: 6, right: 6 }}>
+            <PlayerButton label="Close" size={32} onClick={onClose}>
+              <CloseRoundedIcon />
+            </PlayerButton>
+          </Box>
+        ) : null}
+      </Box>
+    );
+  }
   return (
     <>
       <Box className="mini-picture" sx={{ position: "relative", flex: "1 1 0", minHeight: 0, width: "100%", overflow: "hidden", bgcolor: "#000" }}>
@@ -340,7 +361,10 @@ function usePanel(kind, panel) {
 
 /** FloatingCard is the card on a computer, over the windows. */
 function FloatingCard({ kind, label, hidden, filling, cardRef, panel, onPopOut, ...body }) {
-  const { view, box, setDraft, keep } = usePlace(kind);
+  const place = usePlace(kind);
+  const { view, setDraft, keep } = place;
+  // An empty card has what it says to fit, however small it was left.
+  const box = body.empty ? keepInView({ ...place.box, y: place.box.y - Math.max(0, EMPTY_HEIGHT - place.box.h), h: Math.max(place.box.h, EMPTY_HEIGHT) }, view) : place.box;
   const ownRef = useRef(null);
   const nodeRef = cardRef || ownRef;
   const panelRef = useRef(null);
@@ -488,6 +512,7 @@ function PageCard({ kind, label, hidden, filling, cardRef, panel, onPopOut, ...b
     >
       <CardBody
         {...body}
+        onClose={undefined}
         panel={panel}
         panelOpen={panelOpen}
         onPanel={togglePanel}
