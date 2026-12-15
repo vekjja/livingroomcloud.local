@@ -102,6 +102,12 @@ device makes the small copies itself, a few at each pass and any other the
 moment it is asked for, and keeps them in `poster-thumbs` in its data folder,
 never beside a video. A picture that is small already is sent as it is.
 
+After a restart the library is back within seconds. Your own folders are
+listed first, as they are. What the device found out about each video in the
+download folders, such as its length and whether a browser plays it, is kept
+in `video-probes.json` in its data folder, so only a video that is new or has
+changed is looked at again.
+
 For an admin, the button with three dots changes the name, looks up the
 poster, plot and rating again (which leaves the file's name as it is), switches the sound a video starts with,
 [moves it to a USB drive](usb-drives.md#moving-to-a-drive), converts, or

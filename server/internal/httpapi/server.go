@@ -315,6 +315,8 @@ func newVideoLibrary(root, virtual, data, dsn string, titles *tmdb.Client) *vide
 	lib.Thumbs = filepath.Join(data, "poster-thumbs")
 	// Which copy to watch, of a video that is here more than once.
 	lib.Picks = filepath.Join(data, "picked-copies.json")
+	// What is known about each video, so a restart does not look at each again.
+	lib.Probes = filepath.Join(data, "video-probes.json")
 	// A video stays in the folder it was downloaded into. The shelf holds
 	// the pictures, and the videos an earlier version moved there.
 	lib.InPlace = true

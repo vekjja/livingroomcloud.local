@@ -301,6 +301,12 @@ type Library struct {
 	Picks string
 	picks picks
 
+	// Probes is the file that keeps what ffprobe said about the videos in
+	// the download folders, so that a start does not ask again about each
+	// (see keptprobes.go). Empty keeps it only until the server stops.
+	Probes  string
+	answers keptAnswers
+
 	// Thumbs is where the small copies of pictures are kept, for the
 	// lists (see thumbs.go). Empty is a hidden folder on the shelf.
 	// shrinking lets one be made at a time, and thumbed is the pictures
@@ -1790,6 +1796,11 @@ func (l *Library) scan(ctx context.Context) {
 		})
 	}
 
+	// Your own folders are listed first. Nothing in them is asked about, so
+	// thousands of videos there are in the list at once, and do not wait
+	// for the new ones in the download folders to be looked at.
+	l.lookInFolders(ctx, held, holdErr)
+
 	seen := make(map[string]bool, len(files))
 	for _, f := range files {
 		if ctx.Err() != nil {
@@ -1918,8 +1929,12 @@ func (l *Library) scan(ctx context.Context) {
 			"converting", counts[Converting], "failed", counts[Failed])
 	}
 	l.scanned = true
+	walked := make(map[string]bool, len(files))
+	for _, f := range files {
+		walked[f.full] = true
+	}
+	l.keepProbes(walked)
 	l.scanShelf()
-	l.lookInFolders(ctx, held, holdErr)
 	l.saveNotes()
 	l.applyCatalog(ctx)
 	l.nameShows()
@@ -2524,7 +2539,7 @@ func (l *Library) check(ctx context.Context, full, virtual, stamp string) *entry
 		}
 		return e
 	}
-	p, err := probeFile(ctx, full)
+	p, err := l.probeKept(ctx, full, stamp)
 	if err != nil {
 		e.Status, e.Error = Failed, err.Error()
 		return e
