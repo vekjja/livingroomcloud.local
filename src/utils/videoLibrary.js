@@ -109,6 +109,9 @@ export const deleteVideoGroup = (title, season) =>
 
 export const deleteVideo = (path) => post("delete", { path }, "Could not delete the video");
 
+// Of a video the library has more than once, the copy to list and play.
+export const pickVideo = (path) => post("pick", { path }, "Could not pick that copy");
+
 // Whether a conversion keeps the file as it arrived, beside the MP4, for the
 // TV to play. The last choice made in this browser is offered again.
 const KEEP_KEY = "livingroom.keepOriginal";

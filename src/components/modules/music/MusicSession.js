@@ -341,16 +341,22 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     now,
     sendToTv,
     attend,
-    // The music player is not in view, so the small one is.
-    unattended: windows.players === 0,
   };
   return <MusicContext.Provider value={music}>{children}</MusicContext.Provider>;
 }
 
-/** MusicDockGate is where the small player goes. Nothing is there until a song is on. */
+/**
+ * musicPlayerApp is whether the player app is open for the music: "none",
+ * "shown", or "hidden" while it is put away. The app is the music's card,
+ * which MusicDockGate draws.
+ */
+export const musicPlayerApp = createStore("none");
+
+/** MusicDockGate is where the music's card goes. Nothing is there until a song is on, or the player app is open. */
 export function MusicDockGate() {
-  const { player, unattended } = useMusic();
-  if (!player.on || !unattended) return null;
+  const { player } = useMusic();
+  const app = musicPlayerApp.use();
+  if (!player.on && app !== "shown") return null;
   return (
     <Suspense fallback={null}>
       <MusicMini />

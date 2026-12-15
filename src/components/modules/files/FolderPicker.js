@@ -1,11 +1,12 @@
 import React from "react";
-import { Box, Dialog, IconButton, Typography, useMediaQuery, useTheme } from "@mui/material";
+import { Box, Dialog, IconButton, Typography } from "@mui/material";
+import { usePhone } from "../../../utils/phone";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import FolderOpenOutlinedIcon from "@mui/icons-material/FolderOpenOutlined";
 import FileBrowser from "./FileBrowser";
 
-// What the player and the tabs leave of a phone's page.
-const PHONE_HEIGHT = "calc(100% - var(--app-player-height, 0px) - var(--app-tabbar-height, 0px))";
+// What the tabs leave of a phone's page.
+const PHONE_HEIGHT = "calc(100% - var(--app-tabbar-height, 0px))";
 
 /**
  * FolderPicker is the file browser in a dialog, to pick a folder on the device.
@@ -18,7 +19,7 @@ const PHONE_HEIGHT = "calc(100% - var(--app-player-height, 0px) - var(--app-tabb
  * @param {() => void} props.onClose
  */
 export default function FolderPicker({ title, startPath, pickVerb, onPick, onClose }) {
-  const phone = useMediaQuery(useTheme().breakpoints.down("sm"));
+  const phone = usePhone();
   return (
     <Dialog
       open

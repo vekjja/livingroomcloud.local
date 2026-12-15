@@ -303,8 +303,11 @@ export function ConvertGroupDialog({ target, count, onClose }) {
   );
 }
 
-/** DeleteVideoDialog asks before a video, a season or a whole show is deleted. */
-export function DeleteVideoDialog({ target, onClose }) {
+/**
+ * DeleteVideoDialog asks before a video, a season or a whole show is deleted.
+ * onDeleted is told once it is gone, before the library is read again.
+ */
+export function DeleteVideoDialog({ target, onClose, onDeleted }) {
   const { scope, season } = target;
   const { busy, error, run } = useWork(onClose);
   const title = libraryTitle(target);
@@ -331,7 +334,12 @@ export function DeleteVideoDialog({ target, onClose }) {
       cancel="Keep it"
       go="Delete"
       going="Deleting"
-      onGo={() => run("delete", () => (scope ? deleteVideoGroup(title, season) : deleteVideo(target.path)))}
+      onGo={() =>
+        run("delete", async () => {
+          await (scope ? deleteVideoGroup(title, season) : deleteVideo(target.path));
+          onDeleted?.();
+        })
+      }
       busy={Boolean(busy)}
       error={error}
     />

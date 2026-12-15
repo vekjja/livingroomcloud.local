@@ -295,6 +295,18 @@ type Library struct {
 	folderDue    atomic.Bool
 	folderSeen   map[string]bool
 
+	// Picks is the file that holds which copy of a video the owner picked
+	// to watch, of the videos the library has more than once (see
+	// picks.go). Empty keeps the picks only until the server stops.
+	Picks string
+	picks picks
+
+	// Probes is the file that keeps what ffprobe said about the videos in
+	// the download folders, so that a start does not ask again about each
+	// (see keptprobes.go). Empty keeps it only until the server stops.
+	Probes  string
+	answers keptAnswers
+
 	// Thumbs is where the small copies of pictures are kept, for the
 	// lists (see thumbs.go). Empty is a hidden folder on the shelf.
 	// shrinking lets one be made at a time, and thumbed is the pictures
@@ -422,7 +434,7 @@ func (l *Library) Items() []Item {
 		}
 	}
 	l.mu.Unlock()
-	markCopies(items, keys, said)
+	markCopies(items, keys, said, l.pickedNow())
 
 	type seasonOf struct {
 		title  string
@@ -598,6 +610,7 @@ func (l *Library) Delete(ctx context.Context, virtual string) error {
 	l.mu.Lock()
 	delete(l.entries, virtual)
 	l.mu.Unlock()
+	l.unpick(virtual)
 	l.removeBelongings(full)
 	l.removeLibraryFolder(filepath.Dir(full))
 	if l.Catalog != nil {
@@ -1042,7 +1055,11 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 
 // moved says that a video goes by another path now.
 func (l *Library) moved(from, to string) {
-	if from != to && l.Moved != nil {
+	if from == to {
+		return
+	}
+	l.movePick(from, to)
+	if l.Moved != nil {
 		l.Moved(from, to)
 	}
 }
@@ -1779,6 +1796,12 @@ func (l *Library) scan(ctx context.Context) {
 		})
 	}
 
+	// Your own folders are listed first. Nothing in them is asked about, so
+	// thousands of videos there are in the list at once, and do not wait
+	// for the new ones in the download folders to be looked at.
+	l.lookInFolders(ctx, held, holdErr)
+	originals := l.findPairs()
+
 	seen := make(map[string]bool, len(files))
 	for _, f := range files {
 		if ctx.Err() != nil {
@@ -1793,6 +1816,12 @@ func (l *Library) scan(ctx context.Context) {
 		live := ok && (old.proc != nil || old.Status == Converting || old.Status == Paused || old.audioPick > 0)
 		l.mu.Unlock()
 		if live {
+			continue
+		}
+		// The file a video arrived as, kept beside its MP4, is that video's
+		// other form. Taken for a new video, it waited to settle, was
+		// listed, and was taken out again by applyPairs, over and over.
+		if originals.kept[f.full] && asOriginal(old) {
 			continue
 		}
 		// A paused download stops changing size, so the settle timer alone
@@ -1907,8 +1936,12 @@ func (l *Library) scan(ctx context.Context) {
 			"converting", counts[Converting], "failed", counts[Failed])
 	}
 	l.scanned = true
-	l.scanShelf()
-	l.lookInFolders(ctx, held, holdErr)
+	walked := make(map[string]bool, len(files))
+	for _, f := range files {
+		walked[f.full] = true
+	}
+	l.keepProbes(walked)
+	l.scanShelf(originals)
 	l.saveNotes()
 	l.applyCatalog(ctx)
 	l.nameShows()
@@ -2445,7 +2478,7 @@ func (l *Library) fixOnePoster(ctx context.Context) {
 }
 
 // scanShelf lists videos already saved in the organized library.
-func (l *Library) scanShelf() {
+func (l *Library) scanShelf(originals shelfPairs) {
 	if l.Shelf == "" || l.Shelf == l.Root {
 		return
 	}
@@ -2453,7 +2486,7 @@ func (l *Library) scanShelf() {
 	if l.OnDemand {
 		notes = l.loadNotes()
 	}
-	originals := l.pairShelf()
+	l.applyPairs(originals)
 	for _, shelf := range l.shelves() {
 		l.scanOneShelf(shelf, notes, originals)
 	}
@@ -2513,7 +2546,7 @@ func (l *Library) check(ctx context.Context, full, virtual, stamp string) *entry
 		}
 		return e
 	}
-	p, err := probeFile(ctx, full)
+	p, err := l.probeKept(ctx, full, stamp)
 	if err != nil {
 		e.Status, e.Error = Failed, err.Error()
 		return e

@@ -1,73 +1,188 @@
-import React from "react";
-import { Box, useMediaQuery } from "@mui/material";
-import { useTheme } from "@mui/material/styles";
-import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
+// The music's player: the song that plays and all of its controls, in the
+// player's card. It floats over the windows on a computer, and is the page of
+// the Player tab on a phone. Its panel has the queue.
+
+import React, { useRef, useState } from "react";
+import { Box } from "@mui/material";
+import CastRoundedIcon from "@mui/icons-material/CastRounded";
+import FavoriteBorderRoundedIcon from "@mui/icons-material/FavoriteBorderRounded";
+import FavoriteRoundedIcon from "@mui/icons-material/FavoriteRounded";
+import IosShareRoundedIcon from "@mui/icons-material/IosShareRounded";
+import MusicNoteRoundedIcon from "@mui/icons-material/MusicNoteRounded";
+import PlaylistAddRoundedIcon from "@mui/icons-material/PlaylistAddRounded";
+import QueueMusicRoundedIcon from "@mui/icons-material/QueueMusicRounded";
+import RepeatOneRoundedIcon from "@mui/icons-material/RepeatOneRounded";
+import RepeatRoundedIcon from "@mui/icons-material/RepeatRounded";
+import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
+import StopRoundedIcon from "@mui/icons-material/StopRounded";
+import TvRoundedIcon from "@mui/icons-material/TvRounded";
+import { useIsAdmin } from "../../../utils/access";
 import { coverUrl } from "../../../utils/musicLibrary";
-import FloatingPlayer from "../../player/FloatingPlayer";
-import MiniPlayer, { PlayerDock } from "../../player/MiniPlayer";
-import { PlayButton, PlayerButton } from "../../player/PlayerControls";
+import { notify } from "../../../utils/notify";
+import { usePhone } from "../../../utils/phone";
+import { canSetVolume, setVolume, soundLevel } from "../../../utils/sound";
+import NothingOn from "../../player/NothingOn";
+import PlayerCard from "../../player/PlayerCard";
+import { PlayerButton } from "../../player/PlayerControls";
 import { useDocked } from "../../player/useDocked";
-import { requestModuleOpen } from "../moduleFocus";
+import { usePlayerKeys } from "../../player/usePlayerKeys";
+import { shareSong } from "../../share/ShareButton";
 import { Cover, musicSx } from "./MusicCards";
-import { useMusic } from "./MusicSession";
-import { Like, SongLine, SongTimeline, SongTransport, StopButton, TvButton, Volume } from "./SongControls";
+import { PlaylistDialog } from "./MusicMenus";
+import { requestModuleClose } from "../moduleFocus";
+import { musicPlayerApp, useMusic } from "./MusicSession";
+import Queue from "./Queue";
+import SimilarInQueue from "./SimilarInQueue";
+import { Like, Outputs, REPEAT_LABEL, SongTimeline, SongTransport, Volume } from "./SongControls";
+import { openMusicPage } from "./musicPageRequest";
+
+const SKIP_SECONDS = 10;
+const VOLUME_STEP = 0.05;
 
 /**
- * MusicMini is the player while a song is on and the music player is not in
- * view. On a phone it is docked above the tabs, with what a song needs most. On
- * a computer it floats over the windows. Pressing the cover or the name opens
- * the big one.
+ * MusicMini is the music's player card on a computer, while a song is on or
+ * the player app is open with nothing on. The app put away puts it away too.
+ * On a phone the app draws the card itself, as its page.
  */
 export default function MusicMini() {
-  const { player, unattended } = useMusic();
-  const phone = useMediaQuery(useTheme().breakpoints.down("sm"));
-  if (!useDocked("music", Boolean(player.on && player.song && unattended))) return null;
-  return <Small player={player} phone={phone} />;
+  const { player } = useMusic();
+  const app = musicPlayerApp.use();
+  const phone = usePhone();
+  const playing = Boolean(player.on && player.song);
+  // While it shows, the TV's remote leaves the controls to it.
+  useDocked("music", !phone && playing && app !== "hidden");
+  if (phone || app === "hidden" || (!playing && app !== "shown")) return null;
+  return <MusicCard player={player} />;
 }
 
-function Small({ player, phone }) {
-  const { song } = player;
-  const about = { title: song.title, subtitle: song.artist, openLabel: "Open the player", onOpen: () => requestModuleOpen({ type: "musicPlayer" }) };
-  const art = (
+/**
+ * MusicCard is the card of the music.
+ * @param {Object} props
+ * @param {Object} props.player - From useMusic.
+ * @param {boolean} [props.page] - The Player tab's page on a phone.
+ * @param {boolean} [props.hidden]
+ */
+export function MusicCard({ player, page, hidden }) {
+  const { library, queue } = useMusic();
+  const isAdmin = useIsAdmin();
+  // The songs a playlist is made of.
+  const [saving, setSaving] = useState(null);
+  const cardRef = useRef(null);
+  const { song, shuffle, repeat, liked, tv, casting, hasSongs } = player;
+
+  usePlayerKeys(cardRef, () => {
+    const louder = (by) => () => setVolume(soundLevel.get().volume + by);
+    return {
+      toggle: player.toggle,
+      next: player.skip,
+      previous: player.previous,
+      back: () => player.seek(Math.max(0, player.time.get() - SKIP_SECONDS)),
+      forward: () => player.seek(player.time.get() + SKIP_SECONDS),
+      mute: player.toggleMute,
+      ...(canSetVolume() ? { louder: louder(VOLUME_STEP), quieter: louder(-VOLUME_STEP) } : null),
+    };
+  });
+
+  // The names lead to the pages in the library.
+  const openArtist = () => {
+    const artist = library.byArtist.get(String(song.by).toLowerCase());
+    if (artist) openMusicPage(artist);
+  };
+  const openAlbum = () => {
+    const album = library.byAlbum.get(song.albumKey);
+    if (album) openMusicPage(album);
+    else openArtist();
+  };
+  // Stopping ends the player app too, as there is nothing left in it.
+  const stop = () => {
+    player.stop();
+    requestModuleClose({ type: "musicPlayer" });
+  };
+  const saveQueue = () => setSaving([song, ...queue.next.map((entry) => entry.song), ...queue.upcoming.map((entry) => entry.song)]);
+
+  const art = song ? (
     <Box sx={{ ...musicSx, flex: "0 0 auto", width: 44, "& .mu-art": { ...musicSx["& .mu-art"], borderRadius: "6px" } }}>
       <Cover cover={song.cover} info={song} small />
     </Box>
+  ) : (
+    <Box sx={{ width: 44, height: 44, borderRadius: "6px", display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "rgba(255, 255, 255, 0.08)", color: "primary.main" }}>
+      <MusicNoteRoundedIcon />
+    </Box>
   );
-  if (phone) {
-    return (
-      <PlayerDock label="Music player">
-        <MiniPlayer line={<SongLine player={player} />} art={art} {...about}>
-          <PlayButton playing={player.playing} onClick={player.toggle} />
-          <PlayerButton label="Next" size={38} onClick={player.skip}>
-            <SkipNextRoundedIcon />
-          </PlayerButton>
-          <StopButton player={player} />
-        </MiniPlayer>
-      </PlayerDock>
-    );
-  }
-  return (
-    <FloatingPlayer
-      kind="music"
-      label="Music player"
-      {...about}
-      card={{ title: song.title, subtitle: song.artist, art: coverUrl(song.cover), progress: () => (player.duration > 0 ? player.time.get() / player.duration : 0) }}
-      art={art}
-      picture={
-        <Box sx={{ ...musicSx, height: "100%", "& .mu-art": { ...musicSx["& .mu-art"], width: "100%", height: "100%", aspectRatio: "auto", borderRadius: 0 } }}>
+  const picture = song ? (
+    <>
+      {coverUrl(song.cover) ? (
+        <Box
+          style={{ backgroundImage: `url("${coverUrl(song.cover)}")` }}
+          sx={{ position: "absolute", inset: -40, backgroundSize: "cover", backgroundPosition: "center", filter: "blur(36px) saturate(1.4)", opacity: 0.5 }}
+        />
+      ) : null}
+      <Box sx={{ position: "absolute", inset: 0, p: 2, containerType: "size", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <Box sx={{ ...musicSx, width: "min(100cqw, 100cqh)", "& .mu-art": { ...musicSx["& .mu-art"], borderRadius: "10px", boxShadow: "0 12px 36px rgba(0, 0, 0, 0.5)" } }}>
           <Cover cover={song.cover} info={song} />
         </Box>
-      }
-      stop={<StopButton player={player} />}
-      timeline={<SongTimeline player={player} />}
-      transport={<SongTransport player={player} />}
-      left={
-        <>
-          <Like player={player} />
-          <TvButton player={player} />
-        </>
-      }
-      right={<Volume player={player} />}
-    />
+      </Box>
+    </>
+  ) : (
+    <NothingOn />
+  );
+
+  const actions = [
+    song && { label: liked ? "Take it out of Liked Songs" : "Like this song", icon: liked ? FavoriteRoundedIcon : FavoriteBorderRoundedIcon, active: liked, onClick: player.toggleLike },
+    song && isAdmin && { label: "Share a link", icon: IosShareRoundedIcon, onClick: () => shareSong(song) },
+    tv !== "absent" && { label: tv === "unplugged" ? "No TV plugged in" : "Play on the TV", icon: TvRoundedIcon, disabled: tv === "unplugged" || !hasSongs || player.sendingToTv, onClick: player.playOnTv },
+    { label: casting ? "Casting" : "Cast to a device", icon: CastRoundedIcon, active: casting, disabled: !song, onClick: player.cast },
+    { label: shuffle ? "Shuffle is on" : "Shuffle", icon: ShuffleRoundedIcon, active: shuffle, disabled: !hasSongs, onClick: player.toggleShuffle },
+    { label: REPEAT_LABEL[repeat], icon: repeat === "one" ? RepeatOneRoundedIcon : RepeatRoundedIcon, active: repeat !== "off", disabled: !hasSongs, onClick: player.cycleRepeat },
+    song && { label: "Make a playlist of the queue", icon: PlaylistAddRoundedIcon, onClick: saveQueue },
+    { label: "Stop the music", icon: StopRoundedIcon, onClick: stop },
+  ];
+
+  return (
+    <>
+      <PlayerCard
+        kind="music"
+        label="Music player"
+        page={page}
+        hidden={hidden}
+        cardRef={cardRef}
+        card={song ? { title: song.title, subtitle: song.artist, art: coverUrl(song.cover), progress: () => (player.duration > 0 ? player.time.get() / player.duration : 0) } : undefined}
+        title={song ? song.title : "Nothing playing"}
+        subtitle={song ? song.artist : "Put something on, and it's right here."}
+        titleLabel="Open the album"
+        onTitle={song ? openAlbum : undefined}
+        art={art}
+        picture={picture}
+        stop={
+          <PlayerButton label="Stop the music" size={32} onClick={stop}>
+            <StopRoundedIcon />
+          </PlayerButton>
+        }
+        timeline={<SongTimeline player={player} />}
+        transport={<SongTransport player={player} />}
+        left={
+          <>
+            <Like player={player} />
+            <Outputs player={player} />
+          </>
+        }
+        right={<Volume player={player} />}
+        actions={actions}
+        panel={
+          song
+            ? {
+                label: "Queue",
+                icon: QueueMusicRoundedIcon,
+                render: ({ close }) => (
+                  <Queue player={player} queue={queue} onClose={close} onSave={saveQueue}>
+                    <SimilarInQueue song={song} library={library} onOpen={openMusicPage} />
+                  </Queue>
+                ),
+              }
+            : undefined
+        }
+      />
+      {saving ? <PlaylistDialog songs={saving} onClose={() => setSaving(null)} onDone={(made) => notify(`${made.name} is ready.`)} /> : null}
+    </>
   );
 }

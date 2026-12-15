@@ -46,13 +46,19 @@ function album(key, songs) {
   songs.sort(inAlbumOrder);
   const [first] = songs;
   const one = songs.every((song) => song.artist === first.artist);
+  // The album's artist, when the songs that name one name the same one. An
+  // album whose songs are all by one artist and only some of which name
+  // another, as "Soundtrack", goes by the one they are by.
+  const names = new Set(songs.map((song) => (song.albumArtist || "").toLowerCase()).filter(Boolean));
+  const all = songs.every((song) => song.albumArtist);
+  const named = names.size === 1 && (all || !one) ? songs.find((song) => song.albumArtist).albumArtist : "";
   return {
     kind: "album",
     key,
     title: first.album,
-    artist: first.albumArtist || (one ? first.artist : "Various artists"),
+    artist: named || (one ? first.artist : "Various artists"),
     // The one artist it is by, if there is one.
-    by: one || (first.albumArtist && !VARIOUS.test(first.albumArtist)) ? first.by : "",
+    by: named && !VARIOUS.test(named) ? named : one ? first.artist : "",
     year: Math.max(0, ...songs.map((song) => song.year || 0)),
     cover: songs.find((song) => song.cover)?.cover || "",
     added: Math.max(...songs.map((song) => song.modified || 0)),
@@ -60,8 +66,41 @@ function album(key, songs) {
     // Its page in the store, when the store was asked about it.
     link: songs.find((song) => song.link)?.link || "",
     songs,
-    text: `${first.album} ${first.albumArtist || first.artist}`.toLowerCase(),
+    text: `${first.album} ${named || first.artist}`.toLowerCase(),
   };
+}
+
+/**
+ * joinInFolders makes one album of the songs in one folder that name one
+ * album, where their tags do not agree on whose album it is: a compilation
+ * whose songs each name their own artist as the album's, as many do, or an
+ * album whose songs name its artist in more than one way. Two artists in
+ * one folder may each have an album of one name, as two "Greatest Hits",
+ * and those stay apart.
+ * @param {Map<string, Object[]>} merged - The songs of each album.
+ * @param {Map<string, string[]>} keysOf - The keys each album goes by.
+ */
+function joinInFolders(merged, keysOf) {
+  const shelves = new Map();
+  merged.forEach((list, same) => {
+    const folder = folderOf(list[0].path);
+    if (!list.every((song) => folderOf(song.path) === folder)) return;
+    const at = `${list[0].album.toLowerCase()}\n${folder}`;
+    shelves.set(at, [...(shelves.get(at) || []), same]);
+  });
+  shelves.forEach((sames) => {
+    if (sames.length < 2) return;
+    const songs = sames.flatMap((same) => merged.get(same));
+    const artists = (list) => new Set(list.map((song) => song.artist.toLowerCase())).size;
+    if (artists(songs) === 2 && sames.every((same) => artists(merged.get(same)) === 1)) return;
+    const [first, ...rest] = sames;
+    merged.set(first, songs);
+    keysOf.set(first, sames.flatMap((same) => keysOf.get(same)));
+    rest.forEach((same) => {
+      merged.delete(same);
+      keysOf.delete(same);
+    });
+  });
 }
 
 /**
@@ -99,6 +138,7 @@ export function readSongs(listed) {
     merged.set(same, [...(merged.get(same) || []), ...list]);
     keysOf.set(same, [...(keysOf.get(same) || []), key]);
   });
+  joinInFolders(merged, keysOf);
   const byAlbum = new Map();
   const albums = [...merged]
     .map(([same, list]) => {

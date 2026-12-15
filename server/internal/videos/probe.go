@@ -97,23 +97,31 @@ var (
 	coverCodec = map[string]bool{"mjpeg": true, "png": true}
 )
 
+// probeEntries is what ffprobe is asked about a file. The answers kept
+// between runs are for this question (see keptprobes.go).
+const probeEntries = "format=format_name,duration:stream=index,codec_type,codec_name,codec_tag_string,pix_fmt,width,height,avg_frame_rate,r_frame_rate:stream_tags=language,title:stream_disposition=attached_pic:stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id"
+
 func probeFile(ctx context.Context, path string) (probe, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "ffprobe",
-		"-v", "error",
-		"-show_entries", "format=format_name,duration:stream=index,codec_type,codec_name,codec_tag_string,pix_fmt,width,height,avg_frame_rate,r_frame_rate:stream_tags=language,title:stream_disposition=attached_pic:stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id",
-		"-of", "json",
-		path,
-	).Output()
+	out, err := askFFprobe(ctx, path)
 	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
-			return probe{}, errors.New(strings.TrimSpace(string(exit.Stderr)))
-		}
 		return probe{}, err
 	}
 	return parseProbe(out, path)
+}
+
+// askFFprobe is ffprobe's answer about a file, as it gave it.
+func askFFprobe(ctx context.Context, path string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_entries", probeEntries, "-of", "json", path).Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			return nil, errors.New(strings.TrimSpace(string(exit.Stderr)))
+		}
+		return nil, err
+	}
+	return out, nil
 }
 
 // parseProbe reads ffprobe's JSON answer for one file.

@@ -1,13 +1,16 @@
 package videos
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // onDemandLibrary is a library that converts when asked, with a shelf of
@@ -442,6 +445,47 @@ func TestKeptName(t *testing.T) {
 	for _, c := range cases {
 		if got := keptName(c[0], c[1]); got != c[2] {
 			t.Errorf("keptName(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}
+
+// A video converted in the folder it was downloaded to keeps the file it
+// arrived as beside the MP4. That file is the video's other form. It was
+// found again at each scan as a new video, waited to settle, was listed
+// for a moment, and was taken out again, every minute and a half.
+func TestAnOriginalInADownloadFolderStaysWithItsMP4(t *testing.T) {
+	needFFmpeg(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "Tales.From.The.Crypt.S01.DVDRip")
+	avi := filepath.Join(dir, "Tales.From.The.Crypt.S01E01.DVDRip.avi")
+	mp4 := filepath.Join(dir, "Tales.From.The.Crypt.S01E01.DVDRip.mp4")
+	makeSample(t, avi, false)
+	makeSample(t, mp4, false)
+	hourAgo := time.Now().Add(-time.Hour)
+	for _, path := range []string{avi, mp4} {
+		if err := os.Chtimes(path, hourAgo, hourAgo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib := New(root, "/Videos", "")
+	lib.Shelf, lib.InPlace, lib.OnDemand = t.TempDir(), true, true
+	// What the scans say is read too: the original must not be found anew.
+	var said bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&said, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	ctx := context.Background()
+	for scan := 1; scan <= 3; scan++ {
+		lib.scan(ctx)
+		if strings.Contains(said.String(), filepath.Base(avi)) {
+			t.Fatalf("scan %d took the original for a video of its own:\n%s", scan, said.String())
+		}
+		items := lib.Items()
+		if len(items) != 1 || items[0].Path != lib.virtualOf(mp4) || !items[0].Original {
+			t.Fatalf("after scan %d: %+v", scan, items)
+		}
+		if full, err := lib.TVSource(items[0].Path); err != nil || full != avi {
+			t.Fatalf("after scan %d the TV gets %q, %v", scan, full, err)
 		}
 	}
 }

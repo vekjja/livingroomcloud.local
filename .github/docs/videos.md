@@ -62,9 +62,14 @@ which is as a rule the sharpest, after those in an old kind of file such as
 AVI. Where you left off is kept for the video, whichever copy played.
 
 A video's page says how many copies there are. For an admin it lists them
-with the folder each is in and its size, and each spare one can be deleted
-there. Nothing is deleted by itself. Deleting the video from its menu deletes
-the copy that plays, and the next best one takes its place.
+with the folder each is in and its size. **Watch this one** makes another copy
+the one the library lists and plays, and any copy can be deleted there,
+the one you watch too. Nothing is deleted by itself. Deleting the copy you
+watch, there or from the video's menu, has the next one take its place.
+
+The copy you pick is kept in `picked-copies.json` in the data folder. It
+follows its file when the file is renamed, converted or moved to a drive, and
+is forgotten when the file is deleted.
 
 Two files that only share a number are no copies: the halves of an episode,
 the discs of a film, as `Disc 1` and `Disc 2`, and two episodes whose files
@@ -96,6 +101,12 @@ pixels on its longer side, and a page of its own shows the whole one. The
 device makes the small copies itself, a few at each pass and any other the
 moment it is asked for, and keeps them in `poster-thumbs` in its data folder,
 never beside a video. A picture that is small already is sent as it is.
+
+After a restart the library is back within seconds. Your own folders are
+listed first, as they are. What the device found out about each video in the
+download folders, such as its length and whether a browser plays it, is kept
+in `video-probes.json` in its data folder, so only a video that is new or has
+changed is looked at again.
 
 For an admin, the button with three dots changes the name, looks up the
 poster, plot and rating again (which leaves the file's name as it is), switches the sound a video starts with,

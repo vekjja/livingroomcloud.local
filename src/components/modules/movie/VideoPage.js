@@ -1,9 +1,10 @@
 import React, { useState } from "react";
-import { Box, ButtonBase, IconButton, Typography } from "@mui/material";
+import { Box, Button, ButtonBase, IconButton, Typography } from "@mui/material";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { bytesToHumanReadable } from "../../../utils/format";
-import { inLine, shownRating } from "../../../utils/videoLibrary";
-import { CopyButton, labelSx } from "../../common/controls";
+import { notify } from "../../../utils/notify";
+import { inLine, liveVideos, pickVideo, shownRating } from "../../../utils/videoLibrary";
+import { CopyButton, labelSx, pillSx } from "../../common/controls";
 import { shareVideo } from "../../share/ShareButton";
 import { MUTED } from "../../../theme/colors";
 import { MoreLikeThis } from "./SuggestionRows";
@@ -91,6 +92,7 @@ function heading(file, onShow) {
  * @param {Object} props.library - From groupLibrary.
  * @param {(item: Object) => void} props.onOpen - Opens another movie or show.
  * @param {(file: Object) => void} [props.onEdit] - For an admin.
+ * @param {(from: string[], to: string) => void} [props.onFollow] - Moves the page to another copy of the video.
  */
 // The folder a copy is in, as its path has it.
 const folderOf = (path) => String(path || "").replace(/\/[^/]*$/, "") || "/";
@@ -99,17 +101,27 @@ const folderOf = (path) => String(path || "").replace(/\/[^/]*$/, "") || "/";
 const copyNote = (copy) =>
   [copy.size ? bytesToHumanReadable(copy.size) : "", copy.convert ? "needs converting for a browser" : "plays everywhere"].filter(Boolean).join(" · ");
 
+const copyButtonSx = { ...pillSx, px: 1.5, flex: "none", borderColor: "rgba(255, 255, 255, 0.25)", color: "text.primary" };
+
 /**
- * The copies of a video the library has more than once: the one it plays,
- * and the spare ones, each with where it is. An admin can delete a spare.
+ * The copies of a video the library has more than once: the one you watch,
+ * and the spare ones, each with where it is. An admin picks which one to
+ * watch, and can delete any of them.
  */
-function Copies({ file, onDelete }) {
+function Copies({ file, onPick, onDelete }) {
+  // The copy being switched to, until the library has it.
+  const [picking, setPicking] = useState("");
   const rows = [{ ...file, playing: true }, ...file.copies];
+  const pick = async (copy) => {
+    setPicking(copy.path);
+    await onPick(copy);
+    setPicking("");
+  };
   return (
     <Box sx={{ mt: 2.5, px: 0.5 }}>
       <Typography component="h3" sx={labelSx}>{`${rows.length} copies of this one`}</Typography>
       <Typography sx={{ mt: 0.25, mb: 1, fontSize: "0.8125rem", color: MUTED }}>
-        You have it more than once, so the library shows it once and plays the best copy. The others are spare.
+        You have it more than once, so the library shows it once. Pick the copy you want to watch, and delete any you don't need.
       </Typography>
       <Box sx={{ borderRadius: 2, border: "1px solid rgba(255,255,255,0.08)", "& > * + *": { borderTop: "1px solid rgba(255,255,255,0.08)" } }}>
         {rows.map((copy) => (
@@ -120,11 +132,20 @@ function Copies({ file, onDelete }) {
                 {copy.playing ? `The one you watch · ${copyNote(copy)}` : copyNote(copy)}
               </Typography>
             </Box>
-            {onDelete && !copy.playing ? (
-              <IconButton size="small" aria-label={`Delete the spare copy in ${folderOf(copy.path)}`} title="Delete this spare copy" onClick={() => onDelete(copy)}>
-                <DeleteOutlineIcon fontSize="small" />
-              </IconButton>
-            ) : null}
+            {copy.playing ? null : (
+              <Button size="small" variant="outlined" disabled={Boolean(picking)} onClick={() => pick(copy)} sx={copyButtonSx}>
+                {picking === copy.path ? "Switching…" : "Watch this one"}
+              </Button>
+            )}
+            <IconButton
+              size="small"
+              disabled={Boolean(picking)}
+              aria-label={`Delete the copy in ${folderOf(copy.path)}`}
+              title={copy.playing ? "Delete this copy, and watch another" : "Delete this spare copy"}
+              onClick={() => onDelete(copy)}
+            >
+              <DeleteOutlineIcon fontSize="small" />
+            </IconButton>
           </Box>
         ))}
       </Box>
@@ -132,9 +153,10 @@ function Copies({ file, onDelete }) {
   );
 }
 
-export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, library, onOpen, onEdit }) {
+export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, library, onOpen, onEdit, onFollow }) {
   const tracks = useVideoTracks(file.path);
-  const [spare, setSpare] = useState(null);
+  // The copy that is to be deleted, once asked.
+  const [doomed, setDoomed] = useState(null);
   const share = watchedShare(file);
   const left = remainingLabel(file);
   // Until the file has been looked into, its three lines hold their place.
@@ -145,10 +167,23 @@ export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, lib
     ["Subtitles", known(({ subs }) => trackNames(subs, "None"))],
     ["Size", file.size ? bytesToHumanReadable(file.size) : ""],
     ["Stored on", file.folder ? "One of your own folders" : file.onDrive ? "A USB drive" : "This device"],
-    ["Copies", file.copies?.length ? `${file.copies.length + 1}, and this is the best one` : ""],
+    ["Copies", file.copies?.length ? `${file.copies.length + 1}, and this is the one you watch` : ""],
     ["Last watched", day(file.watchedAt)],
     ["Plays on", playsOn(file, Boolean(onEdit))],
   ].filter(([, value]) => value);
+
+  // The page goes along to the copy that is picked, which takes the place
+  // of this one in the library.
+  const group = [file.path, ...(file.copies || []).map((copy) => copy.path)];
+  const pick = async (copy) => {
+    try {
+      await pickVideo(copy.path);
+      onFollow?.(group, copy.path);
+      await liveVideos.refresh().catch(() => {});
+    } catch (err) {
+      notify(err.message, { severity: "error", title: libraryTitle(file) });
+    }
+  };
 
   return (
     <>
@@ -209,11 +244,13 @@ export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, lib
         ) : null}
       </Box>
       {/* Where each copy is, is for an admin, as the path of the file is. */}
-      {onEdit && file.copies?.length ? <Copies file={file} onDelete={setSpare} /> : null}
-      {spare ? (
+      {onEdit && file.copies?.length ? <Copies file={file} onPick={pick} onDelete={setDoomed} /> : null}
+      {doomed ? (
         <DeleteVideoDialog
-          target={{ ...file, path: spare.path, copies: undefined, copyOf: file.path }}
-          onClose={() => setSpare(null)}
+          target={doomed.playing ? file : { ...file, path: doomed.path, copies: undefined, copyOf: file.path }}
+          onClose={() => setDoomed(null)}
+          // The page stays, with the copy that is listed next.
+          onDeleted={doomed.playing ? () => onFollow?.(group, file.copies[0].path) : undefined}
         />
       ) : null}
       {/* What is like an episode is like its show, whose page has it. */}

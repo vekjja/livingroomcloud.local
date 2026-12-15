@@ -34,8 +34,8 @@ textarea {
   font-family: inherit;
 }
 
-/* iOS zooms the page when a focused field is under 16px. */
-@media (max-width: 599.95px) {
+/* iOS zooms the page when a focused field is under 16px. As in utils/phone.js. */
+@media (max-width: 599.95px), (pointer: coarse) and (max-height: 599.95px) {
   input,
   select,
   textarea {

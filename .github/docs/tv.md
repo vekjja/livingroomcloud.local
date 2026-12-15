@@ -12,12 +12,10 @@ and the music player for music. After **Play on the TV**, that browser keeps
 sending the videos you pick to the TV, also once the TV has stopped, until
 **Play here** brings them back to the browser.
 
-When that player is not in view, because it is minimized or closed, or on a
-phone because another app is open, the same controls are in the
-[mini player](dashboard.md#the-mini-player) instead, and on a phone above the
-tabs. The player and the mini player are never shown together. While something
-also plays in that browser, the mini player is for that, and the TV's is back
-when it is stopped. On a phone the same controls are also on the lock screen.
+When that player is put away or closed, the same controls are in the TV's
+own [player card](dashboard.md#the-player-card) instead. A phone has them in
+the **Player** tab. The two are never shown together. While something also plays in that
+browser, the card is for that, and the TV's is back when it is stopped. On a phone the same controls are also on the lock screen.
 
 Stopping takes half a second. The sound is paused first, so that the TV gets
 silence before the sound output closes. Cut off in the middle of a note, the

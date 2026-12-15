@@ -313,6 +313,10 @@ func newVideoLibrary(root, virtual, data, dsn string, titles *tmdb.Client) *vide
 	lib.Art = filepath.Join(data, "folder-art")
 	// The small copies of posters, which the lists show.
 	lib.Thumbs = filepath.Join(data, "poster-thumbs")
+	// Which copy to watch, of a video that is here more than once.
+	lib.Picks = filepath.Join(data, "picked-copies.json")
+	// What is known about each video, so a restart does not look at each again.
+	lib.Probes = filepath.Join(data, "video-probes.json")
 	// A video stays in the folder it was downloaded into. The shelf holds
 	// the pictures, and the videos an earlier version moved there.
 	lib.InPlace = true
@@ -387,6 +391,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/videos/resume", s.admin(s.resumeVideo))
 	mux.HandleFunc("POST /api/videos/priority", s.admin(s.prioritizeVideo))
 	mux.HandleFunc("POST /api/videos/delete", s.admin(s.deleteVideo))
+	mux.HandleFunc("POST /api/videos/pick", s.admin(s.pickVideo))
 	mux.HandleFunc("POST /api/videos/rename", s.admin(s.renameVideo))
 	mux.HandleFunc("POST /api/videos/metadata", s.admin(s.refreshVideo))
 	mux.HandleFunc("POST /api/videos/group/delete", s.admin(s.deleteVideoGroup))
