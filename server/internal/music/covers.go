@@ -146,7 +146,12 @@ func (l *Library) Cover(name string) (string, error) {
 			return fetchArt(context.Background(), art)
 		}
 		if !from.Own {
-			return lyingPicture(filepath.Dir(from.Path), name)
+			// It lies beside the song, or beside the discs of its album.
+			picture, err := lyingPicture(filepath.Dir(from.Path), name)
+			if err != nil {
+				picture, err = lyingPicture(albumFolder(from.Path), name)
+			}
+			return picture, err
 		}
 		if tags := readTags(from.Path); tags != nil && tags.Picture() != nil {
 			return tags.Picture().Data, nil

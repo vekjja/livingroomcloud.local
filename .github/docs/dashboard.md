@@ -180,7 +180,27 @@ Songs in one folder that name one album are one album, even when their tags
 disagree about whose it is: a compilation whose songs each name their own
 artist as the album's, or an album that names its artist in more than one
 way. Two artists who each have an album of the same name in one folder, as
-two "Greatest Hits", keep an album each.
+two "Greatest Hits", keep an album each, unless the two are one artist
+written twice, as "Carrie Underwood" and "Carry Underwood".
+
+Tags are written by many hands, so an album's folder is read as a whole:
+
+- Spellings of one name, as "Blink 182" and "Blink-182", are one album, under
+  the spelling most of its songs have.
+- A name that was cut off at thirty letters, as old tags were, is the whole
+  name that another song in the folder has.
+- A website's address or "Unknown" in place of an album is no album.
+- A song that names no album is of the folder's album, when more than half of
+  the folder's songs name one.
+- Two names that begin alike stay two albums when each has its own first
+  track, as "Use Your Illusion I" and "Use Your Illusion II".
+
+The name you give an album yourself always stays.
+
+A picture in a folder, such as `cover.jpg` or `folder.jpg`, is the cover of
+the album the folder is of, for the songs that have no picture inside. In a
+folder of loose songs from many albums it is no song's cover: each has its
+own, or the one the store finds, or a tile with its initials.
 
 **Music does not stop at the end of a list.** After an album comes the
 artist's next one, by year, after the last of those the next artist, and after
