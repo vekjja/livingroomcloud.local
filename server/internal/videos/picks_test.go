@@ -62,6 +62,18 @@ func TestThePickedCopyIsTheOneListed(t *testing.T) {
 		t.Errorf("picks are %v", picks)
 	}
 
+	// Where the video was left is forgotten for both copies, whichever of
+	// them it was left on. Another video's place stays.
+	watch := map[string]int{small: 996, sharp: 40, alone: 7}
+	f.lib.Catalog = recordList{watch: watch}
+	if err := f.lib.RememberWatch(context.Background(), sharp, 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(watch) != 1 || watch[alone] != 7 {
+		t.Errorf("after taking the video out of what to continue: %v", watch)
+	}
+	f.lib.Catalog = nil
+
 	// A pick follows its file, and is forgotten with it.
 	f.lib.moved(sharp, sharp+".moved")
 	if _, ok := f.lib.pickedNow()[sharp+".moved"]; !ok {

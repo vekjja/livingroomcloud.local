@@ -182,6 +182,33 @@ func markCopies(items []Item, keys, said []string, picked map[string]int64) {
 	}
 }
 
+// copiesOf is the paths of every copy of a video, the one that is listed
+// first. A video that is there once, or that is not in the library, is the
+// one path that was asked about.
+func (l *Library) copiesOf(virtual string) []string {
+	items := l.Items()
+	listed := ""
+	for _, item := range items {
+		if item.Path == virtual {
+			listed = item.Path
+			if item.CopyOf != "" {
+				listed = item.CopyOf
+			}
+			break
+		}
+	}
+	for _, item := range items {
+		if item.Path == listed && listed != "" {
+			paths := []string{listed}
+			for _, copy := range item.Copies {
+				paths = append(paths, copy.Path)
+			}
+			return paths
+		}
+	}
+	return []string{virtual}
+}
+
 // oldKinds are the kinds of file from before MP4 and Matroska. A browser
 // plays none of them until they are converted, and what is in them is as a
 // rule less sharp.

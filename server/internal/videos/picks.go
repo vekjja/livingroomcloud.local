@@ -93,33 +93,14 @@ func (l *Library) changePicks(change func(map[string]int64)) error {
 // other copies stay where they are, as spares.
 func (l *Library) Pick(virtual string) error {
 	virtual = strings.TrimSpace(virtual)
-	items := l.Items()
-	listed := ""
-	for _, item := range items {
-		if item.Path == virtual {
-			listed = item.CopyOf
-			if listed == "" && len(item.Copies) > 0 {
-				listed = item.Path
-			}
-			break
-		}
-	}
-	if listed == "" {
+	copies := l.copiesOf(virtual)
+	if len(copies) < 2 {
 		return ErrNoCopies
 	}
 	// The video's other copies are no longer picked, so that one pick
 	// stands for each video.
-	others := []string{listed}
-	for _, item := range items {
-		if item.Path == listed {
-			for _, copy := range item.Copies {
-				others = append(others, copy.Path)
-			}
-			break
-		}
-	}
 	err := l.changePicks(func(when map[string]int64) {
-		for _, path := range others {
+		for _, path := range copies {
 			delete(when, path)
 		}
 		when[virtual] = time.Now().UnixMilli()

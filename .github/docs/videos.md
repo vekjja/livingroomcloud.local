@@ -59,7 +59,8 @@ A library made of several drives and of downloads often has a video twice: a
 season on two drives, or a film that was downloaded again in a sharper
 picture. The library lists it once and plays the best copy: the biggest,
 which is as a rule the sharpest, after those in an old kind of file such as
-AVI. Where you left off is kept for the video, whichever copy played.
+AVI. Where you left off is kept for the video, whichever copy played, and
+taking the video out of **Continue watching** forgets it for every copy.
 
 A video's page says how many copies there are. For an admin it lists them
 with the folder each is in and its size. **Watch this one** makes another copy
