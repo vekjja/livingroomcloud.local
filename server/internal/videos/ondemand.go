@@ -244,11 +244,13 @@ type shelfPairs struct {
 	of map[string]string
 }
 
-// pairShelf finds the videos that are on the shelf twice: "Name.mp4" and
+// findPairs finds the videos that are on the shelf twice: "Name.mp4" and
 // beside it "Name.mkv", or any other kind, or "Name.original.mp4". The two
-// are one video. A browser plays the MP4 and a TV the other. It also brings
-// the list of videos in line: the original is not listed by itself.
-func (l *Library) pairShelf() shelfPairs {
+// are one video. A browser plays the MP4 and a TV the other. With InPlace
+// the download folders are shelves too, so an original kept there is found
+// before the scan looks at the files one by one, and is not taken for a
+// video of its own.
+func (l *Library) findPairs() shelfPairs {
 	pairs := shelfPairs{kept: map[string]bool{}, of: map[string]string{}}
 	if l.Shelf == "" || samePath(l.Shelf, l.Root) {
 		return pairs
@@ -284,22 +286,37 @@ func (l *Library) pairShelf() shelfPairs {
 		pairs.of[mp4] = path
 		pairs.kept[path] = true
 	}
+	return pairs
+}
 
+// applyPairs brings the list of videos in line with the pairs: each MP4
+// knows its original, and the original is not listed by itself.
+func (l *Library) applyPairs(pairs shelfPairs) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for virtual, e := range l.entries {
-		if e.full == "" || !l.onShelf(e.full) || e.Status != Ready || e.asked {
+		if e.full == "" || !l.onShelf(e.full) {
 			continue
 		}
-		if pairs.kept[e.full] {
+		if pairs.kept[e.full] && asOriginal(e) {
 			delete(l.entries, virtual)
+			continue
+		}
+		if e.Status != Ready || e.asked {
 			continue
 		}
 		if want := pairs.of[e.full]; want != e.original {
 			e.setOriginal(want)
 		}
 	}
-	return pairs
+}
+
+// asOriginal reports whether a file kept beside its MP4 goes as that
+// video's other form, and not on its own: e is its entry, or nil when it
+// has none. One that is being converted, or was asked to be, keeps its
+// place until that is done.
+func asOriginal(e *entry) bool {
+	return e == nil || !e.asked && (e.Status == Ready || e.Status == Copying)
 }
 
 // note is one line of the list of unconverted videos.
