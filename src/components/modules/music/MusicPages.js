@@ -15,6 +15,7 @@ import { coverUrl } from "../../../utils/musicLibrary";
 import { fetchSimilar, findToDownload, useCanFetch } from "../../../utils/suggestions";
 import { EmptyState, labelSx, pillSx, primaryPillSx, scrollbarSx } from "../../common/controls";
 import Shelf from "../library/Shelf";
+import { useGrowingList } from "../library/useGrowingList";
 import { dotted } from "../movie/libraryModel";
 import { BackButton } from "../movie/TitlePage";
 import { FoundCard, ItemArt, ItemCard, NewPlaylistCard, SongList, nameOf } from "./MusicCards";
@@ -33,15 +34,29 @@ const MOST_FOUND = 200;
 
 const ALL_SONGS = { kind: "songs", key: "all", label: "All songs" };
 
+// A row that scrolls sideways draws this many at most. More than that is a
+// reason to open the kind it is of, or to type more.
+const MOST_DRAWN_IN_ROW = 60;
+
+/**
+ * Cards is a row or a grid of albums, artists or playlists. A grid of a whole
+ * library is drawn a part at a time, as nobody sees a thousand covers at once
+ * and a phone cannot hold them.
+ */
 function Cards({ items, row, loose, first, children, ...card }) {
+  const drawn = useGrowingList(`music cards ${items[0]?.kind || ""} ${items.length}`, row ? 0 : items.length);
+  const shown = row ? items.slice(0, MOST_DRAWN_IN_ROW) : items.slice(0, drawn.count);
   return (
-    <Box className={row ? (loose ? "mu-row loose" : "mu-row") : "mu-grid"} sx={row ? scrollbarSx : undefined}>
-      {first}
-      {items.map((item) => (
-        <ItemCard key={`${item.kind} ${item.key}`} item={item} {...card} />
-      ))}
-      {children}
-    </Box>
+    <>
+      <Box className={row ? (loose ? "mu-row loose" : "mu-row") : "mu-grid"} sx={row ? scrollbarSx : undefined}>
+        {first}
+        {shown.map((item) => (
+          <ItemCard key={`${item.kind} ${item.key}`} item={item} {...card} />
+        ))}
+        {children}
+      </Box>
+      {!row && drawn.count < items.length ? <div className="mu-more" ref={drawn.end} aria-hidden="true" /> : null}
+    </>
   );
 }
 

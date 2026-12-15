@@ -13,6 +13,7 @@ import { plural } from "../../../utils/format";
 import { coverUrl } from "../../../utils/musicLibrary";
 import { useEvent } from "../../../utils/useEvent";
 import { zoomed } from "../library/PosterSize";
+import { useGrowingList } from "../library/useGrowingList";
 import { dotted } from "../movie/libraryModel";
 import { discsOf, playTime, songLength } from "./musicModel";
 import { Equalizer, initials, trackHue } from "./musicUi";
@@ -74,6 +75,10 @@ export const musicSx = {
     "& > .mu-four": { ...cover, display: "grid", gridTemplate: "1fr 1fr / 1fr 1fr", "& > img": { width: "100%", height: "100%", objectFit: "cover" } },
   },
 
+  // What comes after the part of a long grid or list that is drawn. It
+  // reaches a few screens back up over it, unseen, so that the next part is
+  // drawn before the end of this one is on the screen.
+  "& .mu-more": { height: 1600, mt: "-1600px", visibility: "hidden", pointerEvents: "none" },
   "& .mu-grid": { display: "grid", columnGap: 2, rowGap: 2.5, gridTemplateColumns: `repeat(auto-fill, minmax(${zoomed("132px")}, 1fr))` },
   // A shelf is one row that scrolls sideways. The space around it is for the
   // shadows of its covers.
@@ -448,6 +453,11 @@ const SongRow = memo(function SongRow({ song, index, number, on, moving, liked, 
  * @param {(paths: string[]) => void} [props.onArrange] - The songs can be dragged into another order.
  */
 export const SongList = memo(function SongList({ songs, source, numbered, current, moving, liked, onPlay, onLike, onMenu, onArrange }) {
+  // A plain list, such as every song there is, is drawn a part at a time: a
+  // library has thousands of songs, and each row is a dozen elements. An
+  // album's list and one that can be put in order are short, and whole.
+  const plain = !numbered && !onArrange;
+  const drawn = useGrowingList(`songs ${source?.kind || ""} ${source?.key || ""} ${songs.length}`, plain ? songs.length : 0);
   const play = useEvent((index) => onPlay(songs, index, source));
   const menu = useEvent((event, song) => onMenu(event, song, source));
   const row = (song, index, grip, number) => (
@@ -478,7 +488,14 @@ export const SongList = memo(function SongList({ songs, source, numbered, curren
       </div>
     ));
   }
-  if (!onArrange) return <div>{songs.map((song, index) => row(song, index))}</div>;
+  if (!onArrange) {
+    return (
+      <div>
+        {songs.slice(0, drawn.count).map((song, index) => row(song, index))}
+        {drawn.count < songs.length ? <div className="mu-more" ref={drawn.end} aria-hidden="true" /> : null}
+      </div>
+    );
+  }
   const paths = songs.map((song) => song.path);
   return (
     <SortableQueue ids={paths} onMove={(_, __, order) => onArrange(order)}>

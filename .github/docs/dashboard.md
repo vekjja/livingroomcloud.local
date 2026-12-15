@@ -158,6 +158,10 @@ the list it is in from that song. The shuffle button beside the search, in
 **Music**, plays all your music in random order, or an album, an artist or a
 playlist at random when one of those is being looked at.
 
+A long list of albums, artists or songs is drawn a part at a time: the first
+sixty, and more as you scroll toward the end of them, so a phone never has a
+whole library of thousands to lay out at once.
+
 An album on several discs is one album. Its page lists the songs disc by disc,
 and it plays from one disc into the next. Discs that are named as albums of
 their own, such as `Gold [CD1]` and `Gold [CD2]`, are put together.
