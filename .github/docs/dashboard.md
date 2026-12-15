@@ -235,6 +235,14 @@ What you play from the library is in the player card, with its queue in its
 panel. The system's own controls work too: the lock screen, a
 headset's buttons, and a keyboard's media keys.
 
+- **Lyrics** on the player card shows the words of the song that plays. Where
+  the time of each line is known, the line being sung is lit and kept in the
+  middle, and pressing a line plays from there. The words are taken from a
+  `.lrc` or `.txt` file beside the song with the song's name, then from
+  inside the song, and then asked of [LRCLIB](https://lrclib.net), which is
+  free and needs no account. Only the song's name, artist, album and length
+  are sent, the answer is kept on the device so each song is asked about
+  once, and `musicLookup` turns the asking off.
 - The heart on a song puts it in **Liked Songs**.
 - A song's menu has **Play next**, **Add to the queue**, and **Add to a
   playlist**. Albums, artists, and playlists have the same menu for all of

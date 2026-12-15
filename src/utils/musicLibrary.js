@@ -21,6 +21,26 @@ async function change(path, json) {
 }
 
 export const likeSong = (path, liked) => change("like", { path, liked });
+
+// The words of each song that was asked about, in this page.
+const lyricsOf = new Map();
+
+/**
+ * fetchLyrics answers with the words of a song: { text, lines, instrumental,
+ * from }. `lines` has them with the time each is sung at, in milliseconds,
+ * when that is known. A song with no words to be found answers with nothing
+ * in it. The first look may ask the web, and takes a moment.
+ */
+export function fetchLyrics(path) {
+  if (!lyricsOf.has(path)) {
+    if (lyricsOf.size > 200) lyricsOf.clear();
+    const asked = apiJson("/api/music/lyrics", { query: { path }, fallback: "Could not look for the lyrics", timeoutMs: 40000 });
+    // One that could not be asked is asked again the next time.
+    asked.catch(() => lyricsOf.delete(path));
+    lyricsOf.set(path, asked);
+  }
+  return lyricsOf.get(path);
+}
 /** notePlayed tells the device a song was listened to. Nobody waits for it. */
 export const notePlayed = (path) => change("played", { path }).catch(() => {});
 /** newPlaylist answers with the playlist it made. `songs` are paths. */

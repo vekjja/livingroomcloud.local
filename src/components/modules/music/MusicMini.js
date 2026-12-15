@@ -1,6 +1,6 @@
 // The music's player: the song that plays and all of its controls, in the
 // player's card. It floats over the windows on a computer, and is the page of
-// the Player tab on a phone. Its panel has the queue.
+// the Player tab on a phone. Its panels have the lyrics and the queue.
 
 import React, { useRef, useState } from "react";
 import { Box } from "@mui/material";
@@ -8,6 +8,7 @@ import CastRoundedIcon from "@mui/icons-material/CastRounded";
 import FavoriteBorderRoundedIcon from "@mui/icons-material/FavoriteBorderRounded";
 import FavoriteRoundedIcon from "@mui/icons-material/FavoriteRounded";
 import IosShareRoundedIcon from "@mui/icons-material/IosShareRounded";
+import LyricsRoundedIcon from "@mui/icons-material/LyricsRounded";
 import MusicNoteRoundedIcon from "@mui/icons-material/MusicNoteRounded";
 import PlaylistAddRoundedIcon from "@mui/icons-material/PlaylistAddRounded";
 import QueueMusicRoundedIcon from "@mui/icons-material/QueueMusicRounded";
@@ -27,6 +28,7 @@ import { PlayerButton } from "../../player/PlayerControls";
 import { useDocked } from "../../player/useDocked";
 import { usePlayerKeys } from "../../player/usePlayerKeys";
 import { shareSong } from "../../share/ShareButton";
+import Lyrics from "./Lyrics";
 import { Cover, musicSx } from "./MusicCards";
 import { PlaylistDialog } from "./MusicMenus";
 import { requestModuleClose } from "../moduleFocus";
@@ -172,15 +174,22 @@ export function MusicCard({ player, page, hidden }) {
         actions={actions}
         panel={
           song
-            ? {
-                label: "Queue",
-                icon: QueueMusicRoundedIcon,
-                render: ({ close }) => (
-                  <Queue player={player} queue={queue} onClose={close} onSave={saveQueue}>
-                    <SimilarInQueue song={song} library={library} onOpen={openMusicPage} />
-                  </Queue>
-                ),
-              }
+            ? [
+                {
+                  label: "Lyrics",
+                  icon: LyricsRoundedIcon,
+                  render: ({ close }) => <Lyrics song={song} player={player} onClose={close} />,
+                },
+                {
+                  label: "Queue",
+                  icon: QueueMusicRoundedIcon,
+                  render: ({ close }) => (
+                    <Queue player={player} queue={queue} onClose={close} onSave={saveQueue}>
+                      <SimilarInQueue song={song} library={library} onOpen={openMusicPage} />
+                    </Queue>
+                  ),
+                },
+              ]
             : undefined
         }
       />

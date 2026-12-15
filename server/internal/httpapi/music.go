@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -41,6 +42,21 @@ func (s *Server) musicCover(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	http.ServeFile(w, r, file)
+}
+
+// musicLyrics answers with the words of a song, which may be none.
+func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	lyrics, err := s.Music.Lyrics(r.Context(), path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		http.NotFound(w, r)
+	case err != nil:
+		slog.Warn("🎤 could not look for the lyrics", "path", path, "err", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not look for the lyrics just now"})
+	default:
+		writeJSON(w, http.StatusOK, lyrics)
+	}
 }
 
 // musicChange is every change to the music and what is kept about it. They
@@ -109,6 +125,7 @@ func (s *Server) musicRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/music", s.authed(s.listMusic))
 	mux.HandleFunc("GET /api/music/kept", s.authed(s.keptMusic))
 	mux.HandleFunc("GET /api/music/cover", s.authed(s.musicCover))
+	mux.HandleFunc("GET /api/music/lyrics", s.authed(s.musicLyrics))
 	change := func(path string, handler http.HandlerFunc) {
 		mux.HandleFunc("POST /api/music/"+path, s.authed(handler))
 	}
