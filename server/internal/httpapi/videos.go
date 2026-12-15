@@ -291,6 +291,22 @@ func (s *Server) deleteVideo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// pickVideo makes one copy of a video that is here more than once the one
+// the library lists and plays.
+func (s *Server) pickVideo(w http.ResponseWriter, r *http.Request) {
+	virtual := r.URL.Query().Get("path")
+	if err := s.Videos.Pick(virtual); err != nil {
+		slog.Warn("🎬 could not pick the copy to watch", "path", virtual, "err", err)
+		status := http.StatusInternalServerError
+		if errors.Is(err, videos.ErrNoCopies) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": "Could not pick that copy"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) videoProgress(w http.ResponseWriter, r *http.Request) {
 	if s.Videos == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not save the watch position"})

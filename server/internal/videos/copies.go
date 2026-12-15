@@ -14,8 +14,9 @@ import (
 // Copies of one video. A library that is put together from several drives
 // and from downloads has many videos twice: a season on two drives, a film
 // that was downloaded again in a better picture. The library lists such a
-// video once, with the copy that plays best, and says where the others are.
-// Nothing is deleted for it: which copy stays is the owner's to say.
+// video once, with the copy that plays best or the one the owner picked (see
+// picks.go), and says where the others are. Nothing is deleted for it: which
+// copy stays is the owner's to say.
 //
 // Two files are copies when they are the same episode of the same show, the
 // same special, or the same film. Two files that only share a number are
@@ -140,9 +141,11 @@ func (l *Library) which(e *entry) (key, said string) {
 }
 
 // markCopies finds the videos that are in the list more than once. Of each,
-// the copy that plays best has the others in Copies, and each of the others
-// names it in CopyOf. keys and said are which for each item, by its place.
-func markCopies(items []Item, keys, said []string) {
+// the copy that was picked, or else the one that plays best, has the others
+// in Copies, and each of the others names it in CopyOf. keys and said are
+// which for each item, by its place, and picked is when each picked copy was
+// picked.
+func markCopies(items []Item, keys, said []string, picked map[string]int64) {
 	groups := map[string][]int{}
 	for i, key := range keys {
 		if key != "" {
@@ -166,14 +169,14 @@ func markCopies(items []Item, keys, said []string) {
 		}
 		switch len(named) {
 		case 0:
-			markOne(items, unnamed)
+			markOne(items, unnamed, picked)
 		case 1:
 			for _, same := range named {
-				markOne(items, append(same, unnamed...))
+				markOne(items, append(same, unnamed...), picked)
 			}
 		default:
 			for _, same := range named {
-				markOne(items, same)
+				markOne(items, same, picked)
 			}
 		}
 	}
@@ -187,10 +190,10 @@ var oldKinds = map[string]bool{
 }
 
 // markOne marks the items at these places as copies of one video. The one
-// to play is the biggest, which is as a rule the sharpest, after those of
-// an old kind. Of two that are as big, it is the one a browser plays as it
-// is.
-func markOne(items []Item, copies []int) {
+// to play is the one picked last. Without a pick it is the biggest, which is
+// as a rule the sharpest, after those of an old kind. Of two that are as
+// big, it is the one a browser plays as it is.
+func markOne(items []Item, copies []int, picked map[string]int64) {
 	if len(copies) < 2 {
 		return
 	}
@@ -198,6 +201,8 @@ func markOne(items []Item, copies []int) {
 	slices.SortFunc(copies, func(a, b int) int {
 		x, y := items[a], items[b]
 		switch {
+		case picked[x.Path] != picked[y.Path]:
+			return cmp.Compare(picked[y.Path], picked[x.Path])
 		case old(x) != old(y):
 			if old(y) {
 				return -1

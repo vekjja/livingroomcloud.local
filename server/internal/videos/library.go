@@ -295,6 +295,12 @@ type Library struct {
 	folderDue    atomic.Bool
 	folderSeen   map[string]bool
 
+	// Picks is the file that holds which copy of a video the owner picked
+	// to watch, of the videos the library has more than once (see
+	// picks.go). Empty keeps the picks only until the server stops.
+	Picks string
+	picks picks
+
 	// Thumbs is where the small copies of pictures are kept, for the
 	// lists (see thumbs.go). Empty is a hidden folder on the shelf.
 	// shrinking lets one be made at a time, and thumbed is the pictures
@@ -422,7 +428,7 @@ func (l *Library) Items() []Item {
 		}
 	}
 	l.mu.Unlock()
-	markCopies(items, keys, said)
+	markCopies(items, keys, said, l.pickedNow())
 
 	type seasonOf struct {
 		title  string
@@ -598,6 +604,7 @@ func (l *Library) Delete(ctx context.Context, virtual string) error {
 	l.mu.Lock()
 	delete(l.entries, virtual)
 	l.mu.Unlock()
+	l.unpick(virtual)
 	l.removeBelongings(full)
 	l.removeLibraryFolder(filepath.Dir(full))
 	if l.Catalog != nil {
@@ -1042,7 +1049,11 @@ func (l *Library) saveIdentity(ctx context.Context, virtual string, rel release,
 
 // moved says that a video goes by another path now.
 func (l *Library) moved(from, to string) {
-	if from != to && l.Moved != nil {
+	if from == to {
+		return
+	}
+	l.movePick(from, to)
+	if l.Moved != nil {
 		l.Moved(from, to)
 	}
 }

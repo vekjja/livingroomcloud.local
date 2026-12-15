@@ -170,10 +170,18 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
   // A shelf of hundreds is drawn a part at a time.
   const drawn = useGrowingList(`videos:${filter}:${query}`, shelf.items.length);
 
-  // The show or the video a page is of.
+  // The show or the video a page is of. A page can be of a spare copy for a
+  // moment: the one just picked to watch, or the one left when the copy that
+  // was listed is deleted. Until the library lists it, the page is of the
+  // copy that is listed in its place.
   const find = (target) => {
     if (!target || !VIDEO_PAGES.has(target.kind)) return null;
-    return (target.kind === "show" ? library.series.find((entry) => entry.title === target.key) : files?.find((file) => file.path === target.key)) || null;
+    if (target.kind === "show") return library.series.find((entry) => entry.title === target.key) || null;
+    return (
+      files?.find((file) => file.path === target.key) ||
+      files?.find((file) => file.copies?.some((copy) => copy.path === target.key)) ||
+      null
+    );
   };
 
   // A page of something that was renamed or deleted elsewhere closes. One that
@@ -187,6 +195,11 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
     const there = converted !== strayed.key && files.some((file) => file.path === converted);
     setPages((open) => [...open.slice(0, -1), ...(there ? [{ kind: "video", key: converted }] : [])]);
   }, [strayed, files, setPages]);
+
+  // The page of a video goes along to another copy of it.
+  const follow = useEvent((from, to) =>
+    setPages((open) => open.map((entry) => (entry.kind === "video" && from.includes(entry.key) ? { kind: "video", key: to } : entry))),
+  );
 
   // The cards are only drawn again when they change, so each kind is given
   // one handler that stays.
@@ -336,6 +349,7 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
             library={library}
             onOpen={open}
             onEdit={isAdmin ? edit : undefined}
+            onFollow={follow}
           />
         ) : (
           <ShowPage
