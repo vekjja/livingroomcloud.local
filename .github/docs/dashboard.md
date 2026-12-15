@@ -155,6 +155,12 @@ An album on several discs is one album. Its page lists the songs disc by disc,
 and it plays from one disc into the next. Discs that are named as albums of
 their own, such as `Gold [CD1]` and `Gold [CD2]`, are put together.
 
+Songs in one folder that name one album are one album, even when their tags
+disagree about whose it is: a compilation whose songs each name their own
+artist as the album's, or an album that names its artist in more than one
+way. Two artists who each have an album of the same name in one folder, as
+two "Greatest Hits", keep an album each.
+
 **Music does not stop at the end of a list.** After an album comes the
 artist's next one, by year, after the last of those the next artist, and after
 a playlist the next playlist. The queue says what comes then. Repeat plays the
