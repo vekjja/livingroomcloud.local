@@ -23,7 +23,7 @@ use another file. Every setting is optional.
 | `log` | `livingroom.log` in the data folder | Log file. |
 | `database` | the local `livingroomcloud` database | PostgreSQL connection string for the library catalog. |
 | `tmdbToken` | none | Read access token of an account at [The Movie Database](https://www.themoviedb.org/settings/api), which posters, plots, ratings, and the suggestions for films and shows come from. It is free for use at home. Provisioning takes it from `tmdb_token` under `secrets` in [`group_vars/all.yml`](../../ansible/playbooks/group_vars/all.yml), where it is encrypted with Ansible Vault. |
-| `musicLookup` | `true` | Ask the iTunes Search API for the albums and covers that songs do not say themselves. `false` keeps the names of your music on the device. |
+| `musicLookup` | `true` | Ask the iTunes Search API for the albums and covers that songs do not say themselves, and LRCLIB for the lyrics of a song when they are opened. `false` keeps the names of your music on the device. |
 | `suggestions` | `true` | Ask The Movie Database and Deezer what is like the things you watch and play. `false` keeps those names on the device. See [Suggestions](suggestions.md). |
 | `qbitUrl`, `qbitUser`, `qbitPassword` | none | Where qBittorrent's WebUI is and how to sign in. |
 | `updateRepo` | `vekjja/livingroomcloud.local` | GitHub repository releases come from, as `owner/name`. Provisioning sets it from `update_repo` in [`group_vars/all.yml`](../../ansible/playbooks/group_vars/all.yml), which [system upgrades](updates.md#system-upgrades) use as well. |

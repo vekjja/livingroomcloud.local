@@ -533,7 +533,10 @@ func (l *Library) Watch(ctx context.Context, path string) (int, error) {
 	return l.Catalog.Position(ctx, strings.TrimSpace(path))
 }
 
-// RememberWatch stores a resume time. Zero clears it.
+// RememberWatch stores a resume time. Zero clears it, for every copy of
+// the video: the library lists one copy with the place of whichever was
+// watched last (see carryWatched), so a place that was left on another copy
+// would be back on the video at once.
 func (l *Library) RememberWatch(ctx context.Context, path string, seconds int) error {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -543,7 +546,13 @@ func (l *Library) RememberWatch(ctx context.Context, path string, seconds int) e
 		return errNoDatabase
 	}
 	if seconds < 1 {
-		return l.Catalog.Forget(ctx, path)
+		var failed error
+		for _, copy := range l.copiesOf(path) {
+			if err := l.Catalog.Forget(ctx, copy); err != nil && failed == nil {
+				failed = err
+			}
+		}
+		return failed
 	}
 	return l.Catalog.Remember(ctx, path, seconds)
 }

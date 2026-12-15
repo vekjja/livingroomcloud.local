@@ -65,7 +65,17 @@ The player is the **Player** tab: the same card, as the page, with the picture
 over the controls. Its panel opens over the picture. What plays carries on
 while another app is open, and the tab's color says whether it plays.
 
+While a song plays and another app is open, the song has a row over the tabs:
+its cover and name, how far it is, play, and the next one. The app ends above
+it, so it covers nothing. Pressing it opens the player. A video has no such
+row, as it is watched in the player.
+
 A phone held on its side stays a phone, with the tabs along the bottom.
+
+In the library the search and the filters slide away while you scroll down,
+so the shelves have the screen, and are back as soon as you scroll up. The
+phone's own Back, its button or the swipe from the edge, closes the page in
+front and stays in the dashboard.
 
 Pressing the tab of the app that is already showing takes it back to where it
 starts. In the library that is the shelves, from the top, with the search
@@ -119,6 +129,12 @@ video has ten seconds back and forward. Music has shuffle and repeat.
 
 The name of what plays leads to its page in the library.
 
+While a video loads, the logo turns over the picture, and how fast it turns
+says how the loading goes: slowly while nothing has come yet, faster as the
+video comes in, and a quick burst as it starts. One that has waited long
+turns slowly, as a poor connection is slow. It does not turn for anyone whose
+system asks for less motion.
+
 One of them plays at a time in a browser. Starting a video ends the music, and
 starting music ends the video. The place in a video is saved, so it is under
 **Continue watching**. They share one volume, which the browser
@@ -143,7 +159,12 @@ only music on the device, the library shows that, and there is nothing to
 pick.
 
 The slider under the search makes the posters and covers bigger or smaller,
-so a row holds more of them or fewer. The browser remembers the size.
+so a row holds more of them or fewer. The browser remembers the size. On a
+phone the slider pops out of a button beside the search.
+
+A card's menu opens by a right click, or by its button, which shows while the
+pointer is on the card. On a touch screen it opens by a long press, and the
+posters have no buttons on them.
 
 One search finds both. What it finds is in the same place a page opens, and
 **Back** returns to it. **Videos** and **Music** on an empty player open the
@@ -158,6 +179,10 @@ the list it is in from that song. The shuffle button beside the search, in
 **Music**, plays all your music in random order, or an album, an artist or a
 playlist at random when one of those is being looked at.
 
+A long list of albums, artists or songs is drawn a part at a time: the first
+sixty, and more as you scroll toward the end of them, so a phone never has a
+whole library of thousands to lay out at once.
+
 An album on several discs is one album. Its page lists the songs disc by disc,
 and it plays from one disc into the next. Discs that are named as albums of
 their own, such as `Gold [CD1]` and `Gold [CD2]`, are put together.
@@ -166,7 +191,27 @@ Songs in one folder that name one album are one album, even when their tags
 disagree about whose it is: a compilation whose songs each name their own
 artist as the album's, or an album that names its artist in more than one
 way. Two artists who each have an album of the same name in one folder, as
-two "Greatest Hits", keep an album each.
+two "Greatest Hits", keep an album each, unless the two are one artist
+written twice, as "Carrie Underwood" and "Carry Underwood".
+
+Tags are written by many hands, so an album's folder is read as a whole:
+
+- Spellings of one name, as "Blink 182" and "Blink-182", are one album, under
+  the spelling most of its songs have.
+- A name that was cut off at thirty letters, as old tags were, is the whole
+  name that another song in the folder has.
+- A website's address or "Unknown" in place of an album is no album.
+- A song that names no album is of the folder's album, when more than half of
+  the folder's songs name one.
+- Two names that begin alike stay two albums when each has its own first
+  track, as "Use Your Illusion I" and "Use Your Illusion II".
+
+The name you give an album yourself always stays.
+
+A picture in a folder, such as `cover.jpg` or `folder.jpg`, is the cover of
+the album the folder is of, for the songs that have no picture inside. In a
+folder of loose songs from many albums it is no song's cover: each has its
+own, or the one the store finds, or a tile with its initials.
 
 **Music does not stop at the end of a list.** After an album comes the
 artist's next one, by year, after the last of those the next artist, and after
@@ -201,6 +246,14 @@ What you play from the library is in the player card, with its queue in its
 panel. The system's own controls work too: the lock screen, a
 headset's buttons, and a keyboard's media keys.
 
+- **Lyrics** on the player card shows the words of the song that plays. Where
+  the time of each line is known, the line being sung is lit and kept in the
+  middle, and pressing a line plays from there. The words are taken from a
+  `.lrc` or `.txt` file beside the song with the song's name, then from
+  inside the song, and then asked of [LRCLIB](https://lrclib.net), which is
+  free and needs no account. Only the song's name, artist, album and length
+  are sent, the answer is kept on the device so each song is asked about
+  once, and `musicLookup` turns the asking off.
 - The heart on a song puts it in **Liked Songs**.
 - A song's menu has **Play next**, **Add to the queue**, and **Add to a
   playlist**. Albums, artists, and playlists have the same menu for all of

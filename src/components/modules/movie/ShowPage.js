@@ -2,7 +2,7 @@ import React from "react";
 import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import { plural } from "../../../utils/format";
-import { scrollbarSx } from "../../common/controls";
+import { labelSx, scrollbarSx } from "../../common/controls";
 import { EpisodeRow, SeasonCard } from "./LibraryCards";
 import { MoreLikeThis } from "./SuggestionRows";
 import { BackButton, TitleHero, plotSx } from "./TitlePage";
@@ -25,6 +25,7 @@ export default function ShowPage({ show, season, onSeason, backLabel, onBack, on
   const { title, year } = show;
   const chosen = show.seasons.find((entry) => entry.season === season) || show.seasons[0];
   const up = nextUp(show);
+  const only = show.seasons.length === 1;
   return (
     <>
       <BackButton label={backLabel} onClick={onBack} />
@@ -39,12 +40,19 @@ export default function ShowPage({ show, season, onSeason, backLabel, onBack, on
 
       {show.plot ? <Typography sx={plotSx}>{show.plot}</Typography> : null}
 
-      <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, mb: 1.5 }}>
-        <Box className="lib-seasons" sx={{ flex: "1 1 auto", ...scrollbarSx }}>
-          {show.seasons.map((entry) => (
-            <SeasonCard key={entry.season} entry={entry} chosen={entry === chosen} onPick={onSeason} />
-          ))}
-        </Box>
+      <Box sx={{ display: "flex", alignItems: only ? "center" : "flex-start", gap: 1, mb: 1.5 }}>
+        {/* One season is nothing to pick from, so it is just named. */}
+        {only ? (
+          <Typography component="h3" sx={{ ...labelSx, flex: "1 1 auto", px: 0.5 }}>
+            {dotted(seasonName(chosen.season), plural(chosen.episodes.length, "episode"))}
+          </Typography>
+        ) : (
+          <Box className="lib-seasons" sx={{ flex: "1 1 auto", ...scrollbarSx }}>
+            {show.seasons.map((entry) => (
+              <SeasonCard key={entry.season} entry={entry} chosen={entry === chosen} onPick={onSeason} />
+            ))}
+          </Box>
+        )}
         {onMenu ? (
           <Tooltip title={`${seasonName(chosen.season)} actions`}>
             <IconButton

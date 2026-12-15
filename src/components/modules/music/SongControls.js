@@ -10,6 +10,7 @@ import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import { soundLevel } from "../../../utils/sound";
+import { PlayedLine } from "../../player/MiniPlayer";
 import { PlayerButton, Timeline, Transport, VolumeControl } from "../../player/PlayerControls";
 
 export const REPEAT_LABEL = { off: "Repeat", all: "Repeating the list", one: "Repeating this song" };
@@ -58,6 +59,12 @@ export function SongTimeline({ player, under }) {
       }}
     />
   );
+}
+
+// How far the song is, along the top of the row over a phone's tabs.
+export function SongLine({ player }) {
+  const now = player.time.use();
+  return <PlayedLine share={player.duration > 0 ? now / player.duration : 0} />;
 }
 
 export function Like({ player, size, className }) {

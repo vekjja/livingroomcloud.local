@@ -1,6 +1,6 @@
 // The music's player: the song that plays and all of its controls, in the
 // player's card. It floats over the windows on a computer, and is the page of
-// the Player tab on a phone. Its panel has the queue.
+// the Player tab on a phone. Its panels have the lyrics and the queue.
 
 import React, { useRef, useState } from "react";
 import { Box } from "@mui/material";
@@ -8,12 +8,14 @@ import CastRoundedIcon from "@mui/icons-material/CastRounded";
 import FavoriteBorderRoundedIcon from "@mui/icons-material/FavoriteBorderRounded";
 import FavoriteRoundedIcon from "@mui/icons-material/FavoriteRounded";
 import IosShareRoundedIcon from "@mui/icons-material/IosShareRounded";
+import LyricsRoundedIcon from "@mui/icons-material/LyricsRounded";
 import MusicNoteRoundedIcon from "@mui/icons-material/MusicNoteRounded";
 import PlaylistAddRoundedIcon from "@mui/icons-material/PlaylistAddRounded";
 import QueueMusicRoundedIcon from "@mui/icons-material/QueueMusicRounded";
 import RepeatOneRoundedIcon from "@mui/icons-material/RepeatOneRounded";
 import RepeatRoundedIcon from "@mui/icons-material/RepeatRounded";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
+import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import { useIsAdmin } from "../../../utils/access";
@@ -23,17 +25,19 @@ import { usePhone } from "../../../utils/phone";
 import { canSetVolume, setVolume, soundLevel } from "../../../utils/sound";
 import NothingOn from "../../player/NothingOn";
 import PlayerCard from "../../player/PlayerCard";
-import { PlayerButton } from "../../player/PlayerControls";
+import MiniPlayer, { PlayerDock } from "../../player/MiniPlayer";
+import { PlayButton, PlayerButton } from "../../player/PlayerControls";
 import { useDocked } from "../../player/useDocked";
 import { usePlayerKeys } from "../../player/usePlayerKeys";
 import { shareSong } from "../../share/ShareButton";
+import Lyrics from "./Lyrics";
 import { Cover, musicSx } from "./MusicCards";
 import { PlaylistDialog } from "./MusicMenus";
-import { requestModuleClose } from "../moduleFocus";
+import { requestModuleClose, requestModuleOpen } from "../moduleFocus";
 import { musicPlayerApp, useMusic } from "./MusicSession";
 import Queue from "./Queue";
 import SimilarInQueue from "./SimilarInQueue";
-import { Like, Outputs, REPEAT_LABEL, SongTimeline, SongTransport, Volume } from "./SongControls";
+import { Like, Outputs, REPEAT_LABEL, SongLine, SongTimeline, SongTransport, Volume } from "./SongControls";
 import { openMusicPage } from "./musicPageRequest";
 
 const SKIP_SECONDS = 10;
@@ -51,8 +55,38 @@ export default function MusicMini() {
   const playing = Boolean(player.on && player.song);
   // While it shows, the TV's remote leaves the controls to it.
   useDocked("music", !phone && playing && app !== "hidden");
-  if (phone || app === "hidden" || (!playing && app !== "shown")) return null;
+  // On a phone the Player tab is the card. While another app is in view,
+  // the song has a row over the tabs.
+  if (phone) return playing && app !== "shown" ? <MusicRow player={player} /> : null;
+  if (app === "hidden" || (!playing && app !== "shown")) return null;
   return <MusicCard player={player} />;
+}
+
+// MusicRow is the song over a phone's tabs: what it is, play and the next
+// one. A press on it opens the player.
+function MusicRow({ player }) {
+  const { song } = player;
+  return (
+    <PlayerDock label="Music player">
+      <MiniPlayer
+        line={<SongLine player={player} />}
+        art={
+          <Box sx={{ ...musicSx, flex: "0 0 auto", width: 44, "& .mu-art": { ...musicSx["& .mu-art"], borderRadius: "6px" } }}>
+            <Cover cover={song.cover} info={song} small />
+          </Box>
+        }
+        title={song.title}
+        subtitle={song.artist}
+        openLabel="Open the player"
+        onOpen={() => requestModuleOpen({ type: "musicPlayer" })}
+      >
+        <PlayButton playing={player.playing} onClick={player.toggle} />
+        <PlayerButton label="Next" size={38} onClick={player.skip}>
+          <SkipNextRoundedIcon />
+        </PlayerButton>
+      </MiniPlayer>
+    </PlayerDock>
+  );
 }
 
 /**
@@ -146,6 +180,8 @@ export function MusicCard({ player, page, hidden }) {
         page={page}
         hidden={hidden}
         cardRef={cardRef}
+        empty={!song}
+        onClose={stop}
         card={song ? { title: song.title, subtitle: song.artist, art: coverUrl(song.cover), progress: () => (player.duration > 0 ? player.time.get() / player.duration : 0) } : undefined}
         title={song ? song.title : "Nothing playing"}
         subtitle={song ? song.artist : "Put something on, and it's right here."}
@@ -170,15 +206,22 @@ export function MusicCard({ player, page, hidden }) {
         actions={actions}
         panel={
           song
-            ? {
-                label: "Queue",
-                icon: QueueMusicRoundedIcon,
-                render: ({ close }) => (
-                  <Queue player={player} queue={queue} onClose={close} onSave={saveQueue}>
-                    <SimilarInQueue song={song} library={library} onOpen={openMusicPage} />
-                  </Queue>
-                ),
-              }
+            ? [
+                {
+                  label: "Lyrics",
+                  icon: LyricsRoundedIcon,
+                  render: ({ close }) => <Lyrics song={song} player={player} onClose={close} />,
+                },
+                {
+                  label: "Queue",
+                  icon: QueueMusicRoundedIcon,
+                  render: ({ close }) => (
+                    <Queue player={player} queue={queue} onClose={close} onSave={saveQueue}>
+                      <SimilarInQueue song={song} library={library} onOpen={openMusicPage} />
+                    </Queue>
+                  ),
+                },
+              ]
             : undefined
         }
       />

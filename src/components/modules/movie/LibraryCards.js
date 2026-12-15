@@ -31,6 +31,9 @@ import {
 
 // Touch screens have no hover, so overlay buttons stay visible there.
 const HOVER = "@media (hover: hover) and (pointer: fine)";
+// A touch screen: a poster's menu opens by a long press (see heldMenu.js), so
+// its button is out of sight, and still where the menu opens from.
+const TOUCH = "@media (hover: none), (pointer: coarse)";
 const NARROW = "@container (max-width: 459.95px)";
 const WIDE = "@container (min-width: 1100px)";
 
@@ -62,7 +65,8 @@ export const librarySx = {
     textAlign: "left",
     cursor: "pointer",
     WebkitTapHighlightColor: "transparent",
-    "&:active .lib-art": { opacity: 0.8 },
+    // A press is felt: the picture gives a little, and comes back.
+    "&:active .lib-art": { transform: "scale(0.965)", opacity: 0.85 },
     "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },
   },
 
@@ -72,6 +76,7 @@ export const librarySx = {
     overflow: "hidden",
     width: "100%",
     aspectRatio: "16 / 9",
+    transition: "transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 140ms ease",
     borderRadius: 1.5,
     bgcolor: "rgba(255, 255, 255, 0.06)",
     color: "text.disabled",
@@ -256,6 +261,10 @@ export const librarySx = {
     "& .lib-episode > .lib-press": { gridTemplate: '"art text" auto "plot plot" auto / auto minmax(0, 1fr)', columnGap: 1.25 },
     "& .lib-episode .lib-art, & .lib-episode .lib-spot": { width: 128 },
     "& .lib-episode .lib-plot": { mt: 1, mr: -5 },
+  },
+  [TOUCH]: {
+    "& .lib-card": { WebkitTouchCallout: "none", userSelect: "none" },
+    "& .lib-grid .lib-menu, & .lib-posters .lib-menu": { opacity: 0, pointerEvents: "none" },
   },
   // The art lifts and the overlay buttons show while the pointer is on a card.
   [HOVER]: {
@@ -450,6 +459,8 @@ export const ContinueCard = memo(function ContinueCard({ show, file, onOpen, onP
             right: 6,
             width: 26,
             height: 26,
+            // A thumb gets more to press than there is to see.
+            "@media (pointer: coarse)": { "&::after": { content: '""', position: "absolute", inset: -9 } },
             color: "#fff",
             bgcolor: "rgba(0, 0, 0, 0.6)",
             "&:hover": { bgcolor: "rgba(0, 0, 0, 0.85)" },

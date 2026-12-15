@@ -23,10 +23,13 @@ import VideoLibraryOutlinedIcon from "@mui/icons-material/VideoLibraryOutlined";
 import Module from "../Module";
 import { MoveButton, MoveStatus } from "../../common/MoveToDrive";
 import { EmptyState, SearchField, scrollbarSx } from "../../common/controls";
+import { useHeldMenu } from "../../common/heldMenu";
 import { useIsAdmin } from "../../../utils/access";
+import { useBackSteps } from "../../../utils/backSteps";
 import { useDrivesToMoveTo } from "../../../utils/drives";
 import { dotted } from "../movie/libraryModel";
 import { plural } from "../../../utils/format";
+import { usePhone } from "../../../utils/phone";
 import { useRequest } from "../../../utils/request";
 import { safeGetItem, safeSetItem } from "../../../utils/storage";
 import { onModuleHome, requestModuleOpen } from "../moduleFocus";
@@ -71,6 +74,34 @@ const readKind = () => {
 // otherwise above one another.
 const ROOMY = "@container (min-width: 640px)";
 
+// The header over a phone's shelves: in the window's own colors, as the
+// shelves pass under it.
+const floatingHeadSx = {
+  position: "absolute",
+  top: 0,
+  left: 0,
+  right: 0,
+  zIndex: 3,
+  mb: 0,
+  px: 1.5,
+  pt: 1.5,
+  pb: 1,
+  backgroundColor: "background.paper",
+  backgroundImage: "linear-gradient(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.05))",
+  transition: "transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+  // While the search has the keyboard it stays.
+  "&[data-away]:not(:focus-within)": { transform: "translateY(-100%)" },
+  "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+};
+
+// How a page comes into view.
+const still = { "@media (prefers-reduced-motion: reduce)": { animation: "none" } };
+const pageInSx = {
+  "@keyframes lib-page-in": { from: { opacity: 0, transform: "translateX(18px)" }, to: { opacity: 1, transform: "none" } },
+  animation: "lib-page-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+  ...still,
+};
+
 const roundButtonSx = { flex: "0 0 auto", width: 42, height: 42, color: "primary.main", bgcolor: "rgba(255, 255, 255, 0.07)", "&:hover": { bgcolor: "rgba(255, 255, 255, 0.14)" } };
 
 /**
@@ -109,6 +140,13 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
   const [pages, setPages] = useSessionState("library", "pages", NO_PAGES);
   const [posterSize, setPosterSize] = useState(readPosterSize);
   const isAdmin = useIsAdmin();
+  const phone = usePhone();
+  // On a phone the header lies over the shelves, which start under it. It
+  // slides away while they are scrolled down, and is back as soon as they
+  // are scrolled up, so the shelves have the screen.
+  const headRef = useRef(null);
+  const [headHeight, setHeadHeight] = useState(0);
+  const lastTop = useRef(0);
 
   // A library that is put away asks for nothing.
   const shown = deviceOnline && !module.minimized;
@@ -235,8 +273,10 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
   const converting = videos.converting && (view !== "music" || !videos.here) ? videos.converting : 0;
   // A list of songs has no posters or covers to size.
   const sizable = !(view === "music" && filters.music === "songs" && !query);
+  const slideSize = (size) => tops.ref.current?.style.setProperty("--lib-zoom", String(size));
+  const sizeInRow = sizable && !phone;
   const busyWith =
-    converting || reading || sizable ? (
+    converting || reading || sizeInRow ? (
       <Box sx={{ flex: "0 0 auto", ml: "auto", display: "flex", alignItems: "center", gap: 0.75 }}>
         {converting ? (
           <Tooltip title={isAdmin ? "Open Conversions" : ""}>
@@ -250,19 +290,55 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
           </Tooltip>
         ) : null}
         {reading ? <Chip size="small" label={`Reading your music · ${reading.read} of ${reading.found}`} sx={{ bgcolor: "rgba(255, 255, 255, 0.08)" }} /> : null}
-        {sizable ? (
+        {sizeInRow ? (
           <Box sx={{ ml: converting || reading ? 1.5 : 0 }}>
-            <PosterSize value={posterSize} onSlide={(size) => tops.ref.current?.style.setProperty("--lib-zoom", String(size))} onPick={setPosterSize} />
+            <PosterSize value={posterSize} onSlide={slideSize} onPick={setPosterSize} />
           </Box>
         ) : null}
       </Box>
     ) : null;
 
+  useHeldMenu(tops.ref);
+  // A phone's Back closes the page in front, while the library is in view.
+  useBackSteps(phone && !module.minimized ? depth : 0, (steps) => setPages((open) => open.slice(0, Math.max(0, open.length - steps))));
+  const header = !on && (videos.here || music.here);
+  useEffect(() => {
+    const head = headRef.current;
+    if (!head || !phone) return undefined;
+    const measure = () => setHeadHeight(head.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(head);
+    return () => observer.disconnect();
+  }, [header, phone]);
+  const notices = (
+    <>
+      <MoveStatus enabled={shown && isAdmin} />
+      {videos.updating ? (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          Looking up posters and plots…
+        </Typography>
+      ) : null}
+    </>
+  );
+  // The header moves by a style of its own, so nothing is drawn again while
+  // the shelves are scrolled.
+  const onScroll = (event) => {
+    tops.onScroll(event);
+    const head = headRef.current;
+    if (!head || !phone) return;
+    const top = event.currentTarget.scrollTop;
+    const moved = top - lastTop.current;
+    if (Math.abs(moved) < 8) return;
+    lastTop.current = top;
+    head.toggleAttribute("data-away", moved > 0 && top > head.offsetHeight);
+  };
+
   return (
     <>
-      <Module module={module} online={deviceOnline} note={view === "all" ? dotted(videos.note, music.here && plural(music.library.songs.length, "song")) : view === "music" ? music.note : videos.note}>
-        {!on && (videos.here || music.here) ? (
-          <Box sx={{ containerType: "inline-size", flex: "0 0 auto", mb: 2 }}>
+      <Module module={module} online={deviceOnline} bodySx={phone ? { position: "relative" } : undefined} note={view === "all" ? dotted(videos.note, music.here && plural(music.library.songs.length, "song")) : view === "music" ? music.note : videos.note}>
+        {header ? (
+          <Box ref={headRef} sx={{ containerType: "inline-size", flex: "0 0 auto", mb: 2, ...(phone ? floatingHeadSx : null) }}>
             <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 1.5, rowGap: 1.25 }}>
               {both ? (
                 <KindSwitch label="What to show" options={KINDS} value={kind} onPick={pickKind} sx={{ order: 2, flex: "1 1 100%", [ROOMY]: { order: 0, flex: "0 0 auto" } }} />
@@ -283,6 +359,7 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
                     </IconButton>
                   </Tooltip>
                 ) : null}
+                {sizable && phone ? <PosterSize value={posterSize} onSlide={slideSize} onPick={setPosterSize} button={roundButtonSx} /> : null}
                 {loose.length ? <MoveButton label={moveLabel} onClick={view === "music" ? music.askToMoveAll : videos.askToMoveAll} /> : null}
               </Box>
               {filtersHere.length || busyWith ? (
@@ -296,19 +373,21 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
             </Box>
           </Box>
         ) : null}
-        <MoveStatus enabled={shown && isAdmin} />
-        {videos.updating ? (
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-            Looking up posters and plots…
-          </Typography>
-        ) : null}
+        {phone ? null : notices}
         <Box
           ref={tops.ref}
-          onScroll={tops.onScroll}
-          style={posterSizeStyle(posterSize)}
+          onScroll={onScroll}
+          style={{ ...posterSizeStyle(posterSize), paddingTop: header && phone ? headHeight : undefined }}
           sx={{ ...scrollbarSx, flex: "1 1 auto", minHeight: 0, minWidth: 0, pl: 0.5, ml: -0.5, pr: 1.5, mr: -1.25, overflowY: "auto", overflowX: "hidden", touchAction: "pan-y", overscrollBehavior: "contain" }}
         >
-          {body}
+          {/* Under a phone's header, which lies over what is above the shelves. */}
+          {phone ? notices : null}
+          {/* A page comes in from the side it leads to. The shelves do not
+              move: they can be very long, and a phone would hold all of
+              what moves as one picture. */}
+          <Box key={on ? `${depth} ${page.kind} ${page.key}` : "shelves"} sx={on ? pageInSx : undefined}>
+            {body}
+          </Box>
         </Box>
       </Module>
       {videos.overlays}

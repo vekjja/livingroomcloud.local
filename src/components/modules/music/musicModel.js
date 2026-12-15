@@ -70,36 +70,78 @@ function album(key, songs) {
   };
 }
 
+// How many letters have to be changed, added or taken out to make one word
+// of another.
+function distance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j += 1) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
+const SMALL_WORDS = new Set(["the", "and", "feat", "with", "von", "van", "los", "las"]);
+const wordsOf = (name) => name.split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2 && !SMALL_WORDS.has(word));
+
+/**
+ * alike says whether two artists' names are one artist's, written twice:
+ * "Carrie Underwood" and "Carry Underwood", "Ella & Louis" and "Ella
+ * Fitzgerald & Louis Armstrong", "Vybz Kartel" and "Vybes Cartel". They
+ * share a word, or are a few letters apart. The names are in small letters.
+ */
+function alike(a, b) {
+  const [first, second] = [wordsOf(a), wordsOf(b)];
+  if (first.some((word) => second.includes(word))) return true;
+  const [x, y] = [first.join(""), second.join("")];
+  return Boolean(x && y) && distance(x, y) <= Math.round(Math.max(x.length, y.length) * 0.3);
+}
+
 /**
  * joinInFolders makes one album of the songs in one folder that name one
  * album, where their tags do not agree on whose album it is: a compilation
  * whose songs each name their own artist as the album's, as many do, or an
  * album whose songs name its artist in more than one way. Two artists in
  * one folder may each have an album of one name, as two "Greatest Hits",
- * and those stay apart.
+ * and those stay apart, unless the two are one artist written twice.
  * @param {Map<string, Object[]>} merged - The songs of each album.
  * @param {Map<string, string[]>} keysOf - The keys each album goes by.
  */
 function joinInFolders(merged, keysOf) {
+  // The albums that have songs in each folder, by name. One album can have
+  // songs in two folders, and is then looked at in both.
   const shelves = new Map();
   merged.forEach((list, same) => {
-    const folder = folderOf(list[0].path);
-    if (!list.every((song) => folderOf(song.path) === folder)) return;
-    const at = `${list[0].album.toLowerCase()}\n${folder}`;
-    shelves.set(at, [...(shelves.get(at) || []), same]);
+    const name = list[0].album.toLowerCase();
+    new Set(list.map((song) => folderOf(song.path))).forEach((folder) => {
+      const at = `${name}\n${folder}`;
+      shelves.set(at, [...(shelves.get(at) || []), same]);
+    });
   });
+  // Which album each one becomes a part of.
+  const into = new Map();
+  const whole = (same) => {
+    while (into.has(same)) same = into.get(same);
+    return same;
+  };
+  const artists = (list) => [...new Set(list.map((song) => song.artist.toLowerCase()))];
   shelves.forEach((sames) => {
     if (sames.length < 2) return;
-    const songs = sames.flatMap((same) => merged.get(same));
-    const artists = (list) => new Set(list.map((song) => song.artist.toLowerCase())).size;
-    if (artists(songs) === 2 && sames.every((same) => artists(merged.get(same)) === 1)) return;
-    const [first, ...rest] = sames;
-    merged.set(first, songs);
-    keysOf.set(first, sames.flatMap((same) => keysOf.get(same)));
-    rest.forEach((same) => {
-      merged.delete(same);
-      keysOf.delete(same);
+    const two = artists(sames.flatMap((same) => merged.get(same)));
+    if (two.length === 2 && !alike(two[0], two[1]) && sames.every((same) => artists(merged.get(same)).length === 1)) return;
+    const first = whole(sames[0]);
+    sames.slice(1).forEach((same) => {
+      const other = whole(same);
+      if (other !== first) into.set(other, first);
     });
+  });
+  [...into.keys()].forEach((same) => {
+    const first = whole(same);
+    merged.set(first, [...merged.get(first), ...merged.get(same)]);
+    keysOf.set(first, [...keysOf.get(first), ...keysOf.get(same)]);
+    merged.delete(same);
+    keysOf.delete(same);
   });
 }
 

@@ -5,8 +5,8 @@ import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import FolderOpenOutlinedIcon from "@mui/icons-material/FolderOpenOutlined";
 import FileBrowser from "./FileBrowser";
 
-// What the tabs leave of a phone's page.
-const PHONE_HEIGHT = "calc(100% - var(--app-tabbar-height, 0px))";
+// What the music's row and the tabs leave of a phone's page.
+const PHONE_HEIGHT = "calc(100% - var(--app-player-height, 0px) - var(--app-tabbar-height, 0px))";
 
 /**
  * FolderPicker is the file browser in a dialog, to pick a folder on the device.

@@ -330,11 +330,6 @@ func (l *Library) look() {
 			}
 			changed = true
 		}
-		if !song.Own {
-			cover := lyingCover(lying[filepath.Dir(f.path)])
-			changed = changed || cover != song.Cover
-			song.Cover = cover
-		}
 		now[f.path] = song
 		// A first reading of a big folder takes a while. What has been
 		// read shows meanwhile, among the songs as they were.
@@ -352,6 +347,41 @@ func (l *Library) look() {
 			l.list = l.shown(both)
 		}
 		l.mu.Unlock()
+	}
+
+	// The picture that lies in a folder is the cover of the songs there that
+	// have none inside, where the folder is theirs (see folderCovers). It
+	// takes all of a folder's songs to say, so it is said last.
+	read := make([]Song, len(files))
+	for i, f := range files {
+		read[i] = now[f.path]
+	}
+	pictures := map[string]string{}
+	pictureIn := func(dir string) string {
+		cover, known := pictures[dir]
+		if !known {
+			cover = lyingCover(lying[dir])
+			pictures[dir] = cover
+		}
+		return cover
+	}
+	for i, theirs := range folderCovers(read) {
+		song := read[i]
+		if song.Own {
+			continue
+		}
+		cover := ""
+		if theirs {
+			// One disc of several may have a picture of its own, and has
+			// the album's when it has not.
+			if cover = pictureIn(filepath.Dir(song.Path)); cover == "" {
+				cover = pictureIn(albumFolder(song.Path))
+			}
+		}
+		if cover != song.Cover {
+			song.Cover, changed = cover, true
+			now[song.Path] = song
+		}
 	}
 
 	// A song that was not found is deleted, or on a drive that is away.
@@ -419,14 +449,23 @@ func (l *Library) named(song Song) Song {
 // shown is the songs as they are listed: sorted, each with the names it goes
 // by and what the store knew of what it leaves out. l.mu is held.
 func (l *Library) shown(songs map[string]Song) []Song {
-	list := sorted(songs)
+	list := l.underAlbums(sorted(songs))
 	for i, song := range list {
-		song = l.named(song)
 		if key := wanted(song); key != "" {
-			song = l.answers[key].with(song)
+			list[i] = l.answers[key].with(song)
 		}
-		list[i] = song
 	}
+	return list
+}
+
+// underAlbums is the songs under the names they go by, and under the albums
+// their folders say they are of (see albums.go). The album somebody named by
+// hand stays as it was named. The list is changed in place. l.mu is held.
+func (l *Library) underAlbums(list []Song) []Song {
+	for i, song := range list {
+		list[i] = l.named(song)
+	}
+	tidyAlbums(list, func(path string) bool { return l.edits[path].Album != "" })
 	return list
 }
 
@@ -448,8 +487,7 @@ func (l *Library) ask() {
 		l.mu.Lock()
 		var key string
 		var about Song
-		for _, song := range l.songs {
-			song = l.named(song)
+		for _, song := range l.underAlbums(sorted(l.songs)) {
 			want := wanted(song)
 			if want == "" {
 				continue

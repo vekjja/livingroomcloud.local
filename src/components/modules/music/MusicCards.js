@@ -13,6 +13,7 @@ import { plural } from "../../../utils/format";
 import { coverUrl } from "../../../utils/musicLibrary";
 import { useEvent } from "../../../utils/useEvent";
 import { zoomed } from "../library/PosterSize";
+import { useGrowingList } from "../library/useGrowingList";
 import { dotted } from "../movie/libraryModel";
 import { discsOf, playTime, songLength } from "./musicModel";
 import { Equalizer, initials, trackHue } from "./musicUi";
@@ -74,6 +75,10 @@ export const musicSx = {
     "& > .mu-four": { ...cover, display: "grid", gridTemplate: "1fr 1fr / 1fr 1fr", "& > img": { width: "100%", height: "100%", objectFit: "cover" } },
   },
 
+  // What comes after the part of a long grid or list that is drawn. It
+  // reaches a few screens back up over it, unseen, so that the next part is
+  // drawn before the end of this one is on the screen.
+  "& .mu-more": { height: 1600, mt: "-1600px", visibility: "hidden", pointerEvents: "none" },
   "& .mu-grid": { display: "grid", columnGap: 2, rowGap: 2.5, gridTemplateColumns: `repeat(auto-fill, minmax(${zoomed("132px")}, 1fr))` },
   // A shelf is one row that scrolls sideways. The space around it is for the
   // shadows of its covers.
@@ -89,10 +94,11 @@ export const musicSx = {
     width: "100%",
     borderRadius: 1.5,
     textAlign: "left",
-    "&:active .mu-art": { opacity: 0.8 },
+    // A press is felt: the cover gives a little, and comes back.
+    "&:active .mu-art": { transform: "scale(0.965)", opacity: 0.85 },
     "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },
   },
-  "& .mu-card .mu-art": { boxShadow: "0 6px 18px rgba(0, 0, 0, 0.45)" },
+  "& .mu-card .mu-art": { boxShadow: "0 6px 18px rgba(0, 0, 0, 0.45)", transition: "transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 140ms ease" },
   "& .mu-title": { ...lines(2), mt: 1, px: 0.25, fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.3 },
   "& .mu-detail": { ...oneLine, mt: 0.25, px: 0.25, fontSize: "0.75rem", lineHeight: 1.5, color: "text.secondary" },
   "& .mu-card.artist": { textAlign: "center", "& .mu-press": { textAlign: "center" } },
@@ -245,6 +251,11 @@ export const musicSx = {
     "& .mu-row > .mu-card": { width: zoomed("clamp(112px, 36cqw, 150px)") },
     "& .song-press": { gap: "10px", px: "4px" },
     "& .song-time": { display: "none" },
+  },
+  // A touch screen: a card's menu opens by a long press (see heldMenu.js).
+  "@media (hover: none), (pointer: coarse)": {
+    "& .mu-card": { WebkitTouchCallout: "none", userSelect: "none" },
+    "& .mu-card .mu-menu": { opacity: 0, pointerEvents: "none" },
   },
   // With a mouse the buttons show once they are needed.
   [HOVER]: {
@@ -448,6 +459,11 @@ const SongRow = memo(function SongRow({ song, index, number, on, moving, liked, 
  * @param {(paths: string[]) => void} [props.onArrange] - The songs can be dragged into another order.
  */
 export const SongList = memo(function SongList({ songs, source, numbered, current, moving, liked, onPlay, onLike, onMenu, onArrange }) {
+  // A plain list, such as every song there is, is drawn a part at a time: a
+  // library has thousands of songs, and each row is a dozen elements. An
+  // album's list and one that can be put in order are short, and whole.
+  const plain = !numbered && !onArrange;
+  const drawn = useGrowingList(`songs ${source?.kind || ""} ${source?.key || ""} ${songs.length}`, plain ? songs.length : 0);
   const play = useEvent((index) => onPlay(songs, index, source));
   const menu = useEvent((event, song) => onMenu(event, song, source));
   const row = (song, index, grip, number) => (
@@ -478,7 +494,14 @@ export const SongList = memo(function SongList({ songs, source, numbered, curren
       </div>
     ));
   }
-  if (!onArrange) return <div>{songs.map((song, index) => row(song, index))}</div>;
+  if (!onArrange) {
+    return (
+      <div>
+        {songs.slice(0, drawn.count).map((song, index) => row(song, index))}
+        {drawn.count < songs.length ? <div className="mu-more" ref={drawn.end} aria-hidden="true" /> : null}
+      </div>
+    );
+  }
   const paths = songs.map((song) => song.path);
   return (
     <SortableQueue ids={paths} onMove={(_, __, order) => onArrange(order)}>
