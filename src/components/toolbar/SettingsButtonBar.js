@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Drawer, Paper, Stack, Typography, useMediaQuery } from "@mui/material";
+import { Box, Drawer, Paper, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, rectIntersection, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, arrayMove, horizontalListSortingStrategy, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
@@ -8,12 +8,18 @@ import { APPS, isApp } from "../apps";
 import { requestModuleToggle, useWindows } from "../modules/moduleFocus";
 import ToolbarButton from "./ToolbarButton";
 import Logo from "../common/Logo";
-import { barSx, playerSlot } from "../player/playerSlot";
+import { usePhone } from "../../utils/phone";
 import { mediaActivity, useConversionActivity, useDownloadActivity } from "./activity";
 import { useCanDownload, useIsAdmin, useMayOpen, useTerminalOn } from "../../utils/access";
 import { lastSound, useSoundOwner } from "../../utils/sound";
 import { safeGetItem, safeSetItem } from "../../utils/storage";
 import { useTvStatus } from "../../utils/tv";
+
+// The look of a phone's bar of tabs.
+const barSx = {
+  backgroundColor: "background.paper",
+  backgroundImage: "linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06))",
+};
 
 // The toolbar is how apps are opened. On a computer it is a row of round
 // buttons under the header that works as a taskbar does: a press opens an
@@ -314,7 +320,7 @@ export default function SettingsButtonBar({
   const canDownload = useCanDownload();
   const mayOpen = useMayOpen();
   const hasTerminal = useTerminalOn();
-  const phone = useMediaQuery("(max-width: 599.95px)", { noSsr: true });
+  const phone = usePhone();
   const windows = useWindows();
   const tv = useTvStatus(tvMedia);
   const downloads = useDownloadActivity(deviceOnline && canDownload);
@@ -498,15 +504,8 @@ export default function SettingsButtonBar({
             position: "relative",
             // Under a dialog or a menu, which may reach the bottom edge.
             zIndex: 1200,
-            // The player leaves its place empty while it is up on "More",
-            // and the apps that show through there can be pressed.
-            pointerEvents: "none",
-            "& > *, & > .player-slot > *": { pointerEvents: "auto" },
-            "& > .player-slot": { pointerEvents: "none" },
           }}
         >
-          {/* What plays, while no app in view shows it. */}
-          <Box className="player-slot" ref={playerSlot.set} />
           <Paper
             ref={barRef}
             component="nav"
@@ -514,7 +513,6 @@ export default function SettingsButtonBar({
             elevation={0}
             sx={{
               ...barSx,
-              // The player comes up from behind the tabs.
               position: "relative",
               zIndex: 1,
               display: "flex",
@@ -523,8 +521,6 @@ export default function SettingsButtonBar({
               borderRadius: 0,
               px: "max(4px, env(safe-area-inset-left))",
               pb: "env(safe-area-inset-bottom)",
-              // With the player over them the two are one bar.
-              ".player-slot:not(:empty) + &": { borderTopColor: "transparent" },
             }}
           >
             <SortableContext items={tabs.map((app) => app.id)} strategy={horizontalListSortingStrategy}>
@@ -562,8 +558,7 @@ export default function SettingsButtonBar({
           PaperProps={{
             ref: setSheet,
             sx: {
-              // Round on top, but with a player there, which is round instead.
-              borderRadius: "max(0px, 18px - var(--app-player-height, 0px)) max(0px, 18px - var(--app-player-height, 0px)) 0 0",
+              borderRadius: "18px 18px 0 0",
               backgroundImage: "none",
               bgcolor: "background.paper",
               px: 2,

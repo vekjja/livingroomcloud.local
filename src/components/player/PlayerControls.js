@@ -4,7 +4,7 @@
 // has the same key in all of them.
 
 import React, { createContext, useContext, useRef, useState } from "react";
-import { Box, IconButton, Slider, Tooltip } from "@mui/material";
+import { Box, IconButton, Popover, Slider, Tooltip } from "@mui/material";
 import Forward10RoundedIcon from "@mui/icons-material/Forward10Rounded";
 import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
@@ -350,7 +350,9 @@ function Scrubber({ value, duration, buffered, disabled, onScrub, onCommit, onAc
 }
 
 /**
- * VolumeControl mutes, and has a slider where the volume can be set.
+ * VolumeControl is a button that pops out a slider for the volume, with the
+ * button that mutes under it. Where the volume cannot be set, as on an
+ * iPhone, the button just mutes.
  * @param {Object} props
  * @param {number} props.volume - From 0 to 1.
  * @param {boolean} props.muted
@@ -360,41 +362,70 @@ function Scrubber({ value, duration, buffered, disabled, onScrub, onCommit, onAc
  * @param {() => void} props.onToggleMute
  */
 export function VolumeControl({ volume, muted, disabled, remote, onVolume, onToggleMute }) {
+  const container = useContext(PlayerPortal);
+  const [anchor, setAnchor] = useState(null);
   const quiet = muted || volume === 0;
   const Icon = quiet ? VolumeOffRoundedIcon : volume < 0.5 ? VolumeDownRoundedIcon : VolumeUpRoundedIcon;
-  return (
-    <Box className="pc-volume" sx={{ display: "flex", alignItems: "center", flex: "0 0 auto", opacity: disabled ? 0.6 : 1 }}>
-      <PlayerButton label={quiet ? "Unmute" : "Mute"} hint={remote ? undefined : "M"} onClick={onToggleMute} disabled={disabled}>
+  const settable = remote || canSetVolume();
+  const level = Math.round((muted ? 0 : volume) * 100);
+  if (!settable) {
+    return (
+      <PlayerButton className="pc-volume" label={quiet ? "Unmute" : "Mute"} hint="M" onClick={onToggleMute} disabled={disabled}>
         <Icon />
       </PlayerButton>
-      {remote || canSetVolume() ? (
-        <Slider
-          className="pc-volume-slider"
-          size="small"
-          aria-label={remote ? "TV volume" : "Volume"}
-          min={0}
-          max={1}
-          step={0.01}
-          value={muted ? 0 : volume}
-          disabled={disabled}
-          onChange={(_, value) => onVolume(value)}
-          sx={{
-            width: 72,
-            flex: "0 0 72px",
-            ml: 0.75,
-            mr: 1.25,
-            py: 1,
-            color: "#fff",
-            "& .MuiSlider-rail": { opacity: 0.3 },
-            "& .MuiSlider-thumb": {
-              width: 12,
-              height: 12,
-              "&:hover, &.Mui-focusVisible, &.Mui-active": { boxShadow: "0 0 0 6px rgba(255,255,255,0.16)" },
-            },
-          }}
-        />
-      ) : null}
-    </Box>
+    );
+  }
+  return (
+    <>
+      <PlayerButton
+        className="pc-volume"
+        label={remote ? "TV volume" : "Volume"}
+        active={Boolean(anchor)}
+        aria-haspopup="true"
+        onClick={(event) => setAnchor(event.currentTarget)}
+        disabled={disabled}
+      >
+        <Icon />
+      </PlayerButton>
+      <Popover
+        open={Boolean(anchor)}
+        anchorEl={anchor}
+        onClose={() => setAnchor(null)}
+        container={container}
+        anchorOrigin={{ vertical: "top", horizontal: "center" }}
+        transformOrigin={{ vertical: "bottom", horizontal: "center" }}
+        slotProps={{ paper: { sx: { mb: 1, borderRadius: "14px", bgcolor: "rgba(26, 28, 30, 0.98)", backgroundImage: "none", border: "1px solid rgba(255, 255, 255, 0.14)" } } }}
+      >
+        <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 1, px: 0.5, pt: 1.25, pb: 0.75 }}>
+          <Box component="span" sx={{ ...timeSx, minWidth: 28, textAlign: "center" }}>
+            {level}
+          </Box>
+          <Slider
+            orientation="vertical"
+            size="small"
+            aria-label={remote ? "TV volume" : "Volume"}
+            min={0}
+            max={1}
+            step={0.01}
+            value={muted ? 0 : volume}
+            onChange={(_, value) => onVolume(value)}
+            sx={{
+              height: 120,
+              color: "primary.main",
+              "& .MuiSlider-rail": { opacity: 0.3 },
+              "& .MuiSlider-thumb": {
+                width: 14,
+                height: 14,
+                "&:hover, &.Mui-focusVisible, &.Mui-active": { boxShadow: "0 0 0 6px rgba(255,255,255,0.16)" },
+              },
+            }}
+          />
+          <PlayerButton label={quiet ? "Unmute" : "Mute"} hint={remote ? undefined : "M"} onClick={onToggleMute}>
+            <Icon />
+          </PlayerButton>
+        </Box>
+      </Popover>
+    </>
   );
 }
 

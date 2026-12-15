@@ -1,7 +1,8 @@
 import React, { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Box, useMediaQuery } from "@mui/material";
+import { Box } from "@mui/material";
 import { KEPT_ON_PHONE, PLAYERS, appFor } from "../apps";
 import { useCanDownload, useIsAdmin, useMayOpen, useTerminalOn } from "../../utils/access";
+import { usePhone } from "../../utils/phone";
 import { soundOwner } from "../../utils/sound";
 import { MOVE_THRESHOLD, followPointer, swallowClick } from "../common/pointer";
 import { openLibrary } from "./library/libraryRequests";
@@ -70,11 +71,16 @@ const restored = (module) =>
     ? { ...module, minimized: false, maximized: Boolean(module.restoreMaximized), restoreMaximized: false }
     : module;
 
+// On a computer the players have no window. Each is a card over the windows,
+// so it is never the window in front and takes no room. On a phone a player
+// is the page of the Player tab, as any other app has a page.
+const windowless = (module, phone) => !phone && Boolean(PLAYERS[module.type]);
+
 // topWindow is the key of the window in front: of those that show, the one
 // used last, else the newest. `used` is the keys in the order they were last
 // used, most recent last.
-function topWindow(modules, used) {
-  const showing = modules.filter((module) => !module.minimized);
+function topWindow(modules, used, phone) {
+  const showing = modules.filter((module) => !module.minimized && !windowless(module, phone));
   if (!showing.length) return null;
   return showing.reduce((top, module) => (used.indexOf(module.key) >= used.indexOf(top.key) ? module : top)).key;
 }
@@ -153,7 +159,7 @@ export default function Modules({
   onRefreshConfig,
   onVideoPlaybackChange,
 }) {
-  const phone = useMediaQuery("(max-width:599.95px)", { noSsr: true });
+  const phone = usePhone();
   const isAdmin = useIsAdmin();
   const canDownload = useCanDownload();
   const mayOpen = useMayOpen();
@@ -244,11 +250,19 @@ export default function Modules({
         if (existing) close(existing.key);
         return;
       }
-      if (existing && mode === "toggle" && topWindow(allowed(now.modules, now.mayOpen), now.used) === existing.key) {
+      // A player's card is put away when it shows, on a phone too.
+      if (existing && mode === "toggle" && windowless(existing, now.phone) && !existing.minimized) {
+        minimize(existing.key);
+        return;
+      }
+      if (existing && mode === "toggle" && topWindow(allowed(now.modules, now.mayOpen), now.used, now.phone) === existing.key) {
         if (now.phone) sendModuleHome(existing.type);
         else minimize(existing.key);
         return;
       }
+      // Music that plays has its card up before the player app is open. The
+      // press that opens the app is the one that puts the card away.
+      const cardUp = !now.phone && mode === "toggle" && !existing && target.type === "musicPlayer" && soundOwner() === "music";
       const other = PLAYERS[target.type] ? now.modules.find((module) => PLAYERS[module.type] && module !== existing) : null;
       if (mode === "replace" && (!other || other.minimized || endsWithWindow(other))) return;
       let key = existing?.key;
@@ -267,8 +281,9 @@ export default function Modules({
           next = [...next, now.phone ? fresh : openingPlace(fresh, next, now.desk)];
         }
       }
-      // What is left of the other one is in the small player, or nowhere.
+      // What is left of the other one is in its card, put away, or nowhere.
       if (other) next = next.flatMap((module) => (module !== other ? [module] : endsWithWindow(other) ? [minimized(other)] : []));
+      if (cardUp) next = next.map((module) => (module.key === key ? minimized(module) : module));
       if (now.phone) next = putAway(next, key);
       if (mode === "replace") {
         commit(next);
@@ -304,7 +319,7 @@ export default function Modules({
   // are put away behind the one in front.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- mayOpen changes only with the role and the terminal's switch
   const open = useMemo(() => allowed(modules, mayOpen), [modules, isAdmin, canDownload, hasTerminal]);
-  const topKey = topWindow(open, used);
+  const topKey = topWindow(open, used, phone);
   const showing = open.filter((module) => !module.minimized).length;
   useEffect(() => {
     if (!phone || showing < 2) return;
@@ -442,7 +457,8 @@ export default function Modules({
         {/* What hangs over the bottom edge is cut off there. */}
         <div ref={boardRef} style={{ position: "relative", height: desk.height, overflow: "hidden", pointerEvents: phone ? undefined : "none" }}>
           {open.map((module) => {
-            const shown = !module.minimized && desk.width > 0 && (!phone || module.key === topKey);
+            // A player draws its card itself, outside of its window.
+            const shown = !module.minimized && !windowless(module, phone) && desk.width > 0 && (!phone || module.key === topKey);
             const box = draft?.key === module.key ? draft.box : windowBox(module, desk, phone);
             return (
               <div

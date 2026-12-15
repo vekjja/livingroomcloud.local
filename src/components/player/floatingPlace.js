@@ -1,17 +1,17 @@
-// Where the mini player is, and how big. It is kept in this browser.
+// Where the player's card is, and how big. It is kept in this browser.
 
 import { safeGetItem, safeSetItem } from "../../utils/storage";
 
 const KEY = "livingroom.miniPlayer";
 
 // The names, the bar and the buttons always fit.
-const MIN = { w: 300, h: 124 };
+const MIN = { w: 340, h: 132 };
 // How far it stays from the edges of the page.
 const EDGE = 8;
 
-// How big each opens until it is resized: music and the TV as the controls,
-// and a film with its picture.
-const USUAL = { music: { w: 360, h: 124 }, tv: { w: 400, h: 124 }, video: { w: 384, h: 336 } };
+// How big each opens until it is resized: music and the TV with their
+// picture, and a film with room for it at the shape of a screen.
+const USUAL = { music: { w: 380, h: 420 }, tv: { w: 420, h: 380 }, video: { w: 560, h: 452 } };
 
 // In the corner at the bottom right.
 const START = { x: 20, y: 20, right: true, bottom: true };

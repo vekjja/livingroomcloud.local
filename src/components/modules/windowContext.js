@@ -16,9 +16,6 @@ export const WindowContext = createContext({
   startResize: () => {},
 });
 
-/** The top bar of a player on a phone lies over the player, which keeps this much clear. */
-export const OVER_BAR = 48;
-
 /**
  * A press on one of these in a title bar belongs to it. It does not move the
  * window, and two of them do not maximize it.

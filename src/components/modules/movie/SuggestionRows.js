@@ -39,6 +39,26 @@ export const SuggestionRow = memo(function SuggestionRow({ title, here = [], awa
 });
 
 /**
+ * SuggestionGrid is the same as a grid, for the narrow panel beside the
+ * player, and says so when there is nothing yet.
+ */
+export function SuggestionGrid({ here = [], away = [], onOpen, onPlay }) {
+  if (!here.length && !away.length) {
+    return <Typography sx={{ px: 0.5, fontSize: "0.875rem", color: "text.secondary" }}>Nothing like it in your library yet. Once there is, it shows up here.</Typography>;
+  }
+  return (
+    <div className="lib-grid">
+      {here.map(({ item, because }) => (
+        <PosterCard key={item.key} item={item} note={because ? `Because you watched ${because}` : ""} onOpen={onOpen} onPlay={onPlay} />
+      ))}
+      {away.map((item) => (
+        <FoundCard key={item.key} item={item} onFind={findToDownload} />
+      ))}
+    </div>
+  );
+}
+
+/**
  * useSimilar answers with what is like a film or a show, sorted as
  * SuggestionRow wants it. `about` is { kind, title, year, imdb }, or null for
  * nothing.

@@ -30,25 +30,29 @@ while the pointer is over it and spins when pressed, and it stays still for
 anyone whose system asks for less motion.
 
 Videos and music share one **Library** and one **Player**, as one of them plays
-at a time. The player shows whichever is
-on, in the same window. Minimizing it keeps it playing. Closing it stops a video,
-and music carries on in the mini player.
+at a time. On a computer the player is a card over the windows, and has no
+window of its own.
+The **Player** button shows it and puts it away, and what plays carries on
+while it is away. Its stop button ends what plays, and the card with it.
 
-### The mini player
+### The player card
 
-While something plays and no window shows it, its controls float over the other
-windows in a mini player, which is on top of all but a dialog. Drag it by anything that is
-not a button, and pull its edges and corners to resize it. Small, it has the
-name, the time line and the buttons. Made taller, it also has the picture: the
-video itself, the cover of the album, or the poster of what is on the TV.
-Pressing the name or the picture opens the window again. That browser remembers
-where it was, and how big for a video, for music, and for the TV.
+The card is on top of everything but a dialog. Drag it by anything that is not
+a button, and pull its edges and corners to resize it. Small, it has the name,
+the time line and the buttons. Made taller, it also has the picture: the video
+itself, the cover of the album, or the poster of what is on the TV. Pressing
+the name opens what plays in the library. That browser remembers where the
+card was, and how big for a video, for music, and for the TV.
+
+The button with the dots has everything the player can do, also what a narrow
+card has no room for. The button beside it opens a panel next to the card:
+the queue for music, and what is like the video for a video.
 
 Drag it out of the page, or press its pop-out button, and it goes into the
 browser's picture-in-picture, which stays on top of every other program. A video
 goes there itself. Music and the TV have a card with the cover or the poster, the
 name, and how far it is. The buttons on it are the browser's: play, the previous
-one, and the next one. Closing it, or opening the player's window, brings it back.
+one, and the next one. Closing it brings it back.
 The button is there in browsers that let a page do this, such as Chrome and Edge.
 
 ## On a phone
@@ -57,10 +61,11 @@ One app fills the screen. The bar along the bottom has four apps, to start
 with **Player**, **Library**, **Search**, and **Downloads**, and **More** for
 the rest. There are no windows to arrange.
 
-While another app is open, what plays is part of the bar, in a row over the
-tabs. The app ends above it, so it covers nothing, and dialogs and menus open
-over it. Pressing it opens the player over the app, and the arrow at its top, or
-pulling the picture down, goes back to where you were.
+The player is the **Player** tab: the same card, as the page, with the picture
+over the controls. Its panel opens over the picture. What plays carries on
+while another app is open, and the tab's color says whether it plays.
+
+A phone held on its side stays a phone, with the tabs along the bottom.
 
 Pressing the tab of the app that is already showing takes it back to where it
 starts. In the library that is the shelves, from the top, with the search
@@ -108,7 +113,8 @@ reached for more than a moment, a message says so, and another when it is back.
 
 Videos, music, and [the TV](tv.md) have the same controls in the same places:
 the previous one, play, and the next one in the middle, the time line with how
-far it is and how long it is, and the volume and the screens beside them. A
+far it is and how long it is, and the volume and the screens beside them. The
+volume button pops out a slider, with the button that mutes under it. A
 video has ten seconds back and forward. Music has shuffle and repeat.
 
 The name of what plays leads to its page in the library.
@@ -119,7 +125,8 @@ starting music ends the video. The place in a video is saved, so it is under
 remembers. An iPhone sets the volume with its side buttons only, so there the
 players can just mute.
 
-The same keys work in both windows: Space or K plays and pauses, the arrows
+The same keys work while the card has the keyboard, as it does when it opens
+or is pressed: Space or K plays and pauses, the arrows
 left and right skip ten seconds, N and P go to the next one and the one before,
 M mutes, and F fills the screen with a video. The arrows up and down change the
 volume.
@@ -190,10 +197,9 @@ device so it is asked once. An album or artist that was found has an
 **Apple Music** button on its page. `musicLookup` in the
 [configuration](configuration.md) turns this off.
 
-What you play from the library is in the mini player, or on a phone in the bar
-above the tabs. Pressing the cover there opens **Player**, with the big cover, all
-the controls, and the queue. The system's own controls work too: the
-lock screen, a headset's buttons, and a keyboard's media keys.
+What you play from the library is in the player card, with its queue in its
+panel. The system's own controls work too: the lock screen, a
+headset's buttons, and a keyboard's media keys.
 
 - The heart on a song puts it in **Liked Songs**.
 - A song's menu has **Play next**, **Add to the queue**, and **Add to a
@@ -209,7 +215,7 @@ lock screen, a headset's buttons, and a keyboard's media keys.
   button beside the search moves all the music on the device. Likes, playlists
   and names that were put right stay with the songs. See
   [USB drives](usb-drives.md#moving-to-a-drive).
-- **Play on the TV** is in the player, on the mini player, and in the menu of
+- **Play on the TV** is on the player card, and in the menu of
   a song, an album, an artist, or a playlist, when a TV is plugged in.
   While the TV plays music, what is picked next plays there too, until the
   TV is stopped.

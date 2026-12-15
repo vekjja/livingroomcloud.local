@@ -18,10 +18,10 @@ const REPEAT_NEXT = { off: "all", all: "one", one: "off" };
 const REPEAT_LABEL = { off: "Repeat", all: "Repeating the list", one: "Repeating this song" };
 
 /**
- * useTvPlayer answers with the pieces: `timeline` and `transport`, which are
- * given { under } and { large } for a phone, `volume`, the buttons for what
- * there is to choose, `stop`, and `menus`, to draw beside them. `share` is how
- * far the TV is, from 0 to 1.
+ * useTvPlayer answers with the pieces: `timeline` and `transport`, `volume`,
+ * the buttons for what there is to choose, `stop`, `menus`, to draw beside
+ * them, and `actions`, all of it for a card's menu. `share` is how far the TV
+ * is, from 0 to 1.
  * @param {object} status - What useTvStatus returns.
  */
 export function useTvPlayer(status) {
@@ -84,9 +84,22 @@ export function useTvPlayer(status) {
         </PlayerButton>
       ) : null,
     stop: (
-      <PlayerButton className="pc-stop" label="Stop the TV" onClick={() => tvPress("stop")}>
+      <PlayerButton className="pc-stop" label="Stop the TV" size={32} onClick={() => tvPress("stop")}>
         <StopRoundedIcon />
       </PlayerButton>
     ),
+    actions: [
+      choose.audio && { label: "Audio", icon: AudiotrackRoundedIcon, onClick: choose.audio.onClick },
+      choose.subtitle && { label: "Subtitles", icon: ClosedCaptionRoundedIcon, active: choose.subtitle.active, onClick: choose.subtitle.onClick },
+      choose.resolution && !music && { label: choose.resolution.label, icon: HdRoundedIcon, active: choose.resolution.active, onClick: choose.resolution.onClick },
+      music && { label: status.shuffle ? "Shuffle is on" : "Shuffle", icon: ShuffleRoundedIcon, active: status.shuffle, disabled: !several, onClick: () => tvPress("shuffle", !status.shuffle) },
+      music && {
+        label: REPEAT_LABEL[status.repeat] || REPEAT_LABEL.off,
+        icon: status.repeat === "one" ? RepeatOneRoundedIcon : RepeatRoundedIcon,
+        active: status.repeat === "all" || status.repeat === "one",
+        onClick: () => tvPress("repeat", REPEAT_NEXT[status.repeat] || "all"),
+      },
+      { label: "Stop the TV", icon: StopRoundedIcon, onClick: () => tvPress("stop") },
+    ],
   };
 }

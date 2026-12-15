@@ -1,27 +1,24 @@
 /**
  * The remote for the TV: the screen plugged into the device. While a video
- * or music plays there, every phone has it at the bottom and every computer
- * as a mini player over the windows, as long as the dashboard is open, so
- * anyone in the room can pause, skip, or stop. With nothing on the TV it is
- * not there.
+ * or music plays there, every computer has it as a player card, as long as
+ * the dashboard is open, so anyone in the room can pause, skip, or stop. A
+ * phone has it in the Player tab. With nothing on the TV it is not there.
  *
- * The players and this remote are one. A player in view shows the same
- * controls itself. The remote stays away while one does, and while something
- * plays in this browser, and is back after that.
+ * The players and this remote are one. A player that shows the TV's side
+ * has the same controls itself. The remote stays away while one does, and
+ * while something plays in this browser, and is back after that.
  */
 
 import React from "react";
-import { Box, useMediaQuery } from "@mui/material";
-import { useTheme } from "@mui/material/styles";
-import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
+import { Box } from "@mui/material";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import { requestModuleOpen } from "../modules/moduleFocus";
 import { ArtTile } from "../modules/music/musicUi";
-import FloatingPlayer from "../player/FloatingPlayer";
-import MiniPlayer, { PlayedLine, PlayerDock } from "../player/MiniPlayer";
-import { PlayButton, PlayerButton } from "../player/PlayerControls";
+import PlayerCard from "../player/PlayerCard";
 import { useDockTaken } from "../player/useDocked";
-import { remoteOut, tvPress, useTvHosted, useTvStatus } from "../../utils/tv";
+import { usePhone } from "../../utils/phone";
+import { remoteOut, useTvHosted, useTvStatus } from "../../utils/tv";
+import TvScreen from "./TvScreen";
 import { useTvMedia } from "./tvMedia";
 import { useTvPlayer } from "./useTvPlayer";
 
@@ -30,39 +27,10 @@ export default function TvRemote() {
   const shown = useTvMedia(status);
   const hosted = useTvHosted();
   const taken = useDockTaken();
-  const phone = useMediaQuery(useTheme().breakpoints.down("sm"));
+  const phone = usePhone();
   // What plays in this browser has nowhere else to be controlled from.
-  if (!shown || taken || hosted[status.kind === "music" ? "music" : "video"]) return null;
-  return phone ? <DockedRemote status={status} shown={shown} /> : <FloatingRemote status={status} shown={shown} />;
-}
-
-// Which window has the rest of the controls.
-const windowFor = (status) => ({
-  openLabel: "Open the player",
-  onOpen: () => requestModuleOpen({ type: status.kind === "music" ? "musicPlayer" : "moviePlayer" }),
-});
-
-function DockedRemote({ status, shown }) {
-  const tv = useTvPlayer(status);
-  return (
-    <PlayerDock label="TV remote">
-      <MiniPlayer
-        {...windowFor(status)}
-        line={<PlayedLine share={tv.share} />}
-        art={<Picture shown={shown} music={status.kind === "music"} />}
-        title={shown.title}
-        subtitle={<OnTv detail={shown.detail} />}
-      >
-        <PlayButton playing={!status.paused} onClick={() => tvPress("toggle")} disabled={status.loading} />
-        {status.count > 1 ? (
-          <PlayerButton label="Next" size={38} onClick={() => tvPress("next")}>
-            <SkipNextRoundedIcon />
-          </PlayerButton>
-        ) : null}
-        {tv.stop}
-      </MiniPlayer>
-    </PlayerDock>
-  );
+  if (phone || !shown || taken || hosted[status.kind === "music" ? "music" : "video"]) return null;
+  return <TvCard status={status} shown={shown} />;
 }
 
 // "On the TV · S1 E3".
@@ -75,31 +43,34 @@ const OnTv = ({ detail }) => (
   </Box>
 );
 
-// The remote on a computer. The picture is on the TV, so this has the poster
-// when it is made tall enough.
-function FloatingRemote({ status, shown }) {
+/**
+ * TvCard is the remote. The picture is on the TV, so this has the poster when
+ * it is tall enough. A video's player has more about it, such as what to
+ * watch next, and the name opens that.
+ * @param {Object} props
+ * @param {Object} props.status - What useTvStatus returns.
+ * @param {Object} props.shown - What useTvMedia makes of it.
+ * @param {boolean} [props.page] - The Player tab's page on a phone.
+ * @param {boolean} [props.hidden]
+ */
+export function TvCard({ status, shown, page, hidden }) {
   const tv = useTvPlayer(status);
   const music = status.kind === "music";
   return (
     <>
-      <FloatingPlayer
+      <PlayerCard
         kind="tv"
         label="TV remote"
+        page={page}
+        hidden={hidden}
         card={{ title: shown.title, subtitle: ["On the TV", shown.detail].filter(Boolean).join(" · "), art: shown.art, progress: () => tv.share }}
         onOut={remoteOut.set}
         title={shown.title}
         subtitle={<OnTv detail={shown.detail} />}
-        {...windowFor(status)}
+        titleLabel={music ? undefined : "Open the player"}
+        onTitle={music ? undefined : () => requestModuleOpen({ type: "moviePlayer" })}
         art={<Picture shown={shown} music={music} />}
-        picture={
-          shown.art ? (
-            <Box component="img" alt="" src={shown.art} sx={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain" }} />
-          ) : (
-            <Box sx={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "primary.main", bgcolor: "rgba(255, 255, 255, 0.05)" }}>
-              <TvRoundedIcon sx={{ fontSize: 56 }} />
-            </Box>
-          )
-        }
+        picture={<TvScreen title={shown.title} subtitle={shown.detail} art={shown.art} />}
         stop={tv.stop}
         timeline={tv.timeline()}
         transport={tv.transport()}
@@ -111,6 +82,7 @@ function FloatingRemote({ status, shown }) {
           </>
         }
         right={tv.volume}
+        actions={tv.actions}
       />
       {tv.menus}
     </>
