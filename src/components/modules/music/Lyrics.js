@@ -3,10 +3,11 @@
 // middle, and a press on a line plays from there.
 
 import React, { useEffect, useRef, useState } from "react";
-import { Box, CircularProgress, Typography } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 import LyricsRoundedIcon from "@mui/icons-material/LyricsRounded";
 import { MUTED } from "../../../theme/colors";
 import { fetchLyrics } from "../../../utils/musicLibrary";
+import SpinningLogo from "../../common/SpinningLogo";
 import { scrollbarSx } from "../../common/controls";
 import { PanelHead } from "../../player/PlayerCard";
 
@@ -106,7 +107,7 @@ export default function Lyrics({ song, player, onClose }) {
   if (state === "loading") {
     body = (
       <Box sx={messageSx}>
-        <CircularProgress size={28} />
+        <SpinningLogo size={44} />
         <Typography sx={{ fontSize: "0.875rem" }}>Looking for the words…</Typography>
       </Box>
     );

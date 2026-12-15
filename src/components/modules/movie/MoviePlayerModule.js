@@ -1319,7 +1319,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         />
       ) : null}
       {error && !opening && !job ? <PlayerError>{error}</PlayerError> : null}
-      {opening || (buffering && !error) ? <Waiting /> : null}
+      <Waiting show={Boolean(opening || (buffering && !error))} videoRef={videoRef} />
       {still && !job && !nextOffered ? <BigPlay again={ended} /> : null}
       {flash ? <SkipFlash key={flash.id} back={flash.back} /> : null}
       {current && fullscreen ? <TitleStrip file={listed} visible={controlsVisible} /> : null}

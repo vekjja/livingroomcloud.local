@@ -124,6 +124,12 @@ video has ten seconds back and forward. Music has shuffle and repeat.
 
 The name of what plays leads to its page in the library.
 
+While a video loads, the logo turns over the picture, and how fast it turns
+says how the loading goes: slowly while nothing has come yet, faster as the
+video comes in, and a quick burst as it starts. One that has waited long
+turns slowly, as a poor connection is slow. It does not turn for anyone whose
+system asks for less motion.
+
 One of them plays at a time in a browser. Starting a video ends the music, and
 starting music ends the video. The place in a video is saved, so it is under
 **Continue watching**. They share one volume, which the browser

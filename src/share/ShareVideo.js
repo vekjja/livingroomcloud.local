@@ -450,7 +450,7 @@ export default function ShareVideo({ info, go, onReady, onTrouble, onEnded }) {
         {go ? (
           <>
             {error ? <PlayerError>{error}</PlayerError> : null}
-            {stalled && !error ? <Waiting /> : null}
+            <Waiting show={Boolean(stalled && !error)} videoRef={videoRef} />
             {!playing && !stalled && !error ? <BigPlay again={over} /> : null}
             {flash ? <SkipFlash key={flash.id} back={flash.back} /> : null}
             {hushed && playing ? (
