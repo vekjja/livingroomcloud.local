@@ -148,8 +148,11 @@ func TestTerminalRunsAShellForAnAdmin(t *testing.T) {
 		t.Fatalf("ready: %+v", ready)
 	}
 	typeIn(t, conn, "echo sum-$((40+2)); stty size\n")
-	printed(t, conn, "sum-42")
-	printed(t, conn, "20 90")
+	// The two answers may come in one message. Waiting for the first and
+	// then for the second would miss a second that came along with it.
+	if seen := printed(t, conn, "20 90"); !strings.Contains(seen, "sum-42") {
+		t.Fatalf("the shell printed %q, without the sum", seen)
+	}
 	tell(t, conn, terminalMessage{Type: "resize", Cols: 100, Rows: 33})
 	// The shell can undo a resize as it shows its prompt. It is put back
 	// within this time: see terminal.Session.Resize.
