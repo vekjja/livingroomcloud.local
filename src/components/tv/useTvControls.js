@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createStore } from "../../utils/live";
 import { tvPress } from "../../utils/tv";
 
 const SKIP_SECONDS = 10;
@@ -7,6 +8,30 @@ const VOLUME_EVERY_MS = 200;
 // How long the bar and the slider show what was just asked for, until the
 // TV reports it back.
 const HOLD_MS = 1500;
+
+// How often the clock below moves on.
+const TICK_MS = 250;
+
+/**
+ * useTvClock is where the TV is, in seconds, as a store. The TV says where it
+ * is once a second, and the lyrics want it finer than that, so between two
+ * answers the clock runs on by itself. `status` is what useTvStatus returns,
+ * or null to leave it at rest.
+ */
+export function useTvClock(status) {
+  const [clock] = useState(() => createStore(0));
+  const position = Number(status?.position) || 0;
+  const speed = Number(status?.speed) || 1;
+  const moving = Boolean(status?.kind) && !status.paused && !status.loading;
+  useEffect(() => {
+    clock.set(position);
+    if (!moving) return undefined;
+    const from = performance.now();
+    const timer = setInterval(() => clock.set(position + ((performance.now() - from) / 1000) * speed), TICK_MS);
+    return () => clearInterval(timer);
+  }, [clock, position, speed, moving]);
+  return clock;
+}
 
 /**
  * What the remote shows of the TV's clock and volume, and the moves that

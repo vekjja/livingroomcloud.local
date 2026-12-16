@@ -12,6 +12,8 @@ import Replay10RoundedIcon from "@mui/icons-material/Replay10Rounded";
 import ReplayRoundedIcon from "@mui/icons-material/ReplayRounded";
 import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
 import SkipPreviousRoundedIcon from "@mui/icons-material/SkipPreviousRounded";
+import TvOffRoundedIcon from "@mui/icons-material/TvOffRounded";
+import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import VolumeDownRoundedIcon from "@mui/icons-material/VolumeDownRounded";
 import VolumeOffRoundedIcon from "@mui/icons-material/VolumeOffRounded";
 import VolumeUpRoundedIcon from "@mui/icons-material/VolumeUpRounded";
@@ -97,6 +99,37 @@ export function PlayButton({ playing, again, size = 42, hint, className, ...butt
         </IconButton>
       </Box>
     </Tooltip>
+  );
+}
+
+/**
+ * tvSwitch is what the button that puts something on the TV says and does.
+ * The same button brings it back, so it is one button in one place, in the
+ * music's player and in the video's. It is null on a device with no TV.
+ * @param {Object} props
+ * @param {"absent"|"unplugged"|"ready"} props.tv - Whether the device has a TV, and one is plugged in.
+ * @param {boolean} props.on - It is on the TV now.
+ * @param {string} props.back - What bringing it back is called, such as "Watch here instead".
+ * @param {boolean} [props.disabled]
+ * @param {() => void} props.onSend
+ * @param {() => void} props.onBack
+ * @returns {{label: string, icon: Object, active: boolean, disabled: boolean, onClick: () => void}|null}
+ */
+export function tvSwitch({ tv, on, back, disabled, onSend, onBack }) {
+  if (on) return { label: back, icon: TvOffRoundedIcon, active: true, disabled: Boolean(disabled), onClick: onBack };
+  if (tv === "absent") return null;
+  return { label: tv === "ready" ? "Play on the TV" : "No TV plugged in", icon: TvRoundedIcon, active: false, disabled: tv !== "ready" || Boolean(disabled), onClick: onSend };
+}
+
+/** TvSwitch is that button. It takes what tvSwitch takes. */
+export function TvSwitch(props) {
+  const button = tvSwitch(props);
+  if (!button) return null;
+  const { label, icon: Icon, active, disabled, onClick } = button;
+  return (
+    <PlayerButton className="pc-tv" label={label} active={active} aria-pressed={active} disabled={disabled} onClick={onClick}>
+      <Icon />
+    </PlayerButton>
   );
 }
 

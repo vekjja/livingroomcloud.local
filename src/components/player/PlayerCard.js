@@ -2,9 +2,14 @@
 // the card floats over the windows. It is dragged by anything that is not a
 // button and resized by its edges and corners. With room it has the picture:
 // the video itself, the cover of the album, or the poster of what is on the
-// TV. On a phone the card is the Player tab's page. A button there is no room
-// for is still in the card's menu, and a panel beside the card, or over its
-// picture on a phone, has the queue, or what to watch next.
+// TV. Without, the same is small beside the name. On a phone the card is the
+// Player tab's page. A button there is no room for is still in the card's
+// menu, and a panel beside the card, or over its picture on a phone, has the
+// lyrics, the queue, or what to watch next.
+//
+// The music's card and the video's are laid out alike, and so is each while
+// the TV plays: the sound and the button for the TV are on the right, and
+// what there is to choose is on the left.
 //
 // Dragged out of the page it goes into the browser's picture-in-picture,
 // which stays on top of the other programs too.
@@ -21,7 +26,7 @@ import { notify } from "../../utils/notify";
 import { useEvent } from "../../utils/useEvent";
 import { EdgeHandles, MOVE_THRESHOLD, followPointer, swallowClick } from "../common/pointer";
 import { PlayerButton } from "./PlayerControls";
-import { belowFor, boxOf, keepInView, placeOf, pulled, readPlace, savePlace } from "./floatingPlace";
+import { belowFor, boxOf, grown, keepInView, placeOf, pulled, readPlace, savePlace } from "./floatingPlace";
 import { canPopOut, openCard } from "./pictureCard";
 
 // A press on one of these is for it. Anywhere else grabs the card.
@@ -31,8 +36,8 @@ const viewNow = () => ({ w: window.innerWidth, h: window.innerHeight });
 
 const outside = ({ clientX, clientY }) => clientX < 0 || clientY < 0 || clientX > window.innerWidth || clientY > window.innerHeight;
 
-// With this much height there is room for a picture over the controls.
-const TALL = "@container mini (min-height: 200px)";
+// A card this tall has room for a picture over the controls.
+const TALL = 202;
 
 // What an empty card needs to say that nothing is on.
 const EMPTY_HEIGHT = 300;
@@ -57,12 +62,13 @@ const cardSx = {
   userSelect: "none",
   "& img": { WebkitUserDrag: "none" },
   "& .mini-picture": { display: "none" },
-  [TALL]: { "& .mini-picture": { display: "block" }, "& .mini-art": { display: "none" } },
+  "&[data-tall]": { "& .mini-picture": { display: "block" }, "& .mini-art": { display: "none" } },
   // Full screen shows the picture, however small the card is.
   "&[data-filling] .mini-picture": { display: "block" },
   // The ones that matter least go when it is narrow. The menu has them all.
+  // The sound and the button for the TV always stay.
   "@container mini (max-width: 460px)": { "& .pc-mode, & .pc-speed": { display: "none" } },
-  "@container mini (max-width: 400px)": { "& .pc-choice, & .pc-tv": { display: "none" } },
+  "@container mini (max-width: 400px)": { "& .pc-choice": { display: "none" } },
   "@container mini (max-width: 360px)": { "& .pc-end": { display: "none" } },
 };
 
@@ -132,6 +138,9 @@ function CardOut({ card, about }) {
  * @param {boolean} [props.hidden] - Put away. What is in it stays, so that a video plays on.
  * @param {React.ReactNode} props.picture - Fills what is over the controls, when there is room.
  * @param {React.ReactNode} props.art - The same small, beside the name, when there is not.
+ * @param {(tall: boolean) => void} [props.onShape] - Told which of the two shows: the picture, or the small one.
+ * @param {string} [props.artLabel] - What pressing the small one does, when that is not what the name does.
+ * @param {(() => void)|"grow"} [props.onArt] - Does it. "grow" makes the card big enough for the picture.
  * @param {string} props.title
  * @param {React.ReactNode} [props.subtitle]
  * @param {string} [props.titleLabel] - What pressing the name does.
@@ -254,7 +263,7 @@ function MoreMenu({ actions }) {
 // What the card holds, on a computer and on a phone alike: the picture, the
 // name with the buttons that are about the card, the time line, and the row
 // of controls.
-function CardBody({ picture, over, empty, onClose, art, title, subtitle, titleLabel, onTitle, stop, timeline, transport, left, right, actions, panels, open, onPanel, onPopOut }) {
+function CardBody({ picture, over, empty, onClose, art, artLabel, onArt, title, subtitle, titleLabel, onTitle, stop, timeline, transport, left, right, actions, panels, open, onPanel, onPopOut }) {
   // With nothing on there is nothing to control: the picture says so, and
   // leads to the library.
   if (empty) {
@@ -278,6 +287,20 @@ function CardBody({ picture, over, empty, onClose, art, title, subtitle, titleLa
         {over}
       </Box>
       <Box sx={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 0.25, pl: 1.25, pr: 0.75, pt: 0.75 }}>
+        {/* The small picture does what the name does, unless it has something of its own to do. */}
+        {onArt ? (
+          <Box
+            component="button"
+            type="button"
+            className="mini-art"
+            data-grab=""
+            aria-label={artLabel}
+            onClick={onArt}
+            sx={{ ...plainButton, flex: "0 0 auto", display: "flex", mr: 1.25, borderRadius: "6px", cursor: "pointer", "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 1 } }}
+          >
+            {art}
+          </Box>
+        ) : null}
         <Box
           component={onTitle ? "button" : "div"}
           type={onTitle ? "button" : undefined}
@@ -298,9 +321,11 @@ function CardBody({ picture, over, empty, onClose, art, title, subtitle, titleLa
             ...(onTitle ? { "&:hover .mini-title": { textDecoration: "underline" } } : null),
           }}
         >
-          <Box className="mini-art" sx={{ flex: "0 0 auto", display: "flex" }}>
-            {art}
-          </Box>
+          {onArt ? null : (
+            <Box className="mini-art" sx={{ flex: "0 0 auto", display: "flex" }}>
+              {art}
+            </Box>
+          )}
           <Box sx={{ minWidth: 0 }}>
             <Typography className="mini-title" noWrap sx={{ fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.3 }}>
               {title}
@@ -364,11 +389,15 @@ function usePanels(kind, panel) {
 }
 
 /** FloatingCard is the card on a computer, over the windows. */
-function FloatingCard({ kind, label, hidden, filling, cardRef, panel, onPopOut, ...body }) {
+function FloatingCard({ kind, label, hidden, filling, cardRef, panel, onPopOut, onShape, onArt, ...body }) {
   const place = usePlace(kind);
   const { view, setDraft, keep } = place;
   // An empty card has what it says to fit, however small it was left.
   const box = body.empty ? keepInView({ ...place.box, y: place.box.y - Math.max(0, EMPTY_HEIGHT - place.box.h), h: Math.max(place.box.h, EMPTY_HEIGHT) }, view) : place.box;
+  const tall = box.h >= TALL;
+  useEffect(() => {
+    onShape?.(tall);
+  }, [onShape, tall]);
   const ownRef = useRef(null);
   const nodeRef = cardRef || ownRef;
   const panelRef = useRef(null);
@@ -453,6 +482,7 @@ function FloatingCard({ kind, label, hidden, filling, cardRef, panel, onPopOut, 
         tabIndex={-1}
         onPointerDown={grab}
         data-filling={filling ? "" : undefined}
+        data-tall={tall ? "" : undefined}
         style={{ left: box.x, top: box.y, width: box.w, height: box.h, display: hidden ? "none" : undefined }}
         sx={{
           ...cardSx,
@@ -471,7 +501,7 @@ function FloatingCard({ kind, label, hidden, filling, cardRef, panel, onPopOut, 
           "&[data-leaving] .mini-leaving": { display: "flex" },
         }}
       >
-        <CardBody {...body} panels={panels} open={open} onPanel={pick} onPopOut={onPopOut} />
+        <CardBody {...body} onArt={onArt === "grow" ? () => keep(grown(box, kind, viewNow()), true) : onArt} panels={panels} open={open} onPanel={pick} onPopOut={onPopOut} />
         <EdgeHandles edge={coarse ? 10 : 6} corner={coarse ? 24 : 14} onGrab={resize} />
         {/* Over everything while it is held outside the page. */}
         <Box
@@ -502,8 +532,12 @@ function FloatingCard({ kind, label, hidden, filling, cardRef, panel, onPopOut, 
  * PageCard is the card on a phone: the page of the Player tab, with the
  * picture over the controls. The panel opens over the picture.
  */
-function PageCard({ kind, label, hidden, filling, cardRef, panel, onPopOut, ...body }) {
+function PageCard({ kind, label, hidden, filling, cardRef, panel, onPopOut, onShape, onArt, ...body }) {
   const { panels, open, pick, close } = usePanels(kind, panel);
+  // A page always has the picture.
+  useEffect(() => {
+    onShape?.(true);
+  }, [onShape]);
   return (
     <Box
       component="section"
@@ -511,8 +545,9 @@ function PageCard({ kind, label, hidden, filling, cardRef, panel, onPopOut, ...b
       ref={cardRef}
       tabIndex={-1}
       data-filling={filling ? "" : undefined}
+      data-tall=""
       style={{ display: hidden ? "none" : undefined }}
-      sx={{ ...cardSx, flex: "1 1 auto", minHeight: 0, outline: "none", "& .mini-picture": { display: "block" }, "& .mini-art": { display: "none" } }}
+      sx={{ ...cardSx, flex: "1 1 auto", minHeight: 0, outline: "none" }}
     >
       <CardBody
         {...body}

@@ -64,6 +64,17 @@ export function placeOf(box, view) {
   return { right, bottom, x: right ? view.w - box.x - box.w : box.x, y: bottom ? view.h - box.y - box.h : box.y };
 }
 
+/**
+ * grown is a box made as big as its kind opens, where it was made smaller
+ * than that. It grows away from the corner it is in.
+ */
+export function grown(box, kind, view) {
+  const w = Math.max(box.w, USUAL[kind].w);
+  const h = Math.max(box.h, USUAL[kind].h);
+  const { right, bottom } = placeOf(box, view);
+  return keepInView({ x: right ? box.x + box.w - w : box.x, y: bottom ? box.y + box.h - h : box.y, w, h }, view);
+}
+
 /** pulled is a box with the edge or corner named by `edge` pulled by dx and dy. The opposite side stays. */
 export function pulled({ x, y, w, h }, edge, dx, dy, view) {
   const right = x + w;

@@ -8,14 +8,23 @@ TV** button.
 
 While something plays on the TV, the player for it becomes the TV's remote, on
 every device that has the dashboard open: the video player card for a video,
-and the music player for music. After **Play on the TV**, that browser keeps
-sending the videos you pick to the TV, also once the TV has stopped, until
-**Play here** brings them back to the browser.
+and the music's card for music. Its buttons steer the TV, and what belongs to
+the player stays: the lyrics of the song, which follow the TV, its heart, and
+what to watch next.
+
+The button that sent it to the TV is in the same place, lit, and brings it
+back: **Watch here instead** for a video and **Listen here instead** for
+music, from where the TV was. After **Play on the TV** for a video, that
+browser keeps sending the videos you pick to the TV, also once the TV has
+stopped, until **Watch here instead** is pressed. Music that is picked while
+the TV plays music goes to the TV as well.
 
 When that player is put away or closed, the same controls are in the TV's
 own [player card](dashboard.md#the-player-card) instead. A phone has them in
-the **Player** tab. The two are never shown together. While something also plays in that
-browser, the card is for that, and the TV's is back when it is stopped. On a phone the same controls are also on the lock screen.
+the **Player** tab, and in a row over the tabs while another app is open. The
+two are never shown together. While something also plays in that browser, the
+card is for that, and the TV's is back when it is stopped. On a phone the
+same controls are also on the lock screen.
 
 Stopping takes half a second. The sound is paused first, so that the TV gets
 silence before the sound output closes. Cut off in the middle of a note, the

@@ -44,9 +44,22 @@ itself, the cover of the album, or the poster of what is on the TV. Pressing
 the name opens what plays in the library. That browser remembers where the
 card was, and how big for a video, for music, and for the TV.
 
+A small card has the picture beside the name: the cover of a song, which
+opens its album, or the video itself, still playing, which makes the card
+big enough for the picture again.
+
+The music's card and the video's are laid out alike. The buttons that move
+are in the middle. The volume and the button for the TV are on the right,
+and stay there on the narrowest card. What there is to choose is on the left:
+the speed, the sound track and the subtitles of a video, or the heart of a
+song. The card keeps that layout while the TV plays what it shows.
+
 The button with the dots has everything the player can do, also what a narrow
-card has no room for. The button beside it opens a panel next to the card:
-the queue for music, and what is like the video for a video.
+card has no room for. The buttons beside it open a panel next to the card:
+the lyrics and the queue for music, and what is like the video for a video.
+
+One card shows at a time. What plays in the browser comes first, and a card
+with nothing on makes way for the remote of what the TV plays.
 
 Drag it out of the page, or press its pop-out button, and it goes into the
 browser's picture-in-picture, which stays on top of every other program. A video
@@ -65,10 +78,12 @@ The player is the **Player** tab: the same card, as the page, with the picture
 over the controls. Its panel opens over the picture. What plays carries on
 while another app is open, and the tab's color says whether it plays.
 
-While a song plays and another app is open, the song has a row over the tabs:
-its cover and name, how far it is, play, and the next one. The app ends above
-it, so it covers nothing. Pressing it opens the player. A video has no such
-row, as it is watched in the player.
+While something plays and another app is open, it has a row over the tabs:
+its picture and name, how far it is, play, and the next one. The app ends
+above it, so it covers nothing. Pressing the name opens the player. The
+picture of a song is its cover, which opens the album. The picture of a video
+is the video itself, small and still playing, which opens the player. What
+the TV plays has the same row, marked **On the TV**.
 
 A phone held on its side stays a phone, with the tabs along the bottom.
 
@@ -271,7 +286,9 @@ headset's buttons, and a keyboard's media keys.
 - **Play on the TV** is on the player card, and in the menu of
   a song, an album, an artist, or a playlist, when a TV is plugged in.
   While the TV plays music, what is picked next plays there too, until the
-  TV is stopped.
+  TV is stopped. The card stays the music's: the lyrics follow the TV, the
+  heart still likes the song, and the same button, now lit, is **Listen here
+  instead**, which plays the song in the browser from where the TV was.
 - The queue in the player is what plays next: first the songs that were asked
   for, then the rest of the album or playlist, and who is similar to the
   artist that plays.

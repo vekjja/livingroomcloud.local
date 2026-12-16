@@ -1,7 +1,8 @@
-// The song that plays, as one row over a phone's tabs: its cover and name,
-// and the buttons there is room for. It is there while the player is not the
-// app in view, so the music can be paused or skipped from anywhere, and a
-// press on it opens the player.
+// What plays, as one row over a phone's tabs: its picture and name, and the
+// buttons there is room for. It is there while the player is not the app in
+// view, so that it can be paused or skipped from anywhere. A press on the
+// name opens the player. The picture is the cover of a song, which opens its
+// album, or the video itself, small, which opens the player too.
 
 import React, { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -55,6 +56,19 @@ export function PlayerDock({ label, children }) {
   );
 }
 
+// The picture and the name are each a button, with nothing of a button's look.
+const pressSx = {
+  border: 0,
+  background: "none",
+  color: "inherit",
+  font: "inherit",
+  textAlign: "left",
+  cursor: "pointer",
+  WebkitTapHighlightColor: "transparent",
+  "&:active": { opacity: 0.7 },
+  "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -3 },
+};
+
 /** PlayedLine is how far it is, as a line along the top edge. `share` is from 0 to 1. */
 export function PlayedLine({ share }) {
   return (
@@ -66,55 +80,34 @@ export function PlayedLine({ share }) {
 
 /**
  * MiniPlayer is the row, edge to edge, in the colors of the bar it is part of.
- * Pressing the picture or the name opens the big player.
  * @param {Object} props
  * @param {React.ReactNode} props.line - A PlayedLine.
  * @param {React.ReactNode} props.art
+ * @param {string} [props.artLabel] - What pressing the picture does, when that is not what the name does.
+ * @param {() => void} [props.onArt] - Does it.
  * @param {string} props.title
  * @param {React.ReactNode} [props.subtitle]
  * @param {string} props.openLabel
- * @param {() => void} props.onOpen
+ * @param {() => void} props.onOpen - Opens the player.
  * @param {React.ReactNode} props.children - The buttons.
  */
-export default function MiniPlayer({ line, art, title, subtitle, openLabel, onOpen, children }) {
+export default function MiniPlayer({ line, art, artLabel, onArt, title, subtitle, openLabel, onOpen, children }) {
   return (
     <Box sx={{ ...barSx, position: "relative" }}>
       {line}
-      <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, pr: 0.75 }}>
-        <Box
-          component="button"
-          type="button"
-          aria-label={openLabel}
-          onClick={onOpen}
-          sx={{
-            p: "9px 4px 9px 10px",
-            border: 0,
-            background: "none",
-            color: "inherit",
-            font: "inherit",
-            textAlign: "left",
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            gap: 1.25,
-            minWidth: 0,
-            flex: "1 1 auto",
-            WebkitTapHighlightColor: "transparent",
-            "&:active": { opacity: 0.7 },
-            "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -3 },
-          }}
-        >
+      <Box sx={{ display: "flex", alignItems: "center", pr: 0.75 }}>
+        <Box component="button" type="button" aria-label={onArt ? artLabel : openLabel} onClick={onArt || onOpen} sx={{ ...pressSx, flex: "0 0 auto", display: "flex", p: "9px 0 9px 10px" }}>
           {art}
-          <Box sx={{ minWidth: 0 }}>
-            <Typography noWrap sx={{ fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.3 }}>
-              {title}
+        </Box>
+        <Box component="button" type="button" aria-label={openLabel} onClick={onOpen} sx={{ ...pressSx, flex: "1 1 auto", minWidth: 0, alignSelf: "stretch", display: "flex", flexDirection: "column", justifyContent: "center", p: "9px 4px 9px 10px" }}>
+          <Typography noWrap sx={{ fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.3 }}>
+            {title}
+          </Typography>
+          {subtitle ? (
+            <Typography noWrap component="div" sx={{ fontSize: "0.75rem", color: MUTED }}>
+              {subtitle}
             </Typography>
-            {subtitle ? (
-              <Typography noWrap component="div" sx={{ fontSize: "0.75rem", color: MUTED }}>
-                {subtitle}
-              </Typography>
-            ) : null}
-          </Box>
+          ) : null}
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", flex: "0 0 auto" }}>{children}</Box>
       </Box>

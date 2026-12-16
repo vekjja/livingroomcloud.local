@@ -27,6 +27,8 @@ export function useAudio(time, { onEnded, onFailed }) {
   const lengthFrom = useRef("");
   // Counts songs, so an answer about an earlier one is dropped.
   const turn = useRef(0);
+  // Where a song that goes on from another player starts, until it has.
+  const startAt = useRef(0);
 
   useEffect(() => {
     const audio = new Audio();
@@ -56,6 +58,12 @@ export function useAudio(time, { onEnded, onFailed }) {
       change({ duration });
     };
     ["loadedmetadata", "durationchange", "progress", "suspend"].forEach((name) => on(name, readDuration));
+    // A browser that did not take the place before it knew the song takes it now.
+    on("loadedmetadata", () => {
+      const from = startAt.current;
+      startAt.current = 0;
+      if (from > 0 && Math.abs(audio.currentTime - from) > 1) audio.currentTime = from;
+    });
     on("timeupdate", () => time.set(audio.currentTime));
     on("play", () => change({ playing: true, paused: false }));
     // The end of a song pauses the element too. That is not a pause.
@@ -87,17 +95,20 @@ export function useAudio(time, { onEnded, onFailed }) {
     casting,
 
     // This runs inside the tap that chose the song, which is what lets a
-    // phone start the sound.
-    play(track) {
+    // phone start the sound. `from` is where in the song it starts, in
+    // seconds, for one that goes on from another player.
+    play(track, from = 0) {
       turn.current += 1;
       const mine = turn.current;
       const current = () => mine === turn.current;
       lengthFrom.current = "";
-      time.set(0);
+      startAt.current = from;
+      time.set(from);
       setState({ ...SILENT, track, playing: true });
       // The size is part of the address so a replaced file is not played
       // from a copy the browser kept.
       audioRef.current.src = `${fileUrl(track.path)}${track.size ? `&v=${track.size}` : ""}`;
+      if (from > 0) audioRef.current.currentTime = from;
       audioRef.current.play().catch((err) => {
         if (!current() || err?.name === "AbortError") return;
         // The browser wants a tap first. The song is ready and waits.
