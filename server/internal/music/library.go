@@ -408,16 +408,21 @@ func (l *Library) look() {
 	if changed {
 		l.list = l.shown(now)
 	}
-	l.looking, l.looked, l.took = false, time.Now(), time.Since(began)
+	l.looked, l.took = time.Now(), time.Since(began)
+	l.mu.Unlock()
+	// The look is over once what it found is written down, and not before:
+	// whoever waits for it may read the catalog, or take its folder away.
+	if changed {
+		l.keepCatalog()
+		slog.Info("🎵 music library", "songs", len(now), "on drives that are away", len(away))
+	}
+	l.mu.Lock()
+	l.looking = false
 	ask := l.Lookup && !l.asking && time.Now().After(l.leaveUntil)
 	if ask {
 		l.asking = true
 	}
 	l.mu.Unlock()
-	if changed {
-		l.keepCatalog()
-		slog.Info("🎵 music library", "songs", len(now), "on drives that are away", len(away))
-	}
 	if ask {
 		go l.ask()
 	}

@@ -14,7 +14,7 @@ func TestYourFolderIsListedAndLeftAsItIs(t *testing.T) {
 	put(t, filepath.Join(drive, "Albums", "Low", "IMG_0001.jpg"), []byte("a photo"))
 	put(t, filepath.Join(drive, "$RECYCLE.BIN", "Gone.mp3"), tagged(t, map[string]string{"TIT2": "Gone"}, 0))
 	put(t, filepath.Join(ours, "Moved.mp3"), tagged(t, map[string]string{"TIT2": "Moved"}, 0))
-	l := Open(root, data)
+	l := opened(t, root, data)
 	l.Drives = func() []string { return []string{ours} }
 	l.Folders = func() []string { return []string{drive} }
 
@@ -42,7 +42,7 @@ func TestYourFolderIsListedAndLeftAsItIs(t *testing.T) {
 }
 
 func TestABigFolderIsLookedAtLessOften(t *testing.T) {
-	l := Open(t.TempDir(), t.TempDir())
+	l := opened(t, t.TempDir(), t.TempDir())
 	looked(l)
 	l.mu.Lock()
 	l.looked, l.took = time.Now().Add(-time.Minute), 30*time.Second

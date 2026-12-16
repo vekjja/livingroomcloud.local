@@ -18,7 +18,7 @@ func TestSongsMoveToADriveWithAllThatIsKeptAboutThem(t *testing.T) {
 	put(t, filepath.Join(album, "01 One.lrc"), []byte("words"))
 	put(t, filepath.Join(album, "cover.jpg"), []byte("picture"))
 	put(t, filepath.Join(album, "rip.log"), []byte("log"))
-	l := Open(root, data)
+	l := opened(t, root, data)
 	l.Drives = func() []string {
 		if exists(drive) {
 			return []string{drive}
@@ -64,7 +64,7 @@ func TestSongsMoveToADriveWithAllThatIsKeptAboutThem(t *testing.T) {
 		}
 	}
 	check("after the move", l)
-	again := Open(root, data)
+	again := opened(t, root, data)
 	again.Drives = l.Drives
 	check("after a restart", again)
 
