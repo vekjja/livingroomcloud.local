@@ -6,31 +6,34 @@ import FullscreenExitRoundedIcon from "@mui/icons-material/FullscreenExitRounded
 import FullscreenRoundedIcon from "@mui/icons-material/FullscreenRounded";
 import IosShareRoundedIcon from "@mui/icons-material/IosShareRounded";
 import PictureInPictureAltRoundedIcon from "@mui/icons-material/PictureInPictureAltRounded";
+import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
 import SpeedRoundedIcon from "@mui/icons-material/SpeedRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
-import TvOffRoundedIcon from "@mui/icons-material/TvOffRounded";
-import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
+import { requestModuleOpen } from "../moduleFocus";
 import { WindowContext } from "../windowContext";
 import ChoiceMenu, { playerMenu } from "../../common/ChoiceMenu";
 import { scrollbarSx } from "../../common/controls";
+import MiniPlayer, { PlayedLine, PlayerDock } from "../../player/MiniPlayer";
 import NothingOn from "../../player/NothingOn";
 import { BigPlay, PlayerError, SkipFlash, Waiting, ownClicks } from "../../player/PictureSigns";
 import PlayerCard, { PanelHead } from "../../player/PlayerCard";
-import { ControlBar, PlayButton, PlayerButton, PlayerPortal, Timeline, Transport, VolumeControl } from "../../player/PlayerControls";
+import { ControlBar, PlayButton, PlayerButton, PlayerPortal, Timeline, Transport, TvSwitch, VolumeControl, tvSwitch } from "../../player/PlayerControls";
 import { shareVideo } from "../../share/ShareButton";
 import { canPopOut } from "../../player/pictureCard";
 import { useDocked } from "../../player/useDocked";
 import { usePlayerKeys } from "../../player/usePlayerKeys";
+import TvRow, { OnTv } from "../../tv/TvRow";
 import TvScreen from "../../tv/TvScreen";
 import { useTvPlayer } from "../../tv/useTvPlayer";
 import { useCanDownload, useIsAdmin } from "../../../utils/access";
 import { createStore, useLive } from "../../../utils/live";
 import { notify } from "../../../utils/notify";
-import { canSetVolume, setVolume, soundLevel, soundPlayer, takeSound, toggleMute } from "../../../utils/sound";
+import { canSetVolume, setVolume, soundLevel, soundPlayer, takeSound, toggleMute, useSoundOwner } from "../../../utils/sound";
 import {
   lastTvVideo,
   onTv,
+  remoteOut,
   setVideoOutput,
   tvControl,
   tvNow,
@@ -83,10 +86,11 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2].map((value) => ({ value, label: valu
 // no HEVC decoder gets this instead of "format not supported".
 const HEVC_HELP = "This browser can't play HEVC video. Chrome and Safari can, so try one of those!";
 
-// The <video> is made once, for as long as the player is open, and moved into
-// whichever card shows it. A card of another kind, as when a computer's window
-// is made as narrow as a phone, would otherwise make a new one, and the film
-// would play on in the old one, where nobody can see it.
+// The <video> is made once, for as long as the player is open, and moved to
+// wherever it shows: the picture of the card, the small place beside the
+// name in a card with no room for the picture, or the row over a phone's
+// tabs. Each place making its own would leave the film playing in the old
+// one, where nobody can see it.
 function makeVideo() {
   const video = document.createElement("video");
   video.playsInline = true;
@@ -142,6 +146,17 @@ const sameRanges = (a, b) => a.length === b.length && a.every((range, i) => rang
 
 // The clock moves every second and the buffer more often, so what shows them
 // is the only part drawn again for it.
+// How far the film is, along the top of the row over a phone's tabs.
+function Played({ clock, duration }) {
+  const now = clock.use();
+  return <PlayedLine share={duration > 0 ? now / duration : 0} />;
+}
+
+// What the TV's pieces are made of before the TV has answered.
+const NO_TV = {};
+
+const openPlayer = () => requestModuleOpen({ type: "moviePlayer" });
+
 function Progress({ clock, buffer, duration, ...props }) {
   return <Timeline value={Math.min(clock.use(), duration)} buffered={buffer.use()} duration={duration} disabled={!duration} {...props} />;
 }
@@ -196,9 +211,17 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   // Either way the window shows the TV's side.
   const remote = useVideoOutput() === "tv" ? tvAvailable : tvMode;
   // A player that is put away is out of sight, so the TV's own remote has
-  // the controls then.
-  useTvHost(tvMode && !module.minimized, "video");
-  const tvControls = useTvPlayer(useTvStatus());
+  // the controls then. On a phone it has the row over the tabs instead.
+  useTvHost(tvMode && (desk.phone || !module.minimized), "video");
+  const tvStatus = useTvStatus();
+  const tvControls = useTvPlayer(tvStatus || NO_TV);
+  // What plays in this browser, which comes before what the TV plays.
+  const soundOwner = useSoundOwner();
+  // Whether the card has room for the picture. Without, the film is small
+  // beside the name.
+  const [tall, setTall] = useState(true);
+  // Popped out as the TV's remote, its window's buttons are the TV's too.
+  const [cardOut, setCardOut] = useState(false);
 
   const videoRef = useRef(null);
   if (!videoRef.current) videoRef.current = makeVideo();
@@ -1234,12 +1257,17 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
       ) : null}
     </>
   );
-  const tvButton =
-    tvAvailable || tvInstalled ? (
-      <PlayerButton className="pc-tv" label={tvAvailable ? "Play on the TV" : "No TV plugged in"} onClick={sendToTv} disabled={!tvAvailable || !current || sending}>
-        <TvRoundedIcon />
-      </PlayerButton>
-    ) : null;
+  // The button for the TV is the same one, there and back, in the same place
+  // as the music's, and so is its line in the menu.
+  const toTv = {
+    tv: tvAvailable ? "ready" : tvInstalled ? "unplugged" : "absent",
+    on: remote,
+    back: "Watch here instead",
+    disabled: sending || (!remote && !current),
+    onSend: sendToTv,
+    onBack: playHere,
+  };
+  const tvButton = <TvSwitch {...toTv} />;
   const fullscreenButton = (
     <PlayerButton label={fullscreen ? "Exit full screen" : "Full screen"} hint="F" onClick={controls.fullscreen} disabled={!current}>
       {fullscreen ? <FullscreenExitRoundedIcon /> : <FullscreenRoundedIcon />}
@@ -1301,6 +1329,29 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
 
   // While a video plays here, the TV's remote leaves the controls to this card.
   useDocked("video", Boolean(isPlaying && !remote));
+
+  // One card shows at a time. With nothing on here, this one makes way for
+  // the music's while the TV plays music, which that card is the remote of.
+  const madeWay = !desk.phone && !isPlaying && !tvMode && Boolean(tvStatus?.available) && tvStatus.kind === "music";
+
+  const remoteIsOut = cardOut && remote;
+  useEffect(() => {
+    if (!remoteIsOut) return undefined;
+    remoteOut.set(true);
+    return () => remoteOut.set(false);
+  }, [remoteIsOut]);
+
+  // On a phone, while another app is in view, what plays has a row over the
+  // tabs: the film itself, small, or what the TV has.
+  const inRow = desk.phone && Boolean(module.minimized);
+  // A film that was popped out is in its own window, and needs no row.
+  const rowHere = inRow && isPlaying && !remote && !pip;
+  const rowTv = inRow && tvMode && !soundOwner && Boolean(tvStatus?.available);
+  // Where the film is drawn. It is in one of the three at any time, and in
+  // the card's picture whenever it is not here to be seen.
+  const where = rowHere ? "row" : !current || remote || desk.phone || tall || fullscreen ? "picture" : "art";
+  const small = { flex: "0 0 auto", width: 78, height: 44, borderRadius: "6px", overflow: "hidden", bgcolor: "#000" };
+  const smallVideo = <Box ref={holdVideo} sx={{ ...small, "& > video": { display: "block", width: "100%", height: "100%", objectFit: "cover" } }} />;
 
   // What lies over the picture while the video is here and not on the TV.
   const nextOffered = through && similar.here.length + similar.away.length > 0;
@@ -1375,18 +1426,34 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         "&:fullscreen": { cursor: current && !controlsVisible ? "none" : "default" },
       }}
     >
-      <Box ref={holdVideo} sx={{ position: "absolute", inset: 0, "& > video": { display: "block", width: "100%", height: "100%", objectFit: "contain" } }} />
+      <Box ref={where === "picture" ? holdVideo : undefined} sx={{ position: "absolute", inset: 0, "& > video": { display: "block", width: "100%", height: "100%", objectFit: "contain" } }} />
       {!remote ? overlays : looked ? (
         <TvScreen idle={!tvMode} empty={!tvMode && !current} title={tvParts.title} subtitle={tvParts.subtitle} art={tvFile ? stillArt(tvFile) : ""} onPlay={castCurrent} busy={sending} />
       ) : null}
     </Box>
   );
 
-  const art = (
-    <Box sx={{ ...librarySx, flex: "0 0 auto", width: 72, "& .lib-art": { ...librarySx["& .lib-art"], height: 44, aspectRatio: "auto", borderRadius: "6px", boxShadow: "none" } }}>
-      <Art src={listed ? stillThumb(listed) : ""} />
+  // Beside the name in a card with no room for the picture: the film itself
+  // while it is here, and a still of it while the TV has it.
+  const stillOf = (file) => (
+    <Box sx={{ ...librarySx, flex: "0 0 auto", width: 78, "& .lib-art": { ...librarySx["& .lib-art"], height: 44, aspectRatio: "auto", borderRadius: "6px", boxShadow: "none" } }}>
+      <Art src={file ? stillThumb(file) : ""} />
     </Box>
   );
+  const filmBeside = where === "art";
+  const art = filmBeside ? smallVideo : stillOf(remote ? tvFile : listed);
+  const row = rowTv ? (
+    <TvRow status={tvStatus} title={tvParts.title} subtitle={tvParts.subtitle} art={stillOf(tvFile)} onOpen={openPlayer} />
+  ) : rowHere ? (
+    <PlayerDock label="Video player">
+      <MiniPlayer line={<Played clock={clock} duration={duration} />} art={smallVideo} title={parts.title} subtitle={parts.subtitle} openLabel="Open the player" onOpen={openPlayer}>
+        <PlayButton playing={playing} again={ended} onClick={playPause} />
+        <PlayerButton label={nextEpisode ? `Next: ${shortCode(nextEpisode)}` : "Next"} size={38} disabled={!nextFile} onClick={() => step(1)}>
+          <SkipNextRoundedIcon />
+        </PlayerButton>
+      </MiniPlayer>
+    </PlayerDock>
+  ) : null;
   const panel = about
     ? {
         label: "More like this",
@@ -1403,15 +1470,10 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     : undefined;
 
   // The card's rows: the video's own, or the TV's while the TV has the video.
-  const watchHere = (
-    <PlayerButton label="Watch here instead" onClick={playHere} disabled={sending}>
-      <TvOffRoundedIcon />
-    </PlayerButton>
-  );
   const rows = remote
     ? {
         title: tvParts.title,
-        subtitle: tvParts.subtitle,
+        subtitle: tvMode ? <OnTv detail={tvParts.subtitle} /> : tvParts.subtitle,
         stop: tvMode ? tvControls.stop : null,
         timeline: tvMode ? tvControls.timeline() : null,
         transport: tvMode ? tvControls.transport() : <PlayButton onClick={castCurrent} disabled={sending} aria-label={current ? "Play on the TV" : "Open library"} />,
@@ -1425,10 +1487,10 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         right: (
           <>
             {tvMode ? tvControls.volume : null}
-            {watchHere}
+            {tvButton}
           </>
         ),
-        actions: [{ label: "Watch here instead", icon: TvOffRoundedIcon, disabled: sending, onClick: playHere }, ...(tvMode ? tvControls.actions : [])],
+        actions: [tvSwitch(toTv), ...(tvMode ? tvControls.actions : [])],
       }
     : {
         title: parts.title,
@@ -1449,7 +1511,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
           tracks.audios.length > 1 && { label: "Audio", icon: AudiotrackRoundedIcon, onClick: opens("audio") },
           tracks.subs.length > 0 && { label: "Subtitles", icon: ClosedCaptionRoundedIcon, active: tracks.sub >= 0, onClick: opens("subtitles") },
           isAdmin && current && { label: "Share a link", icon: IosShareRoundedIcon, onClick: () => shareVideo(listed) },
-          (tvAvailable || tvInstalled) && { label: tvAvailable ? "Play on the TV" : "No TV plugged in", icon: TvRoundedIcon, disabled: !tvAvailable || !current || sending, onClick: sendToTv },
+          tvSwitch(toTv),
           canPopOut && { label: pip ? "Back to the card" : "Picture in picture", icon: PictureInPictureAltRoundedIcon, active: pip, disabled: !seekable, onClick: togglePip },
           { label: "Full screen", icon: FullscreenRoundedIcon, disabled: !current, onClick: controls.fullscreen },
           current && { label: "Stop and close", icon: StopRoundedIcon, onClick: stop },
@@ -1462,20 +1524,25 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         kind={remote ? "tv" : "video"}
         label={remote ? "TV remote" : "Video player"}
         page={desk.phone}
-        hidden={Boolean(module.minimized)}
+        hidden={Boolean(module.minimized) || madeWay}
         cardRef={cardRef}
         filling={fullscreen}
         empty={nothing && !remote}
         onClose={stop}
         onPopOut={!remote && current ? popOut : undefined}
         card={remote ? { title: tvParts.title, subtitle: ["On the TV", tvParts.subtitle].filter(Boolean).join(" · "), art: tvFile ? stillArt(tvFile) : "", progress: () => tvControls.share } : undefined}
+        onOut={setCardOut}
+        onShape={setTall}
         art={art}
+        artLabel="Open the full player"
+        onArt={filmBeside ? "grow" : undefined}
         titleLabel="Open its page in the library"
         onTitle={listed ? openTitle : undefined}
         picture={picture}
         panel={panel}
         {...rows}
       />
+      {row}
       {remote ? tvControls.menus : null}
       <ChoiceMenu
         {...playerMenu}

@@ -44,9 +44,22 @@ itself, the cover of the album, or the poster of what is on the TV. Pressing
 the name opens what plays in the library. That browser remembers where the
 card was, and how big for a video, for music, and for the TV.
 
+A small card has the picture beside the name: the cover of a song, which
+opens its album, or the video itself, still playing, which makes the card
+big enough for the picture again.
+
+The music's card and the video's are laid out alike. The buttons that move
+are in the middle. The volume and the button for the TV are on the right,
+and stay there on the narrowest card. What there is to choose is on the left:
+the speed, the sound track and the subtitles of a video, or the heart of a
+song. The card keeps that layout while the TV plays what it shows.
+
 The button with the dots has everything the player can do, also what a narrow
-card has no room for. The button beside it opens a panel next to the card:
-the queue for music, and what is like the video for a video.
+card has no room for. The buttons beside it open a panel next to the card:
+the lyrics and the queue for music, and what is like the video for a video.
+
+One card shows at a time. What plays in the browser comes first, and a card
+with nothing on makes way for the remote of what the TV plays.
 
 Drag it out of the page, or press its pop-out button, and it goes into the
 browser's picture-in-picture, which stays on top of every other program. A video
@@ -65,10 +78,12 @@ The player is the **Player** tab: the same card, as the page, with the picture
 over the controls. Its panel opens over the picture. What plays carries on
 while another app is open, and the tab's color says whether it plays.
 
-While a song plays and another app is open, the song has a row over the tabs:
-its cover and name, how far it is, play, and the next one. The app ends above
-it, so it covers nothing. Pressing it opens the player. A video has no such
-row, as it is watched in the player.
+While something plays and another app is open, it has a row over the tabs:
+its picture and name, how far it is, play, and the next one. The app ends
+above it, so it covers nothing. Pressing the name opens the player. The
+picture of a song is its cover, which opens the album. The picture of a video
+is the video itself, small and still playing, which opens the player. What
+the TV plays has the same row, marked **On the TV**.
 
 A phone held on its side stays a phone, with the tabs along the bottom.
 
@@ -149,34 +164,50 @@ volume.
 
 ## The library
 
-**Library** has the videos and the music. **All** shows both: what to continue
-watching, then a row each of shows, movies, playlists, artists, and albums,
-with **Show all** where a row has more. **Videos** and **Music** show one of
-them. Under that, **Shows** and **Movies**, or **Albums**, **Artists**,
-**Songs** and **Playlists**, pick one kind of it, and **Everything** goes back
-to all of it. The browser remembers which was picked last. With only videos or
-only music on the device, the library shows that, and there is nothing to
-pick.
+**Library** has the videos and the music. One row under the search picks what
+it shows: **All**, or one kind of it, **Shows**, **Movies**, **Albums**,
+**Artists**, **Songs** or **Playlists**. A kind there is nothing of is left
+out, and a library with a single kind has no row at all. The browser remembers
+which was picked last.
 
-The slider under the search makes the posters and covers bigger or smaller,
+**All** is what to continue watching, then a row each of shows, movies, the
+music that was just added, playlists, artists, and albums. A row holds the
+first twelve, and its name, with how many there are beside it, leads to all of
+them. A kind on its own is a grid of every one. **Shows**, **Movies** and
+**Albums** can be put in another order with the button at the end of their
+name: by name, by the year they came out, by rating for videos, and for albums
+by artist or by when they were added. The browser remembers the order.
+
+The slider beside the search makes the posters and covers bigger or smaller,
 so a row holds more of them or fewer. The browser remembers the size. On a
-phone the slider pops out of a button beside the search.
+phone the slider pops out of a button beside the search, and the search and
+the row under it slide away while you scroll down, and are back as soon as you
+scroll up.
 
-A card's menu opens by a right click, or by its button, which shows while the
-pointer is on the card. On a touch screen it opens by a long press, and the
-posters have no buttons on them.
+With a mouse, a card shows a play button and a menu button while the pointer
+is on it, and a right click opens the menu too. On a touch screen a press on a
+card opens its page, which has the button that plays it, and a long press
+opens its menu, which for an album, an artist or a playlist starts with
+**Play**. The cards under **Continue watching** keep their play button, and
+all of an episode's picture plays the episode.
 
-One search finds both. What it finds is in the same place a page opens, and
-**Back** returns to it. **Videos** and **Music** on an empty player open the
-library at that part of it.
+A page has its way back at the top, where it stays while the page scrolls.
+It says where it leads, and once the page's own name has scrolled away, it
+says that name.
+
+One search finds everything in **All**, and only that kind when a kind is
+picked. When nothing of the kind matches and something else does, the library
+says so and offers to show it. What a search finds is in the same place a page
+opens, and **Back** returns to it. **Videos** and **Music** on an empty player
+open the library at that part of it.
 
 ## Music
 
 The music is the songs in the music folder: albums with their covers,
 artists, playlists, and every song. A search finds all four. Pressing
 an album, an artist, or a playlist opens its page, and pressing a song plays
-the list it is in from that song. The shuffle button beside the search, in
-**Music**, plays all your music in random order, or an album, an artist or a
+the list it is in from that song. The shuffle button beside the search plays
+all your music in random order under **Songs**, and an album, an artist or a
 playlist at random when one of those is being looked at.
 
 A long list of albums, artists or songs is drawn a part at a time: the first
@@ -271,7 +302,9 @@ headset's buttons, and a keyboard's media keys.
 - **Play on the TV** is on the player card, and in the menu of
   a song, an album, an artist, or a playlist, when a TV is plugged in.
   While the TV plays music, what is picked next plays there too, until the
-  TV is stopped.
+  TV is stopped. The card stays the music's: the lyrics follow the TV, the
+  heart still likes the song, and the same button, now lit, is **Listen here
+  instead**, which plays the song in the browser from where the TV was.
 - The queue in the player is what plays next: first the songs that were asked
   for, then the rest of the album or playlist, and who is similar to the
   artist that plays.

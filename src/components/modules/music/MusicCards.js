@@ -82,7 +82,21 @@ export const musicSx = {
   "& .mu-grid": { display: "grid", columnGap: 2, rowGap: 2.5, gridTemplateColumns: `repeat(auto-fill, minmax(${zoomed("132px")}, 1fr))` },
   // A shelf is one row that scrolls sideways. The space around it is for the
   // shadows of its covers.
-  "& .mu-row": { display: "flex", gap: 2, overflowX: "auto", scrollSnapType: "x proximity", pt: 0.5, pb: 1, px: 0.5, mx: -0.5, scrollPaddingLeft: "4px" },
+  // It reaches the edges of what it is in, which the library says how far
+  // away are.
+  "& .mu-row": {
+    display: "flex",
+    gap: 2,
+    overflowX: "auto",
+    scrollSnapType: "x proximity",
+    pt: 0.5,
+    pb: 1,
+    ml: "calc(var(--lib-l, 4px) * -1)",
+    mr: "calc(var(--lib-r, 4px) * -1)",
+    pl: "var(--lib-l, 4px)",
+    pr: "var(--lib-r, 4px)",
+    scrollPaddingLeft: "var(--lib-l, 4px)",
+  },
   "& .mu-row > .mu-card": { flex: "0 0 auto", width: zoomed("clamp(112px, 17cqw, 148px)"), scrollSnapAlign: "start" },
   // More suggestions may still be found. A row that snaps would follow the
   // card it started with, and hide the better ones that come before it.
@@ -248,14 +262,21 @@ export const musicSx = {
   [NARROW]: {
     ...grid(104),
     "& .mu-grid, & .mu-row": { columnGap: 1.5 },
+    "& .mu-title": { fontSize: "0.8125rem" },
     "& .mu-row > .mu-card": { width: zoomed("clamp(112px, 36cqw, 150px)") },
     "& .song-press": { gap: "10px", px: "4px" },
     "& .song-time": { display: "none" },
+    // A row with one line of words has the room.
+    "& .song.lone .song-time": { display: "block" },
   },
   // A touch screen: a card's menu opens by a long press (see heldMenu.js).
   "@media (hover: none), (pointer: coarse)": {
     "& .mu-card": { WebkitTouchCallout: "none", userSelect: "none" },
     "& .mu-card .mu-menu": { opacity: 0, pointerEvents: "none" },
+    // A press on a cover opens its page, which has the button that plays
+    // it, and so has the menu. A button on every cover is in the way of the
+    // picture, and of a thumb that scrolls.
+    "& .mu-card .mu-spot": { display: "none" },
   },
   // With a mouse the buttons show once they are needed.
   [HOVER]: {
@@ -321,8 +342,8 @@ export const nameOf = (item) => item.title || item.name;
 
 function detailOf(item) {
   if (item.kind === "album") return item.year ? `${item.year} · ${item.artist}` : item.artist;
-  if (item.kind === "artist") return "Artist";
-  return `Playlist · ${plural(item.songs.length, "song")}`;
+  if (item.kind === "artist") return item.albums.length ? plural(item.albums.length, "album") : plural(item.songs.length, "song");
+  return plural(item.songs.length, "song");
 }
 
 /**
@@ -398,9 +419,9 @@ export function NewPlaylistCard({ onPress }) {
   );
 }
 
-const SongRow = memo(function SongRow({ song, index, number, on, moving, liked, grip, onPlay, onLike, onMenu }) {
+const SongRow = memo(function SongRow({ song, index, number, lone, on, moving, liked, grip, onPlay, onLike, onMenu }) {
   return (
-    <div className={on ? "song on" : "song"}>
+    <div className={`song${on ? " on" : ""}${lone ? " lone" : ""}`}>
       {grip}
       <button
         type="button"
@@ -423,7 +444,7 @@ const SongRow = memo(function SongRow({ song, index, number, on, moving, liked, 
         )}
         <span className="song-text">
           <span className="song-title">{song.title}</span>
-          <span className="song-artist">{song.artist}</span>
+          {lone ? null : <span className="song-artist">{song.artist}</span>}
         </span>
         {number ? null : <span className="song-album">{song.album}</span>}
       </button>
@@ -450,6 +471,7 @@ const SongRow = memo(function SongRow({ song, index, number, on, moving, liked, 
  * @param {Object[]} props.songs
  * @param {Object} props.source - What the list is, for whoever plays it: { kind, key, label }.
  * @param {boolean} [props.numbered] - An album: a number in place of each cover, and a heading for each disc unless the first is all there is.
+ * @param {string} [props.by] - Who the album is by. A song by them does not say so again, and says how long it is.
  * @param {string} props.current - The path of the song that is on.
  * @param {boolean} props.moving - It is playing, and not held.
  * @param {Set<string>} props.liked - The paths of the liked songs.
@@ -458,7 +480,7 @@ const SongRow = memo(function SongRow({ song, index, number, on, moving, liked, 
  * @param {(event, song, source) => void} props.onMenu
  * @param {(paths: string[]) => void} [props.onArrange] - The songs can be dragged into another order.
  */
-export const SongList = memo(function SongList({ songs, source, numbered, current, moving, liked, onPlay, onLike, onMenu, onArrange }) {
+export const SongList = memo(function SongList({ songs, source, numbered, by, current, moving, liked, onPlay, onLike, onMenu, onArrange }) {
   // A plain list, such as every song there is, is drawn a part at a time: a
   // library has thousands of songs, and each row is a dozen elements. An
   // album's list and one that can be put in order are short, and whole.
@@ -472,6 +494,8 @@ export const SongList = memo(function SongList({ songs, source, numbered, curren
       song={song}
       index={index}
       number={number}
+      // The album already says who it is by.
+      lone={Boolean(by) && song.artist === by}
       grip={grip}
       on={song.path === current}
       moving={moving && song.path === current}

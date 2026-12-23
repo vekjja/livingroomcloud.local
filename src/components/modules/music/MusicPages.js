@@ -14,12 +14,13 @@ import { plural } from "../../../utils/format";
 import { coverUrl } from "../../../utils/musicLibrary";
 import { fetchSimilar, findToDownload, useCanFetch } from "../../../utils/suggestions";
 import { EmptyState, labelSx, pillSx, primaryPillSx, scrollbarSx } from "../../common/controls";
-import Shelf from "../library/Shelf";
+import Shelf, { shelfTitleSx } from "../library/Shelf";
+import SortButton, { useOrder } from "../library/SortButton";
 import { useGrowingList } from "../library/useGrowingList";
 import { dotted } from "../movie/libraryModel";
 import { BackButton } from "../movie/TitlePage";
 import { FoundCard, ItemArt, ItemCard, NewPlaylistCard, SongList, nameOf } from "./MusicCards";
-import { UNKNOWN, lastAdded, playTime, searchMusic } from "./musicModel";
+import { UNKNOWN, lastAdded, playTime } from "./musicModel";
 import { placeLike } from "./suggested";
 
 const NARROW = "@container (max-width: 459.95px)";
@@ -92,117 +93,108 @@ export function useLikeArtist(name, library) {
   }, [library, items, canFetch]);
 }
 
+// What a search that found nothing was looking for.
+const NAMES = { albums: "Albums", artists: "Artists", songs: "Songs", playlists: "Playlists" };
+
+// The orders the albums can be in. They come by name, and those that are the
+// same in another order stay by name among themselves.
+const ALBUM_ORDERS = [
+  { value: "name", label: "A to Z" },
+  { value: "artist", label: "By artist" },
+  { value: "year", label: "Newest release" },
+  { value: "added", label: "Just added" },
+];
+const ALBUMS_BY = {
+  artist: (a, b) => a.artist.localeCompare(b.artist, undefined, { sensitivity: "base" }) || (a.year || 0) - (b.year || 0),
+  year: (a, b) => (b.year || 0) - (a.year || 0),
+  added: (a, b) => (b.added || 0) - (a.added || 0),
+};
+
 /**
- * Shelves is what the window opens with, and what a search finds.
+ * Shelves is one kind of the music: every album, artist, song or playlist,
+ * or those of them a search found.
  * @param {Object} props
  * @param {Object} props.library - What readSongs made.
  * @param {Object} props.kept - What readKept made.
- * @param {"all"|"albums"|"artists"|"songs"|"playlists"} props.filter
+ * @param {"albums"|"artists"|"songs"|"playlists"} props.filter
  * @param {string} props.query - What is searched for, in lower case.
- * @param {(filter: string) => void} props.onFilter
+ * @param {Object} [props.found] - What searchMusic found for it.
  * @param {(item: Object) => void} props.onOpen - Opens the page of an album, an artist or a playlist.
  * @param {(item: Object) => void} props.onPlay - Plays it.
  * @param {(event: Object, item: Object) => void} props.onMenu
  * @param {() => void} props.onNewPlaylist
  * @param {Object} props.list - What every SongList is given.
  */
-export const Shelves = memo(function Shelves({ library, kept, filter, query, onFilter, onOpen, onPlay, onMenu, onNewPlaylist, list }) {
+export const Shelves = memo(function Shelves({ library, kept, filter, query, found, onOpen, onPlay, onMenu, onNewPlaylist, list }) {
   const cards = { onOpen, onPlay, onMenu };
+  const [order, setOrder] = useOrder("albums", ALBUM_ORDERS);
+  const albums = useMemo(() => (ALBUMS_BY[order] ? [...library.albums].sort(ALBUMS_BY[order]) : library.albums), [library, order]);
   if (query) {
-    const found = searchMusic(library, kept, query);
-    const songs = found.songs.slice(0, MOST_FOUND);
-    if (!songs.length && !found.albums.length && !found.artists.length && !found.playlists.length) {
-      return <EmptyState icon={LibraryMusicOutlinedIcon} title="Nothing matches" detail={`No songs, albums, or artists match “${query}”.`} />;
+    const items = found[filter];
+    if (!items.length) return <EmptyState icon={LibraryMusicOutlinedIcon} title="Nothing matches" detail={`No ${filter} match “${query}”.`} />;
+    if (filter !== "songs") {
+      return (
+        <Shelf title={NAMES[filter]} count={items.length}>
+          <Cards items={items} {...cards} />
+        </Shelf>
+      );
     }
+    const songs = items.slice(0, MOST_FOUND);
     return (
-      <>
-        {found.artists.length ? (
-          <Shelf title="Artists">
-            <Cards row items={found.artists} {...cards} />
-          </Shelf>
-        ) : null}
-        {found.albums.length ? (
-          <Shelf title="Albums">
-            <Cards row items={found.albums} {...cards} />
-          </Shelf>
-        ) : null}
-        {found.playlists.length ? (
-          <Shelf title="Playlists">
-            <Cards row items={found.playlists} {...cards} />
-          </Shelf>
-        ) : null}
-        {songs.length ? (
-          <Shelf title={found.songs.length > songs.length ? `Songs · the first ${songs.length} of ${found.songs.length}` : "Songs"}>
-            <SongList songs={songs} source={{ kind: "search", key: query, label: `“${query}”` }} {...list} />
-          </Shelf>
-        ) : null}
-      </>
+      <Shelf title={items.length > songs.length ? `Songs · the first ${songs.length} of ${items.length}` : "Songs"} count={items.length > songs.length ? "" : items.length}>
+        <SongList songs={songs} source={{ kind: "search", key: query, label: `“${query}”` }} {...list} />
+      </Shelf>
     );
   }
 
-  const playlists = [kept.liked, ...kept.playlists];
-  const making = <NewPlaylistCard onPress={onNewPlaylist} />;
   if (filter === "albums") {
     return library.albums.length ? (
-      <Cards items={library.albums} {...cards} />
+      <Shelf
+        title="Albums"
+        count={albums.length}
+        tools={albums.length > 2 ? <SortButton label="Albums in order" options={ALBUM_ORDERS} value={order} onPick={setOrder} /> : null}
+      >
+        <Cards items={albums} {...cards} />
+      </Shelf>
     ) : (
       <EmptyState icon={LibraryMusicOutlinedIcon} title="No albums yet" detail="Songs that say which album they are from are gathered here." />
     );
   }
-  if (filter === "artists") return <Cards items={library.artists} {...cards} />;
-  if (filter === "songs") return <SongList songs={library.songs} source={ALL_SONGS} {...list} />;
-  if (filter === "playlists") {
+  if (filter === "artists") {
     return (
-      <Shelf title="Playlists">
-        <Cards items={playlists} first={making} {...cards} />
+      <Shelf title="Artists" count={library.artists.length}>
+        <Cards items={library.artists} {...cards} />
       </Shelf>
     );
   }
-
-  // A folder of loose songs has no albums to show, so it shows the songs.
-  const loose = library.albums.length === 0;
-  return (
-    <>
-      {library.albums.length > 6 ? (
-        <Shelf title="Just added">
-          <Cards row items={lastAdded(library, 12)} {...cards} />
-        </Shelf>
-      ) : null}
-      <Shelf title="Playlists">
-        <Cards row items={kept.liked.songs.length ? playlists : kept.playlists} first={making} {...cards} />
+  if (filter === "songs") {
+    return (
+      <Shelf title="Songs" count={library.songs.length}>
+        <SongList songs={library.songs} source={ALL_SONGS} {...list} />
       </Shelf>
-      {library.artists.length > 1 ? (
-        <Shelf title="Artists" action={library.artists.length > 12 ? "Show all" : ""} onAction={() => onFilter("artists")}>
-          <Cards row items={library.artists.slice(0, 12)} {...cards} />
-        </Shelf>
-      ) : null}
-      {loose ? (
-        <Shelf title="Songs">
-          <SongList songs={library.songs} source={ALL_SONGS} {...list} />
-        </Shelf>
-      ) : (
-        <Shelf title="Albums">
-          <Cards items={library.albums} {...cards} />
-        </Shelf>
-      )}
-    </>
+    );
+  }
+  return (
+    <Shelf title="Playlists" count={kept.playlists.length + 1}>
+      <Cards items={[kept.liked, ...kept.playlists]} first={<NewPlaylistCard onPress={onNewPlaylist} />} {...cards} />
+    </Shelf>
   );
 });
 
-// A row in "All" has this many, and "Show all" has the rest. A search there
-// lists this many songs before it.
+// A row in "All" has this many, and the row's name leads to the rest. A
+// search there lists this many songs before it.
 const MOST_IN_ROW = 12;
 const MOST_LISTED = 6;
 
 /**
- * MusicRows is the music in "All", beside the videos: a row of each kind, or
+ * MusicRows is the music in "All", under the videos: a row of each kind, or
  * of each kind that a search found, and the rest a press away.
  * @param {Object} props
  * @param {Object} props.library - What readSongs made.
  * @param {Object} props.kept - What readKept made.
  * @param {string} props.query - What is searched for, in lower case.
  * @param {Object} [props.found] - What searchMusic found for it.
- * @param {(filter: string) => void} props.onMore - Shows all of the music, of one kind of it, or "" for what was searched for.
+ * @param {(filter: string) => void} props.onMore - Shows one kind of the music, with what was searched for.
  */
 export const MusicRows = memo(function MusicRows({ library, kept, query, found, onMore, onOpen, onPlay, onMenu, onNewPlaylist, list }) {
   const cards = { onOpen, onPlay, onMenu };
@@ -229,7 +221,7 @@ export const MusicRows = memo(function MusicRows({ library, kept, query, found, 
           </Shelf>
         ) : null}
         {songs.length ? (
-          <Shelf title="Songs" action={found.songs.length > songs.length ? "Show all" : ""} onAction={() => onMore("")}>
+          <Shelf title="Songs" count={found.songs.length} action={found.songs.length > songs.length ? "Show all" : ""} onAction={() => onMore("songs")}>
             <SongList songs={songs} source={{ kind: "search", key: query, label: `“${query}”` }} {...from(found.songs)} />
           </Shelf>
         ) : null}
@@ -238,23 +230,32 @@ export const MusicRows = memo(function MusicRows({ library, kept, query, found, 
   }
 
   const { albums, artists, songs } = library;
+  const playlists = kept.liked.songs.length ? [kept.liked, ...kept.playlists] : kept.playlists;
   return (
     <>
-      <Shelf title="Playlists">
-        <Cards row items={kept.liked.songs.length ? [kept.liked, ...kept.playlists] : kept.playlists} first={<NewPlaylistCard onPress={onNewPlaylist} />} {...cards} />
-      </Shelf>
+      {albums.length > 6 ? (
+        <Shelf title="Just added music">
+          <Cards row items={lastAdded(library, MOST_IN_ROW)} {...cards} />
+        </Shelf>
+      ) : null}
+      {/* A new one is made where all of them are. */}
+      {playlists.length ? (
+        <Shelf title="Playlists" count={playlists.length} action="Show all" onAction={() => onMore("playlists")}>
+          <Cards row items={playlists.slice(0, MOST_IN_ROW)} {...cards} />
+        </Shelf>
+      ) : null}
       {artists.length > 1 ? (
-        <Shelf title="Artists" {...more(artists.length, "artists")}>
+        <Shelf title="Artists" count={artists.length} {...more(artists.length, "artists")}>
           <Cards row items={artists.slice(0, MOST_IN_ROW)} {...cards} />
         </Shelf>
       ) : null}
       {albums.length ? (
-        <Shelf title="Albums" {...more(albums.length, "albums")}>
+        <Shelf title="Albums" count={albums.length} {...more(albums.length, "albums")}>
           <Cards row items={albums.slice(0, MOST_IN_ROW)} {...cards} />
         </Shelf>
       ) : (
         // A folder of loose songs has no albums to show, so it shows the songs.
-        <Shelf title="Songs" action={songs.length > MOST_LISTED ? "Show all" : ""} onAction={() => onMore("songs")}>
+        <Shelf title="Songs" count={songs.length} action={songs.length > MOST_LISTED ? "Show all" : ""} onAction={() => onMore("songs")}>
           <SongList songs={songs.slice(0, MOST_LISTED)} source={ALL_SONGS} {...from(songs)} />
         </Shelf>
       )}
@@ -454,19 +455,24 @@ export const Collection = memo(function Collection({ item, here, backLabel, onBa
   const artist = item.kind === "artist" ? item.name : item.by;
   return (
     <>
-      <BackButton label={backLabel} onClick={onBack} />
+      <BackButton label={backLabel} title={nameOf(item)} onClick={onBack} />
       <Hero item={item} here={here} onPlay={onPlay} onShuffle={onShuffle} onMenu={onMenu} onOpenArtist={onOpenArtist} onAddSongs={onAddSongs} />
       {item.kind === "artist" && item.albums.length ? (
         <Shelf title="Albums">
           <Cards row items={item.albums} onOpen={onOpen} onPlay={onPlay} onMenu={onMenu} />
         </Shelf>
       ) : null}
-      {item.kind === "artist" ? <Typography sx={{ ...labelSx, fontSize: "0.75rem", mb: 1 }}>Songs</Typography> : null}
+      {item.kind === "artist" ? (
+        <Typography component="h3" sx={{ ...shelfTitleSx, mb: 1 }}>
+          Songs
+        </Typography>
+      ) : null}
       {item.songs.length ? (
         <SongList
           songs={item.songs}
           source={source}
           numbered={item.kind === "album"}
+          by={item.kind === "album" ? item.artist : ""}
           onArrange={item.kind === "playlist" && item.songs.length > 1 && item.songs.length <= MOST_ARRANGED ? onArrange : undefined}
           {...list}
         />

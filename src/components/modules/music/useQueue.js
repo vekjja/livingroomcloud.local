@@ -62,12 +62,13 @@ export function useQueue(audio, time, byPath, shuffle, repeat, follow) {
     return latest.current.byPath.get(path);
   };
 
-  // Starts a list from the top, or from anywhere when it is shuffled.
-  const begin = (songs, index, source, next) => {
+  // Starts a list from the top, or from anywhere when it is shuffled. `from`
+  // is where in its first song it starts, in seconds.
+  const begin = (songs, index, source, next, from = 0) => {
     const mixed = latest.current.shuffle;
     const first = index >= 0 ? index : mixed ? Math.floor(Math.random() * songs.length) : 0;
     set({ paths: songs.map((song) => song.path), ...orderFrom(songs.length, first, mixed), source, next });
-    latest.current.audio.play(songs[first]);
+    latest.current.audio.play(songs[first], from);
   };
 
   // On to the next song. At the end of the list it starts again when it is
@@ -122,9 +123,13 @@ export function useQueue(audio, time, byPath, shuffle, repeat, follow) {
       return [...queue.order.slice(from), ...queue.order.slice(0, from)].map((index) => real(queue.paths[index]));
     },
 
-    /** Plays `songs` from the one at `index`. Without an index it starts at the top, or anywhere when shuffled. */
-    playList(songs, index, source) {
-      if (songs.length) begin(songs, index, source, now.current.next);
+    /**
+     * Plays `songs` from the one at `index`. Without an index it starts at the
+     * top, or anywhere when shuffled. `from` is where in that song it starts,
+     * in seconds, for a list that goes on from another player.
+     */
+    playList(songs, index, source, from = 0) {
+      if (songs.length) begin(songs, index, source, now.current.next, from);
     },
     skip: advance,
     ended() {

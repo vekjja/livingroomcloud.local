@@ -54,7 +54,7 @@ func TestLyricsAreLookedForBesideTheSongAndThenAsked(t *testing.T) {
 	lyricsEndpoint = web.URL
 	defer func() { lyricsEndpoint = was }()
 
-	l := Open(root, data)
+	l := opened(t, root, data)
 	looked(l)
 	ctx := context.Background()
 
@@ -80,7 +80,7 @@ func TestLyricsAreLookedForBesideTheSongAndThenAsked(t *testing.T) {
 		t.Fatalf("the web was asked %v", questions)
 	}
 	// The answer was kept, also for a library that has just started.
-	again := Open(root, data)
+	again := opened(t, root, data)
 	looked(again)
 	if got, err := again.Lyrics(ctx, asked); err != nil || got.Text != "You know a lot of girls" || len(questions) != first {
 		t.Fatalf("asked again: %+v, %v, %v", got, err, questions)

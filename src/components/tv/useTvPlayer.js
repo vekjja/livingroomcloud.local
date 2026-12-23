@@ -21,7 +21,7 @@ const REPEAT_LABEL = { off: "Repeat", all: "Repeating the list", one: "Repeating
  * useTvPlayer answers with the pieces: `timeline` and `transport`, `volume`,
  * the buttons for what there is to choose, `stop`, `menus`, to draw beside
  * them, and `actions`, all of it for a card's menu. `share` is how far the TV
- * is, from 0 to 1.
+ * is, from 0 to 1. `keys` is what the keyboard does, for usePlayerKeys.
  * @param {object} status - What useTvStatus returns.
  */
 export function useTvPlayer(status) {
@@ -33,6 +33,14 @@ export function useTvPlayer(status) {
 
   return {
     share: tv.duration > 0 ? tv.position / tv.duration : 0,
+    seek: tv.seekTo,
+    keys: {
+      toggle: () => tvPress("toggle"),
+      next: () => tvPress("next"),
+      previous: () => tvPress("previous"),
+      ...(tv.seekable ? { back: () => tv.skip(-1), forward: () => tv.skip(1) } : null),
+      mute: tv.toggleMute,
+    },
     menus: choose.menus,
     timeline: (props) => (
       <Timeline value={tv.position} duration={tv.duration} disabled={!tv.seekable} onScrub={tv.scrubTo} onCommit={tv.seekTo} {...props} />

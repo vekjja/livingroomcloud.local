@@ -1,8 +1,9 @@
-import React from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import { plural } from "../../../utils/format";
-import { labelSx, scrollbarSx } from "../../common/controls";
+import { scrollbarSx } from "../../common/controls";
+import { shelfTitleSx } from "../library/Shelf";
 import { EpisodeRow, SeasonCard } from "./LibraryCards";
 import { MoreLikeThis } from "./SuggestionRows";
 import { BackButton, TitleHero, plotSx } from "./TitlePage";
@@ -26,9 +27,16 @@ export default function ShowPage({ show, season, onSeason, backLabel, onBack, on
   const chosen = show.seasons.find((entry) => entry.season === season) || show.seasons[0];
   const up = nextUp(show);
   const only = show.seasons.length === 1;
+  // The season that is listed is in sight, in a row of more than fit.
+  const seasonsRef = useRef(null);
+  useLayoutEffect(() => {
+    const row = seasonsRef.current;
+    const picked = row?.querySelector(".chosen");
+    if (picked && row.scrollWidth > row.clientWidth) row.scrollLeft = picked.offsetLeft - (row.clientWidth - picked.offsetWidth) / 2;
+  }, []);
   return (
     <>
-      <BackButton label={backLabel} onClick={onBack} />
+      <BackButton label={backLabel} title={title} onClick={onBack} />
       <TitleHero
         about={show}
         facts={dotted(year, plural(seasonCount(show), "season"), plural(show.episodes.length, "episode"))}
@@ -40,14 +48,14 @@ export default function ShowPage({ show, season, onSeason, backLabel, onBack, on
 
       {show.plot ? <Typography sx={plotSx}>{show.plot}</Typography> : null}
 
-      <Box sx={{ display: "flex", alignItems: only ? "center" : "flex-start", gap: 1, mb: 1.5 }}>
+      <Box sx={{ display: "flex", alignItems: only ? "center" : "flex-start", gap: 1, mb: 1.5, "@container (max-width: 459.95px)": { alignItems: "center" } }}>
         {/* One season is nothing to pick from, so it is just named. */}
         {only ? (
-          <Typography component="h3" sx={{ ...labelSx, flex: "1 1 auto", px: 0.5 }}>
+          <Typography component="h3" sx={{ ...shelfTitleSx, flex: "1 1 auto", px: 0.5 }}>
             {dotted(seasonName(chosen.season), plural(chosen.episodes.length, "episode"))}
           </Typography>
         ) : (
-          <Box className="lib-seasons" sx={{ flex: "1 1 auto", ...scrollbarSx }}>
+          <Box ref={seasonsRef} className="lib-seasons" sx={{ flex: "1 1 auto", ...scrollbarSx }}>
             {show.seasons.map((entry) => (
               <SeasonCard key={entry.season} entry={entry} chosen={entry === chosen} onPick={onSeason} />
             ))}

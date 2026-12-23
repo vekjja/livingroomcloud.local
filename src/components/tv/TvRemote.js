@@ -2,11 +2,14 @@
  * The remote for the TV: the screen plugged into the device. While a video
  * or music plays there, every computer has it as a player card, as long as
  * the dashboard is open, so anyone in the room can pause, skip, or stop. A
- * phone has it in the Player tab. With nothing on the TV it is not there.
+ * phone has it in the Player tab, and as a row over the tabs while another
+ * app is in view. With nothing on the TV it is not there.
  *
  * The players and this remote are one. A player that shows the TV's side
- * has the same controls itself. The remote stays away while one does, and
- * while something plays in this browser, and is back after that.
+ * has the same controls itself, and more: the lyrics of the song, what to
+ * watch next, and the button that brings it back to this browser. The
+ * remote stays away while one does, and while something plays in this
+ * browser, and is back after that.
  */
 
 import React from "react";
@@ -17,7 +20,9 @@ import { ArtTile } from "../modules/music/musicUi";
 import PlayerCard from "../player/PlayerCard";
 import { useDockTaken } from "../player/useDocked";
 import { usePhone } from "../../utils/phone";
+import { useSoundOwner } from "../../utils/sound";
 import { remoteOut, useTvHosted, useTvStatus } from "../../utils/tv";
+import TvRow, { OnTv } from "./TvRow";
 import TvScreen from "./TvScreen";
 import { useTvMedia } from "./tvMedia";
 import { useTvPlayer } from "./useTvPlayer";
@@ -28,20 +33,20 @@ export default function TvRemote() {
   const hosted = useTvHosted();
   const taken = useDockTaken();
   const phone = usePhone();
+  const owner = useSoundOwner();
+  const music = status?.kind === "music";
+  if (!shown || hosted[music ? "music" : "video"]) return null;
+  // On a phone the players are the remote: the music's draws its own row,
+  // and the video's does once it is open. Until then the row is here, and
+  // a press on it opens that player. What plays in this browser comes first.
+  if (phone) {
+    if (music || owner) return null;
+    return <TvRow status={status} title={shown.title} subtitle={shown.detail} art={<Picture shown={shown} low />} onOpen={() => requestModuleOpen({ type: "moviePlayer" })} />;
+  }
   // What plays in this browser has nowhere else to be controlled from.
-  if (phone || !shown || taken || hosted[status.kind === "music" ? "music" : "video"]) return null;
+  if (taken) return null;
   return <TvCard status={status} shown={shown} />;
 }
-
-// "On the TV · S1 E3".
-const OnTv = ({ detail }) => (
-  <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-    <TvRoundedIcon sx={{ fontSize: 14, color: "primary.main" }} />
-    <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-      {["On the TV", detail].filter(Boolean).join(" · ")}
-    </Box>
-  </Box>
-);
 
 /**
  * TvCard is the remote. The picture is on the TV, so this has the poster when
@@ -50,10 +55,8 @@ const OnTv = ({ detail }) => (
  * @param {Object} props
  * @param {Object} props.status - What useTvStatus returns.
  * @param {Object} props.shown - What useTvMedia makes of it.
- * @param {boolean} [props.page] - The Player tab's page on a phone.
- * @param {boolean} [props.hidden]
  */
-export function TvCard({ status, shown, page, hidden }) {
+function TvCard({ status, shown }) {
   const tv = useTvPlayer(status);
   const music = status.kind === "music";
   return (
@@ -61,8 +64,6 @@ export function TvCard({ status, shown, page, hidden }) {
       <PlayerCard
         kind="tv"
         label="TV remote"
-        page={page}
-        hidden={hidden}
         card={{ title: shown.title, subtitle: ["On the TV", shown.detail].filter(Boolean).join(" · "), art: shown.art, progress: () => tv.share }}
         onOut={remoteOut.set}
         title={shown.title}
@@ -89,14 +90,16 @@ export function TvCard({ status, shown, page, hidden }) {
   );
 }
 
-function Picture({ shown, music }) {
+// What is on the TV, small. `low` is for the row over a phone's tabs, which
+// is as high as the music's.
+function Picture({ shown, music, low }) {
   if (shown.art) {
     return (
       <Box
         component="img"
         alt=""
         src={shown.art}
-        sx={{ width: music ? 44 : 34, height: music ? 44 : 48, objectFit: "cover", borderRadius: music ? "6px" : 1, flex: "0 0 auto", bgcolor: "#000" }}
+        sx={{ width: music ? 44 : low ? 31 : 34, height: music || low ? 44 : 48, objectFit: "cover", borderRadius: music ? "6px" : 1, flex: "0 0 auto", bgcolor: "#000" }}
       />
     );
   }

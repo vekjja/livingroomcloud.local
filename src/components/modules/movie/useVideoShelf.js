@@ -23,6 +23,7 @@ import { useEvent } from "../../../utils/useEvent";
 import { convertedPath, inLine, liveVideos, refreshVideoGroup } from "../../../utils/videoLibrary";
 import { clearWatchPosition } from "../../../utils/watchProgress";
 import Shelf from "../library/Shelf";
+import SortButton, { useOrder } from "../library/SortButton";
 import { useGrowingList } from "../library/useGrowingList";
 import { useSessionState } from "../moduleSession";
 import { ContinueCard, EpisodeRow, GridSkeleton, PosterCard, librarySx } from "./LibraryCards";
@@ -42,12 +43,26 @@ const REFRESH_MS = 2000;
 const AWAY_MS = 15000;
 const NO_FILES = [];
 
-// A row in "All" has this many, and "Show all" has the rest. A search there
-// lists this many episodes before it.
+// A row in "All" has this many, and the row's name leads to the rest. A
+// search there lists this many episodes before it.
 const MOST_IN_ROW = 12;
 const MOST_LISTED = 6;
 
 const HEADINGS = { all: "Shows and movies", shows: "Shows", movies: "Movies" };
+// The orders a shelf of shows or movies can be in. They come by name, and
+// those that are the same in another order stay by name among themselves.
+const ORDERS = [
+  { value: "name", label: "A to Z" },
+  { value: "year", label: "Newest release" },
+  { value: "rating", label: "Top rated" },
+];
+const BY = {
+  year: (a, b) => (Number(b.year) || 0) - (Number(a.year) || 0),
+  rating: (a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0),
+};
+
+// What a search that found nothing was looking for.
+const SOUGHT = { all: "shows, movies, or episodes", shows: "shows or episodes", movies: "movies" };
 
 // The TV plays every kind of video. "video" is also it being in the middle of
 // one, when whatever is picked next goes there too.
@@ -123,13 +138,13 @@ function GroupMenu({ menu, onClose, admin, convertible, movable, busy, onRename,
  * @param {boolean} props.shown - The window is in view and the device answers.
  * @param {boolean} props.looking - The videos are in view, and are kept up to the second.
  * @param {Object} [props.page] - The page in front: { kind, key }.
- * @param {"all"|"shows"|"movies"} props.filter
+ * @param {"all"|"shows"|"movies"} props.kind - Which of them the library is looking at.
  * @param {string} props.query - What is searched for, in lower case.
  * @param {Object} props.nav - Opens and closes the library's pages.
  * @param {Object} props.storage - The drives what is here can move to.
  * @param {() => void} props.onPlay - Brings the player forward.
  */
-export function useVideoShelf({ shown, looking, page, filter, query, nav, storage, onPlay }) {
+export function useVideoShelf({ shown, looking, page, kind: asked, query, nav, storage, onPlay }) {
   // The videos that can be watched, or null until the list has been read.
   const [files, setFiles] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -163,12 +178,20 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
   });
 
   const library = useMemo(() => groupLibrary(files || NO_FILES), [files]);
+  // A kind there is nothing of is not looked at alone.
+  const kind = asked !== "all" && !(asked === "shows" ? library.series : library.movies).length ? "all" : asked;
   const watching = useMemo(() => continueWatching(library), [library]);
-  const shelf = useMemo(() => searchLibrary(library, filter, query), [library, filter, query]);
-  // "All" searches every kind of video, whichever is picked for "Videos".
-  const found = useMemo(() => (filter === "all" ? shelf : searchLibrary(library, "all", query)), [shelf, library, filter, query]);
+  const [order, setOrder] = useOrder("videos", ORDERS);
+  // What a search found stays by name.
+  const sorted = !query && BY[order] ? order : "name";
+  const shelf = useMemo(() => {
+    const found = searchLibrary(library, kind, query);
+    return sorted === "name" ? found : { ...found, items: [...found.items].sort(BY[sorted]) };
+  }, [library, kind, query, sorted]);
+  // "All" searches every kind of video.
+  const found = useMemo(() => (kind === "all" ? shelf : searchLibrary(library, "all", query)), [shelf, library, kind, query]);
   // A shelf of hundreds is drawn a part at a time.
-  const drawn = useGrowingList(`videos:${filter}:${query}`, shelf.items.length);
+  const drawn = useGrowingList(`videos:${kind}:${query}:${sorted}`, shelf.items.length);
 
   // The show or the video a page is of. A page can be of a spare copy for a
   // moment: the one just picked to watch, or the one left when the copy that
@@ -245,8 +268,8 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
 
   // In a browser it keeps to videos the browser can play, when there are any,
   // so the pick starts at once.
-  const playSomething = (kind) => {
-    let pool = ofKind(files, kind);
+  const playSomething = (of) => {
+    let pool = ofKind(files, of);
     const forTv = tv === "video" || (tv && output === "tv");
     const playable = forTv ? [] : pool.filter((file) => !file.convert);
     if (playable.length) pool = playable;
@@ -311,8 +334,30 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
     </Shelf>
   ) : null;
 
-  const loose = files ? movable(ofKind(files, filter)) : NO_FILES;
+  const loose = files ? movable(ofKind(files, kind)) : NO_FILES;
   const { series, movies } = library;
+  // The shelf the library is looking at: every one of a kind, or what of
+  // that kind a search found, and under the shows the episodes it found.
+  // A library of one kind says which.
+  const heading = kind !== "all" ? HEADINGS[kind] : !series.length ? HEADINGS.movies : !movies.length ? HEADINGS.shows : HEADINGS.all;
+  const grid = (search) => (
+    <>
+      {shelf.items.length ? (
+        <Shelf
+          title={heading}
+          count={shelf.items.length}
+          tools={!query && shelf.items.length > 2 ? <SortButton label={`${heading} in order`} options={ORDERS} value={order} onPick={setOrder} /> : null}
+        >
+          <div className="lib-grid">{posters(shelf.items.slice(0, drawn.count))}</div>
+          {drawn.count < shelf.items.length ? <div className="lib-more" ref={drawn.end} aria-hidden="true" /> : null}
+        </Shelf>
+      ) : null}
+      {kind !== "movies" && shelf.episodes.length ? <Shelf title="Episodes">{episodes(shelf.episodes)}</Shelf> : null}
+      {shelf.items.length || (kind !== "movies" && shelf.episodes.length) ? null : (
+        <EmptyState icon={MovieOutlinedIcon} title="Nothing matches" detail={query ? `No ${SOUGHT[kind]} match “${search}”.` : ""} />
+      )}
+    </>
+  );
   return {
     library,
     failed,
@@ -321,12 +366,14 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
     ready: Boolean(files) || failed,
     here: Boolean(files?.length),
     matches: Boolean(found.items.length || found.episodes.length),
+    // The same of the kind that is looked at.
+    matchesHere: Boolean(shelf.items.length || (kind !== "movies" && shelf.episodes.length)),
+    shows: series.length,
+    movies: movies.length,
     note: files?.length ? dotted(series.length && plural(series.length, "show"), movies.length && plural(movies.length, "movie")) : "",
-    // Shows and movies, so each can be picked on its own.
-    mixed: Boolean(series.length && movies.length),
     find,
     nameOf: (target) => (target.path ? target.episodeTitle || libraryTitle(target) : target.title),
-    shuffle: () => playSomething(filter),
+    shuffle: () => playSomething(kind),
     loose,
     askToMoveAll: () => askToMove(plural(loose.length, "video"), loose),
     skeleton: (
@@ -370,26 +417,24 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
       </Box>
     ),
 
-    /** shelves is all of the videos, or the shows or the movies, or what a search found. */
-    shelves: (search) => (
-      <Box sx={librarySx}>
-        {continueRow}
-        {shelf.items.length ? (
-          <Shelf title={query ? "Results" : HEADINGS[filter]}>
-            <div className="lib-grid">{posters(shelf.items.slice(0, drawn.count))}</div>
-            {drawn.count < shelf.items.length ? <div className="lib-more" ref={drawn.end} aria-hidden="true" /> : null}
-          </Shelf>
-        ) : null}
-        {shelf.episodes.length ? <Shelf title="Episodes">{episodes(shelf.episodes)}</Shelf> : null}
-        {shelf.items.length || shelf.episodes.length ? null : (
-          <EmptyState icon={MovieOutlinedIcon} title="Nothing matches" detail={query ? `No shows, movies, or episodes match “${search}”.` : ""} />
-        )}
-      </Box>
-    ),
+    /** shelf is the shows or the movies, or what a search found of them. */
+    shelf: (search) => <Box sx={librarySx}>{grid(search)}</Box>,
 
-    /** rows is the videos in "All": a row of shows and one of movies, or what a search found. */
-    rows: (onMore) => {
-      const more = (count, kind) => (count > MOST_IN_ROW ? { action: "Show all", onAction: () => onMore(kind) } : null);
+    /**
+     * rows is the videos in "All": what to continue, then a row of shows and
+     * one of movies, or what a search found. `whole` is for a library that
+     * has nothing else to show, which then lists all of them here.
+     */
+    rows: (onMore, whole, search) => {
+      const more = (count, of) => (count > MOST_IN_ROW ? { action: "Show all", onAction: () => onMore(of) } : null);
+      if (whole) {
+        return (
+          <Box sx={librarySx}>
+            {continueRow}
+            {grid(search)}
+          </Box>
+        );
+      }
       if (query) {
         return (
           <Box sx={librarySx}>
@@ -401,7 +446,7 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
               </Shelf>
             ) : null}
             {found.episodes.length ? (
-              <Shelf title="Episodes" action={found.episodes.length > MOST_LISTED ? "Show all" : ""} onAction={() => onMore("")}>
+              <Shelf title="Episodes" action={found.episodes.length > MOST_LISTED ? "Show all" : ""} onAction={() => onMore("shows")}>
                 {episodes(found.episodes.slice(0, MOST_LISTED))}
               </Shelf>
             ) : null}
@@ -412,14 +457,14 @@ export function useVideoShelf({ shown, looking, page, filter, query, nav, storag
         <Box sx={librarySx}>
           {continueRow}
           {series.length ? (
-            <Shelf title="Shows" {...more(series.length, "shows")}>
+            <Shelf title="Shows" count={series.length} {...more(series.length, "shows")}>
               <Box className="lib-row lib-posters" sx={scrollbarSx}>
                 {posters(series.slice(0, MOST_IN_ROW))}
               </Box>
             </Shelf>
           ) : null}
           {movies.length ? (
-            <Shelf title="Movies" {...more(movies.length, "movies")}>
+            <Shelf title="Movies" count={movies.length} {...more(movies.length, "movies")}>
               <Box className="lib-row lib-posters" sx={scrollbarSx}>
                 {posters(movies.slice(0, MOST_IN_ROW))}
               </Box>

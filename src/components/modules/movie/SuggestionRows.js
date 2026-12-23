@@ -3,7 +3,8 @@
 
 import React, { memo, useEffect, useMemo, useState } from "react";
 import { Box, Typography } from "@mui/material";
-import { labelSx, scrollbarSx } from "../../common/controls";
+import { scrollbarSx } from "../../common/controls";
+import Shelf from "../library/Shelf";
 import { fetchSimilar, findToDownload, useCanFetch } from "../../../utils/suggestions";
 import { FoundCard, PosterCard } from "./LibraryCards";
 import { placeSimilar } from "./suggested";
@@ -24,8 +25,7 @@ const MOST_SIMILAR = 12;
 export const SuggestionRow = memo(function SuggestionRow({ title, here = [], away = [], onOpen, onPlay }) {
   if (!here.length && !away.length) return null;
   return (
-    <Box sx={{ mb: 3 }}>
-      <Typography sx={{ ...labelSx, fontSize: "0.75rem", mb: 1 }}>{title}</Typography>
+    <Shelf title={title}>
       <Box className="lib-row lib-posters" sx={scrollbarSx}>
         {here.map(({ item, because }) => (
           <PosterCard key={item.key} item={item} note={because ? `Because you watched ${because}` : ""} onOpen={onOpen} onPlay={onPlay} />
@@ -34,7 +34,7 @@ export const SuggestionRow = memo(function SuggestionRow({ title, here = [], awa
           <FoundCard key={item.key} item={item} onFind={findToDownload} />
         ))}
       </Box>
-    </Box>
+    </Shelf>
   );
 });
 

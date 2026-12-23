@@ -500,14 +500,14 @@ export default function SettingsButtonBar({
             position: "relative",
             // Under a dialog or a menu, which may reach the bottom edge.
             zIndex: 1200,
-            // The music's row leaves its place empty while it is up on
+            // The player's row leaves its place empty while it is up on
             // "More", and the apps that show through there can be pressed.
             pointerEvents: "none",
             "& > *, & > .player-slot > *": { pointerEvents: "auto" },
             "& > .player-slot": { pointerEvents: "none" },
           }}
         >
-          {/* The song that plays, while the player is not the app in view. */}
+          {/* What plays, here or on the TV, while the player is not the app in view. */}
           <Box className="player-slot" ref={playerSlot.set} />
           <Paper
             ref={barRef}
@@ -516,7 +516,7 @@ export default function SettingsButtonBar({
             elevation={0}
             sx={{
               ...barSx,
-              // The music's row comes up from behind the tabs.
+              // The player's row comes up from behind the tabs.
               position: "relative",
               zIndex: 1,
               display: "flex",
@@ -525,7 +525,7 @@ export default function SettingsButtonBar({
               borderRadius: 0,
               px: "max(4px, env(safe-area-inset-left))",
               pb: "env(safe-area-inset-bottom)",
-              // With the music's row over them the two are one bar.
+              // With the player's row over them the two are one bar.
               ".player-slot:not(:empty) + &": { borderTopColor: "transparent" },
             }}
           >
@@ -564,7 +564,7 @@ export default function SettingsButtonBar({
           PaperProps={{
             ref: setSheet,
             sx: {
-              // Round on top, but with the music's row there, which is round instead.
+              // Round on top, but with the player's row there, which is round instead.
               borderRadius: "max(0px, 18px - var(--app-player-height, 0px)) max(0px, 18px - var(--app-player-height, 0px)) 0 0",
               backgroundImage: "none",
               bgcolor: "background.paper",

@@ -1,13 +1,14 @@
 // The music that plays belongs to the dashboard and not to a window, so a song
-// carries on when the music player is closed. That window shows it, and while
-// it is not in view a small player does.
+// carries on when the music player is closed. Its card shows it, and on a
+// phone a row over the tabs does while another app is in view. The same card
+// and row are the remote while the TV plays the music.
 
-import React, { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createStore, useLive } from "../../../utils/live";
 import { coverUrl, likeSong, liveKept, liveSongs, notePlayed } from "../../../utils/musicLibrary";
 import { notify } from "../../../utils/notify";
 import { setVolume, soundPlayer, takeSound, toggleMute } from "../../../utils/sound";
-import { tvControl, tvPlay, useTvStatus } from "../../../utils/tv";
+import { tvControl, tvNow as whatTvHas, tvPlay, useTvStatus } from "../../../utils/tv";
 import { useEvent } from "../../../utils/useEvent";
 import { requestModuleClose, requestModuleReplace } from "../moduleFocus";
 import { useSessionState } from "../moduleSession";
@@ -99,10 +100,14 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     onFailed: () => notify(`Could not play ${audio.track?.title || "that song"}.`, { severity: "error" }),
   });
 
+  const tv = useTvStatus(tvState);
+  const onTv = tv === "music";
+
   // The library is kept current while somebody looks at it, and while a
-  // song plays, which the queue and the small player need it for. A first
-  // reading of a big folder takes a while, and shows as it goes.
-  const wanted = deviceOnline && (windows.all > 0 || audio.playing);
+  // song plays, here or on the TV, which the queue and the player's card
+  // need it for. A first reading of a big folder takes a while, and shows
+  // as it goes.
+  const wanted = deviceOnline && (windows.all > 0 || audio.playing || onTv);
   const reading = !listed?.looked || listed.reading;
   useLive(liveSongs, {
     every: reading ? 2000 : 15000,
@@ -180,19 +185,23 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
       );
   });
 
-  const tv = useTvStatus(tvState);
-  const onTv = tv === "music";
   const tvNow = useTvStatus(tvSong);
-  // What the list the TV was given is: { kind, key, label }.
+  // What the list the TV was given is: { kind, key, label }. tvSent is the
+  // list itself when this browser gave it, without the ones that follow it:
+  // { paths, source }.
   const [tvSource, setTvSource] = useState(null);
+  const tvSent = useRef(null);
 
   // Plays songs on the screen plugged into the device, and holds what plays
-  // here. The TV goes on through the list by itself.
-  const sendToTv = async (request) => {
+  // here. The TV goes on through the list by itself. `list` is the paths of
+  // the list that was asked for, where the request has more after them, and
+  // `source` what that list is.
+  const sendToTv = async (request, list = request.paths, source = null) => {
     if (playing) audio.pause();
     setSendingToTv(true);
     try {
       await tvPlay({ kind: "music", index: 0, position: 0, shuffle: false, repeat, ...request });
+      tvSent.current = { paths: list, source };
       // It goes on there. What was held here is not in the way any more.
       audio.stop();
       requestModuleReplace({ type: "musicPlayer" });
@@ -220,9 +229,37 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
   const playOnTv = () => {
     const rest = queue.rest();
     setTvSource(queue.source);
-    if (!rest.length) return sendToTv({ paths: library.songs.map((entry) => entry.path), shuffle });
+    if (!rest.length) return sendToTv({ paths: library.songs.map((entry) => entry.path), shuffle }, undefined, queue.source);
     const same = audio.playing && rest[0] === song?.path;
-    return sendToTv({ paths: repeat === "off" ? withRest(queue.left(), queue.source, shuffle) : rest, position: same ? time.get() : 0 });
+    const position = same ? time.get() : 0;
+    if (repeat !== "off") return sendToTv({ paths: rest, position }, rest, queue.source);
+    const left = queue.left();
+    return sendToTv({ paths: withRest(left, queue.source, shuffle), position }, left, queue.source);
+  };
+
+  // What the TV plays goes on here instead, from the song and the place it is
+  // at: in the list the TV was given, when this browser gave it and the TV
+  // is still in it, and else in the song's album. The song starts in the tap
+  // itself, which is what lets a phone start the sound, and the TV is told
+  // to stop after that.
+  const playHere = () => {
+    const has = whatTvHas();
+    if (!has?.available || has.kind !== "music") return;
+    const at = library.byPath.get(has.path);
+    if (at) {
+      const sent = (tvSent.current?.paths || []).map((path) => library.byPath.get(path)).filter(Boolean);
+      const album = library.byAlbum.get(at.albumKey);
+      const [songs, source] = sent.includes(at)
+        ? [sent, tvSent.current.source]
+        : album?.songs.includes(at)
+        ? [album.songs, { kind: "album", key: album.key, label: album.title }]
+        : [[at], null];
+      queue.playList(songs, songs.indexOf(at), source, Number(has.position) || 0);
+    }
+    setSendingToTv(true);
+    tvControl("stop")
+      .catch((err) => notify(err.message, { severity: "error", title: "TV" }))
+      .finally(() => setSendingToTv(false));
   };
 
   // play starts a list of songs: here, or on the TV while the TV plays
@@ -237,9 +274,9 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     if (onTv) {
       setTvSource(source);
       const paths = songs.map((entry) => entry.path);
-      if (repeat !== "off") sendToTv({ paths, index: first, shuffle: random });
-      else if (random) sendToTv({ paths: withRest([paths[first], ...shuffled(paths.filter((_, at) => at !== first))], source, true) });
-      else sendToTv({ paths: withRest(paths, source, false), index: first });
+      if (repeat !== "off") sendToTv({ paths, index: first, shuffle: random }, paths, source);
+      else if (random) sendToTv({ paths: withRest([paths[first], ...shuffled(paths.filter((_, at) => at !== first))], source, true) }, paths, source);
+      else sendToTv({ paths: withRest(paths, source, false), index: first }, paths, source);
       return;
     }
     queue.playList(songs, first, source);
@@ -277,6 +314,7 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     shuffle,
     repeat,
     tv,
+    // A press on the TV's button is on its way, there or back.
     sendingToTv,
     liked: Boolean(song && liked.has(song.path)),
     source: queue.source,
@@ -295,6 +333,7 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     cycleRepeat: () => setRepeat(REPEAT_NEXT[repeat]),
     toggleLike: () => song && toggleLike(song),
     playOnTv,
+    playHere,
     cast,
   };
 
@@ -352,11 +391,15 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
  */
 export const musicPlayerApp = createStore("none");
 
-/** MusicDockGate is where the music's card goes. Nothing is there until a song is on, or the player app is open. */
+/**
+ * MusicDockGate is where the music's card goes, and its row on a phone.
+ * Nothing is there until a song is on, here or on the TV, or the player app
+ * is open.
+ */
 export function MusicDockGate() {
   const { player } = useMusic();
   const app = musicPlayerApp.use();
-  if (!player.on && app !== "shown") return null;
+  if (!player.on && player.tv !== "music" && app !== "shown") return null;
   return (
     <Suspense fallback={null}>
       <MusicMini />

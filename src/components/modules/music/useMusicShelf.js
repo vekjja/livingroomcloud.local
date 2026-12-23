@@ -101,6 +101,7 @@ export function useMusicShelf({ inView, shown, page, query, nav, storage }) {
 
   const what = ({ song: one, item: all, songs }) => (one ? one.title : all ? nameOf(all) : plural(songs.length, "song"));
   const menuDoes = {
+    play: (chosen) => play(chosen.songs, -1, sourceOf(chosen.item)),
     playNext: ({ songs }) => queue.add(songs, true),
     addToQueue: (chosen) => {
       queue.add(chosen.songs, false);
@@ -166,6 +167,10 @@ export function useMusicShelf({ inView, shown, page, query, nav, storage }) {
     // How far a first look through a big folder is: { read, found }.
     reading: listed?.reading ? { read: listed.read, found: listed.found } : null,
     matches: Boolean(found && (found.songs.length || found.albums.length || found.artists.length || found.playlists.length)),
+    // The same of one kind of it.
+    matchesIn: (filter) => Boolean(found?.[filter]?.length),
+    albums: albums.length,
+    artists: library.artists.length,
     note: player.hasSongs ? [plural(songs.length, "song"), albums.length ? plural(albums.length, "album") : ""].filter(Boolean).join(" · ") : "",
     find,
     nameOf,
@@ -203,10 +208,10 @@ export function useMusicShelf({ inView, shown, page, query, nav, storage }) {
       );
     },
 
-    /** shelves is all of the music, or one kind of it, or what a search found. */
-    shelves: (filter, onFilter) => (
+    /** shelf is one kind of the music, or what of it a search found. */
+    shelf: (filter) => (
       <Box sx={musicSx}>
-        <Shelves filter={filter} query={query} onFilter={onFilter} {...cards} />
+        <Shelves filter={filter} query={query} found={found} {...cards} />
       </Box>
     ),
 

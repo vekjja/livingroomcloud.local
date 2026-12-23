@@ -1,14 +1,11 @@
 // The controls of the music as pieces, for its player card.
 
 import React, { useState } from "react";
-import CastRoundedIcon from "@mui/icons-material/CastRounded";
 import FavoriteBorderRoundedIcon from "@mui/icons-material/FavoriteBorderRounded";
 import FavoriteRoundedIcon from "@mui/icons-material/FavoriteRounded";
 import RepeatOneRoundedIcon from "@mui/icons-material/RepeatOneRounded";
 import RepeatRoundedIcon from "@mui/icons-material/RepeatRounded";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
-import StopRoundedIcon from "@mui/icons-material/StopRounded";
-import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import { soundLevel } from "../../../utils/sound";
 import { PlayedLine } from "../../player/MiniPlayer";
 import { PlayerButton, Timeline, Transport, VolumeControl } from "../../player/PlayerControls";
@@ -79,41 +76,4 @@ export function Like({ player, size, className }) {
 export function Volume({ player }) {
   // The volume of a cast device is set on that device.
   return <VolumeControl {...soundLevel.use()} disabled={player.casting} onVolume={player.setVolume} onToggleMute={player.toggleMute} />;
-}
-
-// What plays here goes on, on the TV. A device with no TV has no button.
-export function TvButton({ player, className }) {
-  const { tv } = player;
-  if (tv === "absent") return null;
-  return (
-    <PlayerButton
-      className={className}
-      label={tv === "unplugged" ? "No TV plugged in" : "Play on the TV"}
-      disabled={tv === "unplugged" || !player.hasSongs || player.sendingToTv}
-      onClick={player.playOnTv}
-    >
-      <TvRoundedIcon />
-    </PlayerButton>
-  );
-}
-
-// To the TV, and to a cast device.
-export function Outputs({ player }) {
-  const { casting, song } = player;
-  return (
-    <>
-      <TvButton player={player} className="pc-tv" />
-      <PlayerButton className="pc-mode" label={casting ? "Casting" : "Cast to a device"} active={casting} color="success.main" disabled={!song} onClick={player.cast}>
-        <CastRoundedIcon />
-      </PlayerButton>
-    </>
-  );
-}
-
-export function StopButton({ player, size }) {
-  return (
-    <PlayerButton label="Stop the music" size={size} disabled={!player.on} onClick={player.stop}>
-      <StopRoundedIcon />
-    </PlayerButton>
-  );
 }

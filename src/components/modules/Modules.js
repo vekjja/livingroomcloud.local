@@ -4,6 +4,7 @@ import { KEPT_ON_PHONE, PLAYERS, appFor } from "../apps";
 import { useCanDownload, useIsAdmin, useMayOpen, useTerminalOn } from "../../utils/access";
 import { usePhone } from "../../utils/phone";
 import { soundOwner } from "../../utils/sound";
+import { tvNow } from "../../utils/tv";
 import { MOVE_THRESHOLD, followPointer, swallowClick } from "../common/pointer";
 import { openLibrary } from "./library/libraryRequests";
 import { announceWindows, sendModuleHome, subscribeModuleToggle } from "./moduleFocus";
@@ -260,9 +261,11 @@ export default function Modules({
         else minimize(existing.key);
         return;
       }
-      // Music that plays has its card up before the player app is open. The
-      // press that opens the app is the one that puts the card away.
-      const cardUp = !now.phone && mode === "toggle" && !existing && target.type === "musicPlayer" && soundOwner() === "music";
+      // Music that plays, here or on the TV, has its card up before the
+      // player app is open. The press that opens the app is the one that puts
+      // the card away.
+      const musicOn = soundOwner() === "music" || (!soundOwner() && Boolean(tvNow()?.available) && tvNow().kind === "music");
+      const cardUp = !now.phone && mode === "toggle" && !existing && target.type === "musicPlayer" && musicOn;
       const other = PLAYERS[target.type] ? now.modules.find((module) => PLAYERS[module.type] && module !== existing) : null;
       if (mode === "replace" && (!other || other.minimized || endsWithWindow(other))) return;
       let key = existing?.key;

@@ -439,7 +439,7 @@ function App() {
             />
           </Suspense>
         </Container>
-        {/* What plays in this browser, while no Music window shows it. */}
+        {/* The music's card, and its row on a phone, for a song that plays here or on the TV. */}
         {authenticated && authChecked && <MusicDockGate />}
         </MusicProvider>
         {/* The remote for the screen plugged into the device. It shows on

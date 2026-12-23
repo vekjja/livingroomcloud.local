@@ -137,7 +137,7 @@ func TestAMixedFolderHasNoCoverOfItsOwn(t *testing.T) {
 	song("Blink 182 - New Album", "03.mp3", "I Miss You", "Blink-182")
 	put(t, filepath.Join(root, "Blink 182 - New Album", "cover.jpg"), picture(t, 40))
 
-	l := Open(root, data)
+	l := opened(t, root, data)
 	status := looked(l)
 	for _, title := range []string{"Mixed One", "Mixed Two", "Mixed Three"} {
 		if got := byTitle(t, status.Songs, title); got.Cover != "" {

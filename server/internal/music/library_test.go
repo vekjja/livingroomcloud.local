@@ -66,8 +66,21 @@ func put(t *testing.T, path string, body []byte) {
 	}
 }
 
-// looked is the catalog after a look at the folder.
+// opened is the library of root, as Open has it. The test does not end while
+// it still looks at the folder or asks the store: what it wrote then would
+// land in the folders the test is taking away.
+func opened(t *testing.T, root, data string) *Library {
+	t.Helper()
+	l := Open(root, data)
+	t.Cleanup(l.Wait)
+	return l
+}
+
+// looked is the catalog after a look at the folder. A look that was under
+// way is waited for first. Otherwise the look asked for here would only
+// start as this returns, and go on behind the test's back.
 func looked(l *Library) Status {
+	l.Wait()
 	l.mu.Lock()
 	l.soon = true
 	l.mu.Unlock()
@@ -98,7 +111,7 @@ func TestSongsAreReadFromTheirTagsAndTheirNames(t *testing.T) {
 	put(t, filepath.Join(root, ".hidden", "no.mp3"), tagged(t, nil, 0))
 	put(t, filepath.Join(root, "notes.txt"), []byte("not a song"))
 
-	l := Open(root, data)
+	l := opened(t, root, data)
 	if first := l.Status(); first.Looked {
 		t.Fatalf("a folder nobody looked at yet says it was looked at: %+v", first)
 	}
@@ -168,10 +181,10 @@ func TestTheCatalogIsKeptAndFollowsTheFolder(t *testing.T) {
 	stays, goes := filepath.Join(root, "Stays.mp3"), filepath.Join(root, "Goes.mp3")
 	put(t, stays, tagged(t, map[string]string{"TIT2": "Stays"}, 0))
 	put(t, goes, tagged(t, map[string]string{"TIT2": "Goes"}, 0))
-	looked(Open(root, data))
+	looked(opened(t, root, data))
 
 	// The next start knows the songs before it has looked.
-	l := Open(root, data)
+	l := opened(t, root, data)
 	if status := l.Status(); len(status.Songs) != 2 || !status.Looked {
 		t.Fatalf("after a restart: %+v", status)
 	}
@@ -270,7 +283,7 @@ func TestTheDiscsOfAnAlbumAreOneAlbum(t *testing.T) {
 	one, two := filepath.Join(root, "Gold", "CD1", "01.mp3"), filepath.Join(root, "Gold", "CD2", "01.mp3")
 	put(t, one, tagged(t, map[string]string{"TIT2": "Dreams", "TPE1": "The Cranberries", "TALB": "Gold [CD1]"}, 0))
 	put(t, two, tagged(t, map[string]string{"TIT2": "Promises", "TPE1": "The Cranberries", "TALB": "Gold [CD2]"}, 0))
-	l := Open(root, data)
+	l := opened(t, root, data)
 	songs := looked(l).Songs
 	if a, b := byTitle(t, songs, "Dreams"), byTitle(t, songs, "Promises"); a.Album != "Gold" || b.Album != "Gold" || a.Disc != 1 || b.Disc != 2 {
 		t.Errorf("songs = %+v, %+v", a, b)
@@ -292,7 +305,7 @@ func TestASongIsLeftOutWhileItDownloads(t *testing.T) {
 	whole, partial := filepath.Join(root, "Album", "01 Whole.mp3"), filepath.Join(root, "Album", "02 Partial.mp3")
 	put(t, whole, tagged(t, map[string]string{"TIT2": "Whole"}, 0))
 	put(t, partial, make([]byte, 16000))
-	l := Open(root, data)
+	l := opened(t, root, data)
 	downloading, away := []string{partial}, false
 	l.Downloading = func(context.Context) ([]string, error) {
 		if away {
@@ -324,7 +337,7 @@ func TestLikedSongsAndPlaylistsAreKept(t *testing.T) {
 	one, two := filepath.Join(root, "One.mp3"), filepath.Join(root, "Two.mp3")
 	put(t, one, tagged(t, nil, 0))
 	put(t, two, tagged(t, nil, 0))
-	l := Open(root, data)
+	l := opened(t, root, data)
 	looked(l)
 
 	for _, path := range []string{one, two, one} {
@@ -362,7 +375,7 @@ func TestLikedSongsAndPlaylistsAreKept(t *testing.T) {
 	}
 
 	// All of it is there after a restart.
-	kept := Open(root, data).Kept()
+	kept := opened(t, root, data).Kept()
 	if len(kept.Liked) != 2 || kept.Liked[0] != one || kept.Liked[1] != two {
 		t.Errorf("liked = %v", kept.Liked)
 	}
@@ -423,7 +436,7 @@ func TestTheStoreIsAskedForWhatASongLeavesOut(t *testing.T) {
 	put(t, filepath.Join(root, "whole.mp3"), tagged(t, map[string]string{"TIT2": "Whole", "TPE1": "Somebody", "TALB": "Complete"}, 300))
 	put(t, filepath.Join(root, "nameless.mp3"), tagged(t, nil, 0))
 
-	l := Open(root, data)
+	l := opened(t, root, data)
 	l.Lookup = true
 	status := looked(l)
 	song := byTitle(t, status.Songs, "Best I Ever Had")
@@ -444,7 +457,7 @@ func TestTheStoreIsAskedForWhatASongLeavesOut(t *testing.T) {
 	}
 
 	// The answer is kept: after a restart it shows at once and is not asked for again.
-	again := Open(root, data)
+	again := opened(t, root, data)
 	again.Lookup = true
 	if song := byTitle(t, again.Status().Songs, "Best I Ever Had"); song.Album != "So Far Gone" {
 		t.Errorf("after a restart: %+v", song)
@@ -465,7 +478,7 @@ func TestAnAlbumWithNoCoverGetsOneFromTheStore(t *testing.T) {
 	for _, title := range []string{"Soul Meets Body", "Summer Skin"} {
 		put(t, filepath.Join(root, title+".mp3"), tagged(t, map[string]string{"TIT2": title, "TPE1": "Death Cab For Cutie", "TALB": "Plans"}, 0))
 	}
-	l := Open(root, data)
+	l := opened(t, root, data)
 	l.Lookup = true
 	status := looked(l)
 	one, two := byTitle(t, status.Songs, "Soul Meets Body"), byTitle(t, status.Songs, "Summer Skin")
@@ -519,7 +532,7 @@ func TestAnAlbumIsLookedForAmongTheSongsToo(t *testing.T) {
 	if err := writeJSON(filepath.Join(data, "store.json"), map[string]Found{albumKey(artist, album): {Asked: time.Now().UnixMilli()}}); err != nil {
 		t.Fatal(err)
 	}
-	l := Open(root, data)
+	l := opened(t, root, data)
 	l.Lookup = true
 	song := byTitle(t, looked(l).Songs, "Zero")
 	if song.Cover == "" || song.Genre != "Hard Rock" || song.Year != 1995 || song.Link != "https://music.example/mellon?uo=4" {
@@ -538,7 +551,7 @@ func TestAnAlbumIsLookedForAmongTheSongsToo(t *testing.T) {
 	put(t, filepath.Join(root, "Other.mp3"), tagged(t, map[string]string{"TIT2": "Other", "TPE1": artist, "TALB": "Never Sold"}, 0))
 	looked(l)
 	looked(l)
-	again := Open(root, data)
+	again := opened(t, root, data)
 	again.Lookup = true
 	looked(again)
 	if strings.Join(asked, " ") != "album song" {
@@ -550,7 +563,7 @@ func TestAStoreThatKnowsNothingOrIsAwayChangesNothing(t *testing.T) {
 	asked := store(t, `{"results": []}`)
 	root, data := t.TempDir(), t.TempDir()
 	put(t, filepath.Join(root, "Nobody - Nothing.mp3"), tagged(t, nil, 0))
-	l := Open(root, data)
+	l := opened(t, root, data)
 	l.Lookup = true
 	if song := byTitle(t, looked(l).Songs, "Nothing"); song.Artist != "Nobody" || song.Album != "" || song.Cover != "" {
 		t.Errorf("song = %+v", song)
@@ -573,7 +586,7 @@ func TestAStoreThatKnowsNothingOrIsAwayChangesNothing(t *testing.T) {
 }
 
 func TestChangedLooksAgainAtTheNextAsk(t *testing.T) {
-	l := Open(t.TempDir(), t.TempDir())
+	l := opened(t, t.TempDir(), t.TempDir())
 	// A library that was never looked at still says so.
 	l.Changed()
 	if !l.looked.IsZero() {

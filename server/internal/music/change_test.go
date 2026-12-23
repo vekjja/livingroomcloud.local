@@ -30,7 +30,7 @@ func TestMusicOnADriveComesAndGoesWithIt(t *testing.T) {
 	// A song with no tags is named after the folders in its music folder.
 	put(t, filepath.Join(drive, "Mimi", "Alone", "02 Quiet.mp3"), tagged(t, nil, 0))
 
-	l := Open(root, data)
+	l := opened(t, root, data)
 	plugged := []string{drive}
 	l.Drives = func() []string { return plugged }
 	status := looked(l)
@@ -50,7 +50,7 @@ func TestMusicOnADriveComesAndGoesWithIt(t *testing.T) {
 	if got := titles(looked(l)); !reflect.DeepEqual(got, []string{"Here"}) {
 		t.Fatalf("without the drive: %v", got)
 	}
-	l = Open(root, data)
+	l = opened(t, root, data)
 	l.Drives = func() []string { return plugged }
 	if got := titles(looked(l)); !reflect.DeepEqual(got, []string{"Here"}) {
 		t.Fatalf("after a restart without the drive: %v", got)
@@ -95,7 +95,7 @@ func TestDeletingAnAlbumTakesItsFolderAlong(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "outside.mp3")
 	put(t, outside, tagged(t, nil, 0))
 
-	l := Open(root, data)
+	l := opened(t, root, data)
 	looked(l)
 	if err := l.Like(one, true); err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestDeletingAnAlbumTakesItsFolderAlong(t *testing.T) {
 	if len(kept.Liked) != 0 || len(kept.Recent) != 0 || !reflect.DeepEqual(kept.Playlists[0].Songs, []string{other}) || kept.Playlists[0].ID != list.ID {
 		t.Fatalf("kept = %+v", kept)
 	}
-	if got := titles(looked(Open(root, data))); !reflect.DeepEqual(got, []string{"Alone"}) {
+	if got := titles(looked(opened(t, root, data))); !reflect.DeepEqual(got, []string{"Alone"}) {
 		t.Fatalf("after a restart: %v", got)
 	}
 }
@@ -152,7 +152,7 @@ func TestNamesArePutRight(t *testing.T) {
 	put(t, one, tagged(t, map[string]string{"TIT2": "One", "TPE1": "Beetles", "TALB": "Abby Road", "TRCK": "1"}, 0))
 	put(t, two, tagged(t, map[string]string{"TIT2": "Too", "TPE1": "Beetles", "TALB": "Abby Road", "TRCK": "2"}, 0))
 	put(t, guest, tagged(t, map[string]string{"TIT2": "Three", "TPE1": "Billy", "TPE2": "Beetles", "TALB": "Abby Road", "TRCK": "3"}, 0))
-	l := Open(root, data)
+	l := opened(t, root, data)
 	looked(l)
 
 	if err := l.Rename([]string{one, two, guest}, Edit{Album: " Abbey  Road ", Artist: "The Beatles", Year: 1969}); err != nil {
@@ -173,7 +173,7 @@ func TestNamesArePutRight(t *testing.T) {
 	check(l.Status().Songs)
 	l.Wait()
 	// They hold after a restart, and the tags are as they were.
-	again := Open(root, data)
+	again := opened(t, root, data)
 	check(looked(again).Songs)
 	if song, _ := again.song(one); song.Album != "Abby Road" {
 		t.Errorf("the song itself says %q", song.Album)
@@ -200,7 +200,7 @@ func TestAPlaylistIsArranged(t *testing.T) {
 		songs = append(songs, path)
 	}
 	a, b, c, d := songs[0], songs[1], songs[2], songs[3]
-	l := Open(root, data)
+	l := opened(t, root, data)
 	looked(l)
 	list, err := l.NewPlaylist("Order", []string{a, b, c})
 	if err != nil {
@@ -225,7 +225,7 @@ func TestListenedCountsWhatWasPlayedLastAndMost(t *testing.T) {
 	}
 	low, mimi, mixed, liked := song("low", "Low", ""), song("mimi", "Mimi", ""), song("mixed", "Guest", "Various Artists"), song("liked", "Dylan", "")
 	song("never", "Never", "")
-	l := Open(root, data)
+	l := opened(t, root, data)
 	looked(l)
 	for _, path := range []string{mixed, low, low, low, mimi} {
 		if err := l.NotePlayed(path); err != nil {
