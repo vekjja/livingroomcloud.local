@@ -2,27 +2,18 @@
 // shows both, or one of them, and over them the page of whatever is opened.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Chip, IconButton, Tooltip, Typography } from "@mui/material";
+import { Box, Button, Chip, IconButton, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import AlbumRoundedIcon from "@mui/icons-material/AlbumRounded";
-import AppsRoundedIcon from "@mui/icons-material/AppsRounded";
 import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
 import CloudOffRoundedIcon from "@mui/icons-material/CloudOffRounded";
-import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
-import HeadphonesRoundedIcon from "@mui/icons-material/HeadphonesRounded";
 import LibraryMusicOutlinedIcon from "@mui/icons-material/LibraryMusicOutlined";
 import MovieOutlinedIcon from "@mui/icons-material/MovieOutlined";
-import MovieRoundedIcon from "@mui/icons-material/MovieRounded";
-import MusicNoteRoundedIcon from "@mui/icons-material/MusicNoteRounded";
-import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
-import QueueMusicRoundedIcon from "@mui/icons-material/QueueMusicRounded";
+import SearchOffRoundedIcon from "@mui/icons-material/SearchOffRounded";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
-import SmartDisplayRoundedIcon from "@mui/icons-material/SmartDisplayRounded";
-import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import VideoLibraryOutlinedIcon from "@mui/icons-material/VideoLibraryOutlined";
 import Module from "../Module";
 import { MoveButton, MoveStatus } from "../../common/MoveToDrive";
-import { EmptyState, SearchField, scrollbarSx } from "../../common/controls";
+import { EmptyState, SearchField, pillSx, scrollbarSx } from "../../common/controls";
 import { useHeldMenu } from "../../common/heldMenu";
 import { useIsAdmin } from "../../../utils/access";
 import { useBackSteps } from "../../../utils/backSteps";
@@ -37,41 +28,39 @@ import { useSessionState } from "../moduleSession";
 import { VIDEO_PAGES, useVideoShelf } from "../movie/useVideoShelf";
 import { MUSIC_PAGES, useMusicShelf } from "../music/useMusicShelf";
 import { usePageTops } from "../usePageTops";
-import { FilterBar, KindSwitch } from "./LibraryNav";
+import { ViewBar } from "./LibraryNav";
 import PosterSize, { posterSizeStyle, readPosterSize } from "./PosterSize";
 import { libraryKind } from "./libraryRequests";
 
 const NO_PAGES = [];
+const NO_VIEWS = [];
 
-const KINDS = [
-  { value: "all", label: "All", icon: GridViewRoundedIcon },
-  { value: "videos", label: "Videos", icon: SmartDisplayRoundedIcon },
-  { value: "music", label: "Music", icon: HeadphonesRoundedIcon },
+// What the library can show: all of it, or one kind. `of` is whether that
+// kind is of the videos or of the music.
+const ALL = "all";
+const VIEWS = [
+  { value: ALL, label: "All" },
+  { value: "shows", label: "Shows", of: "videos" },
+  { value: "movies", label: "Movies", of: "videos" },
+  { value: "albums", label: "Albums", of: "music" },
+  { value: "artists", label: "Artists", of: "music" },
+  { value: "songs", label: "Songs", of: "music" },
+  { value: "playlists", label: "Playlists", of: "music" },
 ];
-
-// Within the videos or the music.
-const EVERYTHING = { value: "all", label: "Everything", icon: AppsRoundedIcon };
-const FILTERS = {
-  videos: [EVERYTHING, { value: "shows", label: "Shows", icon: TvRoundedIcon }, { value: "movies", label: "Movies", icon: MovieRoundedIcon }],
-  music: [
-    EVERYTHING,
-    { value: "albums", label: "Albums", icon: AlbumRoundedIcon },
-    { value: "artists", label: "Artists", icon: PersonRoundedIcon },
-    { value: "songs", label: "Songs", icon: MusicNoteRoundedIcon },
-    { value: "playlists", label: "Playlists", icon: QueueMusicRoundedIcon },
-  ],
-};
-const NO_FILTERS = [];
+const OF = Object.fromEntries(VIEWS.map(({ value, of = "" }) => [value, of]));
+const LABELS = Object.fromEntries(VIEWS.map(({ value, label }) => [value, label]));
 
 // Which of them was picked last is kept in this browser.
-const KIND_KEY = "livingroom.libraryKind";
-const readKind = () => {
-  const saved = safeGetItem(KIND_KEY);
-  return KINDS.some(({ value }) => value === saved) ? saved : "all";
+const VIEW_KEY = "livingroom.libraryView";
+const readView = () => {
+  const saved = safeGetItem(VIEW_KEY);
+  return saved in OF ? saved : ALL;
 };
 
-// With this much room the switch and the search are beside each other, and
-// otherwise above one another.
+const MOVE_LABELS = { shows: "Move all shows to a drive", movies: "Move all movies to a drive" };
+const AT_RANDOM = { shows: "Play an episode at random", movies: "Play a movie at random" };
+
+// With this much room the search need not be as wide as the window.
 const ROOMY = "@container (min-width: 640px)";
 
 // The header over a phone's shelves: in the window's own colors, as the
@@ -104,19 +93,6 @@ const pageInSx = {
 
 const roundButtonSx = { flex: "0 0 auto", width: 42, height: 42, color: "primary.main", bgcolor: "rgba(255, 255, 255, 0.07)", "&:hover": { bgcolor: "rgba(255, 255, 255, 0.14)" } };
 
-/**
- * viewOf is what the library shows: what was picked when there are videos
- * and music, else whichever of them there is. "wait" is until that is known,
- * and "none" is that there is nothing yet.
- */
-function viewOf(kind, videos, music) {
-  const here = { videos: videos.here, music: music.here };
-  if (here.videos && here.music) return kind;
-  if (kind !== "all" && here[kind]) return kind;
-  if (!videos.ready || !music.ready) return "wait";
-  return here.videos ? "videos" : here.music ? "music" : "none";
-}
-
 // What the library says while there is nothing in it.
 function nothingHere(videos, music) {
   if (videos.failed || music.failed) {
@@ -131,9 +107,8 @@ function nothingHere(videos, music) {
 
 /** The Library window: the videos and the music, with what to continue on top. */
 export default function LibraryModule({ module, onPlay, deviceOnline }) {
-  const [kind, keepKind] = useState(readKind);
+  const [picked, keepPicked] = useState(readView);
   const [search, setSearch] = useSessionState("library", "searchQuery", "");
-  const [filters, setFilters] = useSessionState("library", "filters", { videos: "all", music: "all" });
   // The pages that are open over the shelves, the one in view last: each
   // { kind, key }, a show by its title, a movie or an episode by its path,
   // and an album, an artist or a playlist by its key. Back closes that one.
@@ -153,11 +128,10 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
   const query = search.trim().toLowerCase();
   const page = pages[pages.length - 1];
 
-  const setKind = useCallback((next) => {
-    keepKind(next);
-    safeSetItem(KIND_KEY, next);
+  const pick = useCallback((next) => {
+    keepPicked(next);
+    safeSetItem(VIEW_KEY, next);
   }, []);
-  const setFilter = (of, value) => setFilters((now) => ({ ...now, [of]: value }));
 
   // The videos and the music open and close pages before it is known which
   // page is in front. They are given these, which do what `go` says once it is.
@@ -175,9 +149,27 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
   // The drives are looked at once for both.
   const storage = useDrivesToMoveTo(shown && isAdmin);
   const music = useMusicShelf({ inView: !module.minimized, shown, page, query, nav, storage });
-  const looking = kind !== "music" || !music.here || VIDEO_PAGES.has(page?.kind);
-  const videos = useVideoShelf({ shown, looking, page, filter: filters.videos, query, nav, storage, onPlay });
-  const view = viewOf(kind, videos, music);
+  const looking = OF[picked] !== "music" || !music.here || VIDEO_PAGES.has(page?.kind);
+  const videos = useVideoShelf({ shown, looking, page, kind: OF[picked] === "videos" ? picked : ALL, query, nav, storage, onPlay });
+
+  // The kinds there are something of. With one kind or none there is
+  // nothing to pick, and "All" is all of that.
+  const has = { shows: videos.shows > 0, movies: videos.movies > 0, albums: music.albums > 0, artists: music.artists > 1, songs: music.here, playlists: music.here };
+  const kinds = VIEWS.filter(({ value }) => has[value])
+    .map(({ value }) => value)
+    .join(" ");
+  // The same list for as long as it holds the same, so the row stays where
+  // it was scrolled to.
+  const views = useMemo(() => {
+    const there = kinds.split(" ");
+    return there.length > 1 ? VIEWS.filter(({ value }) => value === ALL || there.includes(value)) : NO_VIEWS;
+  }, [kinds]);
+  const view = views.some(({ value }) => value === picked) ? picked : ALL;
+  const of = OF[view];
+  // Until both are read, the library waits, unless what was picked is here.
+  const here = videos.here || music.here;
+  const loading = !videos.ready || !music.ready;
+  const state = loading ? ((OF[picked] === "videos" && videos.here) || (OF[picked] === "music" && music.here) ? "here" : "wait") : here ? "here" : "none";
 
   // The page in front, and what it is of.
   const shelfOf = (target) => (!target ? null : VIDEO_PAGES.has(target.kind) ? videos : MUSIC_PAGES.has(target.kind) ? music : null);
@@ -214,70 +206,81 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
     [setPages, setSearch, tops]
   );
 
-  // Another app asks for the videos or the music. A page of the other kind
-  // is closed, so that what was asked for is what shows.
+  // What is picked starts at its top. What is searched for stays, and is
+  // then searched for there.
+  const pickView = (next) => {
+    if (next !== view) tops.reset();
+    pick(next);
+  };
+
+  // Another app asks for the videos or the music. In "All" the videos come
+  // first, so the music is shown by its albums. A page of the other kind is
+  // closed, so that what was asked for is what shows.
   useRequest(libraryKind, (next) => {
-    setKind(next);
+    if (next === "music" && of !== "music" && videos.here) pickView(music.albums ? "albums" : "songs");
+    if (next === "videos" && of === "music") pickView(ALL);
     if (page && !(next === "videos" ? VIDEO_PAGES : MUSIC_PAGES).has(page.kind)) setPages(NO_PAGES);
   });
 
-  // What is picked starts at its top.
-  const pickKind = (next) => {
-    if (next !== kind) tops.reset();
-    setKind(next);
-  };
-  const pickFilter = (value) => {
-    if (value !== filters[view]) tops.reset();
-    setFilter(view, value);
-  };
-
-  // "Show all" in "All" goes to the videos or the music, picked as it says.
-  const showAll = (of) => (filter) => {
-    setKind(of);
-    if (filter) setFilter(of, filter);
-    tops.reset();
-  };
-
+  const sought = search.trim();
   let body;
   if (on) {
     const before = find(pages[depth - 2]);
-    body = shelfOf(page).page(on, before ? shelfOf(pages[depth - 2]).nameOf(before) : query ? "Results" : "Library");
-  } else if (view === "wait") {
-    body = kind === "music" ? music.skeleton : videos.skeleton;
-  } else if (view === "none") {
+    body = shelfOf(page).page(on, before ? shelfOf(pages[depth - 2]).nameOf(before) : query ? "Results" : view === ALL ? "Library" : LABELS[view]);
+  } else if (state === "wait") {
+    body = OF[picked] === "music" ? music.skeleton : videos.skeleton;
+  } else if (state === "none") {
     body = nothingHere(videos, music);
-  } else if (view === "videos") {
-    body = videos.shelves(search.trim());
-  } else if (view === "music") {
-    body = music.shelves(filters.music, pickFilter);
-  } else if (query && !videos.matches && !music.matches) {
-    body = <EmptyState icon={VideoLibraryOutlinedIcon} title="Nothing matches" detail={`No shows, movies, songs, or artists match “${search.trim()}”.`} />;
-  } else {
+  } else if (view === ALL) {
+    body =
+      query && !videos.matches && !music.matches ? (
+        <EmptyState icon={SearchOffRoundedIcon} title="Nothing matches" detail={`Nothing in your library matches “${sought}”.`} />
+      ) : (
+        <>
+          {videos.here ? videos.rows(pickView, !music.here && views === NO_VIEWS, sought) : null}
+          {music.here ? music.rows(pickView) : null}
+        </>
+      );
+  } else if (query && !(of === "videos" ? videos.matchesHere : music.matchesIn(view))) {
+    // Nothing of this kind, and maybe something of another.
+    const elsewhere = videos.matches || music.matches;
     body = (
-      <>
-        {videos.rows(showAll("videos"))}
-        {music.rows(showAll("music"))}
-      </>
+      <EmptyState
+        icon={SearchOffRoundedIcon}
+        title={`No ${LABELS[view].toLowerCase()} match`}
+        detail={elsewhere ? `“${sought}” does turn up elsewhere in your library, though.` : `Nothing in your library matches “${sought}”.`}
+      >
+        {elsewhere ? (
+          <Button variant="outlined" onClick={() => pickView(ALL)} sx={{ ...pillSx, mt: 2, fontWeight: 600 }}>
+            Show everything it found
+          </Button>
+        ) : null}
+      </EmptyState>
     );
+  } else {
+    body = of === "videos" ? videos.shelf(sought) : music.shelf(view);
   }
 
-  const both = videos.here && music.here;
-  // The music's own kinds are not for a search, which finds all of them.
-  const filtersHere = view === "videos" ? (videos.mixed ? FILTERS.videos : NO_FILTERS) : view === "music" && !query ? FILTERS.music : NO_FILTERS;
-  const loose = view === "videos" ? videos.loose : view === "music" ? music.loose : [];
-  const moveLabel = view === "music" ? "Move all your music to a drive" : `Move ${{ all: "all your videos", shows: "all shows", movies: "all movies" }[filters.videos]} to a drive`;
-  const shuffleLabel = view === "music" ? music.shuffleLabel(filters.music) : "Play something at random";
-  const reading = music.reading && (view !== "videos" || !music.here) ? music.reading : null;
-
-  // What the device is at work on, at the end of the filters.
-  const converting = videos.converting && (view !== "music" || !videos.here) ? videos.converting : 0;
+  // What the buttons beside the search do, by what is looked at. "All" of
+  // both has nothing to shuffle or to move.
+  const single = view === ALL && !(videos.here && music.here) ? (videos.here ? "videos" : "music") : of;
+  const shuffle =
+    single === "videos"
+      ? { label: AT_RANDOM[view] || "Play something at random", run: videos.shuffle }
+      : single === "music"
+        ? { label: music.shuffleLabel(view), run: () => music.shuffle(view) }
+        : null;
+  const loose = view === ALL ? [] : of === "videos" ? videos.loose : music.loose;
+  const moveLabel = MOVE_LABELS[view] || "Move all your music to a drive";
+  const reading = music.reading && (of !== "videos" || !music.here) ? music.reading : null;
+  // What the device is at work on.
+  const converting = videos.converting && (of !== "music" || !videos.here) ? videos.converting : 0;
   // A list of songs has no posters or covers to size.
-  const sizable = !(view === "music" && filters.music === "songs" && !query);
+  const sizable = view !== "songs";
   const slideSize = (size) => tops.ref.current?.style.setProperty("--lib-zoom", String(size));
-  const sizeInRow = sizable && !phone;
-  const busyWith =
-    converting || reading || sizeInRow ? (
-      <Box sx={{ flex: "0 0 auto", ml: "auto", display: "flex", alignItems: "center", gap: 0.75 }}>
+  const busy =
+    converting || reading ? (
+      <Box sx={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 0.75 }}>
         {converting ? (
           <Tooltip title={isAdmin ? "Open Conversions" : ""}>
             <Chip
@@ -290,18 +293,13 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
           </Tooltip>
         ) : null}
         {reading ? <Chip size="small" label={`Reading your music · ${reading.read} of ${reading.found}`} sx={{ bgcolor: "rgba(255, 255, 255, 0.08)" }} /> : null}
-        {sizeInRow ? (
-          <Box sx={{ ml: converting || reading ? 1.5 : 0 }}>
-            <PosterSize value={posterSize} onSlide={slideSize} onPick={setPosterSize} />
-          </Box>
-        ) : null}
       </Box>
     ) : null;
 
   useHeldMenu(tops.ref);
   // A phone's Back closes the page in front, while the library is in view.
   useBackSteps(phone && !module.minimized ? depth : 0, (steps) => setPages((open) => open.slice(0, Math.max(0, open.length - steps))));
-  const header = !on && (videos.here || music.here);
+  const header = !on && here;
   useEffect(() => {
     const head = headRef.current;
     if (!head || !phone) return undefined;
@@ -334,51 +332,66 @@ export default function LibraryModule({ module, onPlay, deviceOnline }) {
     head.toggleAttribute("data-away", moved > 0 && top > head.offsetHeight);
   };
 
+  // A row that scrolls sideways reaches the edges of what it is in, so the
+  // scroller says how far those are.
+  const edges = phone ? { "--lib-l": "12px", "--lib-r": "12px" } : { "--lib-l": "4px", "--lib-r": "12px" };
+
   return (
     <>
-      <Module module={module} online={deviceOnline} bodySx={phone ? { position: "relative" } : undefined} note={view === "all" ? dotted(videos.note, music.here && plural(music.library.songs.length, "song")) : view === "music" ? music.note : videos.note}>
+      <Module
+        module={module}
+        online={deviceOnline}
+        bodySx={phone ? { position: "relative", px: 0 } : undefined}
+        note={view === ALL ? dotted(videos.note, music.here && plural(music.library.songs.length, "song")) : of === "music" ? music.note : videos.note}
+      >
         {header ? (
-          <Box ref={headRef} sx={{ containerType: "inline-size", flex: "0 0 auto", mb: 2, ...(phone ? floatingHeadSx : null) }}>
-            <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 1.5, rowGap: 1.25 }}>
-              {both ? (
-                <KindSwitch label="What to show" options={KINDS} value={kind} onPick={pickKind} sx={{ order: 2, flex: "1 1 100%", [ROOMY]: { order: 0, flex: "0 0 auto" } }} />
+          <Box ref={headRef} sx={{ containerType: "inline-size", flex: "0 0 auto", mb: 2, display: "flex", flexDirection: "column", gap: 1.25, ...(phone ? floatingHeadSx : null) }}>
+            <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, minWidth: 0 }}>
+              <SearchField
+                value={search}
+                onChange={setSearch}
+                label="Search your library"
+                placeholder={view === ALL ? "Search your library" : `Search ${LABELS[view].toLowerCase()}`}
+                height={42}
+                enterKeyHint="search"
+                sx={{ flex: "1 1 160px", borderRadius: "21px", [ROOMY]: { maxWidth: 420 } }}
+              />
+              {shuffle ? (
+                <Tooltip title={shuffle.label}>
+                  <IconButton aria-label={shuffle.label} onClick={shuffle.run} sx={roundButtonSx}>
+                    <ShuffleRoundedIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
               ) : null}
-              <Box sx={{ order: 1, flex: "1 1 100%", minWidth: 0, display: "flex", alignItems: "center", gap: 1, [ROOMY]: { flex: "1 1 260px", justifyContent: both ? "flex-end" : "flex-start" } }}>
-                <SearchField
-                  value={search}
-                  onChange={setSearch}
-                  label="Search your library"
-                  placeholder={view === "videos" ? "Search shows, movies, episodes" : view === "music" ? "Search songs, albums, artists" : "Search shows, movies, music"}
-                  height={42}
-                  sx={{ flex: "1 1 auto", borderRadius: "21px", [ROOMY]: { maxWidth: both ? 340 : 420 } }}
-                />
-                {view === "videos" || view === "music" ? (
-                  <Tooltip title={shuffleLabel}>
-                    <IconButton aria-label={shuffleLabel} onClick={view === "music" ? () => music.shuffle(filters.music) : videos.shuffle} sx={roundButtonSx}>
-                      <ShuffleRoundedIcon fontSize="small" />
-                    </IconButton>
-                  </Tooltip>
-                ) : null}
-                {sizable && phone ? <PosterSize value={posterSize} onSlide={slideSize} onPick={setPosterSize} button={roundButtonSx} /> : null}
-                {loose.length ? <MoveButton label={moveLabel} onClick={view === "music" ? music.askToMoveAll : videos.askToMoveAll} /> : null}
-              </Box>
-              {filtersHere.length || busyWith ? (
-                <Box sx={{ order: 3, flex: "1 1 100%", minWidth: 0, display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 1.5, rowGap: 1, [ROOMY]: { flexWrap: "nowrap" } }}>
-                  {filtersHere.length ? (
-                    <FilterBar label={view === "music" ? "Which music" : "Which videos"} options={filtersHere} value={filters[view]} onPick={pickFilter} sx={{ flex: "1 1 auto" }} />
-                  ) : null}
-                  {busyWith}
+              {sizable && phone ? <PosterSize value={posterSize} onSlide={slideSize} onPick={setPosterSize} button={roundButtonSx} /> : null}
+              {loose.length ? <MoveButton label={moveLabel} onClick={of === "music" ? music.askToMoveAll : videos.askToMoveAll} /> : null}
+              {phone ? null : (
+                <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 2 }}>
+                  {busy}
+                  {sizable ? <PosterSize value={posterSize} onSlide={slideSize} onPick={setPosterSize} /> : null}
                 </Box>
-              ) : null}
+              )}
             </Box>
+            {views.length ? <ViewBar label="What to show" options={views} value={view} onPick={pickView} /> : null}
+            {phone ? busy : null}
           </Box>
         ) : null}
         {phone ? null : notices}
         <Box
           ref={tops.ref}
           onScroll={onScroll}
-          style={{ ...posterSizeStyle(posterSize), paddingTop: header && phone ? headHeight : undefined }}
-          sx={{ ...scrollbarSx, flex: "1 1 auto", minHeight: 0, minWidth: 0, pl: 0.5, ml: -0.5, pr: 1.5, mr: -1.25, overflowY: "auto", overflowX: "hidden", touchAction: "pan-y", overscrollBehavior: "contain" }}
+          style={{ ...posterSizeStyle(posterSize), ...edges, paddingTop: header && phone ? headHeight : undefined }}
+          sx={{
+            ...scrollbarSx,
+            flex: "1 1 auto",
+            minHeight: 0,
+            minWidth: 0,
+            ...(phone ? { px: 1.5 } : { pl: 0.5, ml: -0.5, pr: 1.5, mr: -1.25 }),
+            overflowY: "auto",
+            overflowX: "hidden",
+            touchAction: "pan-y",
+            overscrollBehavior: "contain",
+          }}
         >
           {/* Under a phone's header, which lies over what is above the shelves. */}
           {phone ? notices : null}

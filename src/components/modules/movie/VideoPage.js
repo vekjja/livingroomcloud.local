@@ -187,7 +187,7 @@ export default function VideoPage({ file, backLabel, onBack, onPlay, onShow, lib
 
   return (
     <>
-      <BackButton label={backLabel} onClick={onBack} />
+      <BackButton label={backLabel} title={file.episodeTitle || libraryTitle(file)} onClick={onBack} />
       <TitleHero
         {...heading(file, onShow)}
         watched={file.watched && !share}

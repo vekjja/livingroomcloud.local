@@ -1,32 +1,120 @@
 // What the page of a show and the page of a movie have in common.
 
-import React from "react";
-import { Box, Button, Chip, IconButton, Tooltip, Typography } from "@mui/material";
-import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import React, { useEffect, useRef, useState } from "react";
+import { Box, Button, ButtonBase, Chip, IconButton, Tooltip, Typography } from "@mui/material";
+import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import IosShareRoundedIcon from "@mui/icons-material/IosShareRounded";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import { imdbUrl } from "../../../utils/videoLibrary";
+import { MUTED } from "../../../theme/colors";
 import { pillSx, primaryPillSx } from "../../common/controls";
 import { Art, Rating, primesOnPress } from "./LibraryCards";
 
 const NARROW = "@container (max-width: 459.95px)";
 
-/** BackButton returns to where the page was opened from: the shelves, what a search found, or a show. */
-export function BackButton({ label, onClick }) {
+// What scrolls a page.
+function scrollerOf(node) {
+  for (let at = node?.parentElement; at; at = at.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+  }
+  return null;
+}
+
+/**
+ * BackButton returns to where the page was opened from: the shelves, what a
+ * search found, or a show. It stays at the top while the page scrolls, and
+ * once the page's own name has gone under it, it says that name.
+ * @param {Object} props
+ * @param {string} props.label - Where it leads back to.
+ * @param {string} [props.title] - What the page is of.
+ * @param {() => void} props.onClick
+ */
+export function BackButton({ label, title, onClick }) {
+  const barRef = useRef(null);
+  const [past, setPast] = useState(false);
+  useEffect(() => {
+    const bar = barRef.current;
+    const name = bar?.parentElement?.querySelector("h2");
+    if (!name || typeof IntersectionObserver === "undefined") return undefined;
+    const watch = new IntersectionObserver(([entry]) => setPast(!entry.isIntersecting && entry.boundingClientRect.top < (entry.rootBounds?.bottom ?? 0)), {
+      root: scrollerOf(bar),
+      rootMargin: `-${bar.offsetHeight}px 0px 0px 0px`,
+    });
+    watch.observe(name);
+    return () => watch.disconnect();
+  }, []);
+  const named = past && Boolean(title);
   return (
-    <Button
-      startIcon={<ArrowBackIcon />}
-      onClick={onClick}
-      size="small"
-      sx={{ maxWidth: "100%", fontWeight: 600, color: "text.secondary", mb: 1, px: 1.25, "&:hover": { color: "primary.main" } }}
+    <Box
+      ref={barRef}
+      sx={{
+        position: "sticky",
+        top: 0,
+        zIndex: 2,
+        display: "flex",
+        alignItems: "center",
+        minHeight: 48,
+        mb: 0.5,
+        // From edge to edge of what scrolls, in the window's own colors.
+        ml: "calc(var(--lib-l, 4px) * -1)",
+        mr: "calc(var(--lib-r, 4px) * -1)",
+        pl: "var(--lib-l, 4px)",
+        pr: "var(--lib-r, 4px)",
+        backgroundColor: "background.paper",
+        backgroundImage: "linear-gradient(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.05))",
+      }}
     >
-      <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        {label}
-      </Box>
-    </Button>
+      <ButtonBase
+        onClick={onClick}
+        aria-label={`Back to ${label}`}
+        sx={{
+          gap: 1,
+          maxWidth: "100%",
+          height: 40,
+          pr: 1.75,
+          borderRadius: "20px",
+          "& .back-arrow": {
+            flex: "0 0 auto",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: 36,
+            height: 36,
+            borderRadius: "50%",
+            bgcolor: "rgba(255, 255, 255, 0.08)",
+            transition: "background-color 160ms ease, transform 120ms ease",
+            "& > svg": { fontSize: 20 },
+          },
+          "@media (hover: hover)": { "&:hover .back-arrow": { bgcolor: "rgba(255, 255, 255, 0.16)" } },
+          "&:active .back-arrow": { transform: "scale(0.92)" },
+          "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main" },
+        }}
+      >
+        <span className="back-arrow">
+          <ArrowBackRoundedIcon />
+        </span>
+        <Box
+          component="span"
+          key={named ? "name" : "label"}
+          sx={{
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            fontSize: named ? "0.9375rem" : "0.875rem",
+            fontWeight: named ? 700 : 600,
+            color: named ? "text.primary" : MUTED,
+            "@keyframes back-name-in": { from: { opacity: 0, transform: "translateY(4px)" }, to: { opacity: 1, transform: "none" } },
+            animation: "back-name-in 180ms ease",
+            "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+          }}
+        >
+          {named ? title : label}
+        </Box>
+      </ButtonBase>
+    </Box>
   );
 }
 

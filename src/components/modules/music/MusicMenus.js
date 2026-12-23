@@ -15,6 +15,7 @@ import FavoriteBorderRoundedIcon from "@mui/icons-material/FavoriteBorderRounded
 import FavoriteRoundedIcon from "@mui/icons-material/FavoriteRounded";
 import IosShareRoundedIcon from "@mui/icons-material/IosShareRounded";
 import PersonOutlineRoundedIcon from "@mui/icons-material/PersonOutlineRounded";
+import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import PlaylistAddRoundedIcon from "@mui/icons-material/PlaylistAddRounded";
 import PlaylistPlayRoundedIcon from "@mui/icons-material/PlaylistPlayRounded";
 import QueueMusicRoundedIcon from "@mui/icons-material/QueueMusicRounded";
@@ -95,6 +96,12 @@ export function MusicMenu({ menu, onClose, playlists, liked, tv, queueable, admi
               )),
           ]
         : [
+            // A touch screen has no play button on a cover, so it is here.
+            item ? (
+              <Item key="play" icon={PlayArrowRoundedIcon} disabled={none} onClick={pick(on.play)}>
+                Play
+              </Item>
+            ) : null,
             queueable ? (
               <Item key="next" icon={PlaylistPlayRoundedIcon} disabled={none} onClick={pick(on.playNext)}>
                 Play next

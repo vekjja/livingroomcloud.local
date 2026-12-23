@@ -164,34 +164,50 @@ volume.
 
 ## The library
 
-**Library** has the videos and the music. **All** shows both: what to continue
-watching, then a row each of shows, movies, playlists, artists, and albums,
-with **Show all** where a row has more. **Videos** and **Music** show one of
-them. Under that, **Shows** and **Movies**, or **Albums**, **Artists**,
-**Songs** and **Playlists**, pick one kind of it, and **Everything** goes back
-to all of it. The browser remembers which was picked last. With only videos or
-only music on the device, the library shows that, and there is nothing to
-pick.
+**Library** has the videos and the music. One row under the search picks what
+it shows: **All**, or one kind of it, **Shows**, **Movies**, **Albums**,
+**Artists**, **Songs** or **Playlists**. A kind there is nothing of is left
+out, and a library with a single kind has no row at all. The browser remembers
+which was picked last.
 
-The slider under the search makes the posters and covers bigger or smaller,
+**All** is what to continue watching, then a row each of shows, movies, the
+music that was just added, playlists, artists, and albums. A row holds the
+first twelve, and its name, with how many there are beside it, leads to all of
+them. A kind on its own is a grid of every one. **Shows**, **Movies** and
+**Albums** can be put in another order with the button at the end of their
+name: by name, by the year they came out, by rating for videos, and for albums
+by artist or by when they were added. The browser remembers the order.
+
+The slider beside the search makes the posters and covers bigger or smaller,
 so a row holds more of them or fewer. The browser remembers the size. On a
-phone the slider pops out of a button beside the search.
+phone the slider pops out of a button beside the search, and the search and
+the row under it slide away while you scroll down, and are back as soon as you
+scroll up.
 
-A card's menu opens by a right click, or by its button, which shows while the
-pointer is on the card. On a touch screen it opens by a long press, and the
-posters have no buttons on them.
+With a mouse, a card shows a play button and a menu button while the pointer
+is on it, and a right click opens the menu too. On a touch screen a press on a
+card opens its page, which has the button that plays it, and a long press
+opens its menu, which for an album, an artist or a playlist starts with
+**Play**. The cards under **Continue watching** keep their play button, and
+all of an episode's picture plays the episode.
 
-One search finds both. What it finds is in the same place a page opens, and
-**Back** returns to it. **Videos** and **Music** on an empty player open the
-library at that part of it.
+A page has its way back at the top, where it stays while the page scrolls.
+It says where it leads, and once the page's own name has scrolled away, it
+says that name.
+
+One search finds everything in **All**, and only that kind when a kind is
+picked. When nothing of the kind matches and something else does, the library
+says so and offers to show it. What a search finds is in the same place a page
+opens, and **Back** returns to it. **Videos** and **Music** on an empty player
+open the library at that part of it.
 
 ## Music
 
 The music is the songs in the music folder: albums with their covers,
 artists, playlists, and every song. A search finds all four. Pressing
 an album, an artist, or a playlist opens its page, and pressing a song plays
-the list it is in from that song. The shuffle button beside the search, in
-**Music**, plays all your music in random order, or an album, an artist or a
+the list it is in from that song. The shuffle button beside the search plays
+all your music in random order under **Songs**, and an album, an artist or a
 playlist at random when one of those is being looked at.
 
 A long list of albums, artists or songs is drawn a part at a time: the first

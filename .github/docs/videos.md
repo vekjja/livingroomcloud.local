@@ -83,13 +83,15 @@ and are still listed.
 
 The library is in alphabetical order by the first word that is not "the",
 "a" or "an", so "The Matrix" is under M. Next and Previous in the player
-follow the same order.
+follow the same order. **Shows** and **Movies** can also be listed by the year
+they came out or by rating, which changes only what the library shows.
 
 A movie's picture opens its page: the plot, the rating, a link to IMDb, how
 sharp the picture is, which languages and subtitles it has, its size, what it
-is stored on, and where it plays. The play button on the picture starts it right away. A show's
+is stored on, and where it plays. With a mouse, the play button on the picture starts it right away. A show's
 picture opens its own plot, its seasons and episodes, and an episode there, or in what a
 search found, opens a page of its own with the same things about that episode.
+The seasons are a row of their posters, and on a phone a row of their names, which leaves the screen to the episodes.
 The cards under **Continue watching** work the same way: the play button
 carries on, and the rest of the card opens the movie or the show. The way back
 leads to where you were: on the shelves, in the show, or in what you searched

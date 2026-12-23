@@ -13,6 +13,7 @@ import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import { DOWNLOAD } from "../../common/DownloadGlyph";
 import { plural } from "../../../utils/format";
 import { zoomed } from "../library/PosterSize";
+import { trackHue } from "../music/musicUi";
 import { primeVideoPlay } from "./videoPlayRequest";
 import { SPECIALS, inLine } from "../../../utils/videoLibrary";
 import {
@@ -41,6 +42,16 @@ const cover = { position: "absolute", inset: 0 };
 const middle = { display: "flex", alignItems: "center", justifyContent: "center" };
 const lines = (most) => ({ display: "-webkit-box", WebkitLineClamp: most, WebkitBoxOrient: "vertical", overflow: "hidden" });
 const oneLine = { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+// A row that scrolls sideways reaches the edges of what it is in, and what
+// is in the row starts and ends where the rest of the page does. The library
+// says how far the edges are. Elsewhere they are near.
+const toTheEdges = {
+  ml: "calc(var(--lib-l, 4px) * -1)",
+  mr: "calc(var(--lib-r, 4px) * -1)",
+  pl: "var(--lib-l, 4px)",
+  pr: "var(--lib-r, 4px)",
+  scrollPaddingLeft: "var(--lib-l, 4px)",
+};
 // The posters are as big as the library's slider says.
 const posters = (width) => ({ "& .lib-grid": { gridTemplateColumns: `repeat(auto-fill, minmax(${zoomed(`${width}px`)}, 1fr))` } });
 
@@ -84,6 +95,18 @@ export const librarySx = {
     "&.poster": { aspectRatio: "2 / 3" },
     "& > img": { ...cover, width: "100%", height: "100%", objectFit: "cover", transition: "transform 240ms ease" },
     "& > .lib-none": { ...cover, m: "auto", fontSize: 32 },
+    // In place of a poster: the name, on a color that is always the same
+    // for it.
+    "& > .lib-named": {
+      ...cover,
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "space-between",
+      p: "10px",
+      color: "rgba(255, 255, 255, 0.92)",
+      "& > svg": { fontSize: 22, opacity: 0.55 },
+      "& > span": { ...lines(4), fontSize: "0.8125rem", fontWeight: 700, lineHeight: 1.25, overflowWrap: "anywhere" },
+    },
   },
   // Where the play button of a card is: over the picture, which the rest of
   // the card lies beside. Only the button itself takes a press. On a touch
@@ -165,9 +188,21 @@ export const librarySx = {
   "& .lib-season.chosen .lib-title": { color: "primary.main" },
   "& .lib-season-number": { ...cover, ...middle, fontSize: "2rem", fontWeight: 700, color: "text.secondary" },
   "& .lib-title": { ...lines(2), mt: 1, px: 0.25, fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.3 },
-  // In a narrow card the rating is under the rest.
-  "& .lib-detail": { display: "flex", flexWrap: "wrap", columnGap: 0.75, mt: 0.25, px: 0.25, fontSize: "0.75rem", lineHeight: 1.5, color: "text.secondary", whiteSpace: "nowrap" },
-  "& .lib-rating": { display: "inline-flex", alignItems: "center", gap: 0.25, "& > svg": { fontSize: "1.05em", color: "#f5c518" } },
+  // One line: what does not fit in a narrow card wraps out of sight, whole.
+  "& .lib-detail": {
+    display: "flex",
+    flexWrap: "wrap",
+    height: "1.5em",
+    overflow: "hidden",
+    mt: 0.25,
+    px: 0.25,
+    fontSize: "0.75rem",
+    lineHeight: 1.5,
+    color: "text.secondary",
+    whiteSpace: "nowrap",
+    "& > * + *::before": { content: '"·"', mx: "0.4em", color: "text.disabled" },
+  },
+  "& .lib-rating": { display: "inline-flex", alignItems: "center", "& > svg": { mr: 0.25, fontSize: "1.05em", color: "#f5c518" } },
 
   "& .lib-menu": {
     ...middle,
@@ -187,7 +222,7 @@ export const librarySx = {
     "& > svg": { fontSize: 20 },
   },
 
-  "& .lib-row": { display: "flex", gap: 1.5, overflowX: "auto", scrollSnapType: "x mandatory", pb: 1, mx: -0.5, px: 0.5 },
+  "& .lib-row": { display: "flex", gap: 1.5, overflowX: "auto", scrollSnapType: "x mandatory", pb: 1, ...toTheEdges },
   "& .lib-row > .lib-card": { flex: "0 0 auto", width: "clamp(200px, 30cqw, 320px)", scrollSnapAlign: "start" },
   // More of them may still be found. A row that snaps would follow the card it
   // started with, and hide the better ones that come before it.
@@ -260,11 +295,37 @@ export const librarySx = {
     // in the way above it.
     "& .lib-episode > .lib-press": { gridTemplate: '"art text" auto "plot plot" auto / auto minmax(0, 1fr)', columnGap: 1.25 },
     "& .lib-episode .lib-art, & .lib-episode .lib-spot": { width: 128 },
-    "& .lib-episode .lib-plot": { mt: 1, mr: -5 },
+    "& .lib-episode .lib-plot": { ...lines(2), mt: 1, mr: -5 },
+    "& .lib-title": { fontSize: "0.8125rem" },
+    // The seasons are a row of names there, which leaves the screen to the
+    // episodes.
+    "& .lib-seasons": { gap: 1, py: 0.5 },
+    "& .lib-season": { width: "auto" },
+    "& .lib-season .lib-art, & .lib-season .lib-note": { display: "none" },
+    "& .lib-season .lib-press": { display: "flex", alignItems: "center", height: 36, px: 1.75, borderRadius: "18px", bgcolor: "rgba(255, 255, 255, 0.08)", transition: "background-color 160ms ease" },
+    "& .lib-season .lib-title": { display: "block", m: 0, p: 0, fontSize: "0.875rem", whiteSpace: "nowrap" },
+    "& .lib-season.chosen .lib-press": { bgcolor: "primary.main" },
+    "& .lib-season.chosen .lib-title": { color: "#000" },
   },
   [TOUCH]: {
     "& .lib-card": { WebkitTouchCallout: "none", userSelect: "none" },
     "& .lib-grid .lib-menu, & .lib-posters .lib-menu": { opacity: 0, pointerEvents: "none" },
+    // A press on a poster opens its page, which has the button that plays
+    // it. A button on every poster is in the way of the picture, and of a
+    // thumb that scrolls.
+    "& .lib-grid .lib-spot.poster, & .lib-posters .lib-spot.poster": { display: "none" },
+    // All of an episode's picture plays it.
+    "& .lib-episode .lib-go": {
+      position: "absolute",
+      inset: 0,
+      width: "100%",
+      height: "100%",
+      borderRadius: 1,
+      bgcolor: "transparent",
+      "&::after": { display: "none" },
+      "&:active": { transform: "none", bgcolor: "rgba(0, 0, 0, 0.3)" },
+      "& > svg": { boxSizing: "content-box", p: "5px", borderRadius: "50%", fontSize: 22, bgcolor: "rgba(0, 0, 0, 0.6)" },
+    },
   },
   // The art lifts and the overlay buttons show while the pointer is on a card.
   [HOVER]: {
@@ -290,12 +351,24 @@ export const primesOnPress = (file) => ({
   },
 });
 
-export function Art({ src, poster, children }) {
+const namedColors = (name) => ({ background: `linear-gradient(160deg, hsl(${trackHue({ title: name })} 42% 32%), hsl(${(trackHue({ title: name }) + 40) % 360} 48% 14%))` });
+
+/**
+ * Art is the picture of a video: a poster, or a still. `name` is what a
+ * poster that is missing says in its place.
+ */
+export function Art({ src, poster, name, children }) {
   const [failed, setFailed] = useState("");
   return (
     <span className={poster ? "lib-art poster" : "lib-art"}>
       {src && src !== failed ? (
         <img src={src} alt="" loading="lazy" decoding="async" draggable={false} referrerPolicy="no-referrer" onError={() => setFailed(src)} />
+      ) : name ? (
+        <span className="lib-named" style={namedColors(name)} aria-hidden="true">
+          <MovieOutlinedIcon />
+          {/* A still has its name beside it or over it already. */}
+          {poster ? <span>{name}</span> : null}
+        </span>
       ) : (
         <MovieOutlinedIcon className="lib-none" />
       )}
@@ -365,7 +438,7 @@ export const PosterCard = memo(function PosterCard({ item, note, onOpen, onPlay,
   return (
     <div className="lib-card">
       <button type="button" className="lib-press" aria-label={`About ${title}`} onClick={() => onOpen(item)}>
-        <Art poster src={item.art}>
+        <Art poster src={item.art} name={title}>
           {file ? <Overlay file={file} /> : item.current ? <span className="lib-at">{shortCode(item.current)}</span> : null}
           {inLine(file) ? <span className="lib-at quiet">{file.status === "converting" ? "Converting" : "In line"}</span> : null}
         </Art>
@@ -374,8 +447,9 @@ export const PosterCard = memo(function PosterCard({ item, note, onOpen, onPlay,
           <span className="lib-note">{note}</span>
         ) : (
           <span className="lib-detail">
-            {dotted(year, file ? runtimeLabel(file) : plural(seasonCount(item), "season"))}
+            {year ? <span>{year}</span> : null}
             <Rating value={item.rating} />
+            <span>{file ? runtimeLabel(file) : plural(seasonCount(item), "season")}</span>
           </span>
         )}
       </button>
@@ -419,7 +493,7 @@ export const FoundCard = memo(function FoundCard({ item, onFind }) {
   return (
     <div className="lib-card lib-away">
       <button type="button" className="lib-press" aria-label={`Look for ${name} to download`} title={about} onClick={() => onFind(item)}>
-        <Art poster src={item.art}>
+        <Art poster src={item.art} name={title}>
           <span className="lib-get">{DOWNLOAD}</span>
         </Art>
         <span className="lib-title">{title}</span>
@@ -439,7 +513,7 @@ export const ContinueCard = memo(function ContinueCard({ show, file, onOpen, onP
   return (
     <div className="lib-card">
       <button type="button" className="lib-press" aria-label={`About ${title}`} onClick={() => onOpen(show || { file })}>
-        <Art src={stillThumb(file)}>
+        <Art src={stillThumb(file)} name={title}>
           <span className="lib-caption">
             <span>{title}</span>
             <span>{show ? dotted(shortCode(file), file.episodeTitle) : remainingLabel(file)}</span>
@@ -484,7 +558,7 @@ export const EpisodeRow = memo(function EpisodeRow({ file, withShow, onOpen, onP
   return (
     <div className="lib-card lib-episode">
       <button type="button" className="lib-press" aria-label={`About ${name}`} onClick={() => onOpen(file)}>
-        <Art src={stillThumb(file)}>
+        <Art src={stillThumb(file)} name={libraryTitle(file)}>
           <Overlay file={file} />
         </Art>
         <span className="lib-text">
