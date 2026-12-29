@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Box, Button, ButtonBase, Switch, Typography } from "@mui/material";
+import { Box, Button, ButtonBase, InputBase, Slider, Switch, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
@@ -7,11 +7,12 @@ import IosShareRoundedIcon from "@mui/icons-material/IosShareRounded";
 import LockRoundedIcon from "@mui/icons-material/LockRounded";
 import LooksOneRoundedIcon from "@mui/icons-material/LooksOneRounded";
 import ScheduleRoundedIcon from "@mui/icons-material/ScheduleRounded";
+import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
 import { MONO, MUTED } from "../../theme/colors";
 import { copyText } from "../../utils/clipboard";
-import { closeShare, liveShares, makeShare, openSheet, sheetFor, useAskedShare } from "../../utils/shares";
+import { clockOf, closeShare, linkAt, liveShares, makeShare, openSheet, secondsOf, sheetFor, useAskedShare } from "../../utils/shares";
 import Prompt from "../common/Prompt";
-import { pillSx } from "../common/controls";
+import { pillFieldSx, pillSx } from "../common/controls";
 import { PasswordField, SettingsRow, SettingsSection } from "../deviceSettings/settingsUi";
 import { requestModuleOpen } from "../modules/moduleFocus";
 import { rememberSession } from "../modules/moduleSession";
@@ -71,6 +72,55 @@ function Toggle({ icon, label, detail, on, onChange, disabled }) {
   );
 }
 
+/**
+ * StartAt picks the moment a link starts at: a slider over the whole of it
+ * when its length is known, and the time itself, which can be typed.
+ */
+function StartAt({ value, duration, onChange, disabled }) {
+  const [text, setText] = useState(clockOf(value));
+  // The last second would be over before it began.
+  const most = duration > 2 ? Math.floor(duration) - 1 : Infinity;
+  const move = (seconds) => {
+    setText(clockOf(seconds));
+    onChange(seconds);
+  };
+  const type = (typed) => {
+    setText(typed);
+    const seconds = secondsOf(typed);
+    if (seconds <= most) onChange(seconds);
+  };
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 2, pl: 2.5, pr: 2, pb: 1.5 }}>
+      {Number.isFinite(most) ? (
+        <Slider
+          size="small"
+          aria-label="Where the link starts"
+          getAriaValueText={clockOf}
+          min={0}
+          max={most}
+          step={1}
+          value={Math.min(value, most)}
+          disabled={disabled}
+          onChange={(_, seconds) => move(seconds)}
+          sx={{ flex: "1 1 auto", "& .MuiSlider-rail": { opacity: 0.3 } }}
+        />
+      ) : null}
+      <Box sx={{ ...pillFieldSx, flex: Number.isFinite(most) ? "0 0 auto" : "1 1 auto", width: Number.isFinite(most) ? 92 : undefined, height: 36 }}>
+        <InputBase
+          value={text}
+          disabled={disabled}
+          onChange={(event) => type(event.target.value)}
+          onBlur={() => setText(clockOf(value))}
+          placeholder="0:00"
+          autoComplete="off"
+          inputProps={{ "aria-label": "Start time, as minutes and seconds", enterKeyHint: "done", style: { textAlign: "center" } }}
+          sx={{ flex: "1 1 auto", minWidth: 0, fontSize: "0.875rem", fontVariantNumeric: "tabular-nums" }}
+        />
+      </Box>
+    </Box>
+  );
+}
+
 // The link, once it is made.
 function Ready({ made, what, onClose }) {
   const [copied, setCopied] = useState(false);
@@ -83,7 +133,9 @@ function Ready({ made, what, onClose }) {
     else if (sheet === "here") openSheet({ url: made.url, title: what.title });
     else window.open(sheet, "_blank", "noopener");
   };
-  const facts = [made.password ? "It asks for the password." : "", made.once ? "It plays once, for whoever starts it first." : ""].filter(Boolean).join(" ");
+  const facts = [made.at ? `It starts at ${clockOf(made.at)}.` : "", made.password ? "It asks for the password." : "", made.once ? "It plays once, for whoever starts it first." : ""]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <Prompt
@@ -119,6 +171,15 @@ function Ask({ what }) {
   const [shown, setShown] = useState(false);
   const [once, setOnce] = useState(false);
   const [days, setDays] = useState(7);
+  // Whether the link starts partway in, and at which second: the one that
+  // plays at the moment this is switched on, as it plays on meanwhile.
+  const now = () => Math.max(0, Math.floor(Number(what.at?.()) || 0));
+  const [partway, setPartway] = useState(false);
+  const [at, setAt] = useState(now);
+  const startPartway = (on) => {
+    if (on) setAt(now());
+    setPartway(on);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [reason, setReason] = useState("");
@@ -141,10 +202,12 @@ function Ask({ what }) {
     setError("");
     try {
       const link = await makeShare({ kind: what.kind, path: what.path, password: locked ? password : "", once, days });
-      setMade(link);
+      const from = partway ? at : 0;
+      const url = linkAt(link.url, from);
+      setMade({ ...link, url, at: from >= 1 ? from : 0 });
       // It is shared right away where the browser still takes this for the
       // press. Where it does not, the button is there.
-      if (sheetFor({ url: link.url, title: what.title }) === "here") openSheet({ url: link.url, title: what.title });
+      if (sheetFor({ url, title: what.title }) === "here") openSheet({ url, title: what.title });
     } catch (err) {
       setReason(err.body?.reason in TROUBLE ? err.body.reason : "");
       setError(err.message);
@@ -199,6 +262,17 @@ function Ask({ what }) {
             />
           </Box>
         ) : null}
+        <Box>
+          <Toggle
+            icon={<SkipNextRoundedIcon />}
+            label={partway ? `Starts at ${clockOf(at)}` : "Start partway in"}
+            detail={partway ? "Slide to another moment, or type it." : at >= 1 ? "Opens right where it is now." : "Skip straight to the good bit."}
+            on={partway}
+            onChange={startPartway}
+            disabled={busy}
+          />
+          {partway ? <StartAt value={at} duration={what.duration || 0} onChange={setAt} disabled={busy} /> : null}
+        </Box>
         <Toggle icon={<LooksOneRoundedIcon />} label="Plays only once" detail="The first person to press play gets it." on={once} onChange={setOnce} disabled={busy} />
         <Box>
           <SettingsRow icon={<ScheduleRoundedIcon />} label="Works for" />

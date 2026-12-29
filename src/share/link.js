@@ -2,6 +2,9 @@
 // address, and is given once, for a pass. Everything else takes the pass.
 
 const token = window.location.pathname.split("/")[2] || "";
+
+/** The second the link starts at, from "#t=83" at its end, or 0. */
+export const startAt = Number(/[#&]t=(\d{1,6})(?:&|$)/.exec(window.location.hash)?.[1]) || 0;
 const KEPT = `livingroom.link.${token}`;
 
 // A link that plays once is this browser's, so the pass outlasts the tab. A

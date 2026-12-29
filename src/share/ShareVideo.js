@@ -22,7 +22,7 @@ import { canSetVolume, setVolume, soundLevel, takeSound, toggleMute } from "../u
 import { createStore } from "../utils/live";
 import { useEvent } from "../utils/useEvent";
 import { readTracks } from "../utils/videoLibrary";
-import { address, ask, openLink, whatIsWrong } from "./link";
+import { address, ask, openLink, startAt, whatIsWrong } from "./link";
 import { video, whenReady } from "./media";
 import { RateButton, SKIP_SECONDS, VOLUME_STEP, start, usePageKeys, useRate } from "./usePlaying";
 
@@ -47,7 +47,7 @@ export default function ShareVideo({ info, go, onReady, onTrouble, onEnded }) {
   const show = (patch) => setState((was) => ({ ...was, ...patch }));
   const { playing, over, stalled, error } = state;
   const [duration, setDuration] = useState(0);
-  const [clock] = useState(() => createStore(0));
+  const [clock] = useState(() => createStore(startAt));
   const [buffer] = useState(() => createStore([]));
   const [tracks, setTracks] = useState(NO_TRACKS);
   const [repeat, setRepeat] = useState(false);
@@ -107,7 +107,7 @@ export default function ShareVideo({ info, go, onReady, onTrouble, onEnded }) {
     console.warn("🎬 The video did not play:", err?.message || err);
     if (!playedRef.current && waysRef.current.length > 1) {
       waysRef.current = waysRef.current.slice(1);
-      load(0);
+      load(startAt);
       return;
     }
     const wrong = await whatIsWrong();
@@ -129,6 +129,8 @@ export default function ShareVideo({ info, go, onReady, onTrouble, onEnded }) {
     },
     onReady: ({ duration: total }) => {
       setDuration(total || 0);
+      // A link that starts after the end starts at the beginning.
+      if (startAt && total > 0 && startAt > total - 2 && !playedRef.current) seekTo(0);
       // Opened, but with no picture: this way only plays its sound.
       if (!video.videoWidth && waysRef.current.length > 1) broke(new Error("There is no picture"));
     },
@@ -165,7 +167,7 @@ export default function ShareVideo({ info, go, onReady, onTrouble, onEnded }) {
         waysRef.current = waysFor(file.name, found, address("stream", { original: 1, v: file.size }));
         soundTrackRef.current = waysRef.current.find((way) => way.mode === "remux")?.audio ?? -1;
       }
-      load(0);
+      load(startAt);
       stopWaiting = whenReady(video, onReady);
     };
     let stopWaiting = () => {};

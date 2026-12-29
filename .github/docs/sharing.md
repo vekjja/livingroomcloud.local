@@ -12,11 +12,13 @@ To let somebody use the whole dashboard, put them
 account: people open links through livingroom.cloud. Only an admin makes
 links.
 
-**Share** is on a video's page, in a song's menu, and in both players.
+**Share** is on a movie's or an episode's page, in a song's menu, and on both
+players: a button of its own beside the three dots, also while the TV plays.
 
 | Choice | At first | What it does |
 | --- | --- | --- |
 | **Ask for a password** | Off | The link asks for it before anything else. At least 4 characters. |
+| **Start partway in** | Off | The link opens at a moment you pick. See [below](#a-link-that-starts-partway-in). |
 | **Plays only once** | Off | Whoever starts it first has it. See [below](#a-link-that-plays-once). |
 | **Works for** | A week | A day, a week, a month, or always. |
 
@@ -53,6 +55,17 @@ rest of the library.
   from its account removes them. With remote access off, they sleep.
 - **A video that is not converted** plays where the browser knows the format,
   as it does at home.
+
+### A link that starts partway in
+
+- From a player, the moment that is playing is offered. From a video's page,
+  it is where you left off. Slide to another, or type it, as `1:23` or
+  `1:02:03`.
+- The time is the end of the link, as `#t=83`, in seconds. Whoever has the
+  link can take it off or change it, and can still go back to the start in the
+  player: it says where to begin, and keeps nothing from them.
+- The device does not keep the time, so **Shared links** lists the link
+  without it.
 
 ### A link that plays once
 

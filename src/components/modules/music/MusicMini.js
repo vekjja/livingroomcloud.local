@@ -35,6 +35,8 @@ import { PlayButton, PlayerButton, TvSwitch, tvSwitch } from "../../player/Playe
 import { useDocked } from "../../player/useDocked";
 import { usePlayerKeys } from "../../player/usePlayerKeys";
 import { shareSong } from "../../share/ShareButton";
+import { tellPosition } from "../../../utils/shares";
+import { useEvent } from "../../../utils/useEvent";
 import TvRow, { OnTv } from "../../tv/TvRow";
 import TvScreen from "../../tv/TvScreen";
 import { useTvMedia } from "../../tv/tvMedia";
@@ -229,7 +231,12 @@ export function MusicCard({ player, page, hidden }) {
   // The heart is the song's, wherever it plays.
   const heart = { song, liked, toggleLike };
   const likeAction = song && { label: liked ? "Take it out of Liked Songs" : "Like this song", icon: liked ? FavoriteRoundedIcon : FavoriteBorderRoundedIcon, active: liked, onClick: toggleLike };
-  const shareAction = song && isAdmin && { label: "Share a link", icon: IosShareRoundedIcon, onClick: () => shareSong(song) };
+  // Sharing is an admin's. The link can start at the moment that plays.
+  const position = useEvent(() => (song ? { path: song.path, seconds: tv ? tvClock.get() : player.time.get() } : null));
+  // A link made from the song's menu in the library starts where it plays too.
+  useEffect(() => tellPosition("song", position), [position]);
+  const share = song && isAdmin ? () => shareSong(song, () => position()?.seconds) : undefined;
+  const shareAction = share && { label: "Share a link", icon: IosShareRoundedIcon, onClick: share };
   const lyrics = (clock, seek) =>
     song && {
       label: "Lyrics",
@@ -256,6 +263,7 @@ export function MusicCard({ player, page, hidden }) {
             <TvSwitch {...toTv} />
           </>
         ),
+        onShare: share,
         actions: [likeAction, shareAction, tvSwitch(toTv), ...remote.actions],
         panel: [lyrics(tvClock, remote.seek)],
       }
@@ -282,6 +290,7 @@ export function MusicCard({ player, page, hidden }) {
             <TvSwitch {...toTv} />
           </>
         ),
+        onShare: share,
         actions: [
           likeAction,
           shareAction,

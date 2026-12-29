@@ -19,13 +19,59 @@ export async function removeShare(id) {
   await liveShares.refresh().catch(() => {});
 }
 
-// What is being shared, or null: { kind, path, title, picture, convert }.
+// What is being shared, or null: { kind, path, title, picture, convert, at,
+// duration }. `at` answers with the second it is at now, for a link that
+// starts there, and `duration` is how long it is, when that is known.
 const asked = createStore(null);
 export const useAskedShare = asked.use;
+
+// The players say what they play and where they are in it, so that a link
+// to it starts there wherever it is made: on the player, or on its page in
+// the library while it plays.
+const playing = new Map();
+
+/**
+ * tellPosition is told by a player how to ask it: `read` answers with
+ * { path, seconds }, or nothing while nothing plays. Answers with a function
+ * that takes it back.
+ */
+export function tellPosition(kind, read) {
+  playing.set(kind, read);
+  return () => {
+    if (playing.get(kind) === read) playing.delete(kind);
+  };
+}
+
+/** positionOf is the second a video or a song is playing at right now, or null when it is not playing. */
+export function positionOf(kind, path) {
+  const now = playing.get(kind)?.();
+  return now && now.path === path && now.seconds >= 0 ? now.seconds : null;
+}
 
 /** askToShare opens the dialog that shares a video or a song. */
 export const askToShare = (what) => asked.set(what);
 export const closeShare = () => asked.set(null);
+
+/**
+ * linkAt is a link that starts at a second. The time is after the "#", which
+ * no server is sent: the page that plays it reads it there.
+ */
+export const linkAt = (url, seconds) => (seconds >= 1 ? `${url}#t=${Math.floor(seconds)}` : url);
+
+/** clockOf is a time as a player shows it: "2:03", or "1:02:03". */
+export function clockOf(seconds) {
+  const whole = Math.max(0, Math.floor(Number(seconds) || 0));
+  const minutes = Math.floor((whole % 3600) / 60);
+  const rest = String(whole % 60).padStart(2, "0");
+  return whole >= 3600 ? `${Math.floor(whole / 3600)}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+}
+
+/** secondsOf reads a time that was typed, "2:03", "1:02:03" or "123", or answers NaN. */
+export function secondsOf(text) {
+  const parts = String(text).trim().split(":");
+  if (!parts[0] || parts.length > 3 || parts.some((part) => !/^\d{1,5}$/.test(part))) return NaN;
+  return parts.reduce((total, part) => total * 60 + Number(part), 0);
+}
 
 const onPhone = () => window.matchMedia("(pointer: coarse)").matches;
 

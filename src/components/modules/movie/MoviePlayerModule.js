@@ -20,6 +20,7 @@ import { BigPlay, PlayerError, SkipFlash, Waiting, ownClicks } from "../../playe
 import PlayerCard, { PanelHead } from "../../player/PlayerCard";
 import { ControlBar, PlayButton, PlayerButton, PlayerPortal, Timeline, Transport, TvSwitch, VolumeControl, tvSwitch } from "../../player/PlayerControls";
 import { shareVideo } from "../../share/ShareButton";
+import { tellPosition } from "../../../utils/shares";
 import { canPopOut } from "../../player/pictureCard";
 import { useDocked } from "../../player/useDocked";
 import { usePlayerKeys } from "../../player/usePlayerKeys";
@@ -1469,6 +1470,17 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
       }
     : undefined;
 
+  // Sharing is an admin's. The link can start at the moment that plays,
+  // here or on the TV.
+  const position = useEvent(() => {
+    if (tvMode) return tvFile ? { path: tvFile.path, seconds: tvControls.share * (Number(tvFile.duration) || 0) } : null;
+    return current ? { path: listed.path, seconds: clock.get() } : null;
+  });
+  // A link made on the video's page in the library starts where it plays too.
+  useEffect(() => tellPosition("video", position), [position]);
+  const shareHere = isAdmin && current ? () => shareVideo(listed, () => position()?.seconds) : undefined;
+  const shareOnTv = isAdmin && tvFile ? () => shareVideo(tvFile, tvMode ? () => position()?.seconds : undefined) : undefined;
+
   // The card's rows: the video's own, or the TV's while the TV has the video.
   const rows = remote
     ? {
@@ -1490,7 +1502,9 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
             {tvButton}
           </>
         ),
-        actions: [tvSwitch(toTv), ...(tvMode ? tvControls.actions : [])],
+        // A video is shared from here too while the TV has it, as a song is.
+        onShare: shareOnTv,
+        actions: [shareOnTv && { label: "Share a link", icon: IosShareRoundedIcon, onClick: shareOnTv }, tvSwitch(toTv), ...(tvMode ? tvControls.actions : [])],
       }
     : {
         title: parts.title,
@@ -1506,11 +1520,12 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
             {fullscreenButton}
           </>
         ),
+        onShare: shareHere,
         actions: [
           { label: rate === 1 ? "Playback speed" : `Playback speed: ${rate}×`, icon: SpeedRoundedIcon, active: rate !== 1, disabled: !current, onClick: opens("speed") },
           tracks.audios.length > 1 && { label: "Audio", icon: AudiotrackRoundedIcon, onClick: opens("audio") },
           tracks.subs.length > 0 && { label: "Subtitles", icon: ClosedCaptionRoundedIcon, active: tracks.sub >= 0, onClick: opens("subtitles") },
-          isAdmin && current && { label: "Share a link", icon: IosShareRoundedIcon, onClick: () => shareVideo(listed) },
+          shareHere && { label: "Share a link", icon: IosShareRoundedIcon, onClick: shareHere },
           tvSwitch(toTv),
           canPopOut && { label: pip ? "Back to the card" : "Picture in picture", icon: PictureInPictureAltRoundedIcon, active: pip, disabled: !seekable, onClick: togglePip },
           { label: "Full screen", icon: FullscreenRoundedIcon, disabled: !current, onClick: controls.fullscreen },
