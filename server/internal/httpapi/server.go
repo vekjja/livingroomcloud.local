@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"livingroom.cloud/server/internal/auth"
+	"livingroom.cloud/server/internal/cast"
 	"livingroom.cloud/server/internal/config"
 	"livingroom.cloud/server/internal/fsys"
 	"livingroom.cloud/server/internal/music"
@@ -79,6 +80,12 @@ type Server struct {
 	shareBase func(ctx context.Context) (base, reason string)
 	// TV plays on the screen plugged into the device, when there is one.
 	TV *tv.Player
+	// Cast plays on the devices of the home network that take a film or a
+	// song: a Chromecast, or a TV or speaker that speaks DLNA.
+	Cast *cast.Hub
+	// Addr is the address the server listens on, which says the port a
+	// cast device fetches from.
+	Addr string
 	// Terminals are the shells open in the dashboard's terminal.
 	Terminals *terminal.Manager
 	// TerminalGate asks for the terminal's own password, when it has one.
@@ -233,6 +240,7 @@ func New(layout Layout) (*Server, error) {
 	s.Music.Drives = s.driveMusicDirs
 	s.Music.Folders = func() []string { return s.folderDirs(true) }
 	s.TV = s.newTV(layout)
+	s.Cast = s.newCast()
 	if s.Torrents != nil && s.Videos != nil {
 		s.Videos.Unfinished = s.Torrents.UnfinishedPaths
 	}
@@ -281,6 +289,11 @@ func (s *Server) maintainTorrents(ctx context.Context) {
 // Close stops a running conversion so ffmpeg does not outlive the server.
 func (s *Server) Close() {
 	s.Terminals.Close()
+	// A device that was playing is told to stop, as it could not fetch the
+	// rest from a server that is gone.
+	ending, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	s.Cast.Stop(ending)
+	cancel()
 	s.stop()
 	<-s.stopped
 	s.Videos.Close()
@@ -418,6 +431,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tv", s.authed(s.tvStatus))
 	mux.HandleFunc("POST /api/tv/play", s.authed(s.tvPlay))
 	mux.HandleFunc("POST /api/tv/control", s.authed(s.tvControl))
+	mux.HandleFunc("GET /api/cast/devices", s.authed(s.castDevices))
+	mux.HandleFunc("GET /cast/{key}/{index}/{name}", s.castFetch)
 	mux.HandleFunc("GET /api/tv/wallpaper", s.authed(s.tvWallpaper))
 	mux.HandleFunc("POST /api/tv/wallpaper", s.admin(s.setTVWallpaper))
 	mux.HandleFunc("POST /api/tv/wallpaper/reset", s.admin(s.resetTVWallpaper))

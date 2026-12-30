@@ -21,6 +21,7 @@ import PlayerCard from "../player/PlayerCard";
 import { useDockTaken } from "../player/useDocked";
 import { usePhone } from "../../utils/phone";
 import { useSoundOwner } from "../../utils/sound";
+import { whereOn } from "../../utils/cast";
 import { remoteOut, useTvHosted, useTvStatus } from "../../utils/tv";
 import TvRow, { OnTv } from "./TvRow";
 import TvScreen from "./TvScreen";
@@ -64,7 +65,7 @@ function TvCard({ status, shown }) {
       <PlayerCard
         kind="tv"
         label="TV remote"
-        card={{ title: shown.title, subtitle: ["On the TV", shown.detail].filter(Boolean).join(" · "), art: shown.art, progress: () => tv.share }}
+        card={{ title: shown.title, subtitle: [whereOn(status), shown.detail].filter(Boolean).join(" · "), art: shown.art, progress: () => tv.share }}
         onOut={remoteOut.set}
         title={shown.title}
         subtitle={<OnTv detail={shown.detail} />}

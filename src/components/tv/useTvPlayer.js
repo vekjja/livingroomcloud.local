@@ -10,6 +10,7 @@ import RepeatRoundedIcon from "@mui/icons-material/RepeatRounded";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import { PlayerButton, Timeline, Transport, VolumeControl } from "../player/PlayerControls";
+import { castName } from "../../utils/cast";
 import { tvPress } from "../../utils/tv";
 import { useTvControls } from "./useTvControls";
 import { useTvMenus } from "./TvMenus";
@@ -30,6 +31,8 @@ export function useTvPlayer(status) {
   const music = status?.kind === "music";
   const several = status?.count > 1;
   const seekable = (seek) => (tv.seekable ? seek : null);
+  // A device of the network is stopped by its name.
+  const stopLabel = castName(status) ? `Stop playing on ${castName(status)}` : "Stop the TV";
 
   return {
     share: tv.duration > 0 ? tv.position / tv.duration : 0,
@@ -74,7 +77,7 @@ export function useTvPlayer(status) {
         {...props}
       />
     ),
-    volume: <VolumeControl remote volume={tv.volume} muted={Boolean(status?.muted)} onVolume={tv.changeVolume} onToggleMute={tv.toggleMute} />,
+    volume: <VolumeControl remote={castName(status) || true} volume={tv.volume} muted={Boolean(status?.muted)} onVolume={tv.changeVolume} onToggleMute={tv.toggleMute} />,
     audio: choose.audio ? (
       <PlayerButton className="pc-choice" label="Audio" {...choose.audio}>
         <AudiotrackRoundedIcon />
@@ -92,7 +95,7 @@ export function useTvPlayer(status) {
         </PlayerButton>
       ) : null,
     stop: (
-      <PlayerButton className="pc-stop" label="Stop the TV" size={32} onClick={() => tvPress("stop")}>
+      <PlayerButton className="pc-stop" label={stopLabel} size={32} onClick={() => tvPress("stop")}>
         <StopRoundedIcon />
       </PlayerButton>
     ),
@@ -107,7 +110,7 @@ export function useTvPlayer(status) {
         active: status.repeat === "all" || status.repeat === "one",
         onClick: () => tvPress("repeat", REPEAT_NEXT[status.repeat] || "all"),
       },
-      { label: "Stop the TV", icon: StopRoundedIcon, onClick: () => tvPress("stop") },
+      { label: stopLabel, icon: StopRoundedIcon, onClick: () => tvPress("stop") },
     ],
   };
 }

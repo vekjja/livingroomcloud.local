@@ -9,7 +9,6 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Box } from "@mui/material";
-import CastRoundedIcon from "@mui/icons-material/CastRounded";
 import FavoriteBorderRoundedIcon from "@mui/icons-material/FavoriteBorderRounded";
 import FavoriteRoundedIcon from "@mui/icons-material/FavoriteRounded";
 import IosShareRoundedIcon from "@mui/icons-material/IosShareRounded";
@@ -27,7 +26,9 @@ import { coverUrl } from "../../../utils/musicLibrary";
 import { notify } from "../../../utils/notify";
 import { usePhone } from "../../../utils/phone";
 import { canSetVolume, setVolume, soundLevel, useSoundOwner } from "../../../utils/sound";
-import { remoteOut, useTvHost, useTvStatus } from "../../../utils/tv";
+import { castId, castName, whereOn } from "../../../utils/cast";
+import { remoteOut, tvPlace, useTvHost, useTvStatus } from "../../../utils/tv";
+import CastMenu, { castButton } from "../../cast/CastMenu";
 import NothingOn from "../../player/NothingOn";
 import PlayerCard from "../../player/PlayerCard";
 import MiniPlayer, { PlayerDock } from "../../player/MiniPlayer";
@@ -171,6 +172,8 @@ export function MusicCard({ player, page, hidden }) {
   const [saving, setSaving] = useState(null);
   const cardRef = useRef(null);
   const { shuffle, repeat, casting, hasSongs } = player;
+  // The button the list of devices opens from, while it is open.
+  const [castAnchor, setCastAnchor] = useState(null);
   const { tv, song, title, artist, info, liked, toggleLike, openAlbum } = useSong(player);
   // The TV's own remote stays away while this card is it.
   useTvHost(Boolean(tv) && !hidden, "music");
@@ -227,7 +230,26 @@ export function MusicCard({ player, page, hidden }) {
 
   // The button for the TV is the same one, there and back, and so is its
   // line in the menu.
-  const toTv = { tv: player.tv === "music" ? "ready" : player.tv, on: Boolean(tv), back: "Listen here instead", disabled: player.sendingToTv || (!tv && !hasSongs), onSend: player.playOnTv, onBack: player.playHere };
+  // A device of the network has the music: a speaker, or a TV of its own.
+  const castOn = castName(tv);
+  const toTv = {
+    tv: useTvStatus(tvPlace),
+    // While a device of the network has the music, the way back is in its
+    // list, and this button moves the music to the TV.
+    on: Boolean(tv) && !castOn,
+    back: "Listen here instead",
+    disabled: player.sendingToTv || (!tv && !hasSongs),
+    onSend: player.playOnTv,
+    onBack: player.playHere,
+  };
+  // The list of what else there is to play on: the devices of the network,
+  // and on an iPhone its own AirPlay. AirPlay's own light is green.
+  const toCast = { ...castButton(castOn || (casting ? "AirPlay" : "")), disabled: player.sendingToTv || (!tv && !hasSongs), onClick: (event) => setCastAnchor(event.currentTarget) };
+  const castSwitch = (
+    <PlayerButton className="pc-tv" label={toCast.label} active={toCast.active} color={castOn ? undefined : "success.main"} aria-haspopup="menu" disabled={toCast.disabled} onClick={toCast.onClick}>
+      <toCast.icon />
+    </PlayerButton>
+  );
   // The heart is the song's, wherever it plays.
   const heart = { song, liked, toggleLike };
   const likeAction = song && { label: liked ? "Take it out of Liked Songs" : "Like this song", icon: liked ? FavoriteRoundedIcon : FavoriteBorderRoundedIcon, active: liked, onClick: toggleLike };
@@ -260,11 +282,12 @@ export function MusicCard({ player, page, hidden }) {
         right: (
           <>
             {remote.volume}
+            {castSwitch}
             <TvSwitch {...toTv} />
           </>
         ),
         onShare: share,
-        actions: [likeAction, shareAction, tvSwitch(toTv), ...remote.actions],
+        actions: [likeAction, shareAction, toCast, tvSwitch(toTv), ...remote.actions],
         panel: [lyrics(tvClock, remote.seek)],
       }
     : {
@@ -279,14 +302,12 @@ export function MusicCard({ player, page, hidden }) {
         left: (
           <>
             <Like player={heart} />
-            <PlayerButton className="pc-mode" label={casting ? "Casting" : "Cast to a device"} active={casting} color="success.main" disabled={!song} onClick={player.cast}>
-              <CastRoundedIcon />
-            </PlayerButton>
           </>
         ),
         right: (
           <>
             <Volume player={player} />
+            {castSwitch}
             <TvSwitch {...toTv} />
           </>
         ),
@@ -294,8 +315,8 @@ export function MusicCard({ player, page, hidden }) {
         actions: [
           likeAction,
           shareAction,
+          toCast,
           tvSwitch(toTv),
-          { label: casting ? "Casting" : "Cast to a device", icon: CastRoundedIcon, active: casting, disabled: !song, onClick: player.cast },
           { label: shuffle ? "Shuffle is on" : "Shuffle", icon: ShuffleRoundedIcon, active: shuffle, disabled: !hasSongs, onClick: player.toggleShuffle },
           { label: REPEAT_LABEL[repeat], icon: repeat === "one" ? RepeatOneRoundedIcon : RepeatRoundedIcon, active: repeat !== "off", disabled: !hasSongs, onClick: player.cycleRepeat },
           song && { label: "Make a playlist of the queue", icon: PlaylistAddRoundedIcon, onClick: saveQueue },
@@ -328,7 +349,7 @@ export function MusicCard({ player, page, hidden }) {
         cardRef={cardRef}
         empty={!on}
         onClose={stop}
-        card={on ? { title, subtitle: tv ? ["On the TV", artist].filter(Boolean).join(" · ") : artist, art: cover, progress } : undefined}
+        card={on ? { title, subtitle: tv ? [whereOn(tv), artist].filter(Boolean).join(" · ") : artist, art: cover, progress } : undefined}
         onOut={setOut}
         title={on ? title : "Nothing playing"}
         titleLabel="Open the album"
@@ -338,6 +359,17 @@ export function MusicCard({ player, page, hidden }) {
         {...rows}
       />
       {tv ? remote.menus : null}
+      <CastMenu
+        anchor={castAnchor}
+        kind="music"
+        playing={castId(tv)}
+        back="Listen here instead"
+        onBack={player.playHere}
+        own={!tv && song ? player.ownCast && { ...player.ownCast, pick: player.cast } : null}
+        disabled={player.sendingToTv || (!tv && !hasSongs)}
+        onPick={player.playOn}
+        onClose={() => setCastAnchor(null)}
+      />
       {saving ? <PlaylistDialog songs={saving} onClose={() => setSaving(null)} onDone={(made) => notify(`${made.name} is ready.`)} /> : null}
     </>
   );

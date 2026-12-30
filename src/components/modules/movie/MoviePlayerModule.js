@@ -12,6 +12,7 @@ import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
 import { requestModuleOpen } from "../moduleFocus";
 import { WindowContext } from "../windowContext";
+import CastMenu, { castButton } from "../../cast/CastMenu";
 import ChoiceMenu, { playerMenu } from "../../common/ChoiceMenu";
 import { scrollbarSx } from "../../common/controls";
 import MiniPlayer, { PlayedLine, PlayerDock } from "../../player/MiniPlayer";
@@ -28,6 +29,7 @@ import TvRow, { OnTv } from "../../tv/TvRow";
 import TvScreen from "../../tv/TvScreen";
 import { useTvPlayer } from "../../tv/useTvPlayer";
 import { useCanDownload, useIsAdmin } from "../../../utils/access";
+import { castId, castName, ownCast, whereOn } from "../../../utils/cast";
 import { createStore, useLive } from "../../../utils/live";
 import { notify } from "../../../utils/notify";
 import { canSetVolume, setVolume, soundLevel, soundPlayer, takeSound, toggleMute, useSoundOwner } from "../../../utils/sound";
@@ -38,6 +40,7 @@ import {
   setVideoOutput,
   tvControl,
   tvNow,
+  tvPlace,
   tvPlay,
   tvPress,
   useTvHost,
@@ -204,9 +207,17 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   // The screen plugged into the device, when it has one. While it plays a
   // video, this window plays nothing itself and is the TV's remote.
   const tvAvailable = useTvStatus((tv) => Boolean(tv?.available));
-  const tvInstalled = useTvStatus((tv) => Boolean(tv?.installed));
+  // Whether a TV is plugged in, whatever plays where.
+  const tvPlugged = useTvStatus(tvPlace);
   const tvPath = useTvStatus(onTv);
   const tvMode = Boolean(tvPath);
+  // A device of the network has the video: a Chromecast, or a TV of its
+  // own. The window is its remote just as it is the TV's.
+  const castOn = useTvStatus(castName);
+  const castDevice = useTvStatus(castId);
+  const whereLabel = useTvStatus(whereOn);
+  // The button the list of devices opens from, while it is open.
+  const [castAnchor, setCastAnchor] = useState(null);
   // "Play on the TV" was pressed in this browser, and "Play here" has not
   // been since. Videos picked here go to the TV, also after it has stopped.
   // Either way the window shows the TV's side.
@@ -726,18 +737,19 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
 
   // castToTv plays a video on the screen plugged into the device. The other
   // episodes of a show go along, so the TV carries on with the next one by
-  // itself.
-  const castToTv = async (file, position) => {
+  // itself. With `device` it goes to that device of the network, and "tv" is
+  // the TV. Without, it goes where a video plays already.
+  const castToTv = async (file, position, device) => {
     setSending(true);
     try {
       // A window that has just opened has not read the library yet.
       const shelf = movies.length ? movies : await liveVideos.get().then(({ ready }) => inShelfOrder(ready), () => NO_FILES);
       const here = shelf.find((item) => item.path === file.path);
       const paths = here ? shelf.filter((item) => item === here || sameShow(item, here)).map((item) => item.path) : [file.path];
-      await tvPlay({ kind: "video", paths, index: paths.indexOf(file.path), position: Math.max(0, position) });
+      await tvPlay({ kind: "video", paths, index: paths.indexOf(file.path), position: Math.max(0, position), ...(device ? { device } : null) });
       return true;
     } catch (err) {
-      notify(err?.message || "Could not play on the TV", { severity: "error", title: "TV" });
+      notify(err?.message || "Could not play on the TV", { severity: "error", title: device && device !== "tv" ? "Casting" : "TV" });
       return false;
     } finally {
       setSending(false);
@@ -994,16 +1006,22 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
     asked.catch((err) => console.warn("🎬 Picture in picture:", err?.message || err));
   };
 
-  // sendToTv plays this video on the screen plugged into the device, from
-  // where it is here. It is paused here at once, so the two do not play
-  // over each other, and the window becomes the TV's remote when the TV has it.
-  const sendToTv = async () => {
+  // sendTo plays this video somewhere else, from where it is: on the screen
+  // plugged into the device ("tv"), or on a device of the network. It is
+  // paused here at once, so the two do not play over each other, and the
+  // window becomes the remote when the other place has it. A video that is
+  // already somewhere else moves on from where it is there.
+  const sendTo = async (device) => {
     if (!current || sending) return;
     const followed = watchPathRef.current === current.path && !primedRef.current;
-    const position = followed ? watchTimeRef.current : peekResume(current.path, current) || 0;
-    if (followed && playerRef.current?.isPlaying()) hold();
-    if (await castToTv(current, position)) setVideoOutput("tv");
+    const position = tvMode ? Number(tvNow()?.position) || 0 : followed ? watchTimeRef.current : peekResume(current.path, current) || 0;
+    if (!tvMode && followed && playerRef.current?.isPlaying()) hold();
+    if (!(await castToTv(current, position, device))) return;
+    // The TV keeps getting the videos that are picked next. A device of the
+    // network has this one and its show, and after that they play here.
+    setVideoOutput(device === "tv" ? "tv" : "here");
   };
+  const sendToTv = () => sendTo("tv");
 
   // The TV is idle and videos go to it: Play sends this video there.
   const castCurrent = () => {
@@ -1261,14 +1279,26 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
   // The button for the TV is the same one, there and back, in the same place
   // as the music's, and so is its line in the menu.
   const toTv = {
-    tv: tvAvailable ? "ready" : tvInstalled ? "unplugged" : "absent",
-    on: remote,
+    tv: tvPlugged,
+    // While a device of the network has the video, the way back is in its
+    // list, and this button moves the video to the TV.
+    on: remote && !castOn,
     back: "Watch here instead",
     disabled: sending || (!remote && !current),
     onSend: sendToTv,
     onBack: playHere,
   };
   const tvButton = <TvSwitch {...toTv} />;
+  // The list of what else there is to play on: the devices of the network,
+  // and on an iPhone its own AirPlay.
+  const toCast = { ...castButton(castOn), disabled: sending || (!current && !castOn), onClick: (event) => setCastAnchor(event.currentTarget) };
+  const castSwitch = (
+    <PlayerButton className="pc-tv" label={toCast.label} active={toCast.active} aria-haspopup="menu" disabled={toCast.disabled} onClick={toCast.onClick}>
+      <toCast.icon />
+    </PlayerButton>
+  );
+  // A video that is repackaged as it plays is not one AirPlay can take.
+  const airPlay = !remote && current ? ownCast(videoRef.current) : null;
   const fullscreenButton = (
     <PlayerButton label={fullscreen ? "Exit full screen" : "Full screen"} hint="F" onClick={controls.fullscreen} disabled={!current}>
       {fullscreen ? <FullscreenExitRoundedIcon /> : <FullscreenRoundedIcon />}
@@ -1366,7 +1396,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
           job={job}
           changes={listed.changes || current.changes}
           onConvert={canConvert ? askConvert : undefined}
-          onTv={tvAvailable ? sendToTv : undefined}
+          onTv={tvPlugged === "ready" ? sendToTv : undefined}
           sending={sending}
         />
       ) : null}
@@ -1499,12 +1529,13 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         right: (
           <>
             {tvMode ? tvControls.volume : null}
+            {castSwitch}
             {tvButton}
           </>
         ),
         // A video is shared from here too while the TV has it, as a song is.
         onShare: shareOnTv,
-        actions: [shareOnTv && { label: "Share a link", icon: IosShareRoundedIcon, onClick: shareOnTv }, tvSwitch(toTv), ...(tvMode ? tvControls.actions : [])],
+        actions: [shareOnTv && { label: "Share a link", icon: IosShareRoundedIcon, onClick: shareOnTv }, toCast, tvSwitch(toTv), ...(tvMode ? tvControls.actions : [])],
       }
     : {
         title: parts.title,
@@ -1516,6 +1547,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         right: (
           <>
             {volume}
+            {castSwitch}
             {tvButton}
             {fullscreenButton}
           </>
@@ -1526,6 +1558,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
           tracks.audios.length > 1 && { label: "Audio", icon: AudiotrackRoundedIcon, onClick: opens("audio") },
           tracks.subs.length > 0 && { label: "Subtitles", icon: ClosedCaptionRoundedIcon, active: tracks.sub >= 0, onClick: opens("subtitles") },
           shareHere && { label: "Share a link", icon: IosShareRoundedIcon, onClick: shareHere },
+          toCast,
           tvSwitch(toTv),
           canPopOut && { label: pip ? "Back to the card" : "Picture in picture", icon: PictureInPictureAltRoundedIcon, active: pip, disabled: !seekable, onClick: togglePip },
           { label: "Full screen", icon: FullscreenRoundedIcon, disabled: !current, onClick: controls.fullscreen },
@@ -1545,7 +1578,7 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
         empty={nothing && !remote}
         onClose={stop}
         onPopOut={!remote && current ? popOut : undefined}
-        card={remote ? { title: tvParts.title, subtitle: ["On the TV", tvParts.subtitle].filter(Boolean).join(" · "), art: tvFile ? stillArt(tvFile) : "", progress: () => tvControls.share } : undefined}
+        card={remote ? { title: tvParts.title, subtitle: [whereLabel, tvParts.subtitle].filter(Boolean).join(" · "), art: tvFile ? stillArt(tvFile) : "", progress: () => tvControls.share } : undefined}
         onOut={setCardOut}
         onShape={setTall}
         art={art}
@@ -1559,6 +1592,17 @@ export default function MoviePlayerModule({ module, deviceOnline, onUpdate, onCl
       />
       {row}
       {remote ? tvControls.menus : null}
+      <CastMenu
+        anchor={castAnchor}
+        kind="video"
+        playing={castDevice}
+        back="Watch here instead"
+        onBack={playHere}
+        own={airPlay && { ...airPlay, pick: () => airPlay.pick().catch((err) => err?.name === "AbortError" || notify("AirPlay did not open. Start the video first, then try again.", { severity: "error" })) }}
+        disabled={!current || sending}
+        onPick={sendTo}
+        onClose={() => setCastAnchor(null)}
+      />
       <ChoiceMenu
         {...playerMenu}
         {...choice}

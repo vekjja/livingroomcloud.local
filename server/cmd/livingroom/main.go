@@ -54,6 +54,8 @@ func main() {
 		os.Exit(1)
 	}
 
+	srv.Addr = addr
+
 	httpServer := &http.Server{
 		Addr:              addr,
 		Handler:           srv.Handler(),

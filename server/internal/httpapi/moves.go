@@ -218,6 +218,15 @@ func (s *Server) thingsToMove(ctx context.Context, kind string, paths []string, 
 			}
 		}
 	}
+	// A device of the network fetches what it plays by the files there were.
+	if s.Cast != nil {
+		listed := s.Cast.Listed()
+		for _, path := range paths {
+			if listed[path] {
+				return nil, errors.New("Some of it is playing on another device. Stop that first")
+			}
+		}
+	}
 	var things []move
 	var err error
 	if kind == "videos" {

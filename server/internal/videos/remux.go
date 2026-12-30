@@ -41,8 +41,10 @@ func repackableVideo(v *stream) bool {
 }
 
 // repackageArgs is the ffmpeg command line that repackages full from start
-// seconds in, with the audio track at index audio of the probe's list.
-func repackageArgs(p probe, full string, start float64, audio int) ([]string, error) {
+// seconds in, with the audio track at index audio of the probe's list. With
+// fromZero the stream counts its time from where it starts, and not from the
+// start of the video.
+func repackageArgs(p probe, full string, start float64, audio int, fromZero bool) ([]string, error) {
 	if !repackableVideo(p.Video) {
 		return nil, ErrNoRepackage
 	}
@@ -52,7 +54,10 @@ func repackageArgs(p probe, full string, start float64, audio int) ([]string, er
 		// reads nothing in between.
 		args = append(args, "-ss", strconv.FormatFloat(start, 'f', 3, 64))
 	}
-	args = append(args, "-copyts", "-i", full, "-map", "0:"+strconv.Itoa(p.Video.Index))
+	if !fromZero {
+		args = append(args, "-copyts")
+	}
+	args = append(args, "-i", full, "-map", "0:"+strconv.Itoa(p.Video.Index))
 	args = append(args, copyVideoArgs(p.Video)...)
 	if len(p.Audios) > 0 {
 		if audio < 0 || audio >= len(p.Audios) {
@@ -75,21 +80,24 @@ func repackageArgs(p probe, full string, start float64, audio int) ([]string, er
 			args = append(args, "-c:a:0", "aac", "-ac", "2", "-b:a", "192k")
 		}
 	}
-	args = append(args,
-		"-sn", "-dn", "-map_chapters", "-1", "-map_metadata", "-1",
+	args = append(args, "-sn", "-dn", "-map_chapters", "-1", "-map_metadata", "-1")
+	flags := "+frag_keyframe+empty_moov+default_base_moof+negative_cts_offsets"
+	if !fromZero {
 		// The stream keeps the file's own timestamps, and is cut into pieces
 		// a browser can take one at a time.
-		"-avoid_negative_ts", "disabled",
-		"-muxdelay", "0", "-muxpreload", "0",
+		args = append(args, "-avoid_negative_ts", "disabled")
 		// frag_discont makes each piece say where in the video it is, not
 		// how far it is from where this stream began.
-		//
+		flags += "+frag_discont"
+	}
+	args = append(args,
+		"-muxdelay", "0", "-muxpreload", "0",
 		// negative_cts_offsets stamps the first frame with the time it is
 		// shown. Frames are sent in the order they are decoded, so the first
 		// one is sent a few frames early, and a file makes up for that with
 		// an edit list. A stream like this one has none, and without this
 		// the picture was that much behind the sound: 83 ms for most films.
-		"-movflags", "+frag_keyframe+empty_moov+default_base_moof+frag_discont+negative_cts_offsets",
+		"-movflags", flags,
 		"-f", "mp4", "pipe:1",
 	)
 	return args, nil
@@ -113,6 +121,17 @@ func (l *Library) CanRepackage(ctx context.Context, virtual string) bool {
 // place in the track list; a negative one picks English, else the first.
 // ready is called once, before the first bytes are written.
 func (l *Library) Repackage(ctx context.Context, virtual string, start float64, audio int, w io.Writer, ready func()) error {
+	return l.repackage(ctx, virtual, start, audio, false, w, ready)
+}
+
+// RepackageFromZero is Repackage for a player that plays one stream from
+// its beginning and knows nothing of the rest of the video: a cast device.
+// The stream counts its time from where it starts.
+func (l *Library) RepackageFromZero(ctx context.Context, virtual string, start float64, audio int, w io.Writer, ready func()) error {
+	return l.repackage(ctx, virtual, start, audio, true, w, ready)
+}
+
+func (l *Library) repackage(ctx context.Context, virtual string, start float64, audio int, fromZero bool, w io.Writer, ready func()) error {
 	if !HasFFmpeg() {
 		return ErrNoFFmpeg
 	}
@@ -124,7 +143,7 @@ func (l *Library) Repackage(ctx context.Context, virtual string, start float64, 
 	if err != nil {
 		return err
 	}
-	args, err := repackageArgs(p, full, start, audio)
+	args, err := repackageArgs(p, full, start, audio, fromZero)
 	if err != nil {
 		return err
 	}
@@ -138,7 +157,7 @@ func (l *Library) Repackage(ctx context.Context, virtual string, start float64, 
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	slog.Info("🎬 repackaging for the browser", "path", virtual, "from", int(start))
+	slog.Info("🎬 repackaging as it plays", "path", virtual, "from", int(start), "cast", fromZero)
 	// The first read waits for ffmpeg to have something, so a file it
 	// cannot open is an error and not an empty answer.
 	buf := make([]byte, 64<<10)

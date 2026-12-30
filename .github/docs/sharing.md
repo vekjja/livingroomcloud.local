@@ -40,8 +40,8 @@ A browser starts nothing with sound until somebody has tapped the page. After
 a password, that has been done. Otherwise a video may start muted under **Tap
 for sound**, and a song wait under its play button.
 
-The player has everything the dashboard's has but the TV, casting, and the
-rest of the library.
+The player has everything the dashboard's has but the TV, [other
+devices](casting.md), and the rest of the library.
 
 ## What to know
 

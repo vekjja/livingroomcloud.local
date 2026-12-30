@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"livingroom.cloud/server/internal/cast"
 	"livingroom.cloud/server/internal/tv"
 	"livingroom.cloud/server/internal/videos"
 )
@@ -99,7 +100,7 @@ func (s *Server) setTVWallpaper(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("📺 TV wallpaper changed", "width", config.Width, "height", config.Height, "bytes", len(data))
 	s.TV.ShowPicture(r.Context())
-	writeJSON(w, http.StatusOK, s.TV.Status(r.Context()))
+	writeJSON(w, http.StatusOK, s.screen(r.Context()))
 }
 
 func (s *Server) resetTVWallpaper(w http.ResponseWriter, r *http.Request) {
@@ -110,7 +111,7 @@ func (s *Server) resetTVWallpaper(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("📺 TV wallpaper removed")
 	s.TV.ShowPicture(r.Context())
-	writeJSON(w, http.StatusOK, s.TV.Status(r.Context()))
+	writeJSON(w, http.StatusOK, s.screen(r.Context()))
 }
 
 // tvFile is the file on disk for a path the dashboard asked the TV to play.
@@ -163,20 +164,40 @@ func (s *Server) tvProgress(path string, seconds, duration float64, finished boo
 }
 
 func (s *Server) tvStatus(w http.ResponseWriter, r *http.Request) {
-	writePolledJSON(w, r, s.TV.Status(r.Context()))
+	writePolledJSON(w, r, s.screen(r.Context()))
 }
 
+// tvPlay plays a list on the TV, or on a device of the network when the
+// request names one. "tv" names the TV. A request that names nothing goes
+// where something plays already, so that what is picked next follows it.
 func (s *Server) tvPlay(w http.ResponseWriter, r *http.Request) {
-	var req tv.PlayRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
+	var req struct {
+		tv.PlayRequest
+		Device string `json:"device"`
+	}
+	if err := readJSON(r, 4<<20, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "The TV did not understand that"})
 		return
 	}
-	if err := s.TV.Play(r.Context(), req); err != nil {
+	device := req.Device
+	if now, live := s.Cast.Status(); live && device == "" {
+		device = now.Device.ID
+	}
+	var err error
+	if device != "" && device != "tv" {
+		err = s.castPlay(r.Context(), device, req.PlayRequest)
+	} else {
+		s.Cast.Forget()
+		if err = s.TV.Play(r.Context(), req.PlayRequest); err == nil {
+			// It plays on the TV now, and not on a device as well.
+			s.Cast.Stop(r.Context())
+		}
+	}
+	if err != nil {
 		s.tvRefused(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.TV.Status(r.Context()))
+	writeJSON(w, http.StatusOK, s.screen(r.Context()))
 }
 
 func (s *Server) tvControl(w http.ResponseWriter, r *http.Request) {
@@ -184,15 +205,22 @@ func (s *Server) tvControl(w http.ResponseWriter, r *http.Request) {
 		Action string          `json:"action"`
 		Value  json.RawMessage `json:"value"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+	if err := readJSON(r, 1<<16, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "The TV did not understand that"})
 		return
 	}
-	if err := s.TV.Control(r.Context(), req.Action, req.Value); err != nil {
+	var err error
+	// The buttons steer what plays. The resolution is the TV's own.
+	if s.Cast.Live() && req.Action != "resolution" {
+		err = s.Cast.Control(r.Context(), req.Action, req.Value)
+	} else {
+		err = s.TV.Control(r.Context(), req.Action, req.Value)
+	}
+	if err != nil {
 		s.tvRefused(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.TV.Status(r.Context()))
+	writeJSON(w, http.StatusOK, s.screen(r.Context()))
 }
 
 func (s *Server) tvRefused(w http.ResponseWriter, err error) {
@@ -202,8 +230,11 @@ func (s *Server) tvRefused(w http.ResponseWriter, err error) {
 	}
 	message := "The TV could not do that"
 	var problem tv.Problem
+	var refusal cast.Problem
 	if errors.As(err, &problem) {
 		message = string(problem)
+	} else if errors.As(err, &refusal) {
+		message = string(refusal)
 	}
 	writeJSON(w, status, map[string]string{"error": message})
 }
@@ -225,5 +256,5 @@ func (s *Server) setTVPictures(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "The setting could not be saved"})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.TV.Status(r.Context()))
+	writeJSON(w, http.StatusOK, s.screen(r.Context()))
 }

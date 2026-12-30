@@ -12,7 +12,9 @@
 import React from "react";
 import { Box, Typography } from "@mui/material";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
+import CastConnectedRoundedIcon from "@mui/icons-material/CastConnectedRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
+import { castName, whereOn } from "../../utils/cast";
 import { tvPress, useTvStatus } from "../../utils/tv";
 
 /**
@@ -31,7 +33,10 @@ export default function TvScreen({ idle, empty, title, subtitle, art, onPlay, bu
   const waiting = idle ? Boolean(busy) : Boolean(status.loading);
   // The big button in the middle offers Play.
   const offersPlay = idle ? !empty : Boolean(status.paused);
-  const note = `${waiting ? "Starting" : idle ? "Plays" : status.paused ? "Paused" : "Playing"} on the TV`;
+  // "Playing on the TV", or on the device of the network that has it.
+  const where = whereOn(idle ? null : status).replace(/^On /, "on ");
+  const note = `${waiting ? "Starting" : idle ? "Plays" : status.paused ? "Paused" : "Playing"} ${where}`;
+  const Badge = !idle && castName(status) ? CastConnectedRoundedIcon : TvRoundedIcon;
 
   // A click on the picture's place pauses and plays, as it does on a video
   // in the browser. The second click of a double click is not another one.
@@ -128,7 +133,7 @@ export default function TvScreen({ idle, empty, title, subtitle, art, onPlay, bu
             "& svg": { fontSize: offersPlay ? 40 : 34 },
           }}
         >
-          {offersPlay ? <PlayArrowRoundedIcon /> : <TvRoundedIcon />}
+          {offersPlay ? <PlayArrowRoundedIcon /> : <Badge />}
         </Box>
         <Typography
           className="tv-note"

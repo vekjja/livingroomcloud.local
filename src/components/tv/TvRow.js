@@ -5,20 +5,29 @@
 import React from "react";
 import { Box } from "@mui/material";
 import SkipNextRoundedIcon from "@mui/icons-material/SkipNextRounded";
+import CastConnectedRoundedIcon from "@mui/icons-material/CastConnectedRounded";
 import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import MiniPlayer, { PlayedLine, PlayerDock } from "../player/MiniPlayer";
 import { PlayButton, PlayerButton } from "../player/PlayerControls";
-import { tvPress } from "../../utils/tv";
+import { castName, whereOn } from "../../utils/cast";
+import { tvPress, useTvStatus } from "../../utils/tv";
 
-/** OnTv is the second line of what the TV plays: "On the TV · S1 E3". */
-export const OnTv = ({ detail }) => (
-  <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-    <TvRoundedIcon sx={{ fontSize: 14, color: "primary.main" }} />
-    <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-      {["On the TV", detail].filter(Boolean).join(" · ")}
+/**
+ * OnTv is the second line of what the TV plays: "On the TV · S1 E3". While
+ * a device of the network plays, it names that one.
+ */
+export function OnTv({ detail }) {
+  const where = useTvStatus(whereOn);
+  const Icon = useTvStatus(castName) ? CastConnectedRoundedIcon : TvRoundedIcon;
+  return (
+    <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+      <Icon sx={{ fontSize: 14, color: "primary.main" }} />
+      <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+        {[where, detail].filter(Boolean).join(" · ")}
+      </Box>
     </Box>
-  </Box>
-);
+  );
+}
 
 /**
  * TvRow is that row.
