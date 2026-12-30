@@ -64,6 +64,7 @@ firewall_rules:
   - { port: '80', proto: 'tcp', comment: 'HTTP' }
   - { port: '443', proto: 'tcp', comment: 'HTTPS' }
   - { port: '5353', proto: 'udp', comment: 'mDNS' }
+  - { port: '1901', proto: 'udp', comment: 'TVs and speakers answering a search (SSDP)' }
 
 files:
   user:

@@ -10,6 +10,7 @@ import { useIsAdmin } from "../../../utils/access";
 import { plural } from "../../../utils/format";
 import { addToPlaylist, arrangePlaylist, removeFromPlaylist } from "../../../utils/musicLibrary";
 import { notify } from "../../../utils/notify";
+import { positionOf } from "../../../utils/shares";
 import { useRequest } from "../../../utils/request";
 import { useEvent } from "../../../utils/useEvent";
 import { GridSkeleton, musicSx, nameOf } from "./MusicCards";
@@ -119,7 +120,9 @@ export function useMusicShelf({ inView, shown, page, query, nav, storage }) {
       );
     },
     like: (chosen) => toggleLike(chosen.song),
-    share: (chosen) => shareSong(chosen.song),
+    // A link to the song that plays can start where it is: on the TV, as
+    // the player says, or in this browser.
+    share: ({ song: shared }) => shareSong(shared, () => positionOf("song", shared.path) ?? (player.on && player.song?.path === shared.path ? player.time.get() : 0)),
     album: (chosen) => openAlbumOf(chosen.song),
     artist: (chosen) => openArtist(chosen.song.by),
     tv: (chosen) => sendToTv({ paths: chosen.songs.map((entry) => entry.path) }),

@@ -25,6 +25,7 @@ import { MUTED } from "../../theme/colors";
 import { notify } from "../../utils/notify";
 import { useEvent } from "../../utils/useEvent";
 import { EdgeHandles, MOVE_THRESHOLD, followPointer, swallowClick } from "../common/pointer";
+import ShareButton from "../share/ShareButton";
 import { PlayerButton } from "./PlayerControls";
 import { belowFor, boxOf, grown, keepInView, placeOf, pulled, readPlace, savePlace } from "./floatingPlace";
 import { canPopOut, openCard } from "./pictureCard";
@@ -150,6 +151,7 @@ function CardOut({ card, about }) {
  * @param {React.ReactNode} props.transport
  * @param {React.ReactNode} [props.left] - Buttons on the left of the transport,
  * @param {React.ReactNode} [props.right] - and on the right of it.
+ * @param {() => void} [props.onShare] - Shares what plays, for whoever may. Its button is beside the menu.
  * @param {Object[]} [props.actions] - All it can do, for the menu: { label, icon, onClick, active, disabled }.
  *   onClick is given the menu's button, for a choice that opens from there.
  * @param {Object|Object[]} [props.panel] - What opens beside it: { label, icon, render }, or several of
@@ -263,7 +265,7 @@ function MoreMenu({ actions }) {
 // What the card holds, on a computer and on a phone alike: the picture, the
 // name with the buttons that are about the card, the time line, and the row
 // of controls.
-function CardBody({ picture, over, empty, onClose, art, artLabel, onArt, title, subtitle, titleLabel, onTitle, stop, timeline, transport, left, right, actions, panels, open, onPanel, onPopOut }) {
+function CardBody({ picture, over, empty, onClose, art, artLabel, onArt, title, subtitle, titleLabel, onTitle, stop, timeline, transport, left, right, actions, panels, open, onPanel, onShare, onPopOut }) {
   // With nothing on there is nothing to control: the picture says so, and
   // leads to the library.
   if (empty) {
@@ -342,6 +344,7 @@ function CardBody({ picture, over, empty, onClose, art, artLabel, onArt, title, 
             <PanelIcon />
           </PlayerButton>
         ))}
+        {onShare ? <ShareButton size={32} onClick={onShare} /> : null}
         <MoreMenu actions={actions} />
         {onPopOut ? (
           <PlayerButton label="Pop out, on top of everything" size={32} onClick={onPopOut}>

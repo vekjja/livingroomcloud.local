@@ -47,6 +47,7 @@ along the bottom.
 | 🎵 **Music library and player** | Your MP3, FLAC, M4A, AAC, OGG, and WAV files as albums, artists, and playlists, with covers. It plays on from one album to the next while you use the rest of the dashboard. [More](docs/dashboard.md#music) |
 | ✨ **Suggestions** | What to watch and play next, from what you watched and played. [More](docs/suggestions.md) |
 | 📺 **Play on the TV** | Plug the Pi into a TV with an HDMI cable and send a film, an episode, or your music to it. Your phone is the remote. [More](docs/tv.md) |
+| 📡 **Play on another device** | Send it to a Chromecast, a smart TV or a speaker on your network instead, from any phone, an iPhone included. The Pi finds them. [More](docs/casting.md) |
 | 📁 **File browser** | Upload from the device in your hand, make folders, rename, and delete. |
 | 💽 **USB drives** | Drives are ready as soon as they are plugged in, and can hold your videos and your music. Add the folders on a drive that already hold movies or music, and they join the libraries as they are. Move what is on the Pi to one when it gets full. [More](docs/usb-drives.md) |
 | 🧲 **Torrent downloader** | Search for a torrent, pick which of its files you want, and save them to your library or any folder. Use it for files you have the right to download, such as Linux images and freely licensed media. |
@@ -93,6 +94,7 @@ Everything else is in [`docs/`](docs/README.md):
 - [Passwords](docs/passwords.md)
 - [Videos](docs/videos.md)
 - [Playing on the TV](docs/tv.md)
+- [Playing on another device](docs/casting.md)
 - [USB drives](docs/usb-drives.md)
 - [Remote access](docs/remote-access.md)
 - [Updates](docs/updates.md)

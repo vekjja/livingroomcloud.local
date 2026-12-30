@@ -144,6 +144,10 @@ video has ten seconds back and forward. Music has shuffle and repeat.
 
 The name of what plays leads to its page in the library.
 
+**Play on another device** lists the Chromecasts, TVs and speakers on your
+network, and sends what plays to one of them. See
+[Playing on another device](casting.md).
+
 While a video loads, the logo turns over the picture, and how fast it turns
 says how the loading goes: slowly while nothing has come yet, faster as the
 video comes in, and a quick burst as it starts. One that has waited long

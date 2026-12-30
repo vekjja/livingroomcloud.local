@@ -390,7 +390,7 @@ function Scrubber({ value, duration, buffered, disabled, onScrub, onCommit, onAc
  * @param {number} props.volume - From 0 to 1.
  * @param {boolean} props.muted
  * @param {boolean} [props.disabled]
- * @param {boolean} [props.remote] - It is the volume of the TV, and not of this device.
+ * @param {boolean|string} [props.remote] - It is the volume of the TV, and not of this device. A name is the device of the network it is the volume of.
  * @param {(volume: number) => void} props.onVolume
  * @param {() => void} props.onToggleMute
  */
@@ -400,6 +400,7 @@ export function VolumeControl({ volume, muted, disabled, remote, onVolume, onTog
   const quiet = muted || volume === 0;
   const Icon = quiet ? VolumeOffRoundedIcon : volume < 0.5 ? VolumeDownRoundedIcon : VolumeUpRoundedIcon;
   const settable = remote || canSetVolume();
+  const name = typeof remote === "string" ? `Volume of ${remote}` : remote ? "TV volume" : "Volume";
   const level = Math.round((muted ? 0 : volume) * 100);
   if (!settable) {
     return (
@@ -412,7 +413,7 @@ export function VolumeControl({ volume, muted, disabled, remote, onVolume, onTog
     <>
       <PlayerButton
         className="pc-volume"
-        label={remote ? "TV volume" : "Volume"}
+        label={name}
         active={Boolean(anchor)}
         aria-haspopup="true"
         onClick={(event) => setAnchor(event.currentTarget)}
@@ -436,7 +437,7 @@ export function VolumeControl({ volume, muted, disabled, remote, onVolume, onTog
           <Slider
             orientation="vertical"
             size="small"
-            aria-label={remote ? "TV volume" : "Volume"}
+            aria-label={name}
             min={0}
             max={1}
             step={0.01}

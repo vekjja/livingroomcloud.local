@@ -472,7 +472,13 @@ func (s *Server) repackageVideo(w http.ResponseWriter, r *http.Request) {
 	release := context.AfterFunc(r.Context(), func() { _ = control.SetWriteDeadline(time.Now()) })
 	defer release()
 	started := false
-	err := s.Videos.Repackage(r.Context(), virtual, start, audio, flushing{w, control}, func() {
+	// A cast device plays the stream from its beginning, so it is sent one
+	// that counts its time from there.
+	repackage := s.Videos.Repackage
+	if query.Get("zero") == "1" {
+		repackage = s.Videos.RepackageFromZero
+	}
+	err := repackage(r.Context(), virtual, start, audio, flushing{w, control}, func() {
 		started = true
 		w.Header().Set("Content-Type", "video/mp4")
 		w.Header().Set("Cache-Control", "no-store")

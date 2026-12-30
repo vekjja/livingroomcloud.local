@@ -4,6 +4,9 @@ Plug the Pi into a TV with an HDMI cable. The TV shows the Living Room Cloud
 logo, and the video and music players in the dashboard get a **Play on the
 TV** button.
 
+To play on a TV or a speaker that is not plugged into the Pi, such as a
+Chromecast, see [Playing on another device](casting.md).
+
 ## The remote
 
 While something plays on the TV, the player for it becomes the TV's remote, on

@@ -35,11 +35,12 @@ const tvState = (tv) => (tv?.available ? (tv.kind === "music" ? "music" : "ready
 // the TV plays no music.
 const tvSong = (tv) => (tv?.available && tv.kind === "music" && tv.path ? `${tv.paused ? "-" : "+"}${tv.path}` : "");
 
+// What this browser's own picker, AirPlay, says when it does not open.
 const CAST_TROUBLE = {
-  Unavailable: "This browser cannot cast. Try Chrome or Edge on a computer.",
-  NotSupportedError: "This track cannot be cast. Try a different track.",
-  InvalidStateError: "Start playing the track before casting.",
-  NotAllowedError: "Casting was blocked. Check your browser permissions.",
+  Unavailable: "This browser has no AirPlay.",
+  NotSupportedError: "AirPlay cannot take this song. Try another one.",
+  InvalidStateError: "Start the song first, then pick where it plays.",
+  NotAllowedError: "AirPlay was blocked. Check your browser's permissions.",
 };
 
 // "320 kbps · 44.1 kHz", as far as the server could read it.
@@ -195,7 +196,9 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
   // Plays songs on the screen plugged into the device, and holds what plays
   // here. The TV goes on through the list by itself. `list` is the paths of
   // the list that was asked for, where the request has more after them, and
-  // `source` what that list is.
+  // `source` what that list is. A request with a `device` goes to that
+  // device of the network, and "tv" is the TV. One without goes where the
+  // music plays already.
   const sendToTv = async (request, list = request.paths, source = null) => {
     if (playing) audio.pause();
     setSendingToTv(true);
@@ -206,7 +209,7 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
       audio.stop();
       requestModuleReplace({ type: "musicPlayer" });
     } catch (err) {
-      notify(err.message, { severity: "error", title: "TV" });
+      notify(err.message, { severity: "error", title: request.device && request.device !== "tv" ? "Casting" : "TV" });
     } finally {
       setSendingToTv(false);
     }
@@ -225,17 +228,27 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     }
     return out;
   };
-  // What plays here goes on there, from the song and the place it is at.
-  const playOnTv = () => {
+  // What plays goes on there, from the song and the place it is at: on the
+  // TV, or on the device of the network with that id. Music that is already
+  // somewhere else moves from there.
+  const playOn = (device) => {
+    const there = whatTvHas();
+    if (onTv && there?.path) {
+      const sent = tvSent.current?.paths || [];
+      const from = sent.indexOf(there.path);
+      const paths = from >= 0 ? sent.slice(from) : [there.path];
+      return sendToTv({ paths, position: Number(there.position) || 0, device }, paths, tvSent.current?.source || null);
+    }
     const rest = queue.rest();
     setTvSource(queue.source);
-    if (!rest.length) return sendToTv({ paths: library.songs.map((entry) => entry.path), shuffle }, undefined, queue.source);
+    if (!rest.length) return sendToTv({ paths: library.songs.map((entry) => entry.path), shuffle, device }, undefined, queue.source);
     const same = audio.playing && rest[0] === song?.path;
     const position = same ? time.get() : 0;
-    if (repeat !== "off") return sendToTv({ paths: rest, position }, rest, queue.source);
+    if (repeat !== "off") return sendToTv({ paths: rest, position, device }, rest, queue.source);
     const left = queue.left();
-    return sendToTv({ paths: withRest(left, queue.source, shuffle), position }, left, queue.source);
+    return sendToTv({ paths: withRest(left, queue.source, shuffle), position, device }, left, queue.source);
   };
+  const playOnTv = () => playOn("tv");
 
   // What the TV plays goes on here instead, from the song and the place it is
   // at: in the list the TV was given, when this browser gave it and the TV
@@ -289,16 +302,15 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     ? { path: tvNow.slice(1), moving: tvNow.startsWith("+"), on: true, source: tvSource, toggle: () => tvControl("toggle").catch(() => {}) }
     : { path: song?.path || "", moving: playing, on: audio.playing, source: queue.source, toggle };
 
+  // This browser's own picker: AirPlay, on an iPhone and in Safari.
   const cast = async () => {
     try {
-      const state = await audio.cast();
-      if (state === "connecting") notify("Cast is connecting. Please wait.");
-      if (casting) notify("Already casting. Use your cast device to control playback.");
+      await audio.cast();
     } catch (err) {
       // Nothing was picked.
       if (err.name === "AbortError") return;
-      console.error("🎵 Cast error:", err);
-      notify(CAST_TROUBLE[err.name] || `Could not cast: ${err.message || "unknown error"}.`, { severity: "error" });
+      console.error("🎵 AirPlay error:", err);
+      notify(CAST_TROUBLE[err.name] || "AirPlay did not open.", { severity: "error" });
     }
   };
 
@@ -333,8 +345,11 @@ export function MusicProvider({ deviceOnline, onPlaybackChange, children }) {
     cycleRepeat: () => setRepeat(REPEAT_NEXT[repeat]),
     toggleLike: () => song && toggleLike(song),
     playOnTv,
+    playOn,
     playHere,
     cast,
+    // This browser's own picker, where it is AirPlay: { label, pick }.
+    ownCast: audio.own(),
   };
 
   // The lock screen, a headset's buttons and the keyboard's media keys show

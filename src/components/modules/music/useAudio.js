@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchAudioInfo, fileUrl } from "../../../utils/files";
+import { ownCast } from "../../../utils/cast";
 import { soundLevel } from "../../../utils/sound";
 
 const SILENT = { track: null, playing: false, paused: false, duration: 0, info: null };
@@ -156,6 +157,8 @@ export function useAudio(time, { onEnded, onFailed }) {
       audioRef.current.currentTime = target;
       time.set(target);
     },
+    /** own is this browser's own picker, where it is AirPlay, or null. */
+    own: () => ownCast(audioRef.current),
     /** cast asks which device to play on. It throws when this browser cannot. */
     async cast() {
       const { remote } = audioRef.current;

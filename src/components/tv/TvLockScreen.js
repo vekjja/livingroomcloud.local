@@ -16,6 +16,7 @@
 
 import { useEffect, useRef } from "react";
 import { tvSession } from "../modules/movie/mediaSession";
+import { whereOn } from "../../utils/cast";
 import { onTvPress, remoteOut, tvControl, useTvStatus } from "../../utils/tv";
 import { playQuietSound, unlockQuietSound } from "./quietSound";
 import { useTvMedia } from "./tvMedia";
@@ -42,6 +43,7 @@ export default function TvLockScreen({ localPlaying }) {
   const poppedOut = remoteOut.use();
   const active = (phone || poppedOut) && onTv && !localPlaying;
   const paused = Boolean(status?.paused);
+  const where = whereOn(status);
   const duration = Number(status?.duration) || 0;
   const position = Number(status?.position) || 0;
   const speed = Number(status?.speed) || 1;
@@ -80,8 +82,8 @@ export default function TvLockScreen({ localPlaying }) {
   const detail = shown?.detail || "";
   const art = shown?.art || "";
   useEffect(() => {
-    if (active) tvSession.describe({ title, subtitle: detail, album: "On the TV", artwork: art });
-  }, [active, title, detail, art]);
+    if (active) tvSession.describe({ title, subtitle: detail, album: where, artwork: art });
+  }, [active, title, detail, art, where]);
 
   useEffect(() => {
     if (active) tvSession.state(paused ? "paused" : "playing");

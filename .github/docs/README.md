@@ -13,6 +13,7 @@ How Living Room Cloud works, how to set it up, and how to work on it. The
 | [Videos](videos.md) | How the library names, plays, and converts videos. |
 | [Suggestions](suggestions.md) | What to watch and play next, where that comes from, and what is sent. |
 | [Playing on the TV](tv.md) | The HDMI player, the TV remote, wallpaper, and TV settings. |
+| [Playing on another device](casting.md) | Sending a film or music to a Chromecast, a DLNA TV or speaker, or AirPlay. |
 | [USB drives](usb-drives.md) | Mounting, choosing drives for videos and music, your own folders, power, and Wi-Fi interference. |
 | [Remote access](remote-access.md) | Reaching the dashboard through livingroom.cloud, and sharing it. |
 | [Sharing a video or a song](sharing.md) | Links that play one video or song for anyone, with a password or only once. |

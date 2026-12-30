@@ -89,6 +89,27 @@ func TestRepackagingKeepsThePictureAndMakesTheSoundAAC(t *testing.T) {
 	if at < 2 || at > 3.5 {
 		t.Fatalf("the first picture from second 3 is stamped %v", at)
 	}
+
+	// A cast device plays one stream from its beginning, so its stream
+	// counts from where it starts.
+	out.Reset()
+	if err := lib.RepackageFromZero(ctx, virtual, 3, -1, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(part, out.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first, err = exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", "-read_intervals", "%+#1", part).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err = strconv.ParseFloat(strings.TrimSpace(strings.Split(strings.TrimSpace(string(first)), "\n")[0]), 64)
+	if err != nil || at < 0 || at > 0.5 {
+		t.Fatalf("the first picture of a stream that counts from its start is stamped %v (%v)", at, err)
+	}
+	if !bytes.Contains(out.Bytes()[:64], []byte("ftyp")) || !bytes.Contains(out.Bytes(), []byte("moof")) {
+		t.Fatalf("%d bytes that are no fragmented MP4", out.Len())
+	}
 }
 
 // mp4Boxes calls each for every box in b, with its type and what is in it.

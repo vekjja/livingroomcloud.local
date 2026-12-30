@@ -8,7 +8,7 @@ import PlayerPanel from "../components/player/PlayerPanel";
 import { PlayerButton, Timeline, Transport, VolumeControl } from "../components/player/PlayerControls";
 import { canSetVolume, setVolume, soundLevel, takeSound, toggleMute } from "../utils/sound";
 import { useEvent } from "../utils/useEvent";
-import { address, whatIsWrong } from "./link";
+import { address, startAt, whatIsWrong } from "./link";
 import { audio, whenReady } from "./media";
 import { RateButton, SKIP_SECONDS, VOLUME_STEP, start, usePageKeys, useRate } from "./usePlaying";
 
@@ -54,9 +54,18 @@ export default function ShareSong({ info, go, onReady, onTrouble, onEnded }) {
     audio.src = address("stream", { v: song.size });
     audio.load();
     takeSound("music");
+    // A link may start partway in. A song is as long as it says only once
+    // it has been opened, and a start after its end is the beginning.
+    const begin = () => {
+      if (!startAt || (audio.duration > 0 && startAt > audio.duration - 2)) return;
+      audio.currentTime = startAt;
+      setTime(startAt);
+    };
+    audio.addEventListener("loadedmetadata", begin, { once: true });
     const stop = whenReady(audio, onReady);
     return () => {
       stop();
+      audio.removeEventListener("loadedmetadata", begin);
       events.forEach((name) => audio.removeEventListener(name, heard));
       audio.pause();
       audio.removeAttribute("src");

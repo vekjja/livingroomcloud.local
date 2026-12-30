@@ -21,6 +21,16 @@ const ABSENT_MS = 30000;
 // A tab in the background does not need the seconds to tick.
 const HIDDEN_MS = 15000;
 
+/**
+ * hasScreen is whether a status says a TV is plugged into the device.
+ * `available` is also true while a device of the network plays, as the
+ * same remote steers that.
+ */
+export const hasScreen = (now) => Boolean(now?.screen ?? now?.available);
+
+/** tvPlace is whether the device has a TV, and one is plugged in: "absent", "unplugged" or "ready". */
+export const tvPlace = (now) => (hasScreen(now) ? "ready" : now?.installed ? "unplugged" : "absent");
+
 /** onTv is the path of the video a status says the TV has, or "". */
 export const onTv = (now) => (now?.available && now.kind === "video" && now.path) || "";
 
@@ -58,7 +68,8 @@ function accept(next) {
   if (onTv(next)) lastVideo = { path: next.path, position: Number(next.position) || 0, duration: Number(next.duration) || 0 };
   // A file the TV could not open is said once, to whoever is looking.
   const problem = next.error || "";
-  if (problem && problem !== shownError) notify(problem, { severity: "error", title: "TV" });
+  // It names the device of the network it is about, when it is not the TV.
+  if (problem && problem !== shownError) notify(problem, { severity: "error", title: next.errorOn || "TV" });
   shownError = problem;
   // An idle TV answers the same every time, and that renders nothing.
   status.set(same(next));
@@ -115,8 +126,11 @@ async function press(path, json) {
 }
 
 /**
- * Play a list on the TV, starting at paths[index].
- * @param {{kind: "video"|"music", paths: string[], index?: number, position?: number, shuffle?: boolean, repeat?: "off"|"all"|"one"}} request
+ * Play a list on the TV, starting at paths[index]. With `device` it goes to
+ * that device of the network, by its id from utils/cast.js, and "tv" is the
+ * TV. Without, it goes where something plays already: what is picked next
+ * follows what is on.
+ * @param {{kind: "video"|"music", paths: string[], index?: number, position?: number, shuffle?: boolean, repeat?: "off"|"all"|"one", device?: string}} request
  */
 export function tvPlay(request) {
   return press("/api/tv/play", request);
